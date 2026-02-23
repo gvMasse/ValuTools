@@ -1,0 +1,697 @@
+local E, L, V, P, G = unpack(ElvUI)
+local VT = E:GetModule("ValuTools")
+
+-- This module requires the C_EncounterTimeline API (available in 12.x retail).
+-- If the API is absent the module registers no-ops and adds a disabled options tab.
+local HAS_API = C_EncounterTimeline ~= nil
+
+----------------------------------------------------------------
+-- Defaults
+----------------------------------------------------------------
+P.ValuTools.abilityTimeline = {
+	enable          = false,
+	-- Track geometry
+	travelSize      = 400,    -- length along the travel axis (px)
+	otherSize       = 60,     -- size on the perpendicular axis (px)
+	orientation     = "VERTICAL",   -- "VERTICAL" | "HORIZONTAL"
+	inverseDir      = false,  -- flip direction of travel
+	thresholdTime   = 10,     -- seconds; abilities enter bar at this point and slide to 0
+	-- Icons
+	iconSize        = 40,
+	-- Spell name text
+	showSpellName   = true,
+	nameAnchor      = "RIGHT",  -- edge of icon the name sits next to
+	nameOffsetX     = 6,
+	nameOffsetY     = 0,
+	nameFontSize    = 11,
+	-- Countdown text
+	showCooldown    = true,
+	cdAnchor        = "CENTER",
+	cdOffsetX       = 0,
+	cdOffsetY       = 0,
+	cdFontSize      = 11,
+}
+
+----------------------------------------------------------------
+-- Constants / locals
+----------------------------------------------------------------
+local MAX_ICON_POOL = 30
+local UPDATE_RATE   = 0.05   -- seconds between position/text refresh
+
+-- Opposite edges for "attach text next to icon" logic
+local EDGE_OPPOSITE = {
+	RIGHT = "LEFT",  LEFT  = "RIGHT",
+	TOP   = "BOTTOM", BOTTOM = "TOP",
+}
+
+local ANCHORS9 = {
+	TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
+	LEFT="Left", CENTER="Center", RIGHT="Right",
+	BOTTOMLEFT="Bottom Left", BOTTOM="Bottom", BOTTOMRIGHT="Bottom Right",
+}
+
+local EDGE4 = { RIGHT="Right", LEFT="Left", TOP="Top", BOTTOM="Bottom" }
+
+----------------------------------------------------------------
+-- Runtime state
+----------------------------------------------------------------
+local trackFrame
+local iconPool    = {}   -- pre-created frames; hidden = available
+local activeIcons = {}   -- [eventID] = frame
+local eventListenerFrame
+local UpdateTrackVisibility  -- forward declaration; assigned below ReleaseAll
+
+local function GetDB()
+	return E.db.ValuTools and E.db.ValuTools.abilityTimeline
+end
+
+----------------------------------------------------------------
+-- Icon creation
+----------------------------------------------------------------
+local function CreatePooledIcon(parent)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetFrameLevel(parent:GetFrameLevel() + 2)
+
+	-- Background (used by ApplySegmentStyle)
+	local bg = f:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetTexture(E.media.blankTex)
+	f.vtBg = bg
+
+	-- Spell icon (ARTWORK sits above bg, below OVERLAY border)
+	local icon = f:CreateTexture(nil, "ARTWORK")
+	icon:SetPoint("TOPLEFT",     f, "TOPLEFT",     1, -1)
+	icon:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
+	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	f.SpellIcon = icon
+
+	-- OVERLAY border lines (always on top of icon texture)
+	local function MakeLine()
+		local t = f:CreateTexture(nil, "OVERLAY", nil, 7)
+		t:SetTexture(E.media.blankTex)
+		return t
+	end
+	local top    = MakeLine()
+	top:SetPoint("TOPLEFT",  f, "TOPLEFT",  0,  0)
+	top:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0,  0)
+	top:SetHeight(1)
+	local bottom = MakeLine()
+	bottom:SetPoint("BOTTOMLEFT",  f, "BOTTOMLEFT",  0,  0)
+	bottom:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0,  0)
+	bottom:SetHeight(1)
+	local left   = MakeLine()
+	left:SetPoint("TOPLEFT",    f, "TOPLEFT",    0,  0)
+	left:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0,  0)
+	left:SetWidth(1)
+	local right  = MakeLine()
+	right:SetPoint("TOPRIGHT",    f, "TOPRIGHT",    0,  0)
+	right:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0,  0)
+	right:SetWidth(1)
+	f.vtBorders = { top=top, bottom=bottom, left=left, right=right }
+	VT:ApplySegmentStyle(f)
+
+	-- Spell name FontString (sits outside the icon border)
+	local spellName = f:CreateFontString(nil, "OVERLAY")
+	spellName:SetFontObject(GameFontHighlight)
+	spellName:SetJustifyH("LEFT")
+	f.SpellName = spellName
+
+	-- Countdown FontString (sits over the icon)
+	local cooldown = f:CreateFontString(nil, "OVERLAY")
+	cooldown:SetFontObject(NumberFontNormal)
+	f.Cooldown = cooldown
+
+	f:Hide()
+	return f
+end
+
+----------------------------------------------------------------
+-- Style application
+----------------------------------------------------------------
+local function ApplyIconStyle(f)
+	local db = GetDB()
+	if not db or not f then return end
+	local sz   = db.iconSize or 40
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+
+	f:SetSize(sz, sz)
+	VT:ApplySegmentStyle(f)
+
+	-- Spell name
+	local showName = db.showSpellName ~= false
+	f.SpellName:SetShown(showName)
+	if showName then
+		local edge = db.nameAnchor or "RIGHT"
+		local rel  = EDGE_OPPOSITE[edge] or "LEFT"
+		f.SpellName:SetFont(font, db.nameFontSize or 11, "OUTLINE")
+		f.SpellName:ClearAllPoints()
+		f.SpellName:SetPoint(rel, f, edge, db.nameOffsetX or 6, db.nameOffsetY or 0)
+	end
+
+	-- Cooldown text
+	local showCD = db.showCooldown ~= false
+	f.Cooldown:SetShown(showCD)
+	if showCD then
+		local a = db.cdAnchor or "CENTER"
+		f.Cooldown:SetFont(font, db.cdFontSize or 11, "OUTLINE")
+		f.Cooldown:ClearAllPoints()
+		f.Cooldown:SetPoint(a, f, a, db.cdOffsetX or 0, db.cdOffsetY or 0)
+	end
+end
+
+local function RefreshAllIconStyles()
+	for _, f in pairs(activeIcons) do
+		ApplyIconStyle(f)
+	end
+end
+
+----------------------------------------------------------------
+-- Track geometry
+----------------------------------------------------------------
+local function ApplyTrackSize()
+	if not trackFrame then return end
+	local db = GetDB()
+	if not db then return end
+	local horiz = (db.orientation or "VERTICAL") == "HORIZONTAL"
+	local w = horiz and (db.travelSize or 400) or (db.otherSize or 60)
+	local h = horiz and (db.otherSize or 60)  or (db.travelSize or 400)
+	trackFrame:SetSize(w, h)
+end
+
+-- Returns the track anchor ("now" end) and the x,y offset from it for a given
+-- remaining time.
+--
+-- Behaviour:
+--   remaining > threshold  →  parked at the entry (future) edge of the bar.
+--   remaining = threshold  →  enters the bar at the far end (entry edge).
+--   remaining = 0          →  at the "now" end of the bar (about to be released).
+--
+-- All icons with more than `threshold` seconds remaining stack at the same
+-- entry-edge position so the user can see them waiting to enter.
+local function GetIconPositionArgs(remaining, iconSz, db)
+	local threshold  = db.thresholdTime or 10
+	local travelSize = db.travelSize    or 400
+	local horiz      = (db.orientation or "VERTICAL") == "HORIZONTAL"
+	local inverse    = db.inverseDir
+
+	-- Clamp: icons with more time than threshold park at the entry edge.
+	local clamped = math.min(math.max(remaining, 0), threshold)
+	local mainPos = (threshold > 0) and ((clamped / threshold) * travelSize) or 0
+
+	if inverse then mainPos = travelSize - mainPos end
+
+	if horiz then
+		local anchor = inverse and "RIGHT" or "LEFT"
+		return anchor, (inverse and -mainPos or mainPos), 0
+	else
+		local anchor = inverse and "TOP" or "BOTTOM"
+		return anchor, 0, (inverse and -mainPos or mainPos)
+	end
+end
+
+local function PositionIcon(f, eventID)
+	if not f or not trackFrame then return end
+	local db = GetDB()
+	if not db then return end
+
+	local ok, remaining = pcall(C_EncounterTimeline.GetEventTimeRemaining, eventID)
+	if not ok or not remaining then return end
+	remaining = math.max(remaining, 0)
+
+	local sz = db.iconSize or 40
+	local anchor, x, y = GetIconPositionArgs(remaining, sz, db)
+	f:ClearAllPoints()
+	f:SetPoint("CENTER", trackFrame, anchor, x, y)
+end
+
+----------------------------------------------------------------
+-- Icon pool management
+----------------------------------------------------------------
+local function AcquireIcon()
+	for _, f in ipairs(iconPool) do
+		if not f:IsShown() then return f end
+	end
+	return nil   -- pool exhausted (shouldn't happen with 30 slots)
+end
+
+local function AssignIcon(eventID)
+	if activeIcons[eventID] then return end
+	local db = GetDB()
+	if not db then return end
+
+	local ok, info = pcall(C_EncounterTimeline.GetEventInfo, eventID)
+	if not ok or not info then return end
+
+	local f = AcquireIcon()
+	if not f then return end
+
+	f.SpellIcon:SetTexture(info.iconFileID or info.icon)
+	f.SpellName:SetText(info.overrideName or info.spellName or "")
+	f.Cooldown:SetText("")
+	ApplyIconStyle(f)
+	activeIcons[eventID] = f
+	f:Show()
+	PositionIcon(f, eventID)
+	UpdateTrackVisibility()
+end
+
+local function ReleaseIcon(eventID)
+	local f = activeIcons[eventID]
+	if not f then return end
+	f:Hide()
+	f.SpellIcon:SetTexture(nil)
+	f.SpellName:SetText("")
+	f.Cooldown:SetText("")
+	activeIcons[eventID] = nil
+	UpdateTrackVisibility()
+end
+
+local function ReleaseAll()
+	for id in pairs(activeIcons) do ReleaseIcon(id) end
+end
+
+-- Show the track only when the module is enabled AND there are active events.
+-- This naturally limits visibility to active encounters.
+UpdateTrackVisibility = function()
+	if not trackFrame then return end
+	local db = GetDB()
+	if db and db.enable and HAS_API and next(activeIcons) ~= nil then
+		trackFrame:Show()
+	else
+		trackFrame:Hide()
+	end
+end
+
+-- When the module is enabled mid-encounter, pull existing events
+local function ScanExistingEvents()
+	local ok, list = pcall(C_EncounterTimeline.GetEventList)
+	if ok and list then
+		for _, eventID in ipairs(list) do
+			AssignIcon(eventID)
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- OnUpdate
+----------------------------------------------------------------
+local updateElapsed = 0
+
+local function OnUpdate(_, dt)
+	updateElapsed = updateElapsed + dt
+	if updateElapsed < UPDATE_RATE then return end
+	updateElapsed = 0
+
+	local db = GetDB()
+	if not db then return end
+
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local showCD = db.showCooldown ~= false
+	local cdSz   = db.cdFontSize or 11
+
+	for eventID, f in pairs(activeIcons) do
+		-- Update countdown text
+		if showCD then
+			local ok, remaining = pcall(C_EncounterTimeline.GetEventTimeRemaining, eventID)
+			if ok and remaining and remaining > 0 then
+				f.Cooldown:SetText(math.ceil(remaining))
+			else
+				f.Cooldown:SetText("")
+			end
+		else
+			f.Cooldown:SetText("")
+		end
+		-- Update position
+		PositionIcon(f, eventID)
+	end
+end
+
+----------------------------------------------------------------
+-- Hide Blizzard's built-in EncounterTimeline so our custom track
+-- doesn't compete with it.  We still enable the CVar so the
+-- ENCOUNTER_TIMELINE_EVENT_* events keep firing.
+----------------------------------------------------------------
+local blizzHidden = false
+
+local function HideBlizzardTimeline()
+	if blizzHidden then return end
+	local bt = _G["EncounterTimeline"]
+	if not bt then return end
+	blizzHidden = true
+	pcall(bt.UnregisterAllEvents, bt)
+	bt:Hide()
+	if not bt.vtHooked then
+		bt:HookScript("OnShow", function(self) self:Hide() end)
+		bt.vtHooked = true
+	end
+	-- Ensure the CVar is on so encounter events fire even without Blizzard's UI
+	if C_CVar and C_CVar.SetCVar then
+		pcall(C_CVar.SetCVar, "encounterTimelineEnabled", "1")
+	elseif SetCVar then
+		pcall(SetCVar, "encounterTimelineEnabled", "1")
+	end
+end
+
+local function RestoreBlizzardTimeline()
+	if not blizzHidden then return end
+	blizzHidden = false
+	local bt = _G["EncounterTimeline"]
+	if bt then
+		-- Re-register events by re-showing (Blizzard will set them up again)
+		bt:Show()
+	end
+end
+
+----------------------------------------------------------------
+-- Enable / disable
+----------------------------------------------------------------
+local function EnableModule()
+	if not HAS_API then return end
+	HideBlizzardTimeline()
+	trackFrame:SetScript("OnUpdate", OnUpdate)
+	ScanExistingEvents()
+	UpdateTrackVisibility()  -- show only if there are active events
+end
+
+local function DisableModule()
+	trackFrame:SetScript("OnUpdate", nil)
+	trackFrame:Hide()
+	ReleaseAll()
+	if blizzHidden then RestoreBlizzardTimeline() end
+end
+
+local function UpdateVisibility()
+	local db = GetDB()
+	if db and db.enable and HAS_API then
+		EnableModule()
+	else
+		DisableModule()
+	end
+end
+
+----------------------------------------------------------------
+-- Register
+----------------------------------------------------------------
+VT:RegisterSubModule({
+	init = function()
+		-- Build the track frame (the "bar they slide on")
+		trackFrame = CreateFrame("Frame", "VT_AbilityTimelineTrack", E.UIParent, "BackdropTemplate")
+		trackFrame:SetPoint("CENTER", E.UIParent, "CENTER", 200, 0)
+		trackFrame:SetFrameStrata("MEDIUM")
+
+		-- ElvUI-style backdrop (same skin as GlobalStyle backgrounds)
+		do
+			local gdb = E.db.ValuTools and E.db.ValuTools.globalStyle
+			trackFrame:SetBackdrop({
+				bgFile   = E.media.blankTex,
+				edgeFile = E.media.blankTex,
+				tile = false, tileSize = 0,
+				edgeSize = 1,
+				insets = { left=1, right=1, top=1, bottom=1 },
+			})
+			trackFrame:SetBackdropColor(
+				(gdb and gdb.bgR) or 0,
+				(gdb and gdb.bgG) or 0,
+				(gdb and gdb.bgB) or 0,
+				(gdb and gdb.bgA) or 0.5)
+			trackFrame:SetBackdropBorderColor(
+				(gdb and gdb.borderR) or 0,
+				(gdb and gdb.borderG) or 0,
+				(gdb and gdb.borderB) or 0)
+		end
+		VT._styledFrames[trackFrame] = true
+
+		ApplyTrackSize()
+		trackFrame:Hide()
+
+		E:CreateMover(trackFrame, "VTAbilityTimelineMover", "ValuTools: Ability Timeline",
+			nil, nil, nil, "ALL,GENERAL")
+
+		-- Pre-build the icon pool
+		for i = 1, MAX_ICON_POOL do
+			iconPool[i] = CreatePooledIcon(trackFrame)
+		end
+
+		-- Event listener for encounter timeline events
+		if HAS_API then
+			eventListenerFrame = CreateFrame("Frame")
+			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_ADDED")
+			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_REMOVED")
+			eventListenerFrame:SetScript("OnEvent", function(_, event, eventInfo)
+				local db = GetDB()
+				if not db or not db.enable then return end
+
+				local eventID = type(eventInfo) == "table" and eventInfo.id or eventInfo
+				if not eventID then return end
+
+				if event == "ENCOUNTER_TIMELINE_EVENT_ADDED" then
+					AssignIcon(eventID)
+				elseif event == "ENCOUNTER_TIMELINE_EVENT_REMOVED" then
+					ReleaseIcon(eventID)
+				end
+			end)
+		end
+
+		-- Hook Blizzard_EncounterTimeline load to suppress the built-in UI
+		-- (only when our module is enabled)
+		local function MaybeSuppressBlizz()
+			local db = GetDB()
+			if db and db.enable and HAS_API then
+				HideBlizzardTimeline()
+			end
+		end
+
+		local checkLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
+		if checkLoaded and checkLoaded("Blizzard_EncounterTimeline") then
+			MaybeSuppressBlizz()
+		else
+			local ef2 = CreateFrame("Frame")
+			ef2:RegisterEvent("ADDON_LOADED")
+			ef2:SetScript("OnEvent", function(_, _, addon)
+				if addon == "Blizzard_EncounterTimeline" then
+					ef2:UnregisterEvent("ADDON_LOADED")
+					MaybeSuppressBlizz()
+				end
+			end)
+		end
+
+		-- Apply GlobalStyle color updates when ElvUI refreshes media
+		if E.UpdateMedia then
+			hooksecurefunc(E, "UpdateMedia", function()
+				local db = GetDB()
+				if db and db.enable then
+					RefreshAllIconStyles()
+				end
+			end)
+		end
+
+		UpdateVisibility()
+	end,
+
+	options = function(args)
+		local function isDisabled()
+			return not (E.db.ValuTools.abilityTimeline.enable and HAS_API)
+		end
+
+		args.abilityTimeline = {
+			order = 10, type = "group", name = "Ability Timeline",
+			args = {
+				header = { order = 0, type = "header", name = "Ability Timeline" },
+				desc = {
+					order = 1, type = "description",
+					name = "Replaces Blizzard's Encounter Timeline with a custom ElvUI-styled track.\n"
+					    .. "Ability icons slide along the track as their cast approaches.\n"
+					    .. "Requires WoW 12.x retail (C_EncounterTimeline API).\n"
+					    .. (HAS_API and "" or "\n|cffff4444The C_EncounterTimeline API is not available on this client.|r\n"),
+				},
+				enable = {
+					order = 2, type = "toggle", name = "Enable",
+					desc = "Enable the custom ability timeline track.",
+					get = function() return E.db.ValuTools.abilityTimeline.enable end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.enable = v
+						UpdateVisibility()
+					end,
+				},
+
+				-- ── Track geometry ──────────────────────────────────────
+				trackHeader = { order = 10, type = "header", name = "Track / Bar" },
+				orientation = {
+					order = 11, type = "select", name = "Orientation",
+					desc = "Direction abilities travel. Vertical = top→bottom. Horizontal = right→left.",
+					values = { VERTICAL="Vertical", HORIZONTAL="Horizontal" },
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.orientation or "VERTICAL" end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.orientation = v
+						ApplyTrackSize()
+						for id, f in pairs(activeIcons) do PositionIcon(f, id) end
+					end,
+				},
+				inverseDir = {
+					order = 12, type = "toggle", name = "Inverse Direction",
+					desc = "Flip the travel direction (now end switches from bottom/left to top/right).",
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.inverseDir end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.inverseDir = v
+						for id, f in pairs(activeIcons) do PositionIcon(f, id) end
+					end,
+				},
+				travelSize = {
+					order = 13, type = "range", name = "Track Length",
+					desc = "Length of the sliding axis in pixels.",
+					min = 50, max = 1000, step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.travelSize or 400 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.travelSize = v
+						ApplyTrackSize()
+						for id, f in pairs(activeIcons) do PositionIcon(f, id) end
+					end,
+				},
+				otherSize = {
+					order = 14, type = "range", name = "Track Thickness",
+					desc = "Size of the track perpendicular to travel (height if vertical, width if horizontal).",
+					min = 10, max = 300, step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.otherSize or 60 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.otherSize = v
+						ApplyTrackSize()
+					end,
+				},
+				thresholdTime = {
+					order = 15, type = "range", name = "Threshold Time (s)",
+					desc = "Abilities with more than N seconds remaining park at the entry edge. They slide through the bar during their final N seconds and disappear at 0.",
+					min = 5, max = 120, step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.thresholdTime or 10 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.thresholdTime = v
+					end,
+				},
+
+				-- ── Icons ───────────────────────────────────────────────
+				iconHeader = { order = 20, type = "header", name = "Icons" },
+				iconSize = {
+					order = 21, type = "range", name = "Icon Size",
+					desc = "Square size of each ability icon in pixels.",
+					min = 10, max = 80, step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.iconSize or 40 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.iconSize = v
+						RefreshAllIconStyles()
+					end,
+				},
+
+				-- ── Spell name text ─────────────────────────────────────
+				nameHeader = { order = 30, type = "header", name = "Spell Name Text" },
+				showSpellName = {
+					order = 31, type = "toggle", name = "Show Spell Name",
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.showSpellName ~= false end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.showSpellName = v
+						RefreshAllIconStyles()
+					end,
+				},
+				nameAnchor = {
+					order = 32, type = "select", name = "Text Side",
+					desc = "Which edge of the icon the spell name appears next to.",
+					values = EDGE4,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.nameAnchor or "RIGHT" end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.nameAnchor = v
+						RefreshAllIconStyles()
+					end,
+				},
+				nameOffsetX = {
+					order = 33, type = "range", name = "Name X Offset",
+					min = -50, max = 50, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.nameOffsetX or 6 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.nameOffsetX = v
+						RefreshAllIconStyles()
+					end,
+				},
+				nameOffsetY = {
+					order = 34, type = "range", name = "Name Y Offset",
+					min = -50, max = 50, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.nameOffsetY or 0 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.nameOffsetY = v
+						RefreshAllIconStyles()
+					end,
+				},
+				nameFontSize = {
+					order = 35, type = "range", name = "Name Font Size",
+					min = 6, max = 24, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.nameFontSize or 11 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.nameFontSize = v
+						RefreshAllIconStyles()
+					end,
+				},
+
+				-- ── Countdown text ──────────────────────────────────────
+				cdHeader = { order = 40, type = "header", name = "Countdown Text" },
+				showCooldown = {
+					order = 41, type = "toggle", name = "Show Countdown",
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.showCooldown ~= false end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.showCooldown = v
+						RefreshAllIconStyles()
+					end,
+				},
+				cdAnchor = {
+					order = 42, type = "select", name = "Countdown Anchor",
+					desc = "Where on the icon the countdown number is anchored.",
+					values = ANCHORS9,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.cdAnchor or "CENTER" end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.cdAnchor = v
+						RefreshAllIconStyles()
+					end,
+				},
+				cdOffsetX = {
+					order = 43, type = "range", name = "Countdown X Offset",
+					min = -50, max = 50, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.cdOffsetX or 0 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.cdOffsetX = v
+						RefreshAllIconStyles()
+					end,
+				},
+				cdOffsetY = {
+					order = 44, type = "range", name = "Countdown Y Offset",
+					min = -50, max = 50, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.cdOffsetY or 0 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.cdOffsetY = v
+						RefreshAllIconStyles()
+					end,
+				},
+				cdFontSize = {
+					order = 45, type = "range", name = "Countdown Font Size",
+					min = 6, max = 24, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.cdFontSize or 11 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.cdFontSize = v
+						RefreshAllIconStyles()
+					end,
+				},
+			},
+		}
+	end,
+})
