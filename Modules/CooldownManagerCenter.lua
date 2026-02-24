@@ -103,6 +103,12 @@ local function SkinIcon(childFrame)
 	if childFrame.Cooldown then
 		childFrame.Cooldown:SetSwipeColor(0, 0, 0, 0.8)
 		childFrame.Cooldown:SetDrawEdge(false)
+		-- Always match the swipe to the icon area so it doesn't spill
+		-- into the surrounding frame (default Blizzard size may differ).
+		if childFrame.Icon then
+			childFrame.Cooldown:ClearAllPoints()
+			childFrame.Cooldown:SetAllPoints(childFrame.Icon)
+		end
 	end
 
 	-- Pixel border (created once per frame, colored by GlobalStyle)
