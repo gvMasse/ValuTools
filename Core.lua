@@ -113,7 +113,7 @@ SlashCmdList["VTVENDOR"] = function()
 				print("  itemID:", itemID)
 				local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
 				if infoFn and itemID then
-					local ok2, iname, _, _, _, _, _, _, _, tex = pcall(infoFn, itemID)
+					local ok2, iname, _, _, _, _, _, _, _, _, tex = pcall(infoFn, itemID)
 					print("  GetItemInfo ok:", ok2, "name:", tostring(iname), "tex:", tostring(tex))
 				end
 			end
