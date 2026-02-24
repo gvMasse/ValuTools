@@ -13,12 +13,14 @@ local _CAB = C_ActionBar or {}
 local HasVehicleActionBar  = _CAB.HasVehicleActionBar  or _G.HasVehicleActionBar
 local HasOverrideActionBar = _CAB.HasOverrideActionBar or _G.HasOverrideActionBar
 local HasAction            = _CAB.HasAction            or _G.HasAction
-local GetActionTexture     = _CAB.GetActionTexture     or _G.GetActionTexture
-local GetActionCooldown    = _CAB.GetActionCooldown    or _G.GetActionCooldown
-local GetActionCharges     = _CAB.GetActionCharges     or _G.GetActionCharges
-local IsUsableAction       = _CAB.IsUsableAction       or _G.IsUsableAction
+-- Prefer the legacy globals for these: they work for bonus bar slots (121-132)
+-- which the C_ActionBar versions may not handle correctly in 12.x.
+local GetActionTexture     = _G.GetActionTexture     or _CAB.GetActionTexture
+local GetActionCooldown    = _G.GetActionCooldown    or _CAB.GetActionCooldown
+local GetActionCharges     = _G.GetActionCharges     or _CAB.GetActionCharges
+local IsUsableAction       = _G.IsUsableAction       or _CAB.IsUsableAction
 -- GetActionCount was renamed GetActionDisplayCount in 12.0
-local GetActionDisplayCount = _CAB.GetActionDisplayCount or _CAB.GetActionCount or _G.GetActionCount
+local GetActionDisplayCount = _G.GetActionDisplayCount or _CAB.GetActionDisplayCount or _CAB.GetActionCount or _G.GetActionCount
 local GetVehicleBarIndex   = _CAB.GetVehicleBarIndex   or _G.GetVehicleBarIndex
 local GetOverrideBarIndex  = _CAB.GetOverrideBarIndex  or _G.GetOverrideBarIndex
 local GetBonusBarIndex     = _CAB.GetBonusBarIndex     or _G.GetBonusBarIndex
@@ -212,17 +214,23 @@ local function UpdateButtons(_, dt)
 			local tex = slot and GetActionTexture and GetActionTexture(slot)
 			if tex then
 				btn.icon:SetTexture(tex)
-				local start, duration, enable = GetActionCooldown(slot)
-				if start and duration and enable then
-					btn.cooldown:SetCooldown(start, duration)
+				if GetActionCooldown then
+					local start, duration, enable = GetActionCooldown(slot)
+					if start and duration and enable then
+						btn.cooldown:SetCooldown(start, duration)
+					end
 				end
-				local isUsable, notEnough = IsUsableAction(slot)
-				if isUsable then
-					btn.icon:SetVertexColor(1, 1, 1)
-				elseif notEnough then
-					btn.icon:SetVertexColor(0.3, 0.3, 1)
+				if IsUsableAction then
+					local isUsable, notEnough = IsUsableAction(slot)
+					if isUsable then
+						btn.icon:SetVertexColor(1, 1, 1)
+					elseif notEnough then
+						btn.icon:SetVertexColor(0.3, 0.3, 1)
+					else
+						btn.icon:SetVertexColor(0.4, 0.4, 0.4)
+					end
 				else
-					btn.icon:SetVertexColor(0.4, 0.4, 0.4)
+					btn.icon:SetVertexColor(1, 1, 1)
 				end
 				btn:SetAlpha(1)
 

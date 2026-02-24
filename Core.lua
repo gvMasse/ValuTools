@@ -125,6 +125,18 @@ SlashCmdList["VTVEHICLE"] = function()
 		end
 	end
 	-- Scan action slots 120-145 for any with textures (covers bonus/override ranges)
+	-- API availability check (helps diagnose why icons might not show)
+	print("--- GetActionTexture API check ---")
+	print("_G.GetActionTexture exists:", _G.GetActionTexture ~= nil)
+	print("C_ActionBar.GetActionTexture exists:", C_ActionBar and C_ActionBar.GetActionTexture ~= nil)
+	local bonusBar = GetBonusBarIndex and GetBonusBarIndex()
+	if bonusBar and bonusBar > 0 then
+		local firstSlot = (bonusBar - 1) * 12 + 1
+		local gTex = _G.GetActionTexture and _G.GetActionTexture(firstSlot)
+		local cTex = C_ActionBar and C_ActionBar.GetActionTexture and C_ActionBar.GetActionTexture(firstSlot)
+		print("  global slot " .. firstSlot .. ":", gTex)
+		print("  C_ActionBar slot " .. firstSlot .. ":", cTex)
+	end
 	print("--- Slot texture scan 120-145 ---")
 	for s = 120, 145 do
 		local tex = GetActionTexture and GetActionTexture(s)
@@ -180,6 +192,7 @@ SlashCmdList["VTNAMEPLATES"] = function()
 	-- Blizzard mixin availability
 	print("NamePlateUnitFrameMixin:", NamePlateUnitFrameMixin ~= nil)
 	print("NamePlateUnitFrameMixin.OnUnitSet:", NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.OnUnitSet ~= nil)
+	print("NamePlateUnitFrameMixin.UpdateNameClassColor:", NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.UpdateNameClassColor ~= nil)
 	print("TableUtil:", TableUtil ~= nil)
 	print("TableUtil.TrySet:", TableUtil and TableUtil.TrySet ~= nil)
 end
