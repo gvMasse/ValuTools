@@ -448,7 +448,7 @@ VT:RegisterSubModule({
 				},
 				cdOffsetX = {
 					order = 12, type = "range", name = "X Offset",
-					min = -50, max = 50, step = 1,
+					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.cooldownCenter.cdOffsetX or 0 end,
 					set = function(_, v)
@@ -458,7 +458,7 @@ VT:RegisterSubModule({
 				},
 				cdOffsetY = {
 					order = 13, type = "range", name = "Y Offset",
-					min = -50, max = 50, step = 1,
+					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.cooldownCenter.cdOffsetY or 0 end,
 					set = function(_, v)
@@ -481,7 +481,7 @@ VT:RegisterSubModule({
 				},
 				ctOffsetX = {
 					order = 22, type = "range", name = "X Offset",
-					min = -50, max = 50, step = 1,
+					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.cooldownCenter.ctOffsetX or -1 end,
 					set = function(_, v)
@@ -491,7 +491,7 @@ VT:RegisterSubModule({
 				},
 				ctOffsetY = {
 					order = 23, type = "range", name = "Y Offset",
-					min = -50, max = 50, step = 1,
+					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.cooldownCenter.ctOffsetY or 1 end,
 					set = function(_, v)
@@ -516,7 +516,7 @@ VT:RegisterSubModule({
 				iconSpacing = {
 					order = 32, type = "range", name = "Spacing",
 					desc = "Pixel gap between icons.",
-					min = 0, max = 30, step = 1,
+					min = 0, max = 30, step = 0.1,
 					disabled = function()
 						local db = GetDB()
 						return isDisabled() or not (db and db.useCustomSpacing)
