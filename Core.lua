@@ -50,6 +50,73 @@ function VT:Initialize()
 end
 
 ----------------------------------------------------------------
+-- Debug slash commands
+----------------------------------------------------------------
+SLASH_VTVENDOR1 = "/vtvendor"
+SlashCmdList["VTVENDOR"] = function()
+	print("=== VT Vendor Debug ===")
+	print("C_MerchantFrame exists:", C_MerchantFrame ~= nil)
+	print("C_MerchantFrame.GetMerchantItemInfo exists:", C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo ~= nil)
+	print("_G.GetMerchantItemInfo exists:", _G.GetMerchantItemInfo ~= nil)
+	print("_G.GetMerchantItemLink exists:", _G.GetMerchantItemLink ~= nil)
+	local numItems = 0
+	if C_MerchantFrame and C_MerchantFrame.GetNumMerchantItems then
+		numItems = C_MerchantFrame.GetNumMerchantItems() or 0
+	elseif _G.GetMerchantNumItems then
+		numItems = _G.GetMerchantNumItems() or 0
+	end
+	print("NumMerchantItems:", numItems)
+	if numItems > 0 then
+		if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
+			local ok, a, b, c, d, e, f, g = pcall(C_MerchantFrame.GetMerchantItemInfo, 1)
+			print("pcall GetMerchantItemInfo(1) ok:", ok)
+			print("  a:", type(a), tostring(a))
+			print("  b:", type(b), tostring(b))
+			print("  c:", type(c), tostring(c))
+			if type(a) == "table" then
+				for k, v in pairs(a) do print("  table key:", k, "=", tostring(v)) end
+			end
+		end
+		if _G.GetMerchantItemInfo then
+			local ok, a, b, c = pcall(_G.GetMerchantItemInfo, 1)
+			print("pcall _G.GetMerchantItemInfo(1) ok:", ok, type(a), tostring(a))
+		end
+	end
+end
+
+SLASH_VTVEHICLE1 = "/vtvehicle"
+SlashCmdList["VTVEHICLE"] = function()
+	print("=== VT Vehicle Debug ===")
+	print("HasVehicleActionBar:", HasVehicleActionBar and HasVehicleActionBar())
+	print("HasOverrideActionBar:", HasOverrideActionBar and HasOverrideActionBar())
+	print("GetBonusBarIndex:", GetBonusBarIndex and GetBonusBarIndex())
+	print("UnitInVehicle('player'):", UnitInVehicle and UnitInVehicle("player"))
+	for j = 1, 6 do
+		local btn = _G["OverrideActionBarButton" .. j]
+		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
+		print("OverrideActionBarButton" .. j .. ":", btn ~= nil, "slot:", slot)
+	end
+	for j = 1, 6 do
+		local btn = _G["VehicleMenuBarActionButton" .. j]
+		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
+		print("VehicleMenuBarActionButton" .. j .. ":", btn ~= nil, "slot:", slot)
+	end
+	-- Check OverrideActionBar children
+	local oab = _G["OverrideActionBar"]
+	print("OverrideActionBar exists:", oab ~= nil)
+	if oab then
+		local children = { oab:GetChildren() }
+		print("OverrideActionBar child count:", #children)
+		for i, child in ipairs(children) do
+			local slot = child.GetAttribute and child:GetAttribute("action")
+			local tex = child.icon and child.icon:GetTexture()
+			print("  child" .. i .. " slot:", slot, "tex:", tex)
+			if i >= 8 then print("  ... (truncated)"); break end
+		end
+	end
+end
+
+----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------
 function VT:InsertOptions()

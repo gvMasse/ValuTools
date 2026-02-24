@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Packager output (CurseForge / Wago / BigWigs)
+.release/
+*.zip
+
+# Luacheck / test artifacts
+luac.out
