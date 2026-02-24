@@ -179,6 +179,18 @@ SlashCmdList["VTNAMEPLATES"] = function()
 	print("nameplateShowOnlyNameForFriendlyPlayerUnits:", gcv("nameplateShowOnlyNameForFriendlyPlayerUnits"))
 	print("nameplateUseClassColorForFriendlyPlayerUnitNames:", gcv("nameplateUseClassColorForFriendlyPlayerUnitNames"))
 	print("nameplateShowFriends:", gcv("nameplateShowFriends"))
+	print("nameplateshowfriends:", gcv("nameplateshowfriends"))
+	-- Scan for any existing friendly-NPC nameplate CVars in 12.x
+	local npcCVarCandidates = {
+		"nameplateShowFriendlyNPCs", "nameplateShowFriendlyNPCNames",
+		"nameplateShowFriendlyGuardians", "nameplateShowFriendlyMinions",
+		"nameplateShowFriendlyOthers", "nameplateShowFriendlyTotems",
+		"nameplateshowfriendsonly", "nameplateShowAll",
+	}
+	for _, cv in ipairs(npcCVarCandidates) do
+		local v = gcv(cv)
+		if v ~= nil then print(cv .. ":", v) end
+	end
 	local inInst, instType = IsInInstance()
 	print("IsInInstance:", inInst, instType)
 	-- VT module db state

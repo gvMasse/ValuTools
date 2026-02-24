@@ -104,10 +104,12 @@ local function ApplyCVars(playerOn, npcOn)
 	SafeSetCVar("nameplateUseClassColorForFriendlyPlayerUnitNames",
 		(playerOn and db.classColor) and "1" or "0")
 
-	-- nameplateShowFriends is the master switch for ALL friendly nameplates.
-	-- Must be "1" whenever players OR NPCs are wanted.
-	-- Bug was: setting it to "0" when only NPC mode was off also hid player plates.
-	SafeSetCVar("nameplateShowFriends", (playerOn or npcOn) and "1" or "0")
+	-- Master switch for ALL friendly nameplates.
+	-- "nameplateShowFriends" returns nil in 12.x (CVar may have been renamed);
+	-- also try the all-lowercase variant used by some 12.x builds.
+	local friendsVal = (playerOn or npcOn) and "1" or "0"
+	SafeSetCVar("nameplateShowFriends", friendsVal)
+	SafeSetCVar("nameplateshowfriends", friendsVal)
 
 	-- NPC-specific: don't restrict to friends-list only
 	if npcOn then
@@ -210,11 +212,22 @@ VT:RegisterSubModule({
 			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
 				if not IsEnabled() then return end
 				local db = GetDB()
-				if not (db and db.showNPCs) then return end
-				if not NPCShouldBeActive() then return end
-				if self:IsPlayer() then return end
+				-- Only process forbidden (allied) nameplates; enemy plates return non-nil.
 				if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
-				TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
+
+				-- Reaction-based name color for all allied units (DFF: colorNameBySelection)
+				if TableUtil and TableUtil.TrySet and self.optionTable then
+					TableUtil.TrySet(self.optionTable, "colorNameBySelection")
+				end
+
+				-- NPC-specific: hide health bar and cast bar
+				if (db and db.showNPCs) and NPCShouldBeActive() and not self:IsPlayer() then
+					TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
+					if self.castBar then
+						TableUtil.TrySet(self.castBar, "showOnlyName")
+						TableUtil.TrySet(self.castBar, "widgetsOnly")
+					end
+				end
 			end)
 		end
 	end,
