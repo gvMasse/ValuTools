@@ -3,46 +3,35 @@ local VT = E:GetModule("ValuTools")
 
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
-local GetBindingKey = GetBindingKey
 local pairs, ipairs = pairs, ipairs
 
--- Patch 12.0 moved most action-bar globals into C_ActionBar and renamed
--- GetActionCount → GetActionDisplayCount.  Prefer the new namespace, fall
--- back to legacy globals so the module works on older clients too.
+-- Patch 12.0 moved most action-bar globals into C_ActionBar.
+-- Prefer legacy globals where proven to work for bonus bar slots.
 local _CAB = C_ActionBar or {}
-local HasVehicleActionBar  = _CAB.HasVehicleActionBar  or _G.HasVehicleActionBar
-local HasOverrideActionBar = _CAB.HasOverrideActionBar or _G.HasOverrideActionBar
-local HasAction            = _CAB.HasAction            or _G.HasAction
--- Prefer the legacy globals for these: they work for bonus bar slots (121-132)
--- which the C_ActionBar versions may not handle correctly in 12.x.
+local HasVehicleActionBar  = _G.HasVehicleActionBar  or _CAB.HasVehicleActionBar
+local HasOverrideActionBar = _G.HasOverrideActionBar or _CAB.HasOverrideActionBar
 local GetActionTexture     = _G.GetActionTexture     or _CAB.GetActionTexture
 local GetActionCooldown    = _G.GetActionCooldown    or _CAB.GetActionCooldown
-local GetActionCharges     = _G.GetActionCharges     or _CAB.GetActionCharges
-local IsUsableAction       = _G.IsUsableAction       or _CAB.IsUsableAction
--- GetActionCount was renamed GetActionDisplayCount in 12.0
-local GetActionDisplayCount = _G.GetActionDisplayCount or _CAB.GetActionDisplayCount or _CAB.GetActionCount or _G.GetActionCount
-local GetVehicleBarIndex   = _CAB.GetVehicleBarIndex   or _G.GetVehicleBarIndex
-local GetOverrideBarIndex  = _CAB.GetOverrideBarIndex  or _G.GetOverrideBarIndex
-local GetBonusBarIndex     = _CAB.GetBonusBarIndex     or _G.GetBonusBarIndex
+local GetActionDisplayCount = _G.GetActionDisplayCount or _CAB.GetActionDisplayCount
+                           or _CAB.GetActionCount or _G.GetActionCount
+local GetVehicleBarIndex   = _CAB.GetVehicleBarIndex  or _G.GetVehicleBarIndex
+local GetOverrideBarIndex  = _CAB.GetOverrideBarIndex or _G.GetOverrideBarIndex
+local GetBonusBarIndex     = _CAB.GetBonusBarIndex    or _G.GetBonusBarIndex
 
--- Reliable font path for text labels (always has a value)
 local ADDON_FONT = (GameFontHighlight and GameFontHighlight:GetFont())
                or "Fonts\\FRIZQT__.TTF"
 
--- Find the countdown FontString inside a CooldownFrameTemplate frame
+-- Find the countdown FontString inside a CooldownFrameTemplate frame.
 local function GetCooldownText(cd)
-	-- Modern WoW exposes a .text or .CooldownFrameText child
 	if cd.text and cd.text.GetObjectType and cd.text:GetObjectType() == "FontString" then
 		return cd.text
 	end
-	-- Iterate regions (FontStrings are regions)
 	for i = 1, cd:GetNumRegions() do
 		local r = select(i, cd:GetRegions())
 		if r and r.GetObjectType and r:GetObjectType() == "FontString" then
 			return r
 		end
 	end
-	return nil
 end
 
 ----------------------------------------------------------------
@@ -52,22 +41,11 @@ P.ValuTools.vehicleBar = {
 	enable        = false,
 	buttonSize    = 36,
 	buttonSpacing = 4,
-	showKeybind     = true,
 	showCount       = true,
-	-- Keybind text position
-	keybindAnchor   = "TOPRIGHT",
-	keybindOffsetX  = -1,
-	keybindOffsetY  = -2,
-	keybindFontSize = 10,
-	-- Count text position
-	countAnchor     = "BOTTOMRIGHT",
-	countOffsetX    = -1,
-	countOffsetY    = 2,
-	countFontSize   = 12,
-	-- Cooldown countdown font size
 	cooldownFontSize = 14,
+	countFontSize   = 12,
 	-- Bar hide toggles
-	hideBar1  = false,  -- bar 1 pages to skyriding abilities; hide it to avoid duplication
+	hideBar1  = false,
 	hideBar2  = true,
 	hideBar3  = true,
 	hideBar4  = true,
@@ -82,11 +60,13 @@ P.ValuTools.vehicleBar = {
 ----------------------------------------------------------------
 -- Locals
 ----------------------------------------------------------------
-local isInVehicle = false
+local isInVehicle    = false
 local savedVisibility = {}
-local container      -- bar frame
-local buttons = {}   -- [1..6] vehicle action buttons
+local container          -- bar frame
+local buttons    = {}    -- [1..6] display frames
 local NUM_BUTTONS = 6
+local currentSlots = {}  -- [1..6] action slot indices currently being displayed
+local updateTicker = nil -- C_Timer ticker while bar is visible
 
 local barKeys = {
 	"hideBar1",
@@ -103,45 +83,7 @@ local function GetDB()
 	return E.db.ValuTools and E.db.ValuTools.vehicleBar
 end
 
-----------------------------------------------------------------
--- Text layout refresh — re-anchors and re-sizes keybind/count labels
-----------------------------------------------------------------
-local function RefreshButtonTextLayout()
-	local db = GetDB()
-	if not db then return end
-	local kbA   = db.keybindAnchor    or "TOPRIGHT"
-	local kbX   = db.keybindOffsetX   or -1
-	local kbY   = db.keybindOffsetY   or -2
-	local kbSz  = db.keybindFontSize  or 10
-	local ctA   = db.countAnchor      or "BOTTOMRIGHT"
-	local ctX   = db.countOffsetX     or -1
-	local ctY   = db.countOffsetY     or 2
-	local ctSz  = db.countFontSize    or 12
-	local cdSz  = db.cooldownFontSize or 14
-
-	for _, btn in ipairs(buttons) do
-		if btn.keybind then
-			btn.keybind:ClearAllPoints()
-			btn.keybind:SetPoint(kbA, btn, kbA, kbX, kbY)
-			btn.keybind:SetFont(ADDON_FONT, kbSz, "OUTLINE")
-			btn.keybind:SetTextColor(1, 1, 1)
-		end
-		if btn.count then
-			btn.count:ClearAllPoints()
-			btn.count:SetPoint(ctA, btn, ctA, ctX, ctY)
-			btn.count:SetFont(ADDON_FONT, ctSz, "OUTLINE")
-			btn.count:SetTextColor(1, 1, 1)
-		end
-		-- Cooldown countdown font: find the FontString inside the Cooldown widget
-		if btn.cooldown and ADDON_FONT then
-			local cdText = GetCooldownText(btn.cooldown)
-			if cdText then cdText:SetFont(ADDON_FONT, cdSz, "OUTLINE") end
-		end
-	end
-end
-
 local function IsVehicleState()
-	-- Guard nil: if 12.x removed these from C_ActionBar, treat as false
 	local v = HasVehicleActionBar  and HasVehicleActionBar()
 	local o = HasOverrideActionBar and HasOverrideActionBar()
 	local b = GetBonusBarIndex     and (GetBonusBarIndex() or 0) or 0
@@ -149,51 +91,14 @@ local function IsVehicleState()
 end
 
 ----------------------------------------------------------------
--- Custom vehicle button creation
--- Uses ActionButtonTemplate so WoW's own event system handles icon/cooldown/
--- count display automatically when the "action" attribute is set.
--- A BACKGROUND-layer vtBg texture provides the VT-styled fill without
--- creating any child frames that could occlude the template's icon.
-----------------------------------------------------------------
-local function CreateVehicleButton(parent, index)
-	local name = "VT_VehicleBtn" .. index
-	local btn = CreateFrame("Button", name, parent, "ActionButtonTemplate")
-	btn:RegisterForClicks("AnyUp", "AnyDown")
-	btn:SetID(index)
-
-	-- Hide Blizzard's default button border art; we supply our own background.
-	local normalTex = btn:GetNormalTexture()
-	if normalTex then normalTex:SetAlpha(0) end
-	local pushedTex = btn:GetPushedTexture()
-	if pushedTex then pushedTex:SetAlpha(0) end
-
-	-- BACKGROUND-layer fill — vtBg path in ApplySegmentStyle uses plain textures
-	-- (not child frames), so the template's ARTWORK-layer icon stays visible.
-	local bg = btn:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints(btn)
-	bg:SetTexture(E.media.blankTex)
-	btn.vtBg = bg
-	VT:ApplySegmentStyle(btn)
-
-	-- Keep references to the elements ActionButtonTemplate created for us.
-	btn.icon     = btn.icon     or _G[name .. "Icon"]
-	btn.cooldown = btn.cooldown or _G[name .. "Cooldown"]
-	btn.keybind  = btn.HotKey   or _G[name .. "HotKey"]
-	btn.count    = btn.Count    or _G[name .. "Count"]
-
-	return btn
-end
-
-----------------------------------------------------------------
--- Collect the current vehicle/override action slots from Blizzard's bar.
--- Priority: named override bar buttons → named vehicle bar buttons →
---           OverrideActionBar children → bar-index math (last resort).
+-- Collect the current vehicle / override bar action slots.
+-- Priority: named override buttons → named vehicle buttons →
+--           OverrideActionBar children → bonus bar math.
 ----------------------------------------------------------------
 local function GetBarSlots()
 	local slots = {}
 
-	-- 1) OverrideActionBarButton1..N (skyriding / override bar, 12.x primary)
-	-- Guard slot > 0: buttons exist on non-vehicle frames with action=0 which is invalid.
+	-- 1) OverrideActionBarButton1..N (skyriding / override, 12.x primary)
 	for j = 1, NUM_BUTTONS do
 		local btn = _G["OverrideActionBarButton" .. j]
 		if btn and btn.GetAttribute then
@@ -203,7 +108,7 @@ local function GetBarSlots()
 	end
 	if #slots >= NUM_BUTTONS - 1 then return slots end
 
-	-- 2) VehicleMenuBarActionButton1..N (old vehicle bar)
+	-- 2) VehicleMenuBarActionButton1..N (classic vehicle bar)
 	slots = {}
 	for j = 1, NUM_BUTTONS do
 		local btn = _G["VehicleMenuBarActionButton" .. j]
@@ -214,7 +119,7 @@ local function GetBarSlots()
 	end
 	if #slots >= NUM_BUTTONS - 1 then return slots end
 
-	-- 3) Scan OverrideActionBar children (catches renamed children in 12.x)
+	-- 3) OverrideActionBar children (catches renamed children in 12.x)
 	slots = {}
 	local oab = _G["OverrideActionBar"]
 	if oab then
@@ -238,10 +143,7 @@ local function GetBarSlots()
 	end
 	if #slots >= NUM_BUTTONS - 1 then return slots end
 
-	-- 4) Bar-index math fallback.
-	-- Scan positions 1-11 of the bonus bar for non-empty slots (skyriding leaves some
-	-- positions empty, e.g. slot 125 is empty while slot 126 has an ability).
-	-- Dismount/exit is always at position 12 regardless of which slots are populated.
+	-- 4) Bonus bar index math (last resort; scan positions 1-11 for non-empty slots)
 	slots = {}
 	local barIndex
 	if HasVehicleActionBar  and HasVehicleActionBar()  and GetVehicleBarIndex  then barIndex = GetVehicleBarIndex()  end
@@ -256,45 +158,100 @@ local function GetBarSlots()
 				slots[#slots + 1] = s
 			end
 		end
-		slots[NUM_BUTTONS] = base + 12  -- exit/dismount is always position 12
+		slots[NUM_BUTTONS] = base + 12  -- exit / dismount is always position 12
 	end
 
 	return slots
 end
 
 ----------------------------------------------------------------
--- Map buttons to vehicle/override bar action slots
+-- Display update — reads current icon / cooldown / count for each slot
 ----------------------------------------------------------------
-local function AssignActions()
-	if InCombatLockdown() then return end
+local function UpdateButton(btn, slot)
+	if not slot or slot == 0 then
+		btn.icon:SetTexture(nil)
+		btn.count:SetText("")
+		btn.cooldown:SetCooldown(0, 0)
+		return
+	end
 
-	local slots = GetBarSlots()
-	for i = 1, NUM_BUTTONS - 1 do
-		local slot = slots[i]
-		if slot then
-			buttons[i]:SetAttribute("type", "action")
-			buttons[i]:SetAttribute("action", slot)
+	-- Icon
+	local tex = GetActionTexture and GetActionTexture(slot)
+	btn.icon:SetTexture(tex)
+
+	-- Cooldown swipe + countdown
+	if GetActionCooldown and btn.cooldown then
+		local start, duration, enable = GetActionCooldown(slot)
+		if start and start > 0 and duration and duration > 0 then
+			CooldownFrame_Set(btn.cooldown, start, duration, enable or 1)
+		else
+			btn.cooldown:SetCooldown(0, 0)
 		end
 	end
-	-- Button 6 → last slot in the list (exit vehicle / dismount)
-	local exitSlot = slots[NUM_BUTTONS] or slots[#slots]
-	if exitSlot then
-		buttons[NUM_BUTTONS]:SetAttribute("type", "action")
-		buttons[NUM_BUTTONS]:SetAttribute("action", exitSlot)
-	end
 
+	-- Stack / charge count
+	local db = GetDB()
+	if db and db.showCount ~= false then
+		local n = GetActionDisplayCount and GetActionDisplayCount(slot) or 0
+		if n and n > 0 then
+			btn.count:SetText(tostring(n))
+		else
+			btn.count:SetText("")
+		end
+	else
+		btn.count:SetText("")
+	end
+end
+
+local function UpdateDisplay()
+	for i = 1, NUM_BUTTONS do
+		if buttons[i] then
+			UpdateButton(buttons[i], currentSlots[i])
+		end
+	end
+end
+
+local function StartUpdater()
+	if updateTicker then return end
+	updateTicker = C_Timer.NewTicker(0.1, UpdateDisplay)
+end
+
+local function StopUpdater()
+	if updateTicker then
+		updateTicker:Cancel()
+		updateTicker = nil
+	end
 end
 
 ----------------------------------------------------------------
--- Layout
+-- Font refresh for cooldown text and count labels
+----------------------------------------------------------------
+local function RefreshFonts()
+	local db = GetDB()
+	if not db then return end
+	local cdSz = db.cooldownFontSize or 14
+	local ctSz = db.countFontSize    or 12
+	for _, btn in ipairs(buttons) do
+		if btn.count then
+			btn.count:SetFont(ADDON_FONT, ctSz, "OUTLINE")
+		end
+		if btn.cooldown then
+			local cdText = GetCooldownText(btn.cooldown)
+			if cdText then cdText:SetFont(ADDON_FONT, cdSz, "OUTLINE") end
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- Layout — size and position buttons inside container
 ----------------------------------------------------------------
 local function LayoutBar()
 	if not container then return end
 	local db = GetDB()
 	if not db then return end
 
-	local size = db.buttonSize
-	local spacing = db.buttonSpacing
+	local size    = db.buttonSize    or 36
+	local spacing = db.buttonSpacing or 4
 
 	for i = 1, NUM_BUTTONS do
 		local btn = buttons[i]
@@ -314,30 +271,26 @@ local function LayoutBar()
 end
 
 ----------------------------------------------------------------
--- Show / hide custom bar
+-- Show / hide the custom bar
 ----------------------------------------------------------------
 local function ShowBar()
 	if not container then return end
-	AssignActions()
+	currentSlots = GetBarSlots()
 	LayoutBar()
-	RefreshButtonTextLayout()
+	RefreshFonts()
+	UpdateDisplay()
 	container:Show()
-	-- ActionButtonTemplate responds to game events automatically;
-	-- force an immediate refresh in case events have already fired.
-	for i = 1, NUM_BUTTONS do
-		if buttons[i] and ActionButton_Update then
-			ActionButton_Update(buttons[i])
-		end
-	end
+	StartUpdater()
 end
 
 local function HideBar()
 	if not container then return end
+	StopUpdater()
 	container:Hide()
 end
 
 ----------------------------------------------------------------
--- ElvUI bar hide/restore
+-- ElvUI bar hide / restore
 ----------------------------------------------------------------
 local function HideBars()
 	if InCombatLockdown() then return end
@@ -400,11 +353,60 @@ local function SafeCheck()
 end
 
 ----------------------------------------------------------------
+-- Pure display button creation
+-- A plain Frame (no Button template) — no input capture, no secure
+-- framework. Just mirrors the visual state of the action slot.
+----------------------------------------------------------------
+local function CreateDisplayButton(parent, index)
+	local name = "VT_VehicleBtn" .. index
+	local btn  = CreateFrame("Frame", name, parent)
+
+	-- Background fill (vtBg path — plain texture, no child frame interference)
+	local bg = btn:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetTexture(E.media.blankTex)
+	btn.vtBg = bg
+	VT:ApplySegmentStyle(btn)
+
+	-- Icon (ARTWORK — above background, below cooldown swipe)
+	local icon = btn:CreateTexture(nil, "ARTWORK")
+	icon:SetPoint("TOPLEFT",     btn, "TOPLEFT",     2, -2)
+	icon:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2,  2)
+	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	btn.icon = icon
+
+	-- Cooldown swipe + countdown text
+	local cd = CreateFrame("Cooldown", name .. "Cooldown", btn, "CooldownFrameTemplate")
+	cd:SetPoint("TOPLEFT",     btn, "TOPLEFT",     2, -2)
+	cd:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2,  2)
+	cd:SetDrawSwipe(true)
+	cd:SetSwipeColor(0, 0, 0, 0.8)
+	cd:SetDrawEdge(false)
+	cd:SetHideCountdownNumbers(false)
+	btn.cooldown = cd
+
+	-- Style the cooldown countdown text
+	local db = GetDB() or P.ValuTools.vehicleBar
+	local cdText = GetCooldownText(cd)
+	if cdText then cdText:SetFont(ADDON_FONT, db.cooldownFontSize or 14, "OUTLINE") end
+
+	-- Stack / charge count label
+	local count = btn:CreateFontString(nil, "OVERLAY")
+	count:SetFont(ADDON_FONT, db.countFontSize or 12, "OUTLINE")
+	count:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 2)
+	count:SetTextColor(1, 1, 1)
+	count:SetText("")
+	btn.count = count
+
+	return btn
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Create container frame + mover
+		-- Container (mover anchor)
 		container = CreateFrame("Frame", "VT_VehicleBarFrame", E.UIParent)
 		container:SetSize(240, 36)
 		container:SetPoint("BOTTOM", E.UIParent, "BOTTOM", 0, 80)
@@ -413,13 +415,11 @@ VT:RegisterSubModule({
 		E:CreateMover(container, "VTVehicleBarMover", "ValuTools: Vehicle Bar",
 			nil, nil, nil, "ALL,GENERAL")
 
-		-- Create the 6 action buttons
+		-- Create the 6 pure display buttons
 		for i = 1, NUM_BUTTONS do
-			buttons[i] = CreateVehicleButton(container, i)
+			buttons[i] = CreateDisplayButton(container, i)
 		end
-
-		-- Apply text layout with DB settings now that buttons exist
-		RefreshButtonTextLayout()
+		LayoutBar()
 
 		-- Events
 		local f = CreateFrame("Frame")
@@ -430,14 +430,14 @@ VT:RegisterSubModule({
 		f:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
 		f:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
 		f:RegisterEvent("PLAYER_REGEN_ENABLED")
-		f:RegisterEvent("PLAYER_ENTERING_WORLD") -- catch already-mounted state on login/reload
+		f:RegisterEvent("PLAYER_ENTERING_WORLD")
 		f:SetScript("OnEvent", function(_, event, unit)
 			if event == "PLAYER_REGEN_ENABLED" then
 				SafeCheck()
 			elseif event == "PLAYER_ENTERING_WORLD" then
-				C_Timer.After(1, SafeCheck) -- delay so action bar APIs are fully ready
+				C_Timer.After(1, SafeCheck)
 			elseif event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
-				C_Timer.After(0.5, SafeCheck) -- slight delay for bar APIs to settle
+				C_Timer.After(0.5, SafeCheck)
 			elseif not unit or unit == "player" then
 				C_Timer.After(0.2, SafeCheck)
 			end
@@ -446,13 +446,6 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		local function isDisabled() return not E.db.ValuTools.vehicleBar.enable end
-		local ANCHORS = {
-			TOPRIGHT    = "Top Right",
-			TOPLEFT     = "Top Left",
-			BOTTOMRIGHT = "Bottom Right",
-			BOTTOMLEFT  = "Bottom Left",
-			CENTER      = "Center",
-		}
 
 		args.vehicleBar = {
 			order = 7, type = "group", name = "Vehicle Bar",
@@ -460,9 +453,10 @@ VT:RegisterSubModule({
 				header = { order = 0, type = "header", name = "Vehicle / Skyriding Bar" },
 				desc = {
 					order = 1, type = "description",
-					name = "Shows a custom 6-button bar during vehicle or skyriding.\n"
-						.. "Buttons 1-5 map to vehicle abilities, button 6 exits.\n"
-						.. "Position with /moveui. Selected bars are hidden while active.\n",
+					name = "Shows a 6-slot display bar when entering a vehicle or skyriding.\n"
+						.. "Buttons 1-5 show vehicle/skyriding abilities; button 6 shows exit/dismount.\n"
+						.. "This bar is display-only — key bindings remain on ActionBar 1 (kept hidden).\n"
+						.. "Position with /moveui.\n",
 				},
 				enable = {
 					order = 2, type = "toggle", name = "Enable",
@@ -476,97 +470,55 @@ VT:RegisterSubModule({
 					order = 3, type = "range", name = "Button Size", min = 20, max = 64, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.buttonSize end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.buttonSize = v; LayoutBar() end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.buttonSize = v
+						LayoutBar()
+					end,
 				},
 				buttonSpacing = {
 					order = 4, type = "range", name = "Button Spacing", min = 0, max = 20, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.buttonSpacing end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.buttonSpacing = v; LayoutBar() end,
-				},
-				-- ── Keybind text ──────────────────────────────────────────
-				textHeader = { order = 5, type = "header", name = "Button Text" },
-				showKeybind = {
-					order = 6, type = "toggle", name = "Show Keybind",
-					desc  = "Display the keybind label on each button.",
-					disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.showKeybind ~= false end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.showKeybind = v end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.buttonSpacing = v
+						LayoutBar()
+					end,
 				},
 				showCount = {
-					order = 7, type = "toggle", name = "Show Count / Charges",
-					desc  = "Display the item count or charge count on each button.",
+					order = 5, type = "toggle", name = "Show Count / Charges",
+					desc = "Display the item count or charge count on each button.",
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.showCount ~= false end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.showCount = v end,
 				},
-				-- ── Keybind position ──────────────────────────────────────
-				keybindPosHeader = { order = 8, type = "header", name = "Keybind Text Position" },
-				keybindAnchor = {
-					order = 9, type = "select", name = "Anchor",
-					values = ANCHORS, disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.keybindAnchor or "TOPRIGHT" end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.keybindAnchor = v; RefreshButtonTextLayout() end,
-				},
-				keybindOffsetX = {
-					order = 10, type = "range", name = "X Offset", min = -30, max = 30, step = 0.1,
-					disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.keybindOffsetX or -1 end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.keybindOffsetX = v; RefreshButtonTextLayout() end,
-				},
-				keybindOffsetY = {
-					order = 11, type = "range", name = "Y Offset", min = -30, max = 30, step = 0.1,
-					disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.keybindOffsetY or -2 end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.keybindOffsetY = v; RefreshButtonTextLayout() end,
-				},
-				keybindFontSize = {
-					order = 12, type = "range", name = "Font Size", min = 6, max = 20, step = 0.1,
-					disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.keybindFontSize or 10 end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.keybindFontSize = v; RefreshButtonTextLayout() end,
-				},
-				-- ── Count position ────────────────────────────────────────
-				countPosHeader = { order = 13, type = "header", name = "Count / Charges Text Position" },
-				countAnchor = {
-					order = 14, type = "select", name = "Anchor",
-					values = ANCHORS, disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.countAnchor or "BOTTOMRIGHT" end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.countAnchor = v; RefreshButtonTextLayout() end,
-				},
-				countOffsetX = {
-					order = 15, type = "range", name = "X Offset", min = -30, max = 30, step = 0.1,
-					disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.countOffsetX or -1 end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.countOffsetX = v; RefreshButtonTextLayout() end,
-				},
-				countOffsetY = {
-					order = 16, type = "range", name = "Y Offset", min = -30, max = 30, step = 0.1,
-					disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.countOffsetY or 2 end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.countOffsetY = v; RefreshButtonTextLayout() end,
-				},
-				countFontSize = {
-					order = 17, type = "range", name = "Font Size", min = 6, max = 20, step = 0.1,
-					disabled = isDisabled,
-					get = function() return E.db.ValuTools.vehicleBar.countFontSize or 12 end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.countFontSize = v; RefreshButtonTextLayout() end,
-				},
-				-- ── Cooldown ──────────────────────────────────────────────
-				cooldownHeader = { order = 18, type = "header", name = "Cooldown Countdown" },
+
+				-- ── Font Sizes ─────────────────────────────────────────────
+				fontHeader = { order = 10, type = "header", name = "Font Sizes" },
 				cooldownFontSize = {
-					order = 19, type = "range", name = "Font Size", min = 6, max = 30, step = 0.1,
+					order = 11, type = "range", name = "Cooldown Countdown Size", min = 6, max = 30, step = 0.1,
 					desc = "Size of the countdown number shown during a cooldown.",
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.cooldownFontSize or 14 end,
-					set = function(_, v) E.db.ValuTools.vehicleBar.cooldownFontSize = v; RefreshButtonTextLayout() end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.cooldownFontSize = v
+						RefreshFonts()
+					end,
 				},
-				-- ── Hide bars ─────────────────────────────────────────────
-				hideHeader = { order = 20, type = "header", name = "Hide Bars" },
+				countFontSize = {
+					order = 12, type = "range", name = "Count / Charges Size", min = 6, max = 20, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.countFontSize or 12 end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.countFontSize = v
+						RefreshFonts()
+					end,
+				},
+
+				-- ── Hide bars ──────────────────────────────────────────────
+				hideHeader = { order = 20, type = "header", name = "Hide Bars While Active" },
 			},
 		}
 
-		-- barNames[1] = "ElvUI_Bar1", barNames[2] = "ElvUI_Bar2", etc.
 		local order = 21
 		for i, key in ipairs(barKeys) do
 			local k = key
@@ -574,7 +526,7 @@ VT:RegisterSubModule({
 			args.vehicleBar.args[k] = {
 				order = order, type = "toggle",
 				name = "Hide Bar " .. barNum,
-				desc = barNum == 1 and "Bar 1 pages to skyriding abilities while mounted — hide it to avoid showing duplicate buttons." or nil,
+				desc = barNum == 1 and "Bar 1 pages to skyriding abilities while mounted — hide to avoid duplicate buttons." or nil,
 				disabled = isDisabled,
 				get = function() return E.db.ValuTools.vehicleBar[k] end,
 				set = function(_, v) E.db.ValuTools.vehicleBar[k] = v end,

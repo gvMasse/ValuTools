@@ -55,10 +55,19 @@ end
 SLASH_VTVENDOR1 = "/vtvendor"
 SlashCmdList["VTVENDOR"] = function()
 	print("=== VT Vendor Debug ===")
-	print("C_MerchantFrame exists:", C_MerchantFrame ~= nil)
-	print("C_MerchantFrame.GetMerchantItemInfo exists:", C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo ~= nil)
-	print("_G.GetMerchantItemInfo exists:", _G.GetMerchantItemInfo ~= nil)
-	print("_G.GetMerchantItemLink exists:", _G.GetMerchantItemLink ~= nil)
+	-- Frame existence
+	print("MerchantFrame exists:", _G["MerchantFrame"] ~= nil)
+	print("VT_VendorListFrame exists:", _G["VT_VendorListFrame"] ~= nil,
+		"shown:", _G["VT_VendorListFrame"] and _G["VT_VendorListFrame"]:IsShown())
+	-- API existence
+	print("C_MerchantFrame:", C_MerchantFrame ~= nil)
+	print("  .GetNumMerchantItems:", C_MerchantFrame and C_MerchantFrame.GetNumMerchantItems ~= nil)
+	print("  .GetMerchantItemInfo:", C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo ~= nil)
+	print("  .GetMerchantItemLink:", C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink ~= nil)
+	print("_G.GetMerchantNumItems:", _G.GetMerchantNumItems ~= nil)
+	print("_G.GetMerchantItemInfo:", _G.GetMerchantItemInfo ~= nil)
+	print("_G.GetMerchantItemLink:", _G.GetMerchantItemLink ~= nil)
+	-- Item count
 	local numItems = 0
 	if C_MerchantFrame and C_MerchantFrame.GetNumMerchantItems then
 		numItems = C_MerchantFrame.GetNumMerchantItems() or 0
@@ -67,19 +76,49 @@ SlashCmdList["VTVENDOR"] = function()
 	end
 	print("NumMerchantItems:", numItems)
 	if numItems > 0 then
+		-- Full dump of C_MerchantFrame.GetMerchantItemInfo(1)
 		if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
-			local ok, a, b, c, d, e, f, g = pcall(C_MerchantFrame.GetMerchantItemInfo, 1)
-			print("pcall GetMerchantItemInfo(1) ok:", ok)
-			print("  a:", type(a), tostring(a))
-			print("  b:", type(b), tostring(b))
-			print("  c:", type(c), tostring(c))
-			if type(a) == "table" then
-				for k, v in pairs(a) do print("  table key:", k, "=", tostring(v)) end
+			local ok, a, b, c, d, e, f, g, h = pcall(C_MerchantFrame.GetMerchantItemInfo, 1)
+			print("C_MF.GetMerchantItemInfo(1) ok:", ok)
+			if not ok then
+				print("  error:", tostring(a))
+			elseif type(a) == "table" then
+				print("  returned TABLE:")
+				for k, v in pairs(a) do print("    [" .. tostring(k) .. "] =", type(v), tostring(v)) end
+			else
+				print("  [1]=", type(a), tostring(a))
+				print("  [2]=", type(b), tostring(b))
+				print("  [3]=", type(c), tostring(c))
+				print("  [4]=", type(d), tostring(d))
+				print("  [5]=", type(e), tostring(e))
+				print("  [6]=", type(f), tostring(f))
+				print("  [7]=", type(g), tostring(g))
+				print("  [8]=", type(h), tostring(h))
 			end
 		end
+		-- _G.GetMerchantItemInfo(1)
 		if _G.GetMerchantItemInfo then
 			local ok, a, b, c = pcall(_G.GetMerchantItemInfo, 1)
-			print("pcall _G.GetMerchantItemInfo(1) ok:", ok, type(a), tostring(a))
+			print("_G.GetMerchantItemInfo(1) ok:", ok, "[1]=", type(a), tostring(a))
+		else
+			print("_G.GetMerchantItemInfo: nil")
+		end
+		-- GetMerchantItemLink(1)
+		local linkFn = _G.GetMerchantItemLink or (C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink)
+		if linkFn then
+			local ok, link = pcall(linkFn, 1)
+			print("GetMerchantItemLink(1) ok:", ok, "link:", tostring(link))
+			if ok and link then
+				local itemID = tonumber(link:match("item:(%d+)"))
+				print("  itemID:", itemID)
+				local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+				if infoFn and itemID then
+					local ok2, iname, _, _, _, _, _, _, _, tex = pcall(infoFn, itemID)
+					print("  GetItemInfo ok:", ok2, "name:", tostring(iname), "tex:", tostring(tex))
+				end
+			end
+		else
+			print("GetMerchantItemLink: no function found")
 		end
 	end
 end
@@ -87,83 +126,45 @@ end
 SLASH_VTVEHICLE1 = "/vtvehicle"
 SlashCmdList["VTVEHICLE"] = function()
 	print("=== VT Vehicle Debug ===")
-	-- Standard bar state functions
+	-- Bar state
 	print("HasVehicleActionBar:", HasVehicleActionBar and HasVehicleActionBar())
 	print("HasOverrideActionBar:", HasOverrideActionBar and HasOverrideActionBar())
-	print("HasExtraActionBar:", HasExtraActionBar and HasExtraActionBar())
-	print("HasPossessBar:", HasPossessBar and HasPossessBar())
 	print("GetBonusBarIndex:", GetBonusBarIndex and GetBonusBarIndex())
-	print("GetPossessBarIndex:", GetPossessBarIndex and GetPossessBarIndex())
-	print("GetExtraBarIndex:", GetExtraBarIndex and GetExtraBarIndex())
-	print("GetNumExtraActionButtons:", GetNumExtraActionButtons and GetNumExtraActionButtons())
 	print("UnitInVehicle('player'):", UnitInVehicle and UnitInVehicle("player"))
 	print("IsMounted:", IsMounted and IsMounted())
-	-- ExtraActionButton (used by some TWW/12.x special states)
-	local eab = _G["ExtraActionButton1"]
-	print("ExtraActionButton1 exists:", eab ~= nil, "shown:", eab and eab:IsShown())
-	-- Skyriding / Dragonriding specific frames (12.x)
-	local skyFrames = {
-		"DragonridingBar", "SkyridingBar", "PlayerMountFrame",
-		"DragonRidingBarFrame", "VehicleActionBar",
-		"OverrideActionBar", "BonusActionBarFrame",
-	}
-	for _, name in ipairs(skyFrames) do
-		local f = _G[name]
-		if f then print(name .. ": exists shown=" .. tostring(f:IsShown())) end
-	end
-	-- OverrideActionBar children with textures (potential skyriding buttons)
-	local oab = _G["OverrideActionBar"]
-	if oab then
-		local children = { oab:GetChildren() }
-		print("OverrideActionBar children:", #children)
-		for i, child in ipairs(children) do
-			local slot = child.GetAttribute and child:GetAttribute("action")
-			local tex = child.icon and child.icon:GetTexture()
-			if slot or tex then
-				print("  child" .. i .. " slot:", slot, "tex:", tex)
-			end
-		end
-	end
-	-- Scan action slots 120-145 for any with textures (covers bonus/override ranges)
-	-- API availability check (helps diagnose why icons might not show)
-	print("--- GetActionTexture API check ---")
-	print("_G.GetActionTexture exists:", _G.GetActionTexture ~= nil)
-	print("C_ActionBar.GetActionTexture exists:", C_ActionBar and C_ActionBar.GetActionTexture ~= nil)
-	local bonusBar = GetBonusBarIndex and GetBonusBarIndex()
-	if bonusBar and bonusBar > 0 then
-		local firstSlot = (bonusBar - 1) * 12 + 1
-		local gTex = _G.GetActionTexture and _G.GetActionTexture(firstSlot)
-		local cTex = C_ActionBar and C_ActionBar.GetActionTexture and C_ActionBar.GetActionTexture(firstSlot)
-		print("  global slot " .. firstSlot .. ":", gTex)
-		print("  C_ActionBar slot " .. firstSlot .. ":", cTex)
-	end
-	print("--- Slot texture scan 120-145 ---")
-	for s = 120, 145 do
-		local tex = GetActionTexture and GetActionTexture(s)
-		if tex then print("  slot " .. s .. " has texture:", tex) end
-	end
-	-- VT bar frame visibility
+	-- VT bar frame
 	local vf = _G["VT_VehicleBarFrame"]
 	print("VT_VehicleBarFrame exists:", vf ~= nil, "shown:", vf and vf:IsShown())
-	-- Show what slots VT buttons actually have assigned
-	print("--- VT_VehicleBtn assigned slots ---")
+	-- What slots VT display buttons are currently showing
+	print("--- VT display button slots + textures ---")
 	for i = 1, 6 do
 		local btn = _G["VT_VehicleBtn" .. i]
 		if btn then
-			local slot = btn:GetAttribute("action")
-			local tex = slot and slot > 0 and GetActionTexture and GetActionTexture(slot)
-			print("  btn" .. i .. " slot:", tostring(slot), "tex:", tex and "YES" or "nil")
+			local tex = btn.icon and btn.icon:GetTexture()
+			print("  btn" .. i .. " icon:", tex and "YES" or "nil")
 		else
 			print("  btn" .. i .. ": frame not found")
 		end
 	end
-	-- Check OverrideActionBarButton1-6 action attributes
+	-- Bonus bar slot scan (what's actually populated in the active bar)
+	local bonusBar = GetBonusBarIndex and GetBonusBarIndex()
+	if bonusBar and bonusBar > 0 then
+		local base = (bonusBar - 1) * 12
+		print("--- Bonus bar " .. bonusBar .. " slot scan (base " .. base .. ") ---")
+		for j = 1, 12 do
+			local s = base + j
+			local tex = GetActionTexture and GetActionTexture(s)
+			if tex then print("  slot " .. s .. " (pos " .. j .. "): tex YES") end
+		end
+	end
+	-- OverrideActionBarButton slots
 	print("--- OverrideActionBarButton slots ---")
 	for i = 1, 6 do
 		local btn = _G["OverrideActionBarButton" .. i]
 		if btn then
 			local slot = btn.GetAttribute and btn:GetAttribute("action")
-			print("  OverrideActionBarButton" .. i .. " slot:", tostring(slot))
+			local tex  = slot and slot > 0 and GetActionTexture and GetActionTexture(slot)
+			print("  OAB" .. i .. " slot:", tostring(slot), "tex:", tex and "YES" or "nil")
 		end
 	end
 end
