@@ -93,7 +93,7 @@ local function ApplyCVars(playerOn, npcOn)
 	local db = GetDB()
 	if not db then return end
 
-	-- Player friendly nameplates (the primary CVar - confirmed working by DFFriendlyNameplates)
+	-- Player friendly nameplates
 	SafeSetCVar("nameplateshowfriendlyPlayers", playerOn and "1" or "0")
 
 	-- Name-only for friendly players (no health bar)
@@ -104,12 +104,14 @@ local function ApplyCVars(playerOn, npcOn)
 	SafeSetCVar("nameplateUseClassColorForFriendlyPlayerUnitNames",
 		(playerOn and db.classColor) and "1" or "0")
 
-	-- Friendly NPC nameplates (best-effort CVar; some clients may need a different approach)
+	-- nameplateShowFriends is the master switch for ALL friendly nameplates.
+	-- Must be "1" whenever players OR NPCs are wanted.
+	-- Bug was: setting it to "0" when only NPC mode was off also hid player plates.
+	SafeSetCVar("nameplateShowFriends", (playerOn or npcOn) and "1" or "0")
+
+	-- NPC-specific: don't restrict to friends-list only
 	if npcOn then
-		SafeSetCVar("nameplateshowfriendsonly", "0")  -- don't restrict to friends-list only
-		SafeSetCVar("nameplateShowFriends", "1")
-	else
-		SafeSetCVar("nameplateShowFriends", "0")
+		SafeSetCVar("nameplateshowfriendsonly", "0")
 	end
 
 	isActive = (playerOn or npcOn)

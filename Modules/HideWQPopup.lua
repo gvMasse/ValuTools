@@ -76,18 +76,25 @@ local function StopTicker()
 	end
 end
 
--- Hide all children of a frame that have a bonus-objective-style banner visible.
--- Catches 12.x / TWW frames even if their names have changed.
+-- Hide a frame that looks like a banner (has PlayBanner or StopBanner).
+local function HideIfBanner(frame)
+	if not frame or not frame:IsShown() then return end
+	if frame.StopBanner then frame:StopBanner() end
+	if frame.PlayBanner or frame.StopBanner then
+		frame:Hide()
+	end
+end
+
+-- Scan children (and grandchildren) of a frame for banner-style frames.
+-- TWW nests the bonus-objective banner inside ObjectiveTrackerFrame modules.
 local function ScanParentForBanners(parentName)
 	local parent = _G[parentName]
 	if not parent then return end
 	for _, child in ipairs({ parent:GetChildren() }) do
-		if child and child:IsShown() then
-			-- Look for bonus/banner/WQ type children by object type heuristic
-			if child.StopBanner then
-				child:StopBanner()
-				child:Hide()
-			end
+		HideIfBanner(child)
+		-- One level deeper — TWW objective tracker wraps banners in module frames
+		for _, grandchild in ipairs({ child:GetChildren() }) do
+			HideIfBanner(grandchild)
 		end
 	end
 end
@@ -193,17 +200,9 @@ VT:RegisterSubModule({
 		-- WQ here prevents ObjectiveTracker from ever triggering the banner animation.
 		local function PurgeWQWatches()
 			if not IsEnabled() then return end
-			if not C_QuestLog or not C_QuestLog.GetNumQuestWatches then return end
-			local n = C_QuestLog.GetNumQuestWatches()
-			if not n then return end
-			for i = n, 1, -1 do
-				local qid = C_QuestLog.GetQuestWatchInfo and C_QuestLog.GetQuestWatchInfo(i)
-				-- GetQuestWatchInfo returns a table in 12.x; support both forms
-				if type(qid) == "table" then qid = qid.questID end
-				if qid and IsWorldQuest(qid) then
-					pcall(C_QuestLog.RemoveWorldQuestWatch, qid)
-				end
-			end
+			-- C_QuestLog.GetNumQuestWatches was removed in 12.x.
+			-- Individual watches are handled by the AddWorldQuestWatch / TrackWorldQuest hooks.
+			-- Here we just clear any active super-track so the popup has no target to display.
 			ClearSuperTrack()
 		end
 
