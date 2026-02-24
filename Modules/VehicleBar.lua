@@ -132,13 +132,10 @@ local function RefreshButtonTextLayout()
 			btn.count:SetFont(ADDON_FONT, ctSz, "OUTLINE")
 			btn.count:SetTextColor(1, 1, 1)
 		end
-		-- Cooldown countdown font: try SetFont on the Cooldown widget, then find its FontString
+		-- Cooldown countdown font: find the FontString inside the Cooldown widget
 		if btn.cooldown and ADDON_FONT then
-			if btn.cooldown.SetFont then
-				btn.cooldown:SetFont(ADDON_FONT, cdSz, "OUTLINE")
-			elseif btn.cooldownText then
-				btn.cooldownText:SetFont(ADDON_FONT, cdSz, "OUTLINE")
-			end
+			local cdText = GetCooldownText(btn.cooldown)
+			if cdText then cdText:SetFont(ADDON_FONT, cdSz, "OUTLINE") end
 		end
 	end
 end
@@ -153,119 +150,38 @@ end
 
 ----------------------------------------------------------------
 -- Custom vehicle button creation
+-- Uses ActionButtonTemplate so WoW's own event system handles icon/cooldown/
+-- count display automatically when the "action" attribute is set.
+-- A BACKGROUND-layer vtBg texture provides the VT-styled fill without
+-- creating any child frames that could occlude the template's icon.
 ----------------------------------------------------------------
 local function CreateVehicleButton(parent, index)
-	local btn = CreateFrame("Button", "VT_VehicleBtn" .. index, parent,
-		"SecureActionButtonTemplate, BackdropTemplate")
-	VT:ApplySegmentStyle(btn)
+	local name = "VT_VehicleBtn" .. index
+	local btn = CreateFrame("Button", name, parent, "ActionButtonTemplate")
 	btn:RegisterForClicks("AnyUp", "AnyDown")
+	btn:SetID(index)
 
-	-- Icon (positioned inside the 1px border)
-	local icon = btn:CreateTexture(nil, "ARTWORK")
-	icon:SetPoint("TOPLEFT",     btn, "TOPLEFT",     1, -1)
-	icon:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1,  1)
-	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	btn.icon = icon
+	-- Hide Blizzard's default button border art; we supply our own background.
+	local normalTex = btn:GetNormalTexture()
+	if normalTex then normalTex:SetAlpha(0) end
+	local pushedTex = btn:GetPushedTexture()
+	if pushedTex then pushedTex:SetAlpha(0) end
 
-	-- Cooldown (matches icon area)
-	local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
-	cd:SetAllPoints(icon)
-	cd:SetDrawEdge(false)
-	cd:SetHideCountdownNumbers(false)
-	btn.cooldown = cd
-	-- Cache the internal countdown FontString for font-size control
-	btn.cooldownText = GetCooldownText(cd)
+	-- BACKGROUND-layer fill — vtBg path in ApplySegmentStyle uses plain textures
+	-- (not child frames), so the template's ARTWORK-layer icon stays visible.
+	local bg = btn:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints(btn)
+	bg:SetTexture(E.media.blankTex)
+	btn.vtBg = bg
+	VT:ApplySegmentStyle(btn)
 
-	-- Keybind text (default anchor; RefreshButtonTextLayout will override)
-	local kb = btn:CreateFontString(nil, "OVERLAY")
-	kb:SetFontObject(NumberFontNormal)
-	kb:SetTextColor(1, 1, 1)
-	kb:SetPoint("TOPRIGHT", -1, -2)
-	btn.keybind = kb
-
-	-- Count / charges text (default anchor; RefreshButtonTextLayout will override)
-	local ct = btn:CreateFontString(nil, "OVERLAY")
-	ct:SetFontObject(NumberFontNormal)
-	ct:SetTextColor(1, 1, 1)
-	ct:SetPoint("BOTTOMRIGHT", -1, 2)
-	btn.count = ct
-
-	-- Highlight on mouse-over
-	local highlight = btn:CreateTexture(nil, "HIGHLIGHT")
-	highlight:SetAllPoints(icon)
-	highlight:SetColorTexture(1, 1, 1, 0.15)
+	-- Keep references to the elements ActionButtonTemplate created for us.
+	btn.icon     = btn.icon     or _G[name .. "Icon"]
+	btn.cooldown = btn.cooldown or _G[name .. "Cooldown"]
+	btn.keybind  = btn.HotKey   or _G[name .. "HotKey"]
+	btn.count    = btn.Count    or _G[name .. "Count"]
 
 	return btn
-end
-
-----------------------------------------------------------------
--- Button visual refresh
-----------------------------------------------------------------
-local elapsed = 0
-local function UpdateButtons(_, dt)
-	elapsed = elapsed + dt
-	if elapsed < 0.1 then return end
-	elapsed = 0
-
-	for i = 1, NUM_BUTTONS do
-		local btn = buttons[i]
-		if btn then
-			local slot = btn:GetAttribute("action")
-			local tex = slot and GetActionTexture and GetActionTexture(slot)
-			if tex then
-				btn.icon:SetTexture(tex)
-				if GetActionCooldown then
-					local start, duration, enable = GetActionCooldown(slot)
-					if start and duration and enable then
-						btn.cooldown:SetCooldown(start, duration)
-					end
-				end
-				if IsUsableAction then
-					local isUsable, notEnough = IsUsableAction(slot)
-					if isUsable then
-						btn.icon:SetVertexColor(1, 1, 1)
-					elseif notEnough then
-						btn.icon:SetVertexColor(0.3, 0.3, 1)
-					else
-						btn.icon:SetVertexColor(0.4, 0.4, 0.4)
-					end
-				else
-					btn.icon:SetVertexColor(1, 1, 1)
-				end
-				btn:SetAlpha(1)
-
-				-- Keybind
-				local db = GetDB()
-				if db and db.showKeybind ~= false then
-					btn.keybind:SetText(btn._keybindText or "")
-				else
-					btn.keybind:SetText("")
-				end
-
-				-- Count / charges
-				if db and db.showCount ~= false then
-					local count   = GetActionDisplayCount and GetActionDisplayCount(slot) or 0
-					local charges = GetActionCharges and select(1, GetActionCharges(slot)) or nil
-					if count and count > 0 then
-						btn.count:SetText(count)
-					elseif charges and charges > 1 then
-						btn.count:SetText(charges)
-					else
-						btn.count:SetText("")
-					end
-				else
-					btn.count:SetText("")
-				end
-			else
-				-- Empty slot: no icon/text but keep alpha so GlobalStyle backdrop shows
-				btn.icon:SetTexture(nil)
-				btn.cooldown:Clear()
-				btn:SetAlpha(1)
-				btn.keybind:SetText("")
-				btn.count:SetText("")
-			end
-		end
-	end
 end
 
 ----------------------------------------------------------------
@@ -367,14 +283,6 @@ local function AssignActions()
 		buttons[NUM_BUTTONS]:SetAttribute("action", exitSlot)
 	end
 
-	-- Read and abbreviate keybind text for all buttons
-	for i = 1, NUM_BUTTONS do
-		local key = GetBindingKey("ACTIONBUTTON" .. i)
-		if key then
-			key = key:gsub("ALT%-", "A-"):gsub("CTRL%-", "C-"):gsub("SHIFT%-", "S-")
-		end
-		buttons[i]._keybindText = key or ""
-	end
 end
 
 ----------------------------------------------------------------
@@ -414,12 +322,17 @@ local function ShowBar()
 	LayoutBar()
 	RefreshButtonTextLayout()
 	container:Show()
-	container:SetScript("OnUpdate", UpdateButtons)
+	-- ActionButtonTemplate responds to game events automatically;
+	-- force an immediate refresh in case events have already fired.
+	for i = 1, NUM_BUTTONS do
+		if buttons[i] and ActionButton_Update then
+			ActionButton_Update(buttons[i])
+		end
+	end
 end
 
 local function HideBar()
 	if not container then return end
-	container:SetScript("OnUpdate", nil)
 	container:Hide()
 end
 
