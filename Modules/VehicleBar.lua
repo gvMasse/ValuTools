@@ -65,6 +65,7 @@ P.ValuTools.vehicleBar = {
 	-- Cooldown countdown font size
 	cooldownFontSize = 14,
 	-- Bar hide toggles
+	hideBar1  = false,  -- bar 1 pages to skyriding abilities; hide it to avoid duplication
 	hideBar2  = true,
 	hideBar3  = true,
 	hideBar4  = true,
@@ -86,10 +87,12 @@ local buttons = {}   -- [1..6] vehicle action buttons
 local NUM_BUTTONS = 6
 
 local barKeys = {
+	"hideBar1",
 	"hideBar2", "hideBar3", "hideBar4", "hideBar5", "hideBar6",
 	"hideBar7", "hideBar8", "hideBar9", "hideBar10",
 }
 local barNames = {
+	"ElvUI_Bar1",
 	"ElvUI_Bar2", "ElvUI_Bar3", "ElvUI_Bar4", "ElvUI_Bar5", "ElvUI_Bar6",
 	"ElvUI_Bar7", "ElvUI_Bar8", "ElvUI_Bar9", "ElvUI_Bar10",
 }
@@ -312,19 +315,24 @@ local function GetBarSlots()
 	if #slots >= NUM_BUTTONS - 1 then return slots end
 
 	-- 4) Bar-index math fallback.
-	-- Confirmed by slot scan: for bonus bar N, abilities are at (N-1)*12+1..(N-1)*12+5
-	-- and the exit/dismount is always at (N-1)*12+12.
-	-- Skyriding: GetBonusBarIndex()=11 → slots 121..125 (abilities) + 132 (dismount).
+	-- Scan positions 1-11 of the bonus bar for non-empty slots (skyriding leaves some
+	-- positions empty, e.g. slot 125 is empty while slot 126 has an ability).
+	-- Dismount/exit is always at position 12 regardless of which slots are populated.
 	slots = {}
 	local barIndex
 	if HasVehicleActionBar  and HasVehicleActionBar()  and GetVehicleBarIndex  then barIndex = GetVehicleBarIndex()  end
 	if not barIndex and HasOverrideActionBar and HasOverrideActionBar() and GetOverrideBarIndex then barIndex = GetOverrideBarIndex() end
 	if not barIndex and GetBonusBarIndex then barIndex = GetBonusBarIndex() end
 	if barIndex and barIndex > 0 then
-		for j = 1, NUM_BUTTONS - 1 do
-			slots[#slots + 1] = (barIndex - 1) * 12 + j
+		local base = (barIndex - 1) * 12
+		for j = 1, 11 do
+			if #slots >= NUM_BUTTONS - 1 then break end
+			local s = base + j
+			if GetActionTexture and GetActionTexture(s) then
+				slots[#slots + 1] = s
+			end
 		end
-		slots[NUM_BUTTONS] = (barIndex - 1) * 12 + 12  -- exit/dismount is slot 12 of the bonus bar
+		slots[NUM_BUTTONS] = base + 12  -- exit/dismount is always position 12
 	end
 
 	return slots
@@ -637,13 +645,15 @@ VT:RegisterSubModule({
 			},
 		}
 
+		-- barNames[1] = "ElvUI_Bar1", barNames[2] = "ElvUI_Bar2", etc.
 		local order = 21
 		for i, key in ipairs(barKeys) do
 			local k = key
-			local barNum = i + 1
+			local barNum = tonumber(barNames[i]:match("(%d+)$"))
 			args.vehicleBar.args[k] = {
 				order = order, type = "toggle",
 				name = "Hide Bar " .. barNum,
+				desc = barNum == 1 and "Bar 1 pages to skyriding abilities while mounted — hide it to avoid showing duplicate buttons." or nil,
 				disabled = isDisabled,
 				get = function() return E.db.ValuTools.vehicleBar[k] end,
 				set = function(_, v) E.db.ValuTools.vehicleBar[k] = v end,
