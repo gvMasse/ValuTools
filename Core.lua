@@ -60,11 +60,16 @@ SlashCmdList["VTVENDOR"] = function()
 	print("VT_VendorListFrame exists:", _G["VT_VendorListFrame"] ~= nil,
 		"shown:", _G["VT_VendorListFrame"] and _G["VT_VendorListFrame"]:IsShown())
 	-- API existence
+	-- Dump every function inside C_MerchantFrame so we see the actual 12.x API names
 	print("C_MerchantFrame:", C_MerchantFrame ~= nil)
-	print("  .GetNumMerchantItems:", C_MerchantFrame and C_MerchantFrame.GetNumMerchantItems ~= nil)
-	print("  .GetMerchantItemInfo:", C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo ~= nil)
-	print("  .GetMerchantItemLink:", C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink ~= nil)
+	if C_MerchantFrame then
+		for k, v in pairs(C_MerchantFrame) do
+			print("  ." .. tostring(k) .. " =", type(v))
+		end
+	end
+	-- Spot-check specific globals (name varies by patch)
 	print("_G.GetMerchantNumItems:", _G.GetMerchantNumItems ~= nil)
+	print("_G.GetNumMerchantItems:", _G.GetNumMerchantItems ~= nil)
 	print("_G.GetMerchantItemInfo:", _G.GetMerchantItemInfo ~= nil)
 	print("_G.GetMerchantItemLink:", _G.GetMerchantItemLink ~= nil)
 	-- Item count
@@ -126,12 +131,30 @@ end
 SLASH_VTVEHICLE1 = "/vtvehicle"
 SlashCmdList["VTVEHICLE"] = function()
 	print("=== VT Vehicle Debug ===")
-	-- Bar state
-	print("HasVehicleActionBar:", HasVehicleActionBar and HasVehicleActionBar())
-	print("HasOverrideActionBar:", HasOverrideActionBar and HasOverrideActionBar())
-	print("GetBonusBarIndex:", GetBonusBarIndex and GetBonusBarIndex())
+	-- Module state
+	local db = E and E.db and E.db.ValuTools and E.db.ValuTools.vehicleBar
+	print("module enabled:", db and db.enable)
+	-- Frame visibility (most reliable detection in 12.x)
+	local oab = _G["OverrideActionBar"]
+	print("OverrideActionBar exists:", oab ~= nil, "shown:", oab and oab:IsShown())
+	local vmb = _G["VehicleMenuBar"]
+	print("VehicleMenuBar exists:", vmb ~= nil, "shown:", vmb and vmb:IsShown())
+	-- Unit queries
 	print("UnitInVehicle('player'):", UnitInVehicle and UnitInVehicle("player"))
+	print("UnitHasVehicleUI('player'):", UnitHasVehicleUI and UnitHasVehicleUI("player"))
 	print("IsMounted:", IsMounted and IsMounted())
+	-- Legacy globals (removed in 12.x)
+	print("HasVehicleActionBar (global):", HasVehicleActionBar and HasVehicleActionBar())
+	print("HasOverrideActionBar (global):", HasOverrideActionBar and HasOverrideActionBar())
+	print("GetBonusBarIndex (global):", GetBonusBarIndex and GetBonusBarIndex())
+	-- C_ActionBar namespace (12.x)
+	local cab = C_ActionBar
+	print("C_ActionBar exists:", cab ~= nil)
+	if cab then
+		print("  .HasVehicleActionBar:", cab.HasVehicleActionBar and cab.HasVehicleActionBar())
+		print("  .HasOverrideActionBar:", cab.HasOverrideActionBar and cab.HasOverrideActionBar())
+		print("  .GetBonusBarOffset:", cab.GetBonusBarOffset and cab.GetBonusBarOffset())
+	end
 	-- VT bar frame
 	local vf = _G["VT_VehicleBarFrame"]
 	print("VT_VehicleBarFrame exists:", vf ~= nil, "shown:", vf and vf:IsShown())

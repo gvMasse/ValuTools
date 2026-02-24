@@ -84,10 +84,37 @@ local function GetDB()
 end
 
 local function IsVehicleState()
-	local v = HasVehicleActionBar  and HasVehicleActionBar()
-	local o = HasOverrideActionBar and HasOverrideActionBar()
-	local b = GetBonusBarIndex     and (GetBonusBarIndex() or 0) or 0
-	return (v or o or b > 0) and true or false
+	-- 1. Frame visibility: doesn't require any API, always works in 12.x.
+	--    OverrideActionBar is shown during skyriding and most vehicle states.
+	local oab = _G["OverrideActionBar"]
+	if oab and oab:IsShown() then return true end
+	local vmb = _G["VehicleMenuBar"]
+	if vmb and vmb:IsShown() then return true end
+
+	-- 2. Unit queries: read-only, not affected by 12.x secure restrictions.
+	if UnitInVehicle    and UnitInVehicle("player")    then return true end
+	if UnitHasVehicleUI and UnitHasVehicleUI("player") then return true end
+
+	-- 3. Legacy globals (removed in 12.x, still try in case of back-compat shims).
+	if HasVehicleActionBar  and HasVehicleActionBar()  then return true end
+	if HasOverrideActionBar and HasOverrideActionBar() then return true end
+
+	-- 4. C_ActionBar namespace (12.x, may be nil/restricted for non-secure addons).
+	local cab = C_ActionBar
+	if cab then
+		if cab.HasVehicleActionBar  and cab.HasVehicleActionBar()  then return true end
+		if cab.HasOverrideActionBar and cab.HasOverrideActionBar() then return true end
+		if cab.GetBonusBarOffset then
+			local off = cab.GetBonusBarOffset()
+			if off and off > 0 then return true end
+		end
+	end
+
+	-- 5. Bonus bar index (removed in 12.x, kept for compatibility).
+	local b = GetBonusBarIndex and (GetBonusBarIndex() or 0) or 0
+	if b > 0 then return true end
+
+	return false
 end
 
 ----------------------------------------------------------------
@@ -382,20 +409,25 @@ local function CreateDisplayButton(parent, index)
 	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	btn.icon = icon
 
-	-- Cooldown swipe + countdown text
-	local cd = CreateFrame("Cooldown", name .. "Cooldown", btn, "CooldownFrameTemplate")
-	cd:SetPoint("TOPLEFT",     btn, "TOPLEFT",     2, -2)
-	cd:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2,  2)
-	if cd.SetDrawSwipe          then cd:SetDrawSwipe(true)                end
-	if cd.SetSwipeColor         then cd:SetSwipeColor(0, 0, 0, 0.8)      end
-	if cd.SetDrawEdge           then cd:SetDrawEdge(false)                end
-	if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(false)  end
-	btn.cooldown = cd
-
-	-- Style the cooldown countdown text
+	-- Cooldown swipe + countdown text.
+	-- pcall-wrapped: CreateFrame("Cooldown",...,"CooldownFrameTemplate") may
+	-- fail in 12.x if the template was renamed or restricted for non-secure code.
 	local db = GetDB() or P.ValuTools.vehicleBar
-	local cdText = GetCooldownText(cd)
-	if cdText then cdText:SetFont(ADDON_FONT, db.cooldownFontSize or 14, "OUTLINE") end
+	local cdOk, cdResult = pcall(CreateFrame, "Cooldown", name.."Cooldown", btn, "CooldownFrameTemplate")
+	if cdOk and cdResult then
+		local cd = cdResult
+		cd:SetPoint("TOPLEFT",     btn, "TOPLEFT",     2, -2)
+		cd:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2,  2)
+		if cd.SetDrawSwipe            then cd:SetDrawSwipe(true)              end
+		if cd.SetSwipeColor           then cd:SetSwipeColor(0, 0, 0, 0.8)    end
+		if cd.SetDrawEdge             then cd:SetDrawEdge(false)              end
+		if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(false)  end
+		btn.cooldown = cd
+		local cdText = GetCooldownText(cd)
+		if cdText then cdText:SetFont(ADDON_FONT, db.cooldownFontSize or 14, "OUTLINE") end
+	else
+		btn.cooldown = nil  -- cooldown swipe unavailable; icon + count still works
+	end
 
 	-- Stack / charge count label
 	local count = btn:CreateFontString(nil, "OVERLAY")
