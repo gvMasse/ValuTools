@@ -167,15 +167,21 @@ SlashCmdList["VTNAMEPLATES"] = function()
 	print("nameplateShowOnlyNameForFriendlyPlayerUnits:", gcv("nameplateShowOnlyNameForFriendlyPlayerUnits"))
 	print("nameplateUseClassColorForFriendlyPlayerUnitNames:", gcv("nameplateUseClassColorForFriendlyPlayerUnitNames"))
 	print("nameplateShowFriends:", gcv("nameplateShowFriends"))
-	print("UnitNameFriendlyPlayerName:", gcv("UnitNameFriendlyPlayerName"))
 	local inInst, instType = IsInInstance()
 	print("IsInInstance:", inInst, instType)
-	local NP = E and E:GetModule("NamePlates")
-	print("ElvUI NamePlates module:", NP ~= nil)
-	if NP then
-		print("  NP.Update:", NP.Update ~= nil)
-		print("  NP.Enable:", NP.Enable ~= nil)
-	end
+	-- VT module db state
+	local db = E and E.db and E.db.ValuTools and E.db.ValuTools.friendlyNameplates
+	print("VT module enabled:", db and db.enable)
+	print("VT showPlayers:", db and db.showPlayers)
+	print("VT playerOnlyInInst:", db and db.playerOnlyInInst)
+	print("VT nameOnlyPlayers:", db and db.nameOnlyPlayers)
+	print("VT showNPCs:", db and db.showNPCs)
+	print("VT npcContext:", db and db.npcContext)
+	-- Blizzard mixin availability
+	print("NamePlateUnitFrameMixin:", NamePlateUnitFrameMixin ~= nil)
+	print("NamePlateUnitFrameMixin.OnUnitSet:", NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.OnUnitSet ~= nil)
+	print("TableUtil:", TableUtil ~= nil)
+	print("TableUtil.TrySet:", TableUtil and TableUtil.TrySet ~= nil)
 end
 
 SLASH_VTWQ1 = "/vtwq"

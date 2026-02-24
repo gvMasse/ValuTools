@@ -188,29 +188,17 @@ VT:RegisterSubModule({
 			end)
 		end
 
-		-- Apply name-only mode to friendly units via Blizzard's nameplate unit frame mixin.
-		-- Mirrors DFFriendlyNameplates: TableUtil.TrySet(self, "showOnlyName") hides health
-		-- bars at the Blizzard frame level, which ElvUI respects when skinning nameplates.
+		-- NPC name-only via Blizzard's nameplate unit frame mixin (DFFriendlyNameplates approach).
+		-- Players are handled by the nameplateShowOnlyNameForFriendlyPlayerUnits CVar above.
+		-- ElvUI does not skin allied nameplates in instances, so Blizzard's system is active.
 		if NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.OnUnitSet then
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
 				if not IsEnabled() then return end
 				local db = GetDB()
-				if not db then return end
-				local reaction = self.unit and UnitReaction("player", self.unit)
-				if not reaction or reaction < 5 then return end  -- not friendly
-				local applyNameOnly = false
-				if self:IsPlayer() then
-					-- Players: apply when showPlayers + nameOnlyPlayers + correct zone
-					applyNameOnly = db.showPlayers and db.nameOnlyPlayers and PlayerShouldBeActive()
-				else
-					-- NPCs: apply when showNPCs + correct instance context
-					applyNameOnly = db.showNPCs and NPCShouldBeActive()
-				end
-				if applyNameOnly and TableUtil and TableUtil.TrySet then
-					pcall(TableUtil.TrySet, self, "showOnlyName")
-					local hb = self.HealthBarsContainer and self.HealthBarsContainer.healthBar
-					if hb then pcall(TableUtil.TrySet, hb, "showOnlyName") end
-				end
+				if not (db and db.showNPCs) then return end
+				if not NPCShouldBeActive() then return end
+				if self:IsPlayer() then return end
+				TableUtil.TrySet(self, "showOnlyName")
 			end)
 		end
 	end,
