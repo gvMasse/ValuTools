@@ -191,7 +191,7 @@ VT:RegisterSubModule({
 		-- Apply name-only mode to friendly units via Blizzard's nameplate unit frame mixin.
 		-- Mirrors DFFriendlyNameplates: TableUtil.TrySet(self, "showOnlyName") hides health
 		-- bars at the Blizzard frame level, which ElvUI respects when skinning nameplates.
-		if NamePlateUnitFrameMixin then
+		if NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.OnUnitSet then
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
 				if not IsEnabled() then return end
 				local db = GetDB()
