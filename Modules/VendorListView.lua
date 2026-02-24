@@ -33,51 +33,62 @@ local function GetNumMerchantItems()
 end
 
 local function GetMerchantItemData(index)
+	-- price/isUsable may be populated by attempt 1 even when name parsing fails,
+	-- so attempt 3 (link-based name) can reuse them.
+	local savedPrice, savedUsable
+
 	-- Attempt 1: C_MerchantFrame namespace (12.x).
-	-- In some builds this returns a table; in others it returns positional values
-	-- (name, texture, price, qty, numAvail, isPurchasable, isUsable, ...).
-	-- We capture all positional slots and detect which form we got.
+	-- Some builds return a named-field table; others return positional values.
 	if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
 		local ok, n, t, p, _, _, _, u = pcall(C_MerchantFrame.GetMerchantItemInfo, index)
 		if ok then
 			if type(n) == "table" then
-				-- Named-field table return
 				local info = n
-				local name = info.name or info.itemName
-				if name then
-					return name,
-					       info.texture or info.icon or info.iconFileDataID,
-					       info.price or info.cost or 0,
-					       info.isUsable
+				-- Try every field-name variant seen across WoW versions
+				local name = info.name or info.itemName or info.Name
+				local tex  = info.texture or info.icon or info.iconTexture or info.iconFileDataID
+				local cost = info.price or info.cost or info.sellPrice or info.buyPrice
+				local usbl = info.isUsable or info.usable
+				-- Last-ditch: if none of the known names matched, take the first
+				-- string value in the table — it is almost always the item name.
+				if not name then
+					for _, v in pairs(info) do
+						if type(v) == "string" and #v > 0 then
+							name = v
+							break
+						end
+					end
 				end
+				-- Save price/usable so attempt 3 can reuse them if only name is missing
+				savedPrice  = cost or 0
+				savedUsable = usbl
+				if name then return name, tex, savedPrice, savedUsable end
 			elseif type(n) == "string" then
-				-- Positional return (most common in 12.x)
 				return n, t, p or 0, u
 			end
 		end
 	end
+
 	-- Attempt 2: Legacy global (positional returns)
 	if _G.GetMerchantItemInfo then
 		local ok, n, t, p, _, _, _, u = pcall(_G.GetMerchantItemInfo, index)
 		if ok and type(n) == "string" then return n, t, p or 0, u end
 	end
-	-- Attempt 3: GetMerchantItemLink is confirmed present in 12.x.
-	-- The item name is embedded in the link string ("[Name]") so we always get it.
-	-- Texture comes from GetItemInfo (async); rows show immediately with name only,
-	-- then GET_ITEM_INFO_RECEIVED fills in the icon.
+
+	-- Attempt 3: item link — name is always embedded in the link string ("[Name]").
+	-- Confirmed present in 12.x via /vtvendor debug.  Texture comes from GetItemInfo
+	-- (async); rows show with name only, then GET_ITEM_INFO_RECEIVED fills icons.
 	local linkFn = _G.GetMerchantItemLink
 	           or (C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink)
 	if linkFn then
 		local ok, link = pcall(linkFn, index)
 		if ok and link then
-			-- Name is always in the link: |H...|h[Name]|h
 			local name = link:match("%[(.-)%]")
 			if name then
 				local itemID = tonumber(link:match("item:(%d+)"))
 				local texture = nil
 				local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
 				if infoFn and itemID then
-					-- Try link first (better cache hit), then itemID
 					local ok2, _, _, _, _, _, _, _, _, tex = pcall(infoFn, link)
 					if ok2 and tex then
 						texture = tex
@@ -85,17 +96,16 @@ local function GetMerchantItemData(index)
 						local ok3, _, _, _, _, _, _, _, _, tex3 = pcall(infoFn, itemID)
 						if ok3 and tex3 then texture = tex3 end
 					end
-					-- If not cached, request async load; GET_ITEM_INFO_RECEIVED re-runs UpdateList
 					if not texture then
 						if C_Item and C_Item.RequestLoadItemDataByID then
 							pcall(C_Item.RequestLoadItemDataByID, itemID)
 						else
-							-- Calling GetItemInfo itself triggers the async request
 							pcall(infoFn, itemID)
 						end
 					end
 				end
-				return name, texture, 0, nil
+				-- Reuse price/usable captured in attempt 1 if available
+				return name, texture, savedPrice or 0, savedUsable
 			end
 		end
 	end
