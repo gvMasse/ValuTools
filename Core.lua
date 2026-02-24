@@ -87,44 +87,48 @@ end
 SLASH_VTVEHICLE1 = "/vtvehicle"
 SlashCmdList["VTVEHICLE"] = function()
 	print("=== VT Vehicle Debug ===")
+	-- Standard bar state functions
 	print("HasVehicleActionBar:", HasVehicleActionBar and HasVehicleActionBar())
 	print("HasOverrideActionBar:", HasOverrideActionBar and HasOverrideActionBar())
-	local bonusBar = GetBonusBarIndex and GetBonusBarIndex() or 0
-	print("GetBonusBarIndex:", bonusBar)
+	print("HasExtraActionBar:", HasExtraActionBar and HasExtraActionBar())
+	print("HasPossessBar:", HasPossessBar and HasPossessBar())
+	print("GetBonusBarIndex:", GetBonusBarIndex and GetBonusBarIndex())
+	print("GetPossessBarIndex:", GetPossessBarIndex and GetPossessBarIndex())
+	print("GetExtraBarIndex:", GetExtraBarIndex and GetExtraBarIndex())
+	print("GetNumExtraActionButtons:", GetNumExtraActionButtons and GetNumExtraActionButtons())
 	print("UnitInVehicle('player'):", UnitInVehicle and UnitInVehicle("player"))
-	for j = 1, 6 do
-		local btn = _G["OverrideActionBarButton" .. j]
-		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
-		print("OverrideActionBarButton" .. j .. ":", btn ~= nil, "slot:", slot)
+	print("IsMounted:", IsMounted and IsMounted())
+	-- ExtraActionButton (used by some TWW/12.x special states)
+	local eab = _G["ExtraActionButton1"]
+	print("ExtraActionButton1 exists:", eab ~= nil, "shown:", eab and eab:IsShown())
+	-- Skyriding / Dragonriding specific frames (12.x)
+	local skyFrames = {
+		"DragonridingBar", "SkyridingBar", "PlayerMountFrame",
+		"DragonRidingBarFrame", "VehicleActionBar",
+		"OverrideActionBar", "BonusActionBarFrame",
+	}
+	for _, name in ipairs(skyFrames) do
+		local f = _G[name]
+		if f then print(name .. ": exists shown=" .. tostring(f:IsShown())) end
 	end
-	for j = 1, 6 do
-		local btn = _G["VehicleMenuBarActionButton" .. j]
-		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
-		print("VehicleMenuBarActionButton" .. j .. ":", btn ~= nil, "slot:", slot)
-	end
-	-- ElvUI bar 1 buttons (show what slot they're currently bound to)
-	print("--- ElvUI_Bar1Button slots ---")
-	for j = 1, 6 do
-		local btn = _G["ElvUI_Bar1Button" .. j]
-		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
-		local tex = slot and GetActionTexture and GetActionTexture(slot)
-		print("  ElvUI_Bar1Button" .. j .. ":", btn ~= nil, "slot:", slot, "tex:", tex ~= nil)
-	end
-	print("--- ActionButton slots ---")
-	for j = 1, 6 do
-		local btn = _G["ActionButton" .. j]
-		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
-		local tex = slot and GetActionTexture and GetActionTexture(slot)
-		print("  ActionButton" .. j .. ":", btn ~= nil, "slot:", slot, "tex:", tex ~= nil)
-	end
-	-- Bonus bar math check
-	if bonusBar > 0 then
-		print("--- Math fallback slots (barIndex*12+j) ---")
-		for j = 1, 6 do
-			local slot = bonusBar * 12 + j
-			local tex = GetActionTexture and GetActionTexture(slot)
-			print("  slot " .. slot .. " tex:", tex ~= nil)
+	-- OverrideActionBar children with textures (potential skyriding buttons)
+	local oab = _G["OverrideActionBar"]
+	if oab then
+		local children = { oab:GetChildren() }
+		print("OverrideActionBar children:", #children)
+		for i, child in ipairs(children) do
+			local slot = child.GetAttribute and child:GetAttribute("action")
+			local tex = child.icon and child.icon:GetTexture()
+			if slot or tex then
+				print("  child" .. i .. " slot:", slot, "tex:", tex)
+			end
 		end
+	end
+	-- Scan action slots 120-145 for any with textures (covers bonus/override ranges)
+	print("--- Slot texture scan 120-145 ---")
+	for s = 120, 145 do
+		local tex = GetActionTexture and GetActionTexture(s)
+		if tex then print("  slot " .. s .. " has texture:", tex) end
 	end
 end
 

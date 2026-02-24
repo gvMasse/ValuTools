@@ -61,31 +61,41 @@ local function GetMerchantItemData(index)
 		local ok, n, t, p, _, _, _, u = pcall(_G.GetMerchantItemInfo, index)
 		if ok and type(n) == "string" then return n, t, p or 0, u end
 	end
-	-- Attempt 3: Derive name/icon from the item link via GetItemInfo.
-	-- GetMerchantItemLink is confirmed present in 12.x; GetItemInfo works if the
-	-- item is cached.  We try the full link first (better cache hit), then itemID.
-	-- If the item isn't cached yet we request it; GET_ITEM_INFO_RECEIVED will re-run UpdateList.
+	-- Attempt 3: GetMerchantItemLink is confirmed present in 12.x.
+	-- The item name is embedded in the link string ("[Name]") so we always get it.
+	-- Texture comes from GetItemInfo (async); rows show immediately with name only,
+	-- then GET_ITEM_INFO_RECEIVED fills in the icon.
 	local linkFn = _G.GetMerchantItemLink
 	           or (C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink)
 	if linkFn then
 		local ok, link = pcall(linkFn, index)
 		if ok and link then
-			local itemID = tonumber(link:match("item:(%d+)"))
-			local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
-			if infoFn and itemID then
-				-- Try full link (may already be in cache by link key)
-				local ok2, name, _, _, _, _, _, _, _, icon = pcall(infoFn, link)
-				if not (ok2 and type(name) == "string") then
-					-- Fallback: try plain itemID
-					ok2, name, _, _, _, _, _, _, _, icon = pcall(infoFn, itemID)
+			-- Name is always in the link: |H...|h[Name]|h
+			local name = link:match("%[(.-)%]")
+			if name then
+				local itemID = tonumber(link:match("item:(%d+)"))
+				local texture = nil
+				local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+				if infoFn and itemID then
+					-- Try link first (better cache hit), then itemID
+					local ok2, _, _, _, _, _, _, _, _, tex = pcall(infoFn, link)
+					if ok2 and tex then
+						texture = tex
+					else
+						local ok3, _, _, _, _, _, _, _, _, tex3 = pcall(infoFn, itemID)
+						if ok3 and tex3 then texture = tex3 end
+					end
+					-- If not cached, request async load; GET_ITEM_INFO_RECEIVED re-runs UpdateList
+					if not texture then
+						if C_Item and C_Item.RequestLoadItemDataByID then
+							pcall(C_Item.RequestLoadItemDataByID, itemID)
+						else
+							-- Calling GetItemInfo itself triggers the async request
+							pcall(infoFn, itemID)
+						end
+					end
 				end
-				if ok2 and type(name) == "string" then
-					return name, icon, 0, nil
-				end
-				-- Item not cached yet — request it; GET_ITEM_INFO_RECEIVED fires when ready
-				if C_Item and C_Item.RequestLoadItemDataByID then
-					pcall(C_Item.RequestLoadItemDataByID, itemID)
-				end
+				return name, texture, 0, nil
 			end
 		end
 	end
