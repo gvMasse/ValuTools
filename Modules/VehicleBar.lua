@@ -168,38 +168,45 @@ end
 -- Display update — reads current icon / cooldown / count for each slot
 ----------------------------------------------------------------
 local function UpdateButton(btn, slot)
+	if not btn then return end
 	if not slot or slot == 0 then
-		btn.icon:SetTexture(nil)
-		btn.count:SetText("")
-		btn.cooldown:SetCooldown(0, 0)
+		if btn.icon    then btn.icon:SetTexture(nil)  end
+		if btn.count   then btn.count:SetText("")     end
+		if btn.cooldown then btn.cooldown:SetCooldown(0, 0) end
 		return
 	end
 
 	-- Icon
 	local tex = GetActionTexture and GetActionTexture(slot)
-	btn.icon:SetTexture(tex)
+	if btn.icon then btn.icon:SetTexture(tex) end
 
 	-- Cooldown swipe + countdown
 	if GetActionCooldown and btn.cooldown then
 		local start, duration, enable = GetActionCooldown(slot)
 		if start and start > 0 and duration and duration > 0 then
-			CooldownFrame_Set(btn.cooldown, start, duration, enable or 1)
+			if CooldownFrame_Set then
+				CooldownFrame_Set(btn.cooldown, start, duration, enable or 1)
+			else
+				btn.cooldown:SetCooldown(start, duration)
+			end
 		else
 			btn.cooldown:SetCooldown(0, 0)
 		end
 	end
 
 	-- Stack / charge count
-	local db = GetDB()
-	if db and db.showCount ~= false then
-		local n = GetActionDisplayCount and GetActionDisplayCount(slot) or 0
-		if n and n > 0 then
-			btn.count:SetText(tostring(n))
+	if btn.count then
+		local db = GetDB()
+		if db and db.showCount ~= false then
+			local n = GetActionDisplayCount and GetActionDisplayCount(slot) or 0
+			if n and n > 0 then
+				btn.count:SetText(tostring(n))
+			else
+				btn.count:SetText("")
+			end
 		else
 			btn.count:SetText("")
 		end
-	else
-		btn.count:SetText("")
 	end
 end
 
@@ -379,10 +386,10 @@ local function CreateDisplayButton(parent, index)
 	local cd = CreateFrame("Cooldown", name .. "Cooldown", btn, "CooldownFrameTemplate")
 	cd:SetPoint("TOPLEFT",     btn, "TOPLEFT",     2, -2)
 	cd:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2,  2)
-	cd:SetDrawSwipe(true)
-	cd:SetSwipeColor(0, 0, 0, 0.8)
-	cd:SetDrawEdge(false)
-	cd:SetHideCountdownNumbers(false)
+	if cd.SetDrawSwipe          then cd:SetDrawSwipe(true)                end
+	if cd.SetSwipeColor         then cd:SetSwipeColor(0, 0, 0, 0.8)      end
+	if cd.SetDrawEdge           then cd:SetDrawEdge(false)                end
+	if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(false)  end
 	btn.cooldown = cd
 
 	-- Style the cooldown countdown text
@@ -415,9 +422,15 @@ VT:RegisterSubModule({
 		E:CreateMover(container, "VTVehicleBarMover", "ValuTools: Vehicle Bar",
 			nil, nil, nil, "ALL,GENERAL")
 
-		-- Create the 6 pure display buttons
+		-- Create the 6 pure display buttons (pcall per-button so one failure
+		-- doesn't abort the rest of init and leave events unregistered)
 		for i = 1, NUM_BUTTONS do
-			buttons[i] = CreateDisplayButton(container, i)
+			local ok, result = pcall(CreateDisplayButton, container, i)
+			if ok then
+				buttons[i] = result
+			else
+				E:Print("|cffff0000ValuTools:|r VehicleBar btn " .. i .. " error: " .. tostring(result))
+			end
 		end
 		LayoutBar()
 
