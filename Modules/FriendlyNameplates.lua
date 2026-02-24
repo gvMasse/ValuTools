@@ -187,6 +187,26 @@ VT:RegisterSubModule({
 				if IsEnabled() then C_Timer.After(0.5, RefreshState) end
 			end)
 		end
+
+		-- Apply name-only mode to friendly NPCs via Blizzard's nameplate unit frame mixin.
+		-- Mirrors the DFFriendlyNameplates approach: TableUtil.TrySet(self, "showOnlyName")
+		-- hides the health bar and leaves only the name text visible.
+		if NamePlateUnitFrameMixin then
+			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
+				if not IsEnabled() then return end
+				local db = GetDB()
+				if not (db and db.showNPCs) then return end
+				if not NPCShouldBeActive() then return end
+				if self:IsPlayer() then return end  -- players handled by CVar
+				local reaction = self.unit and UnitReaction("player", self.unit)
+				if not reaction or reaction < 5 then return end  -- not friendly
+				if TableUtil and TableUtil.TrySet then
+					pcall(TableUtil.TrySet, self, "showOnlyName")
+					local hb = self.HealthBarsContainer and self.HealthBarsContainer.healthBar
+					if hb then pcall(TableUtil.TrySet, hb, "showOnlyName") end
+				end
+			end)
+		end
 	end,
 
 	options = function(args)
