@@ -130,6 +130,27 @@ SlashCmdList["VTVEHICLE"] = function()
 		local tex = GetActionTexture and GetActionTexture(s)
 		if tex then print("  slot " .. s .. " has texture:", tex) end
 	end
+	-- Show what slots VT buttons actually have assigned
+	print("--- VT_VehicleBtn assigned slots ---")
+	for i = 1, 6 do
+		local btn = _G["VT_VehicleBtn" .. i]
+		if btn then
+			local slot = btn:GetAttribute("action")
+			local tex = slot and slot > 0 and GetActionTexture and GetActionTexture(slot)
+			print("  btn" .. i .. " slot:", tostring(slot), "tex:", tex and "YES" or "nil")
+		else
+			print("  btn" .. i .. ": frame not found")
+		end
+	end
+	-- Check OverrideActionBarButton1-6 action attributes
+	print("--- OverrideActionBarButton slots ---")
+	for i = 1, 6 do
+		local btn = _G["OverrideActionBarButton" .. i]
+		if btn then
+			local slot = btn:GetAttribute and btn:GetAttribute("action")
+			print("  OverrideActionBarButton" .. i .. " slot:", tostring(slot))
+		end
+	end
 end
 
 SLASH_VTNAMEPLATES1 = "/vtnameplates"

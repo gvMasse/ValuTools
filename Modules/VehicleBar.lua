@@ -266,11 +266,12 @@ local function GetBarSlots()
 	local slots = {}
 
 	-- 1) OverrideActionBarButton1..N (skyriding / override bar, 12.x primary)
+	-- Guard slot > 0: buttons exist on non-vehicle frames with action=0 which is invalid.
 	for j = 1, NUM_BUTTONS do
 		local btn = _G["OverrideActionBarButton" .. j]
 		if btn and btn.GetAttribute then
 			local slot = btn:GetAttribute("action")
-			if type(slot) == "number" then slots[#slots + 1] = slot end
+			if type(slot) == "number" and slot > 0 then slots[#slots + 1] = slot end
 		end
 	end
 	if #slots >= NUM_BUTTONS - 1 then return slots end
@@ -281,7 +282,7 @@ local function GetBarSlots()
 		local btn = _G["VehicleMenuBarActionButton" .. j]
 		if btn and btn.GetAttribute then
 			local slot = btn:GetAttribute("action")
-			if type(slot) == "number" then slots[#slots + 1] = slot end
+			if type(slot) == "number" and slot > 0 then slots[#slots + 1] = slot end
 		end
 	end
 	if #slots >= NUM_BUTTONS - 1 then return slots end
@@ -294,7 +295,7 @@ local function GetBarSlots()
 			for _, btn in ipairs(oab.actionButtons) do
 				if btn and btn.GetAttribute then
 					local slot = btn:GetAttribute("action")
-					if type(slot) == "number" then slots[#slots + 1] = slot end
+					if type(slot) == "number" and slot > 0 then slots[#slots + 1] = slot end
 				end
 			end
 		end
@@ -302,7 +303,7 @@ local function GetBarSlots()
 			for _, child in ipairs({ oab:GetChildren() }) do
 				if child and child.GetAttribute then
 					local slot = child:GetAttribute("action")
-					if type(slot) == "number" then slots[#slots + 1] = slot end
+					if type(slot) == "number" and slot > 0 then slots[#slots + 1] = slot end
 				end
 			end
 			table.sort(slots)
