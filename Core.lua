@@ -130,6 +130,9 @@ SlashCmdList["VTVEHICLE"] = function()
 		local tex = GetActionTexture and GetActionTexture(s)
 		if tex then print("  slot " .. s .. " has texture:", tex) end
 	end
+	-- VT bar frame visibility
+	local vf = _G["VT_VehicleBarFrame"]
+	print("VT_VehicleBarFrame exists:", vf ~= nil, "shown:", vf and vf:IsShown())
 	-- Show what slots VT buttons actually have assigned
 	print("--- VT_VehicleBtn assigned slots ---")
 	for i = 1, 6 do
