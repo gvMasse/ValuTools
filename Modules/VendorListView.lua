@@ -337,6 +337,19 @@ local function UpdateList()
 	-- Items whose data isn't cached yet will return nil from GetMerchantItemData;
 	-- we skip those rows but continue — GET_ITEM_INFO_RECEIVED will fire and re-run us.
 	local total    = GetNumMerchantItems()
+
+	-- Merchant data not ready yet (0 is common immediately after MERCHANT_SHOW).
+	-- Treat it the same as pending items: retry a few times before giving up.
+	if total == 0 then
+		if updateRetries < MAX_RETRIES then
+			updateRetries = updateRetries + 1
+			C_Timer.After(0.3, UpdateList)
+		else
+			updateRetries = 0
+		end
+		return
+	end
+
 	local numShown = 0
 	local pending  = false
 
