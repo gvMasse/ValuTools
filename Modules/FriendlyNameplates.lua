@@ -47,16 +47,13 @@ local function SafeGetCVar(key)
 	end
 end
 
--- Cycle nameplateStyle briefly to force the game to reload all nameplate frames.
--- This is required to make CVar changes take effect immediately (same trick used
--- by DFFriendlyNameplates and other nameplate addons).
+-- Force the nameplate system to re-evaluate CVar changes without a zone change.
+-- Setting UnitNameFriendlyPlayerName to its own current value triggers a
+-- nameplate refresh while leaving all other settings intact.
+-- (Same approach used by DFFriendlyNameplates.)
 local function ReloadNP()
-	local ns = SafeGetCVar("nameplateStyle")
-	if not ns then return end
-	SafeSetCVar("nameplateStyle", "10")
-	C_Timer.After(0.15, function()
-		SafeSetCVar("nameplateStyle", ns)
-	end)
+	local v = SafeGetCVar("UnitNameFriendlyPlayerName")
+	if v then SafeSetCVar("UnitNameFriendlyPlayerName", v) end
 end
 
 ----------------------------------------------------------------
@@ -149,6 +146,7 @@ end
 VT:RegisterSubModule({
 	init = function()
 		local ef = CreateFrame("Frame")
+		ef:RegisterEvent("PLAYER_LOGIN")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 		ef:RegisterEvent("ZONE_CHANGED")
@@ -157,13 +155,16 @@ VT:RegisterSubModule({
 		ef:SetScript("OnEvent", function(_, event, unit)
 			if event == "NAME_PLATE_UNIT_ADDED" then
 				ApplyFontToUnit(unit)
+			elseif event == "PLAYER_LOGIN" then
+				-- Apply CVars immediately on login before world loads
+				RefreshState()
 			else
 				-- Delay so IsInInstance() reflects the new zone
 				C_Timer.After(1, RefreshState)
 			end
 		end)
 
-		-- Apply on initial load so a /reload is enough to activate
+		-- Belt-and-suspenders: also apply 2 s after load
 		C_Timer.After(2, RefreshState)
 	end,
 
@@ -269,7 +270,7 @@ VT:RegisterSubModule({
 				fontSize = {
 					order = 31, type = "range", name = "Font Size",
 					desc = "Font size for friendly nameplate names.",
-					min = 6, max = 32, step = 1,
+					min = 6, max = 32, step = 0.1,
 					disabled = isDisabled,
 					get = function() return GetDB().fontSize or 12 end,
 					set = function(_, v)

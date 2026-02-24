@@ -26,13 +26,13 @@
 
 ## Bug Fixes
 
-- [ ] **Vendor Module** — Still nothing showing and blocking a little at the bottom overlaping with gold
-- [ ] **Vehicle Bar Module** — Same issues, no spell showing, no texts showing, still a biger bap between the two elements in the middle, maybe consider revert back to old method when it was showing ? (ui-12.png)
-- [ ] **Hide WQ Popup Module** — Still not fixed, showing again
-- [x] **Overall — Icon/text options** — All modules with icons now have icon size and text position/size options (ClassResources, VendorListView, CooldownManagerCenter, AbilityTimeline, VehicleBar)
+- [ ] **Vendor Module** — Size ok but no items in the list
+- [ ] **Vehicle Bar Module** — Still issues with centering with a gap of 2px instead of 1 when spacing is set to 1, no icon or text showing on the vehicle bar
+- [ ] **Hide WQ Popup Module** — The event pop still showing, this module is not working at all
+- [ ] **Overall — Icon/text options** — Add .1 granularity to every sizing (hight/width/sizespacing)
 - [ ] **Overall — Centered spacing (even count)** — not working properly still (ui-12.png)
-- [ ] **Friendly Nameplates Instanced** — not working at all (ui-11.png)
-- [ ] **Ability Timeline** — Skinning is great, some symbols ( symbole for tank, heal mecanics for exemple ) does not attach to the corresponding icons, bar should only show when event is registered, should be able to move the possition of the Ability Timeline in x/y (from anchor to screen), the bar should only have the duration of the abilities that have 10 sec left, more should be on one side of the bar, then go through the bar when 10 to 0 and disapear when itting 0 (ui-10.png)
+- [ ] **Friendly Nameplates Instanced** — Module not working, options are correct in the evlui menu but it has no effect, check DFFriendlyNameplates for implementation (ui-11.png)
+- [ ] **Ability Timeline** — Insane work, few issues still, some mini icons like emotes not attached correctly to the event corresponding (like heal/tank event emotes), icons above the bar stacking instead of being above each other (or next to if horizontal instead of vertical), add an option to define the spacing between the above 10 icons (between each other but also the bar) (ui-13.png)
 
 ### Round 2 fixes (pending in-game test)
 - [x] **Vendor Module** — Rewrote `GetMerchantItemData` with 3-tier fallback (C_MerchantFrame → legacy global → link+C_Item.GetItemInfo); increased bottom clearance 62→80px

@@ -16,6 +16,9 @@ P.ValuTools.abilityTimeline = {
 	orientation     = "VERTICAL",   -- "VERTICAL" | "HORIZONTAL"
 	inverseDir      = false,  -- flip direction of travel
 	thresholdTime   = 10,     -- seconds; abilities enter bar at this point and slide to 0
+	-- Queue (icons parked beyond the threshold)
+	queueBarGap  = 8,   -- px gap between bar edge and nearest queued icon
+	queueSpacing = 4,   -- px between queued icons
 	-- Icons
 	iconSize        = 40,
 	-- Spell name text
@@ -218,10 +221,63 @@ local function PositionIcon(f, eventID)
 	if not ok or not remaining then return end
 	remaining = math.max(remaining, 0)
 
+	-- Parked icons (beyond threshold) are handled by UpdateQueuedIconPositions
+	local threshold = db.thresholdTime or 10
+	if remaining > threshold then return end
+
 	local sz = db.iconSize or 40
 	local anchor, x, y = GetIconPositionArgs(remaining, sz, db)
 	f:ClearAllPoints()
 	f:SetPoint("CENTER", trackFrame, anchor, x, y)
+end
+
+-- Re-position all icons that are parked beyond the threshold, spreading them
+-- out in a queue that extends past the entry edge of the bar.
+-- Sorted so the icon soonest to enter (lowest remaining) is closest to the bar.
+local function UpdateQueuedIconPositions()
+	if not trackFrame then return end
+	local db = GetDB()
+	if not db then return end
+
+	local threshold  = db.thresholdTime  or 10
+	local iconSz     = db.iconSize       or 40
+	local barGap     = db.queueBarGap    or 8
+	local spacing    = db.queueSpacing   or 4
+	local horiz      = (db.orientation or "VERTICAL") == "HORIZONTAL"
+	local inverse    = db.inverseDir
+	local travelSize = db.travelSize     or 400
+
+	-- Gather parked icons
+	local parked = {}
+	for eventID, f in pairs(activeIcons) do
+		local ok, rem = pcall(C_EncounterTimeline.GetEventTimeRemaining, eventID)
+		if ok and rem and rem > threshold then
+			parked[#parked + 1] = { f = f, rem = rem }
+		end
+	end
+	if #parked == 0 then return end
+
+	-- Sort ascending: lowest remaining = closest to entering = nearest bar edge
+	table.sort(parked, function(a, b) return a.rem < b.rem end)
+
+	for i, entry in ipairs(parked) do
+		local offset = barGap + (i - 1) * (iconSz + spacing)
+		local f = entry.f
+		f:ClearAllPoints()
+		if horiz then
+			if inverse then
+				f:SetPoint("CENTER", trackFrame, "LEFT",  -offset, 0)
+			else
+				f:SetPoint("CENTER", trackFrame, "RIGHT",  offset, 0)
+			end
+		else
+			if inverse then
+				f:SetPoint("CENTER", trackFrame, "BOTTOM", 0, -offset)
+			else
+				f:SetPoint("CENTER", trackFrame, "TOP",    0,  offset)
+			end
+		end
+	end
 end
 
 ----------------------------------------------------------------
@@ -321,9 +377,11 @@ local function OnUpdate(_, dt)
 		else
 			f.Cooldown:SetText("")
 		end
-		-- Update position
+		-- Update sliding position (parked icons are handled below)
 		PositionIcon(f, eventID)
 	end
+	-- Re-position all queued/parked icons with proper spacing
+	UpdateQueuedIconPositions()
 end
 
 ----------------------------------------------------------------
@@ -553,7 +611,7 @@ VT:RegisterSubModule({
 				otherSize = {
 					order = 14, type = "range", name = "Track Thickness",
 					desc = "Size of the track perpendicular to travel (height if vertical, width if horizontal).",
-					min = 10, max = 300, step = 1,
+					min = 10, max = 300, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.otherSize or 60 end,
 					set = function(_, v)
@@ -572,12 +630,31 @@ VT:RegisterSubModule({
 					end,
 				},
 
+				-- ── Queue (icons parked beyond threshold) ───────────────
+				queueHeader = { order = 16, type = "header", name = "Queue (Beyond Threshold)" },
+				queueBarGap = {
+					order = 17, type = "range", name = "Gap from Bar Edge",
+					desc = "Distance in pixels between the bar's entry edge and the nearest queued icon.",
+					min = 0, max = 60, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.queueBarGap or 8 end,
+					set = function(_, v) E.db.ValuTools.abilityTimeline.queueBarGap = v end,
+				},
+				queueSpacing = {
+					order = 18, type = "range", name = "Icon Spacing",
+					desc = "Gap in pixels between each icon in the queue.",
+					min = 0, max = 40, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.queueSpacing or 4 end,
+					set = function(_, v) E.db.ValuTools.abilityTimeline.queueSpacing = v end,
+				},
+
 				-- ── Icons ───────────────────────────────────────────────
 				iconHeader = { order = 20, type = "header", name = "Icons" },
 				iconSize = {
 					order = 21, type = "range", name = "Icon Size",
 					desc = "Square size of each ability icon in pixels.",
-					min = 10, max = 80, step = 1,
+					min = 10, max = 80, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.iconSize or 40 end,
 					set = function(_, v)

@@ -184,7 +184,7 @@ VT:RegisterSubModule({
 					type = "range",
 					name = "Duration Text Size",
 					desc = "Override the cooldown/duration text size on detached debuffs only. Set to 0 to use ElvUI's default.",
-					min = 0, max = 32, step = 1,
+					min = 0, max = 32, step = 0.1,
 					disabled = function() return not E.db.ValuTools.detachedDebuffs.enable end,
 					get = function() return E.db.ValuTools.detachedDebuffs.durationFontSize end,
 					set = function(_, v)

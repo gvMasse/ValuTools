@@ -33,16 +33,26 @@ local function GetNumMerchantItems()
 end
 
 local function GetMerchantItemData(index)
-	-- Attempt 1: 12.x C_MerchantFrame namespace (table return with named fields)
+	-- Attempt 1: C_MerchantFrame namespace (12.x).
+	-- In some builds this returns a table; in others it returns positional values
+	-- (name, texture, price, qty, numAvail, isPurchasable, isUsable, ...).
+	-- We capture all positional slots and detect which form we got.
 	if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
-		local ok, info = pcall(C_MerchantFrame.GetMerchantItemInfo, index)
-		if ok and info then
-			local name = info.name or info.itemName
-			if name then
-				return name,
-				       info.texture or info.icon or info.iconFileDataID,
-				       info.price or info.cost or 0,
-				       info.isUsable
+		local ok, n, t, p, _, _, _, u = pcall(C_MerchantFrame.GetMerchantItemInfo, index)
+		if ok then
+			if type(n) == "table" then
+				-- Named-field table return
+				local info = n
+				local name = info.name or info.itemName
+				if name then
+					return name,
+					       info.texture or info.icon or info.iconFileDataID,
+					       info.price or info.cost or 0,
+					       info.isUsable
+				end
+			elseif type(n) == "string" then
+				-- Positional return (most common in 12.x)
+				return n, t, p or 0, u
 			end
 		end
 	end
@@ -53,22 +63,21 @@ local function GetMerchantItemData(index)
 	end
 	-- Attempt 3: Derive name/icon from the item link via C_Item.GetItemInfo
 	--            (fallback when merchant item-info APIs are unavailable in 12.x)
-	local linkFn = GetMerchantItemLink
+	local linkFn = _G.GetMerchantItemLink
 	           or (C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink)
 	if linkFn then
 		local ok, link = pcall(linkFn, index)
 		if ok and link then
 			local itemID = tonumber(link:match("item:(%d+)"))
 			if itemID then
-				local infoFn = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+				local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
 				if infoFn then
 					local ok2, name, _, _, _, _, _, _, _, icon = pcall(infoFn, itemID)
 					if ok2 and type(name) == "string" then
-						-- Price unknown via this path; GetMerchantItemInfo may still work
 						local price = 0
-						if _G.GetMerchantItemInfo then
-							local ok3, _, _, p = pcall(_G.GetMerchantItemInfo, index)
-							if ok3 and p then price = p end
+						if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
+							local ok3, _, _, pr = pcall(C_MerchantFrame.GetMerchantItemInfo, index)
+							if ok3 and type(pr) == "number" then price = pr end
 						end
 						return name, icon, price, nil
 					end
@@ -484,7 +493,7 @@ VT:RegisterSubModule({
 				rowHeight = {
 					order = 11, type = "range", name = "Row Height",
 					desc = "Height of each item row in pixels.",
-					min = 24, max = 80, step = 1,
+					min = 24, max = 80, step = 0.1,
 					get = function() return E.db.ValuTools.vendorList.rowHeight or 44 end,
 					set = function(_, v)
 						E.db.ValuTools.vendorList.rowHeight = v
@@ -494,7 +503,7 @@ VT:RegisterSubModule({
 				iconSize = {
 					order = 12, type = "range", name = "Icon Size",
 					desc = "Size of the item icon within each row.",
-					min = 16, max = 64, step = 1,
+					min = 16, max = 64, step = 0.1,
 					get = function() return E.db.ValuTools.vendorList.iconSize or 32 end,
 					set = function(_, v)
 						E.db.ValuTools.vendorList.iconSize = v

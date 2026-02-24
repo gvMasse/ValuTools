@@ -206,8 +206,9 @@ local function UpdateButtons(_, dt)
 		local btn = buttons[i]
 		if btn then
 			local slot = btn:GetAttribute("action")
-			if slot and HasAction(slot) then
-				btn.icon:SetTexture(GetActionTexture(slot))
+			local tex = slot and GetActionTexture and GetActionTexture(slot)
+			if tex then
+				btn.icon:SetTexture(tex)
 				local start, duration, enable = GetActionCooldown(slot)
 				if start and duration and enable then
 					btn.cooldown:SetCooldown(start, duration)
@@ -257,66 +258,91 @@ local function UpdateButtons(_, dt)
 end
 
 ----------------------------------------------------------------
+-- Collect the current vehicle/override action slots from Blizzard's bar.
+-- Priority: named override bar buttons → named vehicle bar buttons →
+--           OverrideActionBar children → bar-index math (last resort).
+----------------------------------------------------------------
+local function GetBarSlots()
+	local slots = {}
+
+	-- 1) OverrideActionBarButton1..N (skyriding / override bar, 12.x primary)
+	for j = 1, NUM_BUTTONS do
+		local btn = _G["OverrideActionBarButton" .. j]
+		if btn and btn.GetAttribute then
+			local slot = btn:GetAttribute("action")
+			if type(slot) == "number" then slots[#slots + 1] = slot end
+		end
+	end
+	if #slots >= NUM_BUTTONS - 1 then return slots end
+
+	-- 2) VehicleMenuBarActionButton1..N (old vehicle bar)
+	slots = {}
+	for j = 1, NUM_BUTTONS do
+		local btn = _G["VehicleMenuBarActionButton" .. j]
+		if btn and btn.GetAttribute then
+			local slot = btn:GetAttribute("action")
+			if type(slot) == "number" then slots[#slots + 1] = slot end
+		end
+	end
+	if #slots >= NUM_BUTTONS - 1 then return slots end
+
+	-- 3) Scan OverrideActionBar children (catches renamed children in 12.x)
+	slots = {}
+	local oab = _G["OverrideActionBar"]
+	if oab then
+		if oab.actionButtons then
+			for _, btn in ipairs(oab.actionButtons) do
+				if btn and btn.GetAttribute then
+					local slot = btn:GetAttribute("action")
+					if type(slot) == "number" then slots[#slots + 1] = slot end
+				end
+			end
+		end
+		if #slots == 0 then
+			for _, child in ipairs({ oab:GetChildren() }) do
+				if child and child.GetAttribute then
+					local slot = child:GetAttribute("action")
+					if type(slot) == "number" then slots[#slots + 1] = slot end
+				end
+			end
+			table.sort(slots)
+		end
+	end
+	if #slots >= NUM_BUTTONS - 1 then return slots end
+
+	-- 4) Bar-index math fallback
+	slots = {}
+	local barIndex
+	if HasVehicleActionBar  and HasVehicleActionBar()  and GetVehicleBarIndex  then barIndex = GetVehicleBarIndex()  end
+	if not barIndex and HasOverrideActionBar and HasOverrideActionBar() and GetOverrideBarIndex then barIndex = GetOverrideBarIndex() end
+	if not barIndex and GetBonusBarIndex then barIndex = GetBonusBarIndex() end
+	if barIndex and barIndex > 0 then
+		for j = 1, NUM_BUTTONS - 1 do slots[#slots + 1] = (barIndex - 1) * 12 + j end
+		slots[NUM_BUTTONS] = (barIndex - 1) * 12 + 12
+	end
+
+	return slots
+end
+
+----------------------------------------------------------------
 -- Map buttons to vehicle/override bar action slots
 ----------------------------------------------------------------
 local function AssignActions()
 	if InCombatLockdown() then return end
 
-	local barIndex
-	if HasVehicleActionBar and HasVehicleActionBar() and GetVehicleBarIndex then
-		barIndex = GetVehicleBarIndex()
-	elseif HasOverrideActionBar and HasOverrideActionBar() and GetOverrideBarIndex then
-		barIndex = GetOverrideBarIndex()
-	elseif GetBonusBarIndex then
-		barIndex = GetBonusBarIndex()
-	end
-
-	if barIndex and barIndex > 0 then
-		-- Buttons 1-5: abilities 1-5 on the bar; button 6: slot 12 (exit vehicle)
-		for i = 1, NUM_BUTTONS - 1 do
-			local slot = (barIndex - 1) * 12 + i
+	local slots = GetBarSlots()
+	for i = 1, NUM_BUTTONS - 1 do
+		local slot = slots[i]
+		if slot then
 			buttons[i]:SetAttribute("type", "action")
 			buttons[i]:SetAttribute("action", slot)
 		end
+	end
+	-- Button 6 → last slot in the list (exit vehicle / dismount)
+	local exitSlot = slots[NUM_BUTTONS] or slots[#slots]
+	if exitSlot then
 		buttons[NUM_BUTTONS]:SetAttribute("type", "action")
-		buttons[NUM_BUTTONS]:SetAttribute("action", (barIndex - 1) * 12 + 12)
-	else
-		-- Fallback: read slots from OverrideActionBar (skyriding / 12.x)
-		local oab = _G["OverrideActionBar"]
-		if oab then
-			local slots = {}
-
-			-- Prefer the explicit actionButtons table (older structure)
-			if oab.actionButtons then
-				for _, btn in ipairs(oab.actionButtons) do
-					if btn and btn.GetAttribute then
-						local slot = btn:GetAttribute("action")
-						if slot then slots[#slots + 1] = slot end
-					end
-				end
-			end
-
-			-- If that yielded nothing, scan all children for action buttons (12.x)
-			if #slots == 0 then
-				for _, child in ipairs({oab:GetChildren()}) do
-					if child and child.GetAttribute then
-						local slot = child:GetAttribute("action")
-						if slot then slots[#slots + 1] = slot end
-					end
-				end
-				table.sort(slots) -- order numerically so abilities come before the exit slot
-			end
-
-			for i = 1, math.min(NUM_BUTTONS - 1, #slots) do
-				buttons[i]:SetAttribute("type", "action")
-				buttons[i]:SetAttribute("action", slots[i])
-			end
-			-- Button 6 → last slot (exit / dismount)
-			if slots[#slots] then
-				buttons[NUM_BUTTONS]:SetAttribute("type", "action")
-				buttons[NUM_BUTTONS]:SetAttribute("action", slots[#slots])
-			end
-		end
+		buttons[NUM_BUTTONS]:SetAttribute("action", exitSlot)
 	end
 
 	-- Read and abbreviate keybind text for all buttons
@@ -512,13 +538,13 @@ VT:RegisterSubModule({
 					end,
 				},
 				buttonSize = {
-					order = 3, type = "range", name = "Button Size", min = 20, max = 64, step = 1,
+					order = 3, type = "range", name = "Button Size", min = 20, max = 64, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.buttonSize end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.buttonSize = v; LayoutBar() end,
 				},
 				buttonSpacing = {
-					order = 4, type = "range", name = "Button Spacing", min = 0, max = 20, step = 1,
+					order = 4, type = "range", name = "Button Spacing", min = 0, max = 20, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.buttonSpacing end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.buttonSpacing = v; LayoutBar() end,
@@ -548,19 +574,19 @@ VT:RegisterSubModule({
 					set = function(_, v) E.db.ValuTools.vehicleBar.keybindAnchor = v; RefreshButtonTextLayout() end,
 				},
 				keybindOffsetX = {
-					order = 10, type = "range", name = "X Offset", min = -30, max = 30, step = 1,
+					order = 10, type = "range", name = "X Offset", min = -30, max = 30, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.keybindOffsetX or -1 end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.keybindOffsetX = v; RefreshButtonTextLayout() end,
 				},
 				keybindOffsetY = {
-					order = 11, type = "range", name = "Y Offset", min = -30, max = 30, step = 1,
+					order = 11, type = "range", name = "Y Offset", min = -30, max = 30, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.keybindOffsetY or -2 end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.keybindOffsetY = v; RefreshButtonTextLayout() end,
 				},
 				keybindFontSize = {
-					order = 12, type = "range", name = "Font Size", min = 6, max = 20, step = 1,
+					order = 12, type = "range", name = "Font Size", min = 6, max = 20, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.keybindFontSize or 10 end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.keybindFontSize = v; RefreshButtonTextLayout() end,
@@ -574,19 +600,19 @@ VT:RegisterSubModule({
 					set = function(_, v) E.db.ValuTools.vehicleBar.countAnchor = v; RefreshButtonTextLayout() end,
 				},
 				countOffsetX = {
-					order = 15, type = "range", name = "X Offset", min = -30, max = 30, step = 1,
+					order = 15, type = "range", name = "X Offset", min = -30, max = 30, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.countOffsetX or -1 end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.countOffsetX = v; RefreshButtonTextLayout() end,
 				},
 				countOffsetY = {
-					order = 16, type = "range", name = "Y Offset", min = -30, max = 30, step = 1,
+					order = 16, type = "range", name = "Y Offset", min = -30, max = 30, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.countOffsetY or 2 end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.countOffsetY = v; RefreshButtonTextLayout() end,
 				},
 				countFontSize = {
-					order = 17, type = "range", name = "Font Size", min = 6, max = 20, step = 1,
+					order = 17, type = "range", name = "Font Size", min = 6, max = 20, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.countFontSize or 12 end,
 					set = function(_, v) E.db.ValuTools.vehicleBar.countFontSize = v; RefreshButtonTextLayout() end,
@@ -594,7 +620,7 @@ VT:RegisterSubModule({
 				-- ── Cooldown ──────────────────────────────────────────────
 				cooldownHeader = { order = 18, type = "header", name = "Cooldown Countdown" },
 				cooldownFontSize = {
-					order = 19, type = "range", name = "Font Size", min = 6, max = 30, step = 1,
+					order = 19, type = "range", name = "Font Size", min = 6, max = 30, step = 0.1,
 					desc = "Size of the countdown number shown during a cooldown.",
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.cooldownFontSize or 14 end,
