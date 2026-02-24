@@ -201,6 +201,22 @@ VT:RegisterSubModule({
 				TableUtil.TrySet(self, "showOnlyName")
 			end)
 		end
+
+		-- Second hook: UpdateNameClassColor fires after OnUnitSet and is where the
+		-- health bar's showOnlyName flag must be set (DFFriendlyNameplates approach).
+		-- C_NamePlate.GetNamePlateForUnit returns nil for forbidden (allied) nameplates
+		-- and a frame for accessible (enemy) nameplates — so "not np" = allied unit.
+		if NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.UpdateNameClassColor then
+			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
+				if not IsEnabled() then return end
+				local db = GetDB()
+				if not (db and db.showNPCs) then return end
+				if not NPCShouldBeActive() then return end
+				if self:IsPlayer() then return end
+				if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
+				TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
+			end)
+		end
 	end,
 
 	options = function(args)
