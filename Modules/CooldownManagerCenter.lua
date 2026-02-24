@@ -7,6 +7,7 @@ local VT = E:GetModule("ValuTools")
 P.ValuTools.cooldownCenter = {
 	enable     = false,
 	skinIcons  = true,
+	iconSize   = 0,   -- 0 = Blizzard default
 	cdFontSize = 11,
 	ctFontSize = 11,
 	-- Cooldown countdown text position (relative to icon area)
@@ -51,6 +52,26 @@ end
 ----------------------------------------------------------------
 -- Skinning
 ----------------------------------------------------------------
+local function ResizeIcons()
+	local db = GetDB()
+	local sz = db and db.iconSize
+	if not sz or sz <= 0 then return end   -- 0 = keep Blizzard default
+	for _, viewerName in ipairs(VIEWERS) do
+		local viewer = _G[viewerName]
+		if viewer then
+			for _, child in ipairs({ viewer:GetChildren() }) do
+				if child and child.Icon then
+					child:SetSize(sz, sz)
+					-- Cooldown swipe must match the icon frame size
+					if child.Cooldown then
+						child.Cooldown:SetAllPoints(child.Icon or child)
+					end
+				end
+			end
+		end
+	end
+end
+
 local function SkinIcon(childFrame)
 	if not childFrame then return end
 
@@ -313,6 +334,7 @@ end
 ----------------------------------------------------------------
 local function RefreshAll()
 	if not IsEnabled() then return end
+	ResizeIcons()   -- resize first so centering uses the new dimensions
 	SkinAll()
 	StyleAllTexts()
 	CenterWrappedRows("EssentialCooldownViewer")
@@ -406,6 +428,17 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.cooldownCenter.skinIcons = v
 						if IsEnabled() then SkinAll() end
+					end,
+				},
+				iconSize = {
+					order = 3.5, type = "range", name = "Icon Size",
+					desc = "Override icon size in pixels. Set to 0 to keep Blizzard's default size.",
+					min = 0, max = 64, step = 0.1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.cooldownCenter.iconSize or 0 end,
+					set = function(_, v)
+						E.db.ValuTools.cooldownCenter.iconSize = v
+						if IsEnabled() then RefreshAll() end
 					end,
 				},
 
