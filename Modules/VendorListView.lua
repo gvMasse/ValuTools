@@ -89,11 +89,13 @@ local function GetMerchantItemData(index)
 				local texture = nil
 				local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
 				if infoFn and itemID then
-					local ok2, _, _, _, _, _, _, _, _, tex = pcall(infoFn, link)
+					-- GetItemInfo: name,link,quality,iLevel,reqLevel,class,subclass,maxStack,equipSlot,icon,...
+					-- pcall prepends ok, so icon is return 10 → need 9 underscores before it.
+					local ok2, _, _, _, _, _, _, _, _, _, tex = pcall(infoFn, link)
 					if ok2 and tex then
 						texture = tex
 					else
-						local ok3, _, _, _, _, _, _, _, _, tex3 = pcall(infoFn, itemID)
+						local ok3, _, _, _, _, _, _, _, _, _, tex3 = pcall(infoFn, itemID)
 						if ok3 and tex3 then texture = tex3 end
 					end
 					if not texture then
