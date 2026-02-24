@@ -286,7 +286,25 @@ local function GetBarSlots()
 	end
 	if #slots >= NUM_BUTTONS - 1 then return slots end
 
-	-- 3) Scan OverrideActionBar children (catches renamed children in 12.x)
+	-- 3) Bonus bar active (skyriding, class forms, etc.):
+	-- Read slots directly from ElvUI's bar 1 buttons or Blizzard's ActionButton1-N.
+	-- These frames already have their action attribute set to the correct bonus-bar slot
+	-- by ElvUI's / Blizzard's own paging system — far more reliable than math.
+	if GetBonusBarIndex and GetBonusBarIndex() > 0 then
+		slots = {}
+		for j = 1, NUM_BUTTONS do
+			local btn = _G["ElvUI_Bar1Button" .. j] or _G["ActionButton" .. j]
+			if btn and btn.GetAttribute then
+				local slot = btn:GetAttribute("action")
+				if type(slot) == "number" and slot > 0 then
+					slots[#slots + 1] = slot
+				end
+			end
+		end
+		if #slots >= 1 then return slots end
+	end
+
+	-- 4) Scan OverrideActionBar children (catches renamed children in 12.x)
 	slots = {}
 	local oab = _G["OverrideActionBar"]
 	if oab then
@@ -310,15 +328,18 @@ local function GetBarSlots()
 	end
 	if #slots >= NUM_BUTTONS - 1 then return slots end
 
-	-- 4) Bar-index math fallback
+	-- 5) Bar-index math fallback.
+	-- For bonus bars the correct offset is barIndex * 12 (not (barIndex-1) * 12).
+	-- e.g. GetBonusBarIndex()=11 (skyriding) → slot 133..144.
 	slots = {}
 	local barIndex
 	if HasVehicleActionBar  and HasVehicleActionBar()  and GetVehicleBarIndex  then barIndex = GetVehicleBarIndex()  end
 	if not barIndex and HasOverrideActionBar and HasOverrideActionBar() and GetOverrideBarIndex then barIndex = GetOverrideBarIndex() end
 	if not barIndex and GetBonusBarIndex then barIndex = GetBonusBarIndex() end
 	if barIndex and barIndex > 0 then
-		for j = 1, NUM_BUTTONS - 1 do slots[#slots + 1] = (barIndex - 1) * 12 + j end
-		slots[NUM_BUTTONS] = (barIndex - 1) * 12 + 12
+		for j = 1, NUM_BUTTONS do
+			slots[#slots + 1] = barIndex * 12 + j
+		end
 	end
 
 	return slots

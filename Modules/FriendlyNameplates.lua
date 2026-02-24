@@ -159,13 +159,32 @@ VT:RegisterSubModule({
 				-- Apply CVars immediately on login before world loads
 				RefreshState()
 			else
-				-- Delay so IsInInstance() reflects the new zone
+				-- Delay so IsInInstance() reflects the new zone.
+				-- ElvUI initialises nameplates at ~1 s; we apply at 1, 3, and 6 s
+				-- to win any race where ElvUI re-sets CVars after us.
 				C_Timer.After(1, RefreshState)
+				C_Timer.After(3, RefreshState)
+				C_Timer.After(6, RefreshState)
 			end
 		end)
 
-		-- Belt-and-suspenders: also apply 2 s after load
+		-- Belt-and-suspenders: also apply several seconds after initial load
 		C_Timer.After(2, RefreshState)
+		C_Timer.After(5, RefreshState)
+
+		-- Hook ElvUI's nameplate module update if accessible,
+		-- so we re-apply CVars every time ElvUI touches nameplate settings.
+		local NP = E:GetModule("NamePlates")
+		if NP and NP.Update then
+			hooksecurefunc(NP, "Update", function()
+				if IsEnabled() then RefreshState() end
+			end)
+		end
+		if NP and NP.Enable then
+			hooksecurefunc(NP, "Enable", function()
+				if IsEnabled() then C_Timer.After(0.5, RefreshState) end
+			end)
+		end
 	end,
 
 	options = function(args)

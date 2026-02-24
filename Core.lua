@@ -89,7 +89,8 @@ SlashCmdList["VTVEHICLE"] = function()
 	print("=== VT Vehicle Debug ===")
 	print("HasVehicleActionBar:", HasVehicleActionBar and HasVehicleActionBar())
 	print("HasOverrideActionBar:", HasOverrideActionBar and HasOverrideActionBar())
-	print("GetBonusBarIndex:", GetBonusBarIndex and GetBonusBarIndex())
+	local bonusBar = GetBonusBarIndex and GetBonusBarIndex() or 0
+	print("GetBonusBarIndex:", bonusBar)
 	print("UnitInVehicle('player'):", UnitInVehicle and UnitInVehicle("player"))
 	for j = 1, 6 do
 		local btn = _G["OverrideActionBarButton" .. j]
@@ -101,18 +102,77 @@ SlashCmdList["VTVEHICLE"] = function()
 		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
 		print("VehicleMenuBarActionButton" .. j .. ":", btn ~= nil, "slot:", slot)
 	end
-	-- Check OverrideActionBar children
-	local oab = _G["OverrideActionBar"]
-	print("OverrideActionBar exists:", oab ~= nil)
-	if oab then
-		local children = { oab:GetChildren() }
-		print("OverrideActionBar child count:", #children)
-		for i, child in ipairs(children) do
-			local slot = child.GetAttribute and child:GetAttribute("action")
-			local tex = child.icon and child.icon:GetTexture()
-			print("  child" .. i .. " slot:", slot, "tex:", tex)
-			if i >= 8 then print("  ... (truncated)"); break end
+	-- ElvUI bar 1 buttons (show what slot they're currently bound to)
+	print("--- ElvUI_Bar1Button slots ---")
+	for j = 1, 6 do
+		local btn = _G["ElvUI_Bar1Button" .. j]
+		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
+		local tex = slot and GetActionTexture and GetActionTexture(slot)
+		print("  ElvUI_Bar1Button" .. j .. ":", btn ~= nil, "slot:", slot, "tex:", tex ~= nil)
+	end
+	print("--- ActionButton slots ---")
+	for j = 1, 6 do
+		local btn = _G["ActionButton" .. j]
+		local slot = btn and btn.GetAttribute and btn:GetAttribute("action")
+		local tex = slot and GetActionTexture and GetActionTexture(slot)
+		print("  ActionButton" .. j .. ":", btn ~= nil, "slot:", slot, "tex:", tex ~= nil)
+	end
+	-- Bonus bar math check
+	if bonusBar > 0 then
+		print("--- Math fallback slots (barIndex*12+j) ---")
+		for j = 1, 6 do
+			local slot = bonusBar * 12 + j
+			local tex = GetActionTexture and GetActionTexture(slot)
+			print("  slot " .. slot .. " tex:", tex ~= nil)
 		end
+	end
+end
+
+SLASH_VTNAMEPLATES1 = "/vtnameplates"
+SlashCmdList["VTNAMEPLATES"] = function()
+	print("=== VT Nameplate Debug ===")
+	local function gcv(k)
+		if C_CVar and C_CVar.GetCVar then return C_CVar.GetCVar(k) end
+		if GetCVar then return GetCVar(k) end
+	end
+	print("nameplateshowfriendlyPlayers:", gcv("nameplateshowfriendlyPlayers"))
+	print("nameplateShowOnlyNameForFriendlyPlayerUnits:", gcv("nameplateShowOnlyNameForFriendlyPlayerUnits"))
+	print("nameplateUseClassColorForFriendlyPlayerUnitNames:", gcv("nameplateUseClassColorForFriendlyPlayerUnitNames"))
+	print("nameplateShowFriends:", gcv("nameplateShowFriends"))
+	print("UnitNameFriendlyPlayerName:", gcv("UnitNameFriendlyPlayerName"))
+	local inInst, instType = IsInInstance()
+	print("IsInInstance:", inInst, instType)
+	local NP = E and E:GetModule("NamePlates")
+	print("ElvUI NamePlates module:", NP ~= nil)
+	if NP then
+		print("  NP.Update:", NP.Update ~= nil)
+		print("  NP.Enable:", NP.Enable ~= nil)
+	end
+end
+
+SLASH_VTWQ1 = "/vtwq"
+SlashCmdList["VTWQ"] = function()
+	print("=== VT Hide WQ Debug ===")
+	print("C_QuestLog.AddWorldQuestWatch:", C_QuestLog and C_QuestLog.AddWorldQuestWatch ~= nil)
+	print("C_QuestLog.GetNumQuestWatches:", C_QuestLog and C_QuestLog.GetNumQuestWatches ~= nil)
+	print("C_QuestLog.GetQuestWatchInfo:", C_QuestLog and C_QuestLog.GetQuestWatchInfo ~= nil)
+	print("C_SuperTrack.SetSuperTrackedQuestID:", C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID ~= nil)
+	print("C_SuperTrack.SetSuperTrackedContent:", C_SuperTrack and C_SuperTrack.SetSuperTrackedContent ~= nil)
+	print("C_ContentTracking.SetTrackedContent:", C_ContentTracking and C_ContentTracking.SetTrackedContent ~= nil)
+	print("QuestUtil.TrackWorldQuest:", QuestUtil and QuestUtil.TrackWorldQuest ~= nil)
+	-- Check banner frames
+	local banners = {
+		"ObjectiveTrackerBonusBannerFrame", "BonusObjectiveBannerFrame",
+		"QuestBonusObjectiveFrame", "BonusObjectiveTrackerProgressBar",
+		"ObjectiveTrackerFrame",
+	}
+	for _, name in ipairs(banners) do
+		local f = _G[name]
+		print(name .. ":", f ~= nil, f and f:IsShown() and "SHOWN" or "hidden")
+	end
+	if _G["ObjectiveTrackerFrame"] then
+		local children = { _G["ObjectiveTrackerFrame"]:GetChildren() }
+		print("ObjectiveTrackerFrame child count:", #children)
 	end
 end
 

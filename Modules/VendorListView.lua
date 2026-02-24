@@ -61,26 +61,30 @@ local function GetMerchantItemData(index)
 		local ok, n, t, p, _, _, _, u = pcall(_G.GetMerchantItemInfo, index)
 		if ok and type(n) == "string" then return n, t, p or 0, u end
 	end
-	-- Attempt 3: Derive name/icon from the item link via C_Item.GetItemInfo
-	--            (fallback when merchant item-info APIs are unavailable in 12.x)
+	-- Attempt 3: Derive name/icon from the item link via GetItemInfo.
+	-- GetMerchantItemLink is confirmed present in 12.x; GetItemInfo works if the
+	-- item is cached.  We try the full link first (better cache hit), then itemID.
+	-- If the item isn't cached yet we request it; GET_ITEM_INFO_RECEIVED will re-run UpdateList.
 	local linkFn = _G.GetMerchantItemLink
 	           or (C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink)
 	if linkFn then
 		local ok, link = pcall(linkFn, index)
 		if ok and link then
 			local itemID = tonumber(link:match("item:(%d+)"))
-			if itemID then
-				local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
-				if infoFn then
-					local ok2, name, _, _, _, _, _, _, _, icon = pcall(infoFn, itemID)
-					if ok2 and type(name) == "string" then
-						local price = 0
-						if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
-							local ok3, _, _, pr = pcall(C_MerchantFrame.GetMerchantItemInfo, index)
-							if ok3 and type(pr) == "number" then price = pr end
-						end
-						return name, icon, price, nil
-					end
+			local infoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+			if infoFn and itemID then
+				-- Try full link (may already be in cache by link key)
+				local ok2, name, _, _, _, _, _, _, _, icon = pcall(infoFn, link)
+				if not (ok2 and type(name) == "string") then
+					-- Fallback: try plain itemID
+					ok2, name, _, _, _, _, _, _, _, icon = pcall(infoFn, itemID)
+				end
+				if ok2 and type(name) == "string" then
+					return name, icon, 0, nil
+				end
+				-- Item not cached yet — request it; GET_ITEM_INFO_RECEIVED fires when ready
+				if C_Item and C_Item.RequestLoadItemDataByID then
+					pcall(C_Item.RequestLoadItemDataByID, itemID)
 				end
 			end
 		end
@@ -309,26 +313,34 @@ local function UpdateList()
 		return
 	end
 
+	-- Use the actual merchant total so we don't stop at the first uncached item.
+	-- Items whose data isn't cached yet will return nil from GetMerchantItemData;
+	-- we skip those rows but continue — GET_ITEM_INFO_RECEIVED will fire and re-run us.
+	local total    = GetNumMerchantItems()
 	local numShown = 0
-	for i, row in ipairs(rows) do
-		if PopulateRow(row, i) then
-			row:Show()
-			numShown = i
+	local pending  = false
+
+	for i = 1, math.min(total, MAX_ROWS) do
+		if PopulateRow(rows[i], i) then
+			rows[i]:Show()
+			numShown = numShown + 1
 		else
-			-- No item at slot i — hide this and all remaining rows
-			for j = i, #rows do
-				rows[j]:Hide()
-				rows[j].itemIndex = nil
-			end
-			break
+			rows[i]:Hide()
+			rows[i].itemIndex = nil
+			pending = true
 		end
+	end
+
+	-- Hide rows beyond the current merchant's item count
+	for i = total + 1, #rows do
+		rows[i]:Hide()
+		rows[i].itemIndex = nil
 	end
 
 	scrollChild:SetHeight(math.max(1, numShown * GetVendorRowHeight()))
 
-	-- Merchant item data often isn't ready on the first MERCHANT_SHOW frame.
-	-- Retry until items appear (MERCHANT_UPDATE may never fire on some vendors).
-	if numShown == 0 and updateRetries < MAX_RETRIES then
+	-- Retry a few times in case some items arrived after MERCHANT_SHOW
+	if pending and updateRetries < MAX_RETRIES then
 		updateRetries = updateRetries + 1
 		C_Timer.After(0.3, UpdateList)
 	else
@@ -430,6 +442,7 @@ VT:RegisterSubModule({
 		f:RegisterEvent("MERCHANT_SHOW")
 		f:RegisterEvent("MERCHANT_UPDATE")
 		f:RegisterEvent("MERCHANT_CLOSED")
+		f:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 		f:SetScript("OnEvent", function(_, event)
 			-- Always build the frame/toggle button so it's available
 			if event == "MERCHANT_SHOW" then
@@ -450,6 +463,12 @@ VT:RegisterSubModule({
 				end
 			elseif event == "MERCHANT_UPDATE" then
 				if listFrame and listFrame:IsShown() then
+					UpdateList()
+				end
+			elseif event == "GET_ITEM_INFO_RECEIVED" then
+				-- Item data just arrived from the server — re-fill any blank rows
+				if listFrame and listFrame:IsShown() then
+					updateRetries = 0
 					UpdateList()
 				end
 			elseif event == "MERCHANT_CLOSED" then
