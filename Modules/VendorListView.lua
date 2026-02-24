@@ -23,11 +23,29 @@ local PlayerHasToy = PlayerHasToy or (C_ToyBox and C_ToyBox.HasToy)
 -- Lazy API helpers — evaluated at call time so we always get whatever exists
 -- in the running client version (12.x moved these into C_MerchantFrame).
 local function GetNumMerchantItems()
-	if C_MerchantFrame and C_MerchantFrame.GetNumMerchantItems then
-		return C_MerchantFrame.GetNumMerchantItems()
+	-- Try all known API name variants across WoW versions
+	if C_MerchantFrame then
+		if C_MerchantFrame.GetNumMerchantItems then return C_MerchantFrame.GetNumMerchantItems() end
+		if C_MerchantFrame.GetMerchantNumItems then return C_MerchantFrame.GetMerchantNumItems() end
 	end
-	if _G.GetMerchantNumItems then
-		return _G.GetMerchantNumItems()
+	if _G.GetMerchantNumItems  then return _G.GetMerchantNumItems()  end
+	if _G.GetNumMerchantItems  then return _G.GetNumMerchantItems()  end
+
+	-- Last resort: count by probing GetMerchantItemLink until it returns nil.
+	-- GetMerchantItemLink is confirmed to work in 12.x (see debug-1 screenshot).
+	local linkFn = _G.GetMerchantItemLink
+	           or (C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink)
+	if linkFn then
+		local count = 0
+		for i = 1, 200 do
+			local ok, link = pcall(linkFn, i)
+			if ok and link and link ~= "" then
+				count = i
+			else
+				break
+			end
+		end
+		if count > 0 then return count end
 	end
 	return 0
 end
