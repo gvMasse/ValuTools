@@ -147,7 +147,7 @@ SlashCmdList["VTVEHICLE"] = function()
 	for i = 1, 6 do
 		local btn = _G["OverrideActionBarButton" .. i]
 		if btn then
-			local slot = btn:GetAttribute and btn:GetAttribute("action")
+			local slot = btn.GetAttribute and btn:GetAttribute("action")
 			print("  OverrideActionBarButton" .. i .. " slot:", tostring(slot))
 		end
 	end
