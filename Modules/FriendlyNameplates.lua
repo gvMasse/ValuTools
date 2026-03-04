@@ -139,21 +139,29 @@ end
 ----------------------------------------------------------------
 -- NPC name-only: hide non-name elements on a friendly NPC plate
 ----------------------------------------------------------------
+local function TryHide(obj)
+	if obj and obj.Hide then pcall(obj.Hide, obj) end
+end
+
+local function HideNPCExtras(uf)
+	-- Blizzard default nameplate frame fields
+	TryHide(uf.HealthBarsContainer)
+	TryHide(uf.castBar)
+	TryHide(uf.CastBar)
+	TryHide(uf.ClassificationFrame)
+	-- ElvUI oUF nameplate frame fields
+	TryHide(uf.Health)
+	TryHide(uf.Castbar)
+	TryHide(uf.Power)
+end
+
 local function MakeNPCNameOnly(unit)
 	if not NPCShouldBeActive() then return end
 	if UnitIsPlayer(unit) then return end
 	local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
 	local uf = plate and plate.unitFrame
 	if not uf then return end
-	-- Blizzard default nameplate frame fields
-	if uf.HealthBarsContainer then uf.HealthBarsContainer:Hide() end
-	if uf.castBar             then uf.castBar:Hide()             end
-	if uf.CastBar             then uf.CastBar:Hide()             end
-	if uf.ClassificationFrame then uf.ClassificationFrame:Hide() end
-	-- ElvUI oUF nameplate frame fields
-	if uf.Health  then uf.Health:Hide()  end
-	if uf.Castbar then uf.Castbar:Hide() end
-	if uf.Power   then uf.Power:Hide()   end
+	HideNPCExtras(uf)
 end
 
 ----------------------------------------------------------------
@@ -193,10 +201,7 @@ VT:RegisterSubModule({
 					if not IsEnabled() then return end
 					if not NPCShouldBeActive() then return end
 					if self.unit and UnitIsPlayer(self.unit) then return end
-					if self.HealthBarsContainer then self.HealthBarsContainer:Hide() end
-					if self.castBar             then self.castBar:Hide()             end
-					if self.CastBar             then self.CastBar:Hide()             end
-					if self.ClassificationFrame then self.ClassificationFrame:Hide() end
+					HideNPCExtras(self)
 				end)
 				if not ok then
 					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
