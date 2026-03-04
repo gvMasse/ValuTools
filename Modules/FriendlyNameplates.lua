@@ -137,35 +137,6 @@ local function SafeRefreshState()
 end
 
 ----------------------------------------------------------------
--- NPC name-only: hide non-name elements on a friendly NPC plate
-----------------------------------------------------------------
-local function TryHide(obj)
-	if obj and obj.Hide then pcall(obj.Hide, obj) end
-end
-
-local function HideNPCExtras(uf)
-	-- Blizzard default nameplate frame fields
-	TryHide(uf.HealthBarsContainer)
-	TryHide(uf.castBar)
-	TryHide(uf.CastBar)
-	TryHide(uf.ClassificationFrame)
-	-- ElvUI oUF nameplate frame fields
-	TryHide(uf.Health)
-	TryHide(uf.Castbar)
-	TryHide(uf.Power)
-end
-
-local function MakeNPCNameOnly(unit)
-	if not NPCShouldBeActive() then return end
-	if UnitIsPlayer(unit) then return end
-	if UnitCanAttack("player", unit) then return end  -- skip enemies
-	local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
-	local uf = plate and plate.unitFrame
-	if not uf then return end
-	HideNPCExtras(uf)
-end
-
-----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -175,15 +146,9 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 		ef:RegisterEvent("ZONE_CHANGED")
-		ef:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 
-		ef:SetScript("OnEvent", function(_, event, unit)
-			if event == "NAME_PLATE_UNIT_ADDED" then
-				local ok, err = pcall(MakeNPCNameOnly, unit)
-				if not ok then
-					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
-				end
-			elseif event == "PLAYER_LOGIN" then
+		ef:SetScript("OnEvent", function(_, event)
+			if event == "PLAYER_LOGIN" then
 				SafeRefreshState()
 			else
 				C_Timer.After(1, SafeRefreshState)
@@ -194,17 +159,42 @@ VT:RegisterSubModule({
 		C_Timer.After(2, SafeRefreshState)
 		C_Timer.After(5, SafeRefreshState)
 
-		-- Hook Blizzard nameplate unit frame to persist name-only on each unit reassignment.
-		-- Only fires when a nameplate frame is assigned a unit (not at login).
-		if NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.OnUnitSet then
+		-- Use Blizzard's native showOnlyName option system via TableUtil.TrySet,
+		-- matching the DFFriendlyNameplates approach.
+		if not (NamePlateUnitFrameMixin and TableUtil and TableUtil.TrySet) then return end
+
+		-- OnUnitSet: mark friendly NPC frames as name-only when unit is assigned.
+		if NamePlateUnitFrameMixin.OnUnitSet then
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
 				local ok, err = pcall(function()
 					if not IsEnabled() then return end
 					if not NPCShouldBeActive() then return end
-					if not self.unit then return end
-					if UnitIsPlayer(self.unit) then return end
-					if UnitCanAttack("player", self.unit) then return end  -- skip enemies
-					HideNPCExtras(self)
+					if self:IsPlayer() then return end
+					TableUtil.TrySet(self, "showOnlyName")
+				end)
+				if not ok then
+					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
+				end
+			end)
+		end
+
+		-- UpdateNameClassColor: also mark health bar + cast bar as name-only.
+		-- DFF pattern: only fires when GetNamePlateForUnit returns nil, which is
+		-- the state friendly name-only plates are in.
+		if NamePlateUnitFrameMixin.UpdateNameClassColor then
+			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
+				local ok, err = pcall(function()
+					if not IsEnabled() then return end
+					if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
+					if self:IsPlayer() then return end
+					if not NPCShouldBeActive() then return end
+					if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then
+						TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
+					end
+					if self.castBar then
+						TableUtil.TrySet(self.castBar, "showOnlyName")
+						TableUtil.TrySet(self.castBar, "widgetsOnly")
+					end
 				end)
 				if not ok then
 					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
