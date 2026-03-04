@@ -33,10 +33,7 @@
 ***All debug info are in screenshots in `~/Downloads`.***
 ***All is needed to analyze and edit is either in `~/Downloads`, in `Projects/snippets/wow_addons` or on the web (either with usefull links or google search).***
 
-- [ ] **Global style** [P3] — Fixed LSM pickers: changed `lsm:List()` → `lsm:HashTable()` so picker shows names not numbers. Border texture removed from description (not useful per user). Needs in-game verify. [updated]
-- [ ] **Ability Timeline** [P3] — EJ mechanic flags implemented via `C_EncounterJournal`. Needs in-encounter test. [updated]
-- [ ] **Friendly Nameplates** [P1] — Crash fixed (pcall on all hooks). NPC names still only show when targeted — NamePlateUnitFrameMixin hook may not be effective in 12.x; needs in-game test with error watch to see if pcall catches something. [updated]
-- [ ] **logo** [P3] — Logo widened to full-width, title uses `fontSize="large"` description. Needs in-game verify. [updated]
+- [ ] **Ability Timeline** [P3] — Not showing at all anymore, tested on a full Mythic dungeon (8 dungeons) run during Midnight launch. [updated]
 
 ---
 
