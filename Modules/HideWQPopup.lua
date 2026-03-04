@@ -13,15 +13,27 @@ end
 -- Known banner / popup frame names to scan
 ----------------------------------------------------------------
 local BANNER_FRAMES = {
+	-- Midnight 12.x confirmed name (found via fstack)
+	"ObjectiveTrackerTopBannerFrame",
+	-- Pre-12.x names (kept as fallback)
 	"ObjectiveTrackerBonusBannerFrame",
 	"BonusObjectiveBannerFrame",
 	"QuestBonusObjectiveFrame",
 	"BonusObjectiveTrackerProgressBar",
-	-- 12.x / TWW speculative names
 	"BonusObjectiveTrackerBannerFrame",
 	"ObjectiveTrackerBonusAreaBannerFrame",
 	"WQBannerFrame",
+	-- 12.x / Midnight content toast system
 	"ContentToastFrame",
+	"ContentToastManagerFrame",
+	"UIWidgetBelowMinimapFrame",
+}
+
+-- Name substrings that identify WQ-related frames in a broad UIParent scan.
+-- Used as a fallback when none of the above named frames exist.
+local WQ_FRAME_PATTERNS = {
+	"WQ", "WorldQuest", "BonusObj", "BonusBanner", "ContentToast",
+	"QuestBanner", "ObjectiveTracker.*Banner",
 }
 
 ----------------------------------------------------------------
@@ -99,6 +111,22 @@ local function ScanParentForBanners(parentName)
 	end
 end
 
+-- Broad scan of all visible UIParent children — catches renamed/new frames.
+local function BroadScanForWQFrames()
+	for _, child in ipairs({UIParent:GetChildren()}) do
+		if child:IsShown() then
+			local name = child:GetName() or ""
+			for _, pat in ipairs(WQ_FRAME_PATTERNS) do
+				if name:find(pat) then
+					if child.StopBanner then child:StopBanner() end
+					child:Hide()
+					break
+				end
+			end
+		end
+	end
+end
+
 local function StartTicker()
 	StopTicker()
 	if not IsEnabled() then return end
@@ -119,7 +147,9 @@ local function StartTicker()
 		end
 		-- 2) Scan ObjectiveTrackerFrame children for any banner-style children
 		ScanParentForBanners("ObjectiveTrackerFrame")
-		-- 3) Clear WQ super-track
+		-- 3) Broad UIParent scan for any newly-visible WQ frames (catches renamed frames)
+		BroadScanForWQFrames()
+		-- 4) Clear WQ super-track
 		local qid = GetTrackedQuestID()
 		if IsWorldQuest(qid) then ClearSuperTrack() end
 	end)
@@ -190,10 +220,16 @@ VT:RegisterSubModule({
 			end)
 		end
 
+		-- Midnight 12.x confirmed frame
+		SuppressBanner(_G["ObjectiveTrackerTopBannerFrame"])
+		-- Pre-12.x frames
 		SuppressBanner(_G["ObjectiveTrackerBonusBannerFrame"])
 		SuppressBanner(_G["BonusObjectiveTrackerProgressBar"])
 		SuppressBanner(_G["BonusObjectiveBannerFrame"])
 		SuppressBanner(_G["QuestBonusObjectiveFrame"])
+		-- 12.x / Midnight content toast frames
+		SuppressBanner(_G["ContentToastManagerFrame"])
+		SuppressBanner(_G["ContentToastFrame"])
 
 		-- 6) Upstream prevention via watch-list events.
 		-- QUEST_WATCH_LIST_CHANGED fires before the banner is played — removing the
@@ -210,18 +246,31 @@ VT:RegisterSubModule({
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("ZONE_CHANGED")
 		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+		ef:RegisterEvent("ZONE_CHANGED_INDOORS")
 		pcall(ef.RegisterEvent, ef, "QUEST_WATCH_LIST_CHANGED")
 		pcall(ef.RegisterEvent, ef, "TRACKED_QUEST_LIST_CHANGED") -- 12.x rename
 		pcall(ef.RegisterEvent, ef, "SUPER_TRACKED_QUEST_CHANGED")
 		pcall(ef.RegisterEvent, ef, "SUPER_TRACKING_CHANGED")
+		-- 12.x content tracking events
+		pcall(ef.RegisterEvent, ef, "CONTENT_TRACKING_UPDATE")
+		pcall(ef.RegisterEvent, ef, "AREA_POIS_UPDATED")
 
 		ef:SetScript("OnEvent", function(_, event, questID)
 			if not IsEnabled() then return end
-			if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" then
+			if event == "ZONE_CHANGED"
+					or event == "ZONE_CHANGED_NEW_AREA"
+					or event == "ZONE_CHANGED_INDOORS" then
 				PurgeWQWatches()
 				StartTicker()
-			elseif event == "QUEST_WATCH_LIST_CHANGED" or event == "TRACKED_QUEST_LIST_CHANGED" then
+			elseif event == "QUEST_WATCH_LIST_CHANGED"
+					or event == "TRACKED_QUEST_LIST_CHANGED" then
 				-- Fire next frame so Blizzard finishes adding before we remove
+				C_Timer.After(0, PurgeWQWatches)
+				StartTicker()
+			elseif event == "SUPER_TRACKING_CHANGED"
+					or event == "CONTENT_TRACKING_UPDATE"
+					or event == "AREA_POIS_UPDATED" then
+				-- Always fire the ticker on these — covers 12.x tracking changes
 				C_Timer.After(0, PurgeWQWatches)
 				StartTicker()
 			else
@@ -249,9 +298,22 @@ VT:RegisterSubModule({
 		local lateFrame = CreateFrame("Frame")
 		lateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		lateFrame:SetScript("OnEvent", function()
+			-- Re-attempt hooks on all known frames (some may be lazy-loaded)
+			SuppressBanner(_G["ObjectiveTrackerTopBannerFrame"])
 			SuppressBanner(_G["ObjectiveTrackerBonusBannerFrame"])
 			SuppressBanner(_G["BonusObjectiveBannerFrame"])
 			SuppressBanner(_G["QuestBonusObjectiveFrame"])
+			SuppressBanner(_G["ContentToastManagerFrame"])
+			SuppressBanner(_G["ContentToastFrame"])
+			-- Hook individual toast children if the manager exists
+			local ctm = _G["ContentToastManagerFrame"]
+			if ctm then
+				for _, child in ipairs({ctm:GetChildren()}) do
+					pcall(child.HookScript, child, "OnShow", function(self)
+						if IsEnabled() then self:Hide() end
+					end)
+				end
+			end
 			-- Purge any WQ watches that slipped through during login
 			if IsEnabled() then
 				C_Timer.After(2, PurgeWQWatches)

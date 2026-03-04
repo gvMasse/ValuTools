@@ -323,13 +323,18 @@ end
 
 local function GetOrCreateSegs(key, def)
 	if not segCache[key] then
-		local segs = {}
-		for _ = 1, def.count do
-			segs[#segs + 1] = CreateSegment(container)
-		end
-		segCache[key] = segs
+		segCache[key] = {}
 	end
-	return segCache[key]
+	local segs = segCache[key]
+	-- Determine needed count: max of the static definition and the current
+	-- UnitPowerMax so talent-based increases (e.g. Ascension → 6 Chi) are covered.
+	local pt      = GetCurrentPowerType()
+	local dynMax  = (pt and UnitPowerMax("player", pt)) or 0
+	local needed  = max(def.count, dynMax)
+	while #segs < needed do
+		segs[#segs + 1] = CreateSegment(container)
+	end
+	return segs
 end
 
 local function GetOrCreateBar(key)
@@ -452,6 +457,46 @@ local function LayoutSegs(key, def, rdb)
 	end
 end
 
+-- After UpdateSepPower shows/hides segments, resize the container to only the
+-- visible ones so the bar is centered correctly under the mover.
+local function ApplyVisibleLayout(rdb)
+	if not activeSegs or not rdb then return end
+	local w        = rdb.width    or 28
+	local h        = rdb.height   or 28
+	local spacing  = rdb.spacing  or 0
+	local layoutH  = rdb.orientation == "HORIZONTAL"
+	local fillH    = (rdb.fillDirection or "HORIZONTAL") == "HORIZONTAL"
+
+	-- Collect segments that are currently shown, in order
+	local visSegs = {}
+	for _, seg in ipairs(activeSegs) do
+		if seg:IsShown() then visSegs[#visSegs + 1] = seg end
+	end
+	local cnt = math.max(1, #visSegs)
+
+	-- Resize container to the visible count only
+	local totalW = layoutH and (w * cnt + spacing * (cnt - 1)) or w
+	local totalH = layoutH and h or (h * cnt + spacing * (cnt - 1))
+	container:SetSize(totalW, totalH)
+
+	-- Re-anchor visible segments sequentially so they sit flush inside the new size
+	for i, seg in ipairs(visSegs) do
+		seg:SetSize(w, h)
+		seg:ClearAllPoints()
+		if i == 1 then
+			seg:SetPoint(layoutH and "LEFT" or "TOP", container)
+		else
+			local prev = visSegs[i - 1]
+			if layoutH then
+				seg:SetPoint("LEFT", prev, "RIGHT", spacing, 0)
+			else
+				seg:SetPoint("TOP", prev, "BOTTOM", 0, -spacing)
+			end
+		end
+		SetFillAnchors(seg.fill, seg, fillH)
+	end
+end
+
 local function LayoutBar(key, def, rdb)
 	if not activeBar or activeKey ~= key then return end
 	local bf = activeBar.frame
@@ -534,6 +579,7 @@ local function UpdateSepPower(def, rdb)
 				end
 			end
 		end
+		ApplyVisibleLayout(rdb)
 
 	else
 		-- Standard 3-colour discrete
@@ -554,6 +600,9 @@ local function UpdateSepPower(def, rdb)
 			end
 		end
 	end
+	-- Resize the container to fit only the visible segments so the bar
+	-- stays centered in the mover regardless of talent-based max power.
+	ApplyVisibleLayout(rdb)
 end
 
 ----------------------------------------------------------------

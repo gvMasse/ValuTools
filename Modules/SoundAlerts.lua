@@ -1,13 +1,21 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
--- Sound playback — PlaySoundKitID is the 12.x API; fall back to PlaySound.
-local function PlaySoundID(kitID)
-	if not kitID or kitID == 0 then return end
-	if PlaySoundKitID then
-		PlaySoundKitID(kitID, "Master", false)
-	elseif PlaySound then
-		PlaySound(kitID, "Master", false)
+-- Sound playback — handles numeric kit IDs and SharedMedia file paths.
+-- Channel: "Master" | "SFX" | "Music" | "Ambience"
+local function PlaySoundID(kitIDOrPath, channel)
+	channel = channel or "Master"
+	if not kitIDOrPath then return end
+	if type(kitIDOrPath) == "string" and kitIDOrPath ~= "" then
+		pcall(PlaySoundFile, kitIDOrPath, channel)
+	else
+		local id = tonumber(kitIDOrPath)
+		if not id or id == 0 then return end
+		if PlaySoundKitID then
+			PlaySoundKitID(id, channel, false)
+		elseif PlaySound then
+			PlaySound(id, channel, false)
+		end
 	end
 end
 
@@ -15,8 +23,25 @@ end
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.soundAlerts = {
-	readyCheck = { enable = false, soundPreset = "8960",  customSoundID = 0 },
-	queuePop   = { enable = false, soundPreset = "32574", customSoundID = 0 },
+	readyCheck = { enable = false, soundPreset = "8960",  customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
+	queuePop   = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
+	timerBar = {
+		enable      = false,
+		width       = 200,
+		height      = 14,
+		colorR      = 0.2, colorG = 0.9, colorB = 0.2,   -- fill colour (green)
+		bgColorR    = 0.05, bgColorG = 0.05, bgColorB = 0.05,
+		textEnable      = true,
+		textSize        = 11,
+		textAnchor      = "CENTER",
+		textOffsetX     = 0,
+		textOffsetY     = 0,
+		anchorToFrame   = false,
+		anchorPoint     = "TOP",
+		anchorRelPoint  = "BOTTOM",
+		anchorOffsetX   = 0,
+		anchorOffsetY   = -1,
+	},
 }
 
 ----------------------------------------------------------------
@@ -31,25 +56,222 @@ local SOUND_PRESETS = {
 	["32574"]  = "LFG Proposal",
 	["0"]      = "None (Silent)",
 	["custom"] = "Custom ID...",
+	["media"]  = "SharedMedia File...",
 }
 
-local function GetSoundIDForAlert(alertKey)
+-- Returns a number (kit ID) or string (file path) for the alert.
+local function GetSoundForAlert(alertKey)
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	if not db then return 0 end
 	local sub = db[alertKey]
 	if not sub then return 0 end
-	if sub.soundPreset == "custom" then
-		return sub.customSoundID or 0
+	if sub.soundPreset == "custom" then return sub.customSoundID or 0 end
+	if sub.soundPreset == "media" then
+		-- soundMedia stores the LSM name (key); fetch the actual file path.
+		local name = sub.soundMedia or ""
+		if name ~= "" then
+			local LSM = E.Libs and E.Libs.LSM
+			return (LSM and LSM:Fetch("sound", name)) or name
+		end
+		return ""
 	end
 	return tonumber(sub.soundPreset) or 0
 end
+
+local lastPlayTime = {}
+local SOUND_COOLDOWN = 5  -- seconds between repeats of the same alert
 
 local function PlayAlert(alertKey)
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	if not db then return end
 	local sub = db[alertKey]
 	if not sub or not sub.enable then return end
-	PlaySoundID(GetSoundIDForAlert(alertKey))
+	-- Cooldown guard — events like LFG_PROPOSAL_SHOW can fire multiple times quickly
+	local now = GetTime()
+	if lastPlayTime[alertKey] and (now - lastPlayTime[alertKey]) < SOUND_COOLDOWN then return end
+	lastPlayTime[alertKey] = now
+	PlaySoundID(GetSoundForAlert(alertKey), sub.channel or "Master")
+end
+
+----------------------------------------------------------------
+-- Timer bar — countdown bar shown during ready check / queue pop
+----------------------------------------------------------------
+local timerFrame
+
+local function GetTimerDB()
+	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+	return db and db.timerBar
+end
+
+local function BuildTimerBar()
+	if timerFrame then return end
+
+	timerFrame = CreateFrame("Frame", "VT_SoundAlertTimerBar", E.UIParent, "BackdropTemplate")
+	timerFrame:SetSize(200, 14)
+	timerFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
+	timerFrame:SetFrameStrata("HIGH")
+	timerFrame:SetBackdrop({
+		bgFile   = E.media.blankTex,
+		edgeFile = E.media.blankTex,
+		edgeSize = 1,
+		insets   = { left=1, right=1, top=1, bottom=1 },
+	})
+	timerFrame:SetBackdropColor(0.05, 0.05, 0.05, 0.95)
+	timerFrame:SetBackdropBorderColor(0, 0, 0, 1)
+	timerFrame:Hide()
+
+	local fill = timerFrame:CreateTexture(nil, "ARTWORK")
+	fill:SetTexture(E.media.blankTex)
+	fill:SetPoint("TOPLEFT",    timerFrame, "TOPLEFT",    1, -1)
+	fill:SetPoint("BOTTOMLEFT", timerFrame, "BOTTOMLEFT", 1,  1)
+	timerFrame.fill = fill
+
+	-- Timer countdown text
+	local timerText = timerFrame:CreateFontString(nil, "OVERLAY")
+	timerText:SetFont(E.media.normFont or "Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
+	timerText:SetPoint("CENTER", timerFrame, "CENTER", 0, 0)
+	timerText:Hide()
+	timerFrame.timerText = timerText
+
+	E:CreateMover(timerFrame, "VTSoundAlertTimerMover",
+		"ValuTools: Alert Timer Bar", nil, nil, nil, "ALL,GENERAL")
+end
+
+-- targetFrameName: optional, e.g. "ReadyCheckFrame", "LFGDungeonReadyDialog", "PVPReadyDialog"
+-- When anchorToFrame is enabled the bar width auto-matches that frame's current width.
+local function ShowTimerBar(totalDuration, targetFrameName)
+	local tdb = GetTimerDB()
+	if not tdb or not tdb.enable then return end
+	if not timerFrame then BuildTimerBar() end
+
+	-- Width: auto-match target frame when anchor is on, otherwise use setting
+	local w = tdb.width or 200
+	if tdb.anchorToFrame and targetFrameName then
+		local af = _G[targetFrameName]
+		if af then
+			local fw = af:GetWidth()
+			if fw and fw > 0 then w = fw end
+		end
+	end
+	local h = tdb.height or 14
+	timerFrame:SetSize(w, h)
+	timerFrame.fill:SetVertexColor(
+		tdb.colorR or 0.2, tdb.colorG or 0.9, tdb.colorB or 0.2, 1)
+	timerFrame:SetBackdropColor(
+		tdb.bgColorR or 0.05, tdb.bgColorG or 0.05, tdb.bgColorB or 0.05, 0.95)
+
+	-- Configure timer text
+	local tt = timerFrame.timerText
+	if tt then
+		local textOn = (tdb.textEnable ~= false)
+		if textOn then
+			local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+			tt:SetFont(font, tdb.textSize or 11, "OUTLINE")
+			tt:ClearAllPoints()
+			local anchor = tdb.textAnchor or "CENTER"
+			tt:SetPoint(anchor, timerFrame, anchor, tdb.textOffsetX or 0, tdb.textOffsetY or 0)
+			tt:Show()
+		else
+			tt:Hide()
+		end
+	end
+
+	local endTime = GetTime() + totalDuration
+	local innerW  = w - 2   -- inset 1px each side
+
+	timerFrame.fill:SetWidth(math.max(0.1, innerW))
+
+	-- Apply frame anchor if configured (overrides /moveui position)
+	-- The target frame is determined per-event, not user-selected.
+	if tdb.anchorToFrame and targetFrameName then
+		local af = _G[targetFrameName]
+		if af then
+			timerFrame:ClearAllPoints()
+			timerFrame:SetPoint(
+				tdb.anchorPoint    or "TOP",
+				af,
+				tdb.anchorRelPoint or "BOTTOM",
+				tdb.anchorOffsetX  or 0,
+				tdb.anchorOffsetY  or -1)
+		end
+	end
+
+	timerFrame:Show()
+
+	timerFrame:SetScript("OnUpdate", function(self)
+		local remaining = endTime - GetTime()
+		if remaining <= 0 then
+			self:SetScript("OnUpdate", nil)
+			self:Hide()
+			return
+		end
+		local pct = remaining / totalDuration
+		self.fill:SetWidth(math.max(0.1, innerW * pct))
+		if self.timerText and self.timerText:IsShown() then
+			self.timerText:SetText(format("%.0f", math.ceil(remaining)))
+		end
+	end)
+end
+
+local function HideTimerBar()
+	if timerFrame then
+		timerFrame:SetScript("OnUpdate", nil)
+		timerFrame:Hide()
+	end
+end
+
+----------------------------------------------------------------
+-- Native sound suppression
+-- Strategy: replace the Blizzard event handler on the relevant frame with a
+-- thin wrapper that mutes SFX while the original runs, then restores it.
+-- Because WoW renders at end-of-tick, the mute window is invisible to the user.
+-- Our own PlayAlert fires from a separate frame registered later, so SFX is
+-- already restored by then.
+----------------------------------------------------------------
+local function SuppressNativeSoundsSetup()
+	local getCVar = (C_CVar and C_CVar.GetCVar) or _G.GetCVar
+	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
+	if not getCVar or not setCVar then return end
+
+	-- Returns true if the wrap was successfully installed.
+	-- In 12.x some frames set their OnEvent handler lazily (after PLAYER_LOGIN),
+	-- so we retry once at login when the initial attempt finds no handler.
+	local function wrapFrame(frameName, targetEvent, alertKey)
+		local frame = _G[frameName]
+		if not frame or not frame.GetScript then return false end
+		local orig = frame:GetScript("OnEvent")
+		if not orig then return false end
+		local ok = pcall(frame.SetScript, frame, "OnEvent", function(self, event, ...)
+			if event == targetEvent then
+				local sub = E.db.ValuTools
+					and E.db.ValuTools.soundAlerts
+					and E.db.ValuTools.soundAlerts[alertKey]
+				if sub and sub.suppressNative then
+					local sfx = getCVar("Sound_EnableSFX") or "1"
+					setCVar("Sound_EnableSFX", "0")
+					orig(self, event, ...)
+					setCVar("Sound_EnableSFX", sfx)
+					return
+				end
+			end
+			orig(self, event, ...)
+		end)
+		return ok
+	end
+
+	local doneRC  = wrapFrame("ReadyCheckListenerFrame", "READY_CHECK",       "readyCheck")
+	local doneLFG = wrapFrame("LFGDungeonReadyDialog",   "LFG_PROPOSAL_SHOW", "queuePop")
+
+	-- Retry at PLAYER_LOGIN for any frame whose handler wasn't set yet at addon load
+	if not doneRC or not doneLFG then
+		local retryF = CreateFrame("Frame")
+		retryF:RegisterEvent("PLAYER_LOGIN")
+		retryF:SetScript("OnEvent", function(self)
+			self:UnregisterAllEvents()
+			if not doneRC  then doneRC  = wrapFrame("ReadyCheckListenerFrame", "READY_CHECK",       "readyCheck") end
+			if not doneLFG then doneLFG = wrapFrame("LFGDungeonReadyDialog",   "LFG_PROPOSAL_SHOW", "queuePop")   end
+		end)
+	end
 end
 
 ----------------------------------------------------------------
@@ -57,16 +279,41 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
+		SuppressNativeSoundsSetup()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("READY_CHECK")
 		ef:RegisterEvent("LFG_PROPOSAL_SHOW")
 		pcall(ef.RegisterEvent, ef, "PVPQUEUE_ANYWHERE_SHOW")
+		-- Hide timer on completion / decline
+		pcall(ef.RegisterEvent, ef, "READY_CHECK_FINISHED")
+		pcall(ef.RegisterEvent, ef, "LFG_PROPOSAL_DONE")
+		pcall(ef.RegisterEvent, ef, "LFG_PROPOSAL_FAILED")
 
 		ef:SetScript("OnEvent", function(_, event)
 			if event == "READY_CHECK" then
 				PlayAlert("readyCheck")
-			elseif event == "LFG_PROPOSAL_SHOW" or event == "PVPQUEUE_ANYWHERE_SHOW" then
+				ShowTimerBar(30, "ReadyCheckFrame")
+
+			elseif event == "LFG_PROPOSAL_SHOW" then
 				PlayAlert("queuePop")
+				-- Try to get the actual timeout from the LFG proposal; fall back to 40 s
+				local duration = 40
+				if C_LFG and C_LFG.GetProposalInfo then
+					local ok, _, _, _, _, _, _, _, _, _, timeLeft = pcall(C_LFG.GetProposalInfo)
+					if ok and type(timeLeft) == "number" and timeLeft > 0 then
+						duration = timeLeft
+					end
+				end
+				ShowTimerBar(duration, "LFGDungeonReadyDialog")
+
+			elseif event == "PVPQUEUE_ANYWHERE_SHOW" then
+				PlayAlert("queuePop")
+				ShowTimerBar(40, "PVPReadyDialog")
+
+			elseif event == "READY_CHECK_FINISHED"
+				or event == "LFG_PROPOSAL_DONE"
+				or event == "LFG_PROPOSAL_FAILED" then
+				HideTimerBar()
 			end
 		end)
 	end,
@@ -112,11 +359,59 @@ VT:RegisterSubModule({
 						get = function() return E.db.ValuTools.soundAlerts[key].customSoundID or 0 end,
 						set = function(_, v) E.db.ValuTools.soundAlerts[key].customSoundID = v end,
 					},
+					soundMedia = {
+						order = 3.5, type = "select", name = "SharedMedia Sound",
+						desc = "Sound file registered with LibSharedMedia.\n"
+						    .. "Select 'SharedMedia File...' above to activate this.",
+						dialogControl = "LSM30_Sound",
+						values = function()
+							local LSM = E.Libs and E.Libs.LSM
+							return LSM and LSM:HashTable("sound") or {}
+						end,
+						disabled = function()
+							local sub = E.db.ValuTools.soundAlerts[key]
+							return not sub.enable or sub.soundPreset ~= "media"
+						end,
+						get = function()
+							return E.db.ValuTools.soundAlerts[key].soundMedia or ""
+						end,
+						set = function(_, v)
+							E.db.ValuTools.soundAlerts[key].soundMedia = v
+						end,
+					},
+					channel = {
+						order = 3.8, type = "select", name = "Audio Channel",
+						desc = "Route this alert through a specific game audio channel.\n"
+						    .. "Volume per channel is set in System → Sound settings.\n"
+						    .. "(WoW does not support per-play volume — use channel volume instead.)",
+						disabled = function() return not E.db.ValuTools.soundAlerts[key].enable end,
+						values = {
+							Master   = "Master",
+							SFX      = "Sound Effects",
+							Music    = "Music",
+							Ambience = "Ambience",
+						},
+						get = function()
+							return E.db.ValuTools.soundAlerts[key].channel or "Master"
+						end,
+						set = function(_, v)
+							E.db.ValuTools.soundAlerts[key].channel = v
+						end,
+					},
+					suppressNative = {
+						order = 3.9, type = "toggle", name = "Suppress Default Sound",
+						desc = "Briefly mute SFX while the WoW default sound plays, so only your custom sound is heard.\n"
+						    .. "Requires a supported Blizzard frame (ReadyCheckListenerFrame / LFGDungeonReadyDialog).\n"
+						    .. "The mute lasts for a single game tick — other sounds are unaffected.",
+						disabled = function() return not E.db.ValuTools.soundAlerts[key].enable end,
+						get = function() return E.db.ValuTools.soundAlerts[key].suppressNative end,
+						set = function(_, v) E.db.ValuTools.soundAlerts[key].suppressNative = v end,
+					},
 					test = {
 						order = 4, type = "execute", name = "Test Sound",
 						desc = "Play the selected sound right now to preview it.",
 						disabled = function() return not E.db.ValuTools.soundAlerts[key].enable end,
-						func = function() PlaySoundID(GetSoundIDForAlert(key)) end,
+						func = function() PlaySoundID(GetSoundForAlert(key), E.db.ValuTools.soundAlerts[key].channel or "Master") end,
 					},
 				},
 			}
@@ -135,6 +430,192 @@ VT:RegisterSubModule({
 					"ready checks"),
 				queuePop   = MakeAlertGroup("queuePop",   3, "Queue Pop",
 					"dungeon, raid, and PvP queue pops"),
+
+				-- ── Timer bar ──────────────────────────────────────────────
+				timerBarHeader = { order = 10, type = "header", name = "Accept Timer Bar" },
+				timerBarDesc = {
+					order = 11, type = "description",
+					name = "Show a countdown bar on screen during ready checks and queue pops.\n"
+					    .. "Counts down the acceptance window and hides when expired or accepted.\n"
+					    .. "Position with /moveui → ValuTools: Alert Timer Bar.\n",
+				},
+				timerBarEnable = {
+					order = 12, type = "toggle", name = "Enable Timer Bar",
+					get = function()
+						local tdb = GetTimerDB(); return tdb and tdb.enable
+					end,
+					set = function(_, v)
+						local tdb = GetTimerDB(); if tdb then tdb.enable = v end
+					end,
+				},
+				timerBarWidth = {
+					order = 13, type = "range", name = "Width",
+					desc = "Manual bar width. Ignored when 'Attach to Frame' is on (width auto-matches the target frame).",
+					min = 50, max = 600, step = 0.1,
+					disabled = function()
+						local tdb = GetTimerDB()
+						return not (tdb and tdb.enable) or (tdb.anchorToFrame == true)
+					end,
+					get = function() local tdb = GetTimerDB(); return tdb and tdb.width or 200 end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.width = v end end,
+				},
+				timerBarHeight = {
+					order = 14, type = "range", name = "Height",
+					min = 4, max = 40, step = 0.1,
+					disabled = function() local tdb = GetTimerDB(); return not (tdb and tdb.enable) end,
+					get = function() local tdb = GetTimerDB(); return tdb and tdb.height or 14 end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.height = v end end,
+				},
+				timerBarColor = {
+					order = 15, type = "color", name = "Fill Color",
+					disabled = function() local tdb = GetTimerDB(); return not (tdb and tdb.enable) end,
+					get = function()
+						local tdb = GetTimerDB()
+						if not tdb then return 0.2, 0.9, 0.2, 1 end
+						return tdb.colorR or 0.2, tdb.colorG or 0.9, tdb.colorB or 0.2, 1
+					end,
+					set = function(_, r, g, b)
+						local tdb = GetTimerDB()
+						if tdb then tdb.colorR = r; tdb.colorG = g; tdb.colorB = b end
+					end,
+				},
+				timerBarTestShow = {
+					order = 16, type = "execute", name = "Preview (5 s)",
+					desc = "Show the timer bar for 5 seconds as a preview.",
+					disabled = function() local tdb = GetTimerDB(); return not (tdb and tdb.enable) end,
+					func = function() ShowTimerBar(5) end,
+				},
+
+				-- ── Timer text ──────────────────────────────────────────────
+				timerTextHeader = { order = 17, type = "header", name = "Timer Text" },
+				timerTextEnable = {
+					order = 18, type = "toggle", name = "Show Timer Text",
+					desc = "Show the remaining seconds as text on the timer bar.",
+					disabled = function() local tdb = GetTimerDB(); return not (tdb and tdb.enable) end,
+					get = function()
+						local tdb = GetTimerDB(); return tdb and tdb.textEnable ~= false
+					end,
+					set = function(_, v)
+						local tdb = GetTimerDB(); if tdb then tdb.textEnable = v end
+					end,
+				},
+				timerTextSize = {
+					order = 19, type = "range", name = "Text Size",
+					min = 6, max = 24, step = 0.1,
+					disabled = function()
+						local tdb = GetTimerDB()
+						return not (tdb and tdb.enable and tdb.textEnable ~= false)
+					end,
+					get = function() local tdb = GetTimerDB(); return tdb and tdb.textSize or 11 end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.textSize = v end end,
+				},
+				timerTextAnchor = {
+					order = 20, type = "select", name = "Text Anchor",
+					desc = "Which point of the bar to anchor the text to.",
+					values = {
+						CENTER="Center", LEFT="Left", RIGHT="Right",
+						TOP="Top", BOTTOM="Bottom",
+						TOPLEFT="Top Left", TOPRIGHT="Top Right",
+						BOTTOMLEFT="Bottom Left", BOTTOMRIGHT="Bottom Right",
+					},
+					disabled = function()
+						local tdb = GetTimerDB()
+						return not (tdb and tdb.enable and tdb.textEnable ~= false)
+					end,
+					get = function()
+						local tdb = GetTimerDB(); return (tdb and tdb.textAnchor) or "CENTER"
+					end,
+					set = function(_, v)
+						local tdb = GetTimerDB(); if tdb then tdb.textAnchor = v end
+					end,
+				},
+				timerTextOffsetX = {
+					order = 21, type = "range", name = "Text X Offset",
+					min = -200, max = 200, step = 0.1,
+					disabled = function()
+						local tdb = GetTimerDB()
+						return not (tdb and tdb.enable and tdb.textEnable ~= false)
+					end,
+					get = function() local tdb = GetTimerDB(); return (tdb and tdb.textOffsetX) or 0 end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.textOffsetX = v end end,
+				},
+				timerTextOffsetY = {
+					order = 22, type = "range", name = "Text Y Offset",
+					min = -200, max = 200, step = 0.1,
+					disabled = function()
+						local tdb = GetTimerDB()
+						return not (tdb and tdb.enable and tdb.textEnable ~= false)
+					end,
+					get = function() local tdb = GetTimerDB(); return (tdb and tdb.textOffsetY) or 0 end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.textOffsetY = v end end,
+				},
+
+				-- ── Anchor to frame ─────────────────────────────────────
+				timerAnchorHeader = { order = 30, type = "header", name = "Frame Anchor" },
+				timerAnchorDesc = {
+					order = 31, type = "description",
+					name = "When enabled, the timer bar automatically attaches to the relevant game frame:\n"
+					    .. "Ready Check â Ready Check dialog | Dungeon Pop â LFG Accept dialog | PvP Pop â PvP Accept dialog.\n"
+					    .. "Bar width auto-matches the target frame. Height and offset are user-defined.\n"
+					    .. "Width slider above is disabled while this is active.\n",
+				},
+				timerAnchorEnable = {
+					order = 32, type = "toggle", name = "Attach to Frame",
+					desc = "Auto-attach to the relevant accept dialog and match its width.",
+					disabled = function() local tdb = GetTimerDB(); return not (tdb and tdb.enable) end,
+					get = function() local tdb = GetTimerDB(); return tdb and tdb.anchorToFrame end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.anchorToFrame = v end end,
+				},
+				timerAnchorPoint = {
+					order = 34, type = "select", name = "Bar Point",
+					desc = "Which edge of the timer bar connects to the target frame.",
+					disabled = function()
+						local tdb = GetTimerDB(); return not (tdb and tdb.enable and tdb.anchorToFrame)
+					end,
+					values = {
+						TOP="Top", BOTTOM="Bottom", LEFT="Left", RIGHT="Right", CENTER="Center",
+						TOPLEFT="Top Left", TOPRIGHT="Top Right",
+						BOTTOMLEFT="Bot Left", BOTTOMRIGHT="Bot Right",
+					},
+					get = function()
+						local tdb = GetTimerDB(); return (tdb and tdb.anchorPoint) or "TOP"
+					end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.anchorPoint = v end end,
+				},
+				timerAnchorRelPoint = {
+					order = 35, type = "select", name = "Frame Point",
+					desc = "Which point on the target frame the bar anchors to.",
+					disabled = function()
+						local tdb = GetTimerDB(); return not (tdb and tdb.enable and tdb.anchorToFrame)
+					end,
+					values = {
+						TOP="Top", BOTTOM="Bottom", LEFT="Left", RIGHT="Right", CENTER="Center",
+						TOPLEFT="Top Left", TOPRIGHT="Top Right",
+						BOTTOMLEFT="Bot Left", BOTTOMRIGHT="Bot Right",
+					},
+					get = function()
+						local tdb = GetTimerDB(); return (tdb and tdb.anchorRelPoint) or "BOTTOM"
+					end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.anchorRelPoint = v end end,
+				},
+				timerAnchorOffsetX = {
+					order = 36, type = "range", name = "X Offset",
+					min = -400, max = 400, step = 0.1,
+					disabled = function()
+						local tdb = GetTimerDB(); return not (tdb and tdb.enable and tdb.anchorToFrame)
+					end,
+					get = function() local tdb = GetTimerDB(); return (tdb and tdb.anchorOffsetX) or 0 end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.anchorOffsetX = v end end,
+				},
+				timerAnchorOffsetY = {
+					order = 37, type = "range", name = "Y Offset",
+					min = -400, max = 400, step = 0.1,
+					disabled = function()
+						local tdb = GetTimerDB(); return not (tdb and tdb.enable and tdb.anchorToFrame)
+					end,
+					get = function() local tdb = GetTimerDB(); return (tdb and tdb.anchorOffsetY) or -1 end,
+					set = function(_, v) local tdb = GetTimerDB(); if tdb then tdb.anchorOffsetY = v end end,
+				},
 			},
 		}
 	end,

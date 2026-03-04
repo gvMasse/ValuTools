@@ -5,6 +5,10 @@ local VT = E:GetModule("ValuTools")
 -- If the API is absent the module registers no-ops and adds a disabled options tab.
 local HAS_API = C_EncounterTimeline ~= nil
 
+-- EJ (Encounter Journal) API: used to build spellID→flags map for support icons.
+-- Available in retail 12.x alongside C_EncounterTimeline.
+local HAS_EJ = C_EncounterJournal ~= nil and C_EncounterJournal.GetEncounterInfo ~= nil
+
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
@@ -33,13 +37,52 @@ P.ValuTools.abilityTimeline = {
 	cdOffsetX       = 0,
 	cdOffsetY       = 0,
 	cdFontSize      = 11,
+	-- Support icons (role/mechanic/dispel type shown below spell name)
+	showSupportIcons = true,
+	supportIconSize  = 12,
+	supportIconGap   = 2,
 }
 
 ----------------------------------------------------------------
 -- Constants / locals
 ----------------------------------------------------------------
-local MAX_ICON_POOL = 30
-local UPDATE_RATE   = 0.05   -- seconds between position/text refresh
+local MAX_ICON_POOL  = 30
+local MAX_SUPPORT    = 6     -- max support icons per ability icon
+local UPDATE_RATE    = 0.05  -- seconds between position/text refresh
+
+-- Support icon textures: mechanic type string → {atlas=} or {tex=}
+-- Covers EJ section flags, role targeting, and dispel types.
+local MECH_TEX = {
+	tank         = {atlas = "roleicon-tank"},
+	tankbuster   = {atlas = "roleicon-tank"},
+	tank_buster  = {atlas = "roleicon-tank"},
+	healer       = {atlas = "roleicon-healer"},
+	heal         = {atlas = "roleicon-healer"},
+	healing      = {atlas = "roleicon-healer"},
+	dps          = {atlas = "roleicon-dps"},
+	damage       = {atlas = "roleicon-dps"},
+	-- Dispel types
+	magic        = {tex = "Interface\\Icons\\spell_holy_dispelmagic"},
+	curse        = {tex = "Interface\\Icons\\spell_nature_removecurse"},
+	poison       = {tex = "Interface\\Icons\\ability_poisonsting"},
+	disease      = {tex = "Interface\\Icons\\spell_shadow_animatedead"},
+	-- Other mechanics
+	interrupt    = {tex = "Interface\\Icons\\ability_kick"},
+	interruptible = {tex = "Interface\\Icons\\ability_kick"},
+	enrage       = {tex = "Interface\\Icons\\ability_warrior_innerrage"},
+}
+
+-- EJ section flag bits → MECH_TEX key (standard Blizzard encoding)
+local EJ_FLAG_MECH = {
+	[8]    = "interruptible",
+	[16]   = "magic",
+	[32]   = "curse",
+	[64]   = "poison",
+	[128]  = "disease",
+	[256]  = "enrage",
+	[512]  = "tank",
+	[1024] = "healer",
+}
 
 -- Opposite edges for "attach text next to icon" logic
 local EDGE_OPPOSITE = {
@@ -63,6 +106,38 @@ local iconPool    = {}   -- pre-created frames; hidden = available
 local activeIcons = {}   -- [eventID] = frame
 local eventListenerFrame
 local UpdateTrackVisibility  -- forward declaration; assigned below ReleaseAll
+
+-- EJ mechanic flags: spellID → bitmask, built on ENCOUNTER_START from the
+-- Encounter Journal section tree.  Falls back gracefully if EJ is unavailable.
+local ejSpellFlags = {}
+
+local function BuildEJFlagsForEncounter(encounterID)
+	wipe(ejSpellFlags)
+	if not HAS_EJ or not encounterID then return end
+
+	local ok, info = pcall(C_EncounterJournal.GetEncounterInfo, encounterID)
+	if not ok or not info or not info.rootSectionID then return end
+
+	-- Iterative DFS through the EJ section tree.
+	-- Each section may have firstSection (first child) and sibling (next sibling).
+	local stack   = { info.rootSectionID }
+	local visited = {}
+	while #stack > 0 do
+		local sID = table.remove(stack)
+		if sID and not visited[sID] then
+			visited[sID] = true
+			local ok2, si = pcall(C_EncounterJournal.GetSectionInfo, sID)
+			if ok2 and si then
+				if si.spellID and si.flags and si.flags ~= 0 then
+					ejSpellFlags[si.spellID] = si.flags
+				end
+				-- Queue children before siblings so we go depth-first.
+				if si.sibling     then stack[#stack + 1] = si.sibling     end
+				if si.firstSection then stack[#stack + 1] = si.firstSection end
+			end
+		end
+	end
+end
 
 local function GetDB()
 	return E.db.ValuTools and E.db.ValuTools.abilityTimeline
@@ -124,6 +199,15 @@ local function CreatePooledIcon(parent)
 	cooldown:SetFontObject(NumberFontNormal)
 	f.Cooldown = cooldown
 
+	-- Support icon pool (role/mechanic/dispel icons below spell name)
+	f.supportTextures = {}
+	for i = 1, MAX_SUPPORT do
+		local t = f:CreateTexture(nil, "ARTWORK")
+		t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		t:Hide()
+		f.supportTextures[i] = t
+	end
+
 	f:Hide()
 	return f
 end
@@ -159,6 +243,131 @@ local function ApplyIconStyle(f)
 		f.Cooldown:SetFont(font, db.cdFontSize or 11, "OUTLINE")
 		f.Cooldown:ClearAllPoints()
 		f.Cooldown:SetPoint(a, f, a, db.cdOffsetX or 0, db.cdOffsetY or 0)
+	end
+
+	-- Re-anchor any visible support icons (they anchor to SpellName which just moved)
+	if f.supportTextures then
+		local sz  = db.supportIconSize or 12
+		local gap = db.supportIconGap  or 2
+		local showName = db.showSpellName ~= false
+		local prev = nil
+		for _, t in ipairs(f.supportTextures) do
+			if t:IsShown() then
+				t:SetSize(sz, sz)
+				t:ClearAllPoints()
+				if not prev then
+					if showName then
+						t:SetPoint("TOPLEFT", f.SpellName, "BOTTOMLEFT", 0, -gap)
+					else
+						t:SetPoint("TOP", f, "BOTTOM", 0, -gap)
+					end
+				else
+					t:SetPoint("LEFT", prev, "RIGHT", gap, 0)
+				end
+				prev = t
+			else
+				break  -- icons are always packed 1..N then hidden
+			end
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- Support icons (mechanic / role / dispel type)
+----------------------------------------------------------------
+local function UpdateSupportIcons(f, info)
+	if not f.supportTextures then return end
+	local db = GetDB()
+	-- Hide all and return early if feature disabled or no info
+	if not db or not db.showSupportIcons or not info then
+		for _, t in ipairs(f.supportTextures) do t:Hide() end
+		return
+	end
+
+	local collected = {}
+
+	-- Add a mechanic entry by string/number key, deduplicating
+	local seen = {}
+	local function addKey(key)
+		if not key or #collected >= MAX_SUPPORT then return end
+		local k = type(key) == "string" and key:lower() or key
+		local entry = MECH_TEX[k]
+		if entry and not seen[k] then
+			seen[k] = true
+			collected[#collected + 1] = entry
+		end
+	end
+
+	-- Try every field name Blizzard might use for mechanic type lists
+	local function addField(v)
+		if type(v) == "table" then
+			for _, m in ipairs(v) do addKey(m) end
+		elseif v ~= nil then
+			addKey(v)
+		end
+	end
+
+	addField(info.mechanics)
+	addField(info.mechanic)
+	addField(info.mechTypes)
+	addField(info.mechType)
+	addField(info.spellType)
+	addField(info.encounterSpellType)
+	addField(info.roles)
+	addField(info.role)
+	addField(info.targetType)
+
+	-- EJ-style flags bitmask directly on the event info (standard Blizzard encoding)
+	local flags = info.flags or info.sectionFlags
+	if type(flags) == "number" then
+		for flagBit, mechKey in pairs(EJ_FLAG_MECH) do
+			if bit.band(flags, flagBit) ~= 0 then addKey(mechKey) end
+		end
+	end
+
+	-- Fallback: look up flags from the EJ section tree built on ENCOUNTER_START.
+	-- GetEventInfo does NOT expose mechanic fields directly, so we rely on the
+	-- pre-built ejSpellFlags map from C_EncounterJournal.GetSectionInfo.
+	if #collected < MAX_SUPPORT and info.spellID then
+		local ejFlags = ejSpellFlags[info.spellID]
+		if type(ejFlags) == "number" and ejFlags ~= 0 then
+			for flagBit, mechKey in pairs(EJ_FLAG_MECH) do
+				if bit.band(ejFlags, flagBit) ~= 0 then addKey(mechKey) end
+			end
+		end
+	end
+
+	-- Apply collected entries to the texture pool
+	local sz  = db.supportIconSize or 12
+	local gap = db.supportIconGap  or 2
+	local showName = db.showSpellName ~= false
+	local prev = nil
+
+	for i, t in ipairs(f.supportTextures) do
+		local entry = collected[i]
+		if entry then
+			if entry.atlas then
+				t:SetAtlas(entry.atlas, true)
+			else
+				t:SetTexture(entry.tex)
+				t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			end
+			t:SetSize(sz, sz)
+			t:ClearAllPoints()
+			if not prev then
+				if showName then
+					t:SetPoint("TOPLEFT", f.SpellName, "BOTTOMLEFT", 0, -gap)
+				else
+					t:SetPoint("TOP", f, "BOTTOM", 0, -gap)
+				end
+			else
+				t:SetPoint("LEFT", prev, "RIGHT", gap, 0)
+			end
+			t:Show()
+			prev = t
+		else
+			t:Hide()
+		end
 	end
 end
 
@@ -301,10 +510,20 @@ local function AssignIcon(eventID)
 	local f = AcquireIcon()
 	if not f then return end
 
-	f.SpellIcon:SetTexture(info.iconFileID or info.icon)
-	f.SpellName:SetText(info.overrideName or info.spellName or "")
+	-- Icon: try every field name 12.x has used, then GetSpellTexture by spellID
+	local iconTex = info.iconFileID or info.icon or info.iconTexture or info.texture
+	if not iconTex and info.spellID then
+		local getTexFn = (C_Spell and C_Spell.GetSpellTexture) or _G.GetSpellTexture
+		if getTexFn then
+			local ok, tex = pcall(getTexFn, info.spellID)
+			if ok and tex then iconTex = tex end
+		end
+	end
+	f.SpellIcon:SetTexture(iconTex)
+	f.SpellName:SetText(info.overrideName or info.spellName or info.name or "")
 	f.Cooldown:SetText("")
 	ApplyIconStyle(f)
+	UpdateSupportIcons(f, info)
 	activeIcons[eventID] = f
 	f:Show()
 	PositionIcon(f, eventID)
@@ -318,6 +537,10 @@ local function ReleaseIcon(eventID)
 	f.SpellIcon:SetTexture(nil)
 	f.SpellName:SetText("")
 	f.Cooldown:SetText("")
+	for _, t in ipairs(f.supportTextures or {}) do
+		t:SetTexture(nil)
+		t:Hide()
+	end
 	activeIcons[eventID] = nil
 	UpdateTrackVisibility()
 end
@@ -490,15 +713,30 @@ VT:RegisterSubModule({
 			iconPool[i] = CreatePooledIcon(trackFrame)
 		end
 
-		-- Event listener for encounter timeline events
+		-- Event listener for encounter timeline and EJ events
 		if HAS_API then
 			eventListenerFrame = CreateFrame("Frame")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_ADDED")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_REMOVED")
-			eventListenerFrame:SetScript("OnEvent", function(_, event, eventInfo)
+			-- Register encounter start/end to build the EJ mechanic flags map
+			eventListenerFrame:RegisterEvent("ENCOUNTER_START")
+			eventListenerFrame:RegisterEvent("ENCOUNTER_END")
+			eventListenerFrame:SetScript("OnEvent", function(_, event, ...)
 				local db = GetDB()
 				if not db or not db.enable then return end
 
+				if event == "ENCOUNTER_START" then
+					-- args: encounterID, encounterName, difficultyID, groupSize, instanceID
+					local encounterID = ...
+					-- Defer one frame so EJ data is fully loaded before we query it.
+					C_Timer.After(0, function() BuildEJFlagsForEncounter(encounterID) end)
+					return
+				elseif event == "ENCOUNTER_END" then
+					wipe(ejSpellFlags)
+					return
+				end
+
+				local eventInfo = ...
 				local eventID = type(eventInfo) == "table" and eventInfo.id or eventInfo
 				if not eventID then return end
 
@@ -716,10 +954,49 @@ VT:RegisterSubModule({
 					end,
 				},
 
+				-- ── Support icons ───────────────────────────────────────
+				suppHeader = { order = 37, type = "header", name = "Support Icons" },
+				suppDesc = {
+					order = 38, type = "description",
+					name = "Small role/mechanic/dispel icons displayed below the spell name. "
+						.. "Populated from encounter timeline mechanic data (tank, healer, magic, curse, etc.).\n",
+				},
+				showSupportIcons = {
+					order = 39, type = "toggle", name = "Show Support Icons",
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.showSupportIcons ~= false end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.showSupportIcons = v
+						RefreshAllIconStyles()
+					end,
+				},
+				supportIconSize = {
+					order = 40, type = "range", name = "Icon Size",
+					desc = "Square size of each support icon in pixels.",
+					min = 6, max = 32, step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.supportIconSize or 12 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.supportIconSize = v
+						RefreshAllIconStyles()
+					end,
+				},
+				supportIconGap = {
+					order = 41, type = "range", name = "Icon Spacing",
+					desc = "Gap between support icons, and between the spell name and the icon row.",
+					min = 0, max = 16, step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.supportIconGap or 2 end,
+					set = function(_, v)
+						E.db.ValuTools.abilityTimeline.supportIconGap = v
+						RefreshAllIconStyles()
+					end,
+				},
+
 				-- ── Countdown text ──────────────────────────────────────
-				cdHeader = { order = 40, type = "header", name = "Countdown Text" },
+				cdHeader = { order = 50, type = "header", name = "Countdown Text" },
 				showCooldown = {
-					order = 41, type = "toggle", name = "Show Countdown",
+					order = 51, type = "toggle", name = "Show Countdown",
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.showCooldown ~= false end,
 					set = function(_, v)
@@ -728,7 +1005,7 @@ VT:RegisterSubModule({
 					end,
 				},
 				cdAnchor = {
-					order = 42, type = "select", name = "Countdown Anchor",
+					order = 52, type = "select", name = "Countdown Anchor",
 					desc = "Where on the icon the countdown number is anchored.",
 					values = ANCHORS9,
 					disabled = isDisabled,
@@ -739,7 +1016,7 @@ VT:RegisterSubModule({
 					end,
 				},
 				cdOffsetX = {
-					order = 43, type = "range", name = "Countdown X Offset",
+					order = 53, type = "range", name = "Countdown X Offset",
 					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.cdOffsetX or 0 end,
@@ -749,7 +1026,7 @@ VT:RegisterSubModule({
 					end,
 				},
 				cdOffsetY = {
-					order = 44, type = "range", name = "Countdown Y Offset",
+					order = 54, type = "range", name = "Countdown Y Offset",
 					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.cdOffsetY or 0 end,
@@ -759,7 +1036,7 @@ VT:RegisterSubModule({
 					end,
 				},
 				cdFontSize = {
-					order = 45, type = "range", name = "Countdown Font Size",
+					order = 55, type = "range", name = "Countdown Font Size",
 					min = 6, max = 24, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.cdFontSize or 11 end,

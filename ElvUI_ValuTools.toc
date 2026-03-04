@@ -1,8 +1,8 @@
 ## Interface: 120000
-## Title: |cff1784d1ElvUI|r |cffffd100ValuTools|r
+## Title: |cff1784d1ElvUI|r |cff52dccdValu|r|cffffd100Tools|r
 ## Notes: Quality of life tools for ElvUI by Valu.
 ## Author: Valu
-## Version: 0.1.0
+## Version: 0.2.0
 ## RequiredDeps: ElvUI
 ## DefaultState: enabled
 
@@ -10,13 +10,16 @@ Core.lua
 Modules/GlobalStyle.lua
 Modules/DetachedDebuffs.lua
 Modules/HideWQPopup.lua
+Modules/HideEventToast.lua
 Modules/CustomBackgrounds.lua
 Modules/DetachedPortraits.lua
-Modules/VendorListView.lua
 Modules/ClassResources.lua
 Modules/VehicleBar.lua
-Modules/CastBarColors.lua
+
 Modules/CooldownManagerCenter.lua
 Modules/AbilityTimeline.lua
 Modules/SoundAlerts.lua
+Modules/BossBannerHider.lua
+Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
+

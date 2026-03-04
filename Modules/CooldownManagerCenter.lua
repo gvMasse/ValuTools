@@ -62,9 +62,8 @@ local function ResizeIcons()
 			for _, child in ipairs({ viewer:GetChildren() }) do
 				if child and child.Icon then
 					child:SetSize(sz, sz)
-					-- Cooldown swipe must match the icon frame size
 					if child.Cooldown then
-						child.Cooldown:SetAllPoints(child.Icon or child)
+						child.Cooldown:SetAllPoints(child)
 					end
 				end
 			end
@@ -77,7 +76,9 @@ local function SkinIcon(childFrame)
 
 	-- Square icon: trim texcoords and remove circular mask
 	if childFrame.Icon then
-		childFrame.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		-- No TexCoord trim — mask removal already makes icons square, and trim causes
+		-- the cooldown swipe (which covers the full frame) to not align with the icon.
+		childFrame.Icon:SetTexCoord(0, 1, 0, 1)
 		-- RemoveMaskTexture loop (safer than GetNumMaskTextures which may not exist)
 		if childFrame.Icon.RemoveMaskTexture then
 			local mask = childFrame.Icon:GetMaskTexture(1)
@@ -99,16 +100,16 @@ local function SkinIcon(childFrame)
 	if childFrame.CooldownFlash then childFrame.CooldownFlash:SetAlpha(0) end
 	if childFrame.DebuffBorder   then childFrame.DebuffBorder:SetAlpha(0)  end
 
-	-- Cooldown swipe styling
+	-- Cooldown swipe — anchor to childFrame with explicit SetPoint (BetterCooldownManager pattern).
+	-- Blizzard's default Cooldown placement may not align the swipe with the visible icon;
+	-- ClearAllPoints + SetPoint ensures the swipe covers exactly the same area as the icon.
 	if childFrame.Cooldown then
 		childFrame.Cooldown:SetSwipeColor(0, 0, 0, 0.8)
 		childFrame.Cooldown:SetDrawEdge(false)
-		-- Always match the swipe to the icon area so it doesn't spill
-		-- into the surrounding frame (default Blizzard size may differ).
-		if childFrame.Icon then
-			childFrame.Cooldown:ClearAllPoints()
-			childFrame.Cooldown:SetAllPoints(childFrame.Icon)
-		end
+		childFrame.Cooldown:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
+		childFrame.Cooldown:ClearAllPoints()
+		childFrame.Cooldown:SetPoint("TOPLEFT",     childFrame, "TOPLEFT",     0,  0)
+		childFrame.Cooldown:SetPoint("BOTTOMRIGHT", childFrame, "BOTTOMRIGHT", 0,  0)
 	end
 
 	-- Pixel border (created once per frame, colored by GlobalStyle)

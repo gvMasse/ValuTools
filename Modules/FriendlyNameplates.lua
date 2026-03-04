@@ -47,10 +47,6 @@ local function SafeGetCVar(key)
 	end
 end
 
--- Force the nameplate system to re-evaluate CVar changes without a zone change.
--- Setting UnitNameFriendlyPlayerName to its own current value triggers a
--- nameplate refresh while leaving all other settings intact.
--- (Same approach used by DFFriendlyNameplates.)
 local function ReloadNP()
 	local v = SafeGetCVar("UnitNameFriendlyPlayerName")
 	if v then SafeSetCVar("UnitNameFriendlyPlayerName", v) end
@@ -87,38 +83,38 @@ local function NPCShouldBeActive()
 	return false
 end
 
-local isActive = false  -- whether CVars are currently applied
+----------------------------------------------------------------
+-- State (declared before any function that uses them)
+----------------------------------------------------------------
+local isActive          = false
+local lastNPCVarRefresh = 0
 
+----------------------------------------------------------------
+-- CVar logic
+----------------------------------------------------------------
 local function ApplyCVars(playerOn, npcOn)
 	local db = GetDB()
 	if not db then return end
 
-	-- Player friendly nameplates
 	SafeSetCVar("nameplateshowfriendlyPlayers", playerOn and "1" or "0")
 
-	-- Name-only for friendly players (no health bar)
 	SafeSetCVar("nameplateShowOnlyNameForFriendlyPlayerUnits",
 		(playerOn and db.nameOnlyPlayers) and "1" or "0")
 
-	-- Class-coloured names for friendly players
 	SafeSetCVar("nameplateUseClassColorForFriendlyPlayerUnitNames",
 		(playerOn and db.classColor) and "1" or "0")
 
-	-- Master switch for ALL friendly nameplates.
-	-- "nameplateShowFriends" returns nil in 12.x (CVar may have been renamed);
-	-- also try the all-lowercase variant used by some 12.x builds.
 	local friendsVal = (playerOn or npcOn) and "1" or "0"
 	SafeSetCVar("nameplateShowFriends", friendsVal)
 	SafeSetCVar("nameplateshowfriends", friendsVal)
 
-	-- NPC-specific: don't restrict to friends-list only
-	if npcOn then
+	-- Clear friends-only restriction whenever any friendly plates are enabled;
+	-- it blocks NPC nameplates (NPCs are never on the friends list).
+	if playerOn or npcOn then
 		SafeSetCVar("nameplateshowfriendsonly", "0")
 	end
 
 	isActive = (playerOn or npcOn)
-
-	-- Force the nameplate system to reload and pick up the new CVars immediately
 	ReloadNP()
 end
 
@@ -130,13 +126,18 @@ local function RefreshState()
 	ApplyCVars(PlayerShouldBeActive(), NPCShouldBeActive())
 end
 
+local function SafeRefreshState()
+	local ok, err = pcall(RefreshState)
+	if not ok then
+		E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
+	end
+end
+
 local function ApplyFontToUnit(unit)
 	local db = GetDB()
 	if not db then return end
-
 	local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
 	if not plate then return end
-
 	local nameFS = plate.unitFrame and plate.unitFrame.name
 	if nameFS and nameFS.SetFont then
 		local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
@@ -157,76 +158,96 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 
 		ef:SetScript("OnEvent", function(_, event, unit)
-			if event == "NAME_PLATE_UNIT_ADDED" then
-				ApplyFontToUnit(unit)
-			elseif event == "PLAYER_LOGIN" then
-				-- Apply CVars immediately on login before world loads
-				RefreshState()
-			else
-				-- Delay so IsInInstance() reflects the new zone.
-				-- ElvUI initialises nameplates at ~1 s; we apply at 1, 3, and 6 s
-				-- to win any race where ElvUI re-sets CVars after us.
-				C_Timer.After(1, RefreshState)
-				C_Timer.After(3, RefreshState)
-				C_Timer.After(6, RefreshState)
+			local ok, err = pcall(function()
+				if event == "NAME_PLATE_UNIT_ADDED" then
+					ApplyFontToUnit(unit)
+					-- Throttle CVar re-apply: at most once every 5 s from nameplate events.
+					local now = GetTime()
+					if IsEnabled() and (now - lastNPCVarRefresh) > 5 then
+						lastNPCVarRefresh = now
+						RefreshState()
+					end
+				elseif event == "PLAYER_LOGIN" then
+					RefreshState()
+				else
+					C_Timer.After(1, SafeRefreshState)
+					C_Timer.After(3, SafeRefreshState)
+					C_Timer.After(6, SafeRefreshState)
+				end
+			end)
+			if not ok then
+				E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
 			end
 		end)
 
-		-- Belt-and-suspenders: also apply several seconds after initial load
-		C_Timer.After(2, RefreshState)
-		C_Timer.After(5, RefreshState)
+		C_Timer.After(2, SafeRefreshState)
+		C_Timer.After(5, SafeRefreshState)
 
-		-- Hook ElvUI's nameplate module update if accessible,
-		-- so we re-apply CVars every time ElvUI touches nameplate settings.
+		-- Hook ElvUI nameplate module so we re-apply after ElvUI resets CVars.
 		local NP = E:GetModule("NamePlates")
 		if NP and NP.Update then
 			hooksecurefunc(NP, "Update", function()
-				if IsEnabled() then RefreshState() end
+				local ok, err = pcall(function()
+					if IsEnabled() then RefreshState() end
+				end)
+				if not ok then
+					E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
+				end
 			end)
 		end
 		if NP and NP.Enable then
 			hooksecurefunc(NP, "Enable", function()
-				if IsEnabled() then C_Timer.After(0.5, RefreshState) end
+				local ok, err = pcall(function()
+					if IsEnabled() then C_Timer.After(0.5, SafeRefreshState) end
+				end)
+				if not ok then
+					E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
+				end
 			end)
 		end
 
-		-- NPC name-only via Blizzard's nameplate unit frame mixin (DFFriendlyNameplates approach).
-		-- Players are handled by the nameplateShowOnlyNameForFriendlyPlayerUnits CVar above.
-		-- ElvUI does not skin allied nameplates in instances, so Blizzard's system is active.
+		-- Blizzard NamePlateUnitFrameMixin hooks for name-only NPC display.
+		-- All callbacks are pcall-protected and guard against missing 12.x APIs.
 		if NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.OnUnitSet then
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
-				if not IsEnabled() then return end
-				local db = GetDB()
-				if not (db and db.showNPCs) then return end
-				if not NPCShouldBeActive() then return end
-				if self:IsPlayer() then return end
-				TableUtil.TrySet(self, "showOnlyName")
+				local ok, err = pcall(function()
+					if not IsEnabled() then return end
+					local db = GetDB()
+					if not (db and db.showNPCs) then return end
+					if not NPCShouldBeActive() then return end
+					if self.IsPlayer and self:IsPlayer() then return end
+					if TableUtil and TableUtil.TrySet then
+						TableUtil.TrySet(self, "showOnlyName")
+					end
+				end)
+				if not ok then
+					E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
+				end
 			end)
 		end
 
-		-- Second hook: UpdateNameClassColor fires after OnUnitSet and is where the
-		-- health bar's showOnlyName flag must be set (DFFriendlyNameplates approach).
-		-- C_NamePlate.GetNamePlateForUnit returns nil for forbidden (allied) nameplates
-		-- and a frame for accessible (enemy) nameplates — so "not np" = allied unit.
 		if NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.UpdateNameClassColor then
 			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
-				if not IsEnabled() then return end
-				local db = GetDB()
-				-- Only process forbidden (allied) nameplates; enemy plates return non-nil.
-				if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
-
-				-- Reaction-based name color for all allied units (DFF: colorNameBySelection)
-				if TableUtil and TableUtil.TrySet and self.optionTable then
-					TableUtil.TrySet(self.optionTable, "colorNameBySelection")
-				end
-
-				-- NPC-specific: hide health bar and cast bar
-				if (db and db.showNPCs) and NPCShouldBeActive() and not self:IsPlayer() then
-					TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
-					if self.castBar then
-						TableUtil.TrySet(self.castBar, "showOnlyName")
-						TableUtil.TrySet(self.castBar, "widgetsOnly")
+				local ok, err = pcall(function()
+					if not IsEnabled() then return end
+					local db = GetDB()
+					if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
+					if TableUtil and TableUtil.TrySet and self.optionTable then
+						TableUtil.TrySet(self.optionTable, "colorNameBySelection")
 					end
+					if (db and db.showNPCs) and NPCShouldBeActive()
+							and self.IsPlayer and not self:IsPlayer() then
+						if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then
+							TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
+						end
+						if self.castBar then
+							TableUtil.TrySet(self.castBar, "showOnlyName")
+							TableUtil.TrySet(self.castBar, "widgetsOnly")
+						end
+					end
+				end)
+				if not ok then
+					E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
 				end
 			end)
 		end

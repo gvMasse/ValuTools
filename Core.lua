@@ -72,6 +72,22 @@ SlashCmdList["VTVENDOR"] = function()
 	print("_G.GetNumMerchantItems:", _G.GetNumMerchantItems ~= nil)
 	print("_G.GetMerchantItemInfo:", _G.GetMerchantItemInfo ~= nil)
 	print("_G.GetMerchantItemLink:", _G.GetMerchantItemLink ~= nil)
+	-- Frame state
+	local lf = _G["VT_VendorListFrame"]
+	print("VT_VendorListFrame shown:", lf and lf:IsShown())
+	local sf = _G["VT_VendorListScrollFrame"]
+	print("VT_VendorListScrollFrame exists:", sf ~= nil)
+	if sf then
+		local children = {sf:GetChildren()}
+		local nShown = 0
+		for _, ch in ipairs(children) do if ch:IsShown() then nShown = nShown + 1 end end
+		print("  scrollFrame children:", #children, "(rows=10 expected)  shown:", nShown)
+		for i = 1, math.min(3, #children) do
+			local ch = children[i]
+			print("  row[" .. i .. "] shown=" .. tostring(ch:IsShown())
+				.. " itemIndex=" .. tostring(ch.itemIndex))
+		end
+	end
 	-- Item count
 	local numItems = 0
 	if C_MerchantFrame and C_MerchantFrame.GetNumMerchantItems then
@@ -81,10 +97,10 @@ SlashCmdList["VTVENDOR"] = function()
 	end
 	print("NumMerchantItems:", numItems)
 	if numItems > 0 then
-		-- Full dump of C_MerchantFrame.GetMerchantItemInfo(1)
-		if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
-			local ok, a, b, c, d, e, f, g, h = pcall(C_MerchantFrame.GetMerchantItemInfo, 1)
-			print("C_MF.GetMerchantItemInfo(1) ok:", ok)
+		-- C_MerchantFrame.GetItemInfo(1) — actual 12.x function name
+		if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+			local ok, a, b, c, d, e, f, g, h = pcall(C_MerchantFrame.GetItemInfo, 1)
+			print("C_MF.GetItemInfo(1) ok:", ok)
 			if not ok then
 				print("  error:", tostring(a))
 			elseif type(a) == "table" then
@@ -99,6 +115,23 @@ SlashCmdList["VTVENDOR"] = function()
 				print("  [6]=", type(f), tostring(f))
 				print("  [7]=", type(g), tostring(g))
 				print("  [8]=", type(h), tostring(h))
+			end
+		else
+			print("C_MF.GetItemInfo: nil")
+		end
+		-- C_MerchantFrame.GetMerchantItemInfo(1) — older fallback
+		if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
+			local ok, a, b, c, d, e, f, g, h = pcall(C_MerchantFrame.GetMerchantItemInfo, 1)
+			print("C_MF.GetMerchantItemInfo(1) ok:", ok)
+			if not ok then
+				print("  error:", tostring(a))
+			elseif type(a) == "table" then
+				print("  returned TABLE:")
+				for k, v in pairs(a) do print("    [" .. tostring(k) .. "] =", type(v), tostring(v)) end
+			else
+				print("  [1]=", type(a), tostring(a))
+				print("  [7(isUsable)]=", type(g), tostring(g))
+				print("  [8(extCost)]=", type(h), tostring(h))
 			end
 		end
 		-- _G.GetMerchantItemInfo(1)
@@ -126,70 +159,181 @@ SlashCmdList["VTVENDOR"] = function()
 			print("GetMerchantItemLink: no function found")
 		end
 	end
+	-- Buy API availability (BuyMerchantItem removed in 12.0.0)
+	print("--- Buy APIs ---")
+	print("_G.BuyMerchantItem:", _G.BuyMerchantItem ~= nil)
+	print("C_MF.BuyMerchantItem:", C_MerchantFrame and C_MerchantFrame.BuyMerchantItem ~= nil)
+	print("C_MF.BuyItem:", C_MerchantFrame and C_MerchantFrame.BuyItem ~= nil)
+	-- Cost API availability
+	print("--- Cost APIs ---")
+	print("_G.GetMerchantItemCostInfo:", _G.GetMerchantItemCostInfo ~= nil)
+	print("_G.GetMerchantItemCostItem:", _G.GetMerchantItemCostItem ~= nil)
+	if C_MerchantFrame then
+		print("C_MF.GetMerchantItemCostInfo:", C_MerchantFrame.GetMerchantItemCostInfo ~= nil)
+		print("C_MF.GetMerchantItemCostItem:", C_MerchantFrame.GetMerchantItemCostItem ~= nil)
+		print("C_MF.GetItemCostInfo:", C_MerchantFrame.GetItemCostInfo ~= nil)
+		print("C_MF.GetItemCostItem:", C_MerchantFrame.GetItemCostItem ~= nil)
+	end
+	-- Collected / known APIs
+	print("--- Collected APIs ---")
+	print("_G.PlayerHasToy:", _G.PlayerHasToy ~= nil)
+	print("C_ToyBox:", C_ToyBox ~= nil)
+	print("C_ToyBox.HasToy:", C_ToyBox and C_ToyBox.HasToy ~= nil)
+	print("_G.GetItemSpell:", _G.GetItemSpell ~= nil)
+	print("_G.IsSpellKnown:", _G.IsSpellKnown ~= nil)
+	-- isUsable for first 5 items (spot-check across collectible types)
+	if numItems > 0 then
+		local fn = (C_MerchantFrame and (C_MerchantFrame.GetItemInfo
+			or C_MerchantFrame.GetMerchantItemInfo)) or _G.GetMerchantItemInfo
+		local linkFn = _G.GetMerchantItemLink or (C_MerchantFrame and C_MerchantFrame.GetMerchantItemLink)
+		if fn then
+			print("--- First 5 items: name / isUsable / extCost ---")
+			for idx = 1, math.min(5, numItems) do
+				local ok, a, b, c, d, e, f, g, h = pcall(fn, idx)
+				if ok then
+					local name, isUsable, extCost
+					if type(a) == "table" then
+						name    = a.name or "?"
+						isUsable = a.isUsable
+						extCost  = a.hasExtendedCost or a.extendedCost
+					else
+						name = a or "?"; isUsable = g; extCost = h
+					end
+					local link = linkFn and (pcall(linkFn, idx)) and linkFn(idx) or ""
+					local itemID = link and tonumber(link:match("item:(%d+)")) or 0
+					print("  [" .. idx .. "] " .. tostring(name) ..
+						" | isUsable=" .. tostring(isUsable) ..
+						" | extCost=" .. tostring(extCost) ..
+						" | itemID=" .. itemID)
+				end
+			end
+		end
+	end
 end
 
 SLASH_VTVEHICLE1 = "/vtvehicle"
 SlashCmdList["VTVEHICLE"] = function()
-	print("=== VT Vehicle Debug ===")
+	print("=== VT Vehicle Debug (LAB + StateDriver) ===")
 	-- Module state
 	local db = E and E.db and E.db.ValuTools and E.db.ValuTools.vehicleBar
 	print("module enabled:", db and db.enable)
-	-- Frame visibility (most reliable detection in 12.x)
-	local oab = _G["OverrideActionBar"]
-	print("OverrideActionBar exists:", oab ~= nil, "shown:", oab and oab:IsShown())
-	local vmb = _G["VehicleMenuBar"]
-	print("VehicleMenuBar exists:", vmb ~= nil, "shown:", vmb and vmb:IsShown())
-	-- Unit queries
-	print("UnitInVehicle('player'):", UnitInVehicle and UnitInVehicle("player"))
-	print("UnitHasVehicleUI('player'):", UnitHasVehicleUI and UnitHasVehicleUI("player"))
-	print("IsMounted:", IsMounted and IsMounted())
-	-- Legacy globals (removed in 12.x)
-	print("HasVehicleActionBar (global):", HasVehicleActionBar and HasVehicleActionBar())
-	print("HasOverrideActionBar (global):", HasOverrideActionBar and HasOverrideActionBar())
-	print("GetBonusBarIndex (global):", GetBonusBarIndex and GetBonusBarIndex())
-	-- C_ActionBar namespace (12.x)
-	local cab = C_ActionBar
-	print("C_ActionBar exists:", cab ~= nil)
-	if cab then
-		print("  .HasVehicleActionBar:", cab.HasVehicleActionBar and cab.HasVehicleActionBar())
-		print("  .HasOverrideActionBar:", cab.HasOverrideActionBar and cab.HasOverrideActionBar())
-		print("  .GetBonusBarOffset:", cab.GetBonusBarOffset and cab.GetBonusBarOffset())
-	end
+	-- LAB availability
+	print("E.Libs.LAB:", E and E.Libs and E.Libs.LAB ~= nil)
 	-- VT bar frame
 	local vf = _G["VT_VehicleBarFrame"]
 	print("VT_VehicleBarFrame exists:", vf ~= nil, "shown:", vf and vf:IsShown())
-	-- What slots VT display buttons are currently showing
-	print("--- VT display button slots + textures ---")
-	for i = 1, 6 do
-		local btn = _G["VT_VehicleBtn" .. i]
+	-- LAB buttons + children dump for btn1
+	print("--- LAB button check (1-7) ---")
+	for i = 1, 7 do
+		local index = (i == 7) and 12 or i
+		local btn = _G["VT_VehicleBarFrameButton" .. index]
 		if btn then
 			local tex = btn.icon and btn.icon:GetTexture()
-			print("  btn" .. i .. " icon:", tex and "YES" or "nil")
+			print("  btn" .. i .. " (slot " .. index .. "): icon=" .. (tex and "YES" or "nil"))
 		else
-			print("  btn" .. i .. ": frame not found")
+			print("  btn" .. i .. ": NOT FOUND")
 		end
 	end
-	-- Bonus bar slot scan (what's actually populated in the active bar)
-	local bonusBar = GetBonusBarIndex and GetBonusBarIndex()
-	if bonusBar and bonusBar > 0 then
-		local base = (bonusBar - 1) * 12
-		print("--- Bonus bar " .. bonusBar .. " slot scan (base " .. base .. ") ---")
-		for j = 1, 12 do
-			local s = base + j
-			local tex = GetActionTexture and GetActionTexture(s)
-			if tex then print("  slot " .. s .. " (pos " .. j .. "): tex YES") end
+	-- Dump children of btn1 to see what frames exist (helps debug border issue)
+	local btn1 = _G["VT_VehicleBarFrameButton1"]
+	if btn1 then
+		print("--- btn1 child Frames ---")
+		for _, child in next, {btn1:GetChildren()} do
+			local n = child:GetName() or "(unnamed)"
+			print("  child:", n, "shown:", child:IsShown(), "alpha:", child:GetAlpha())
+		end
+		print("--- btn1 Regions (Textures/FontStrings) ---")
+		for _, r in next, {btn1:GetRegions()} do
+			local n = r:GetName() or "(unnamed)"
+			local shown = r:IsShown()
+			local t = r.GetTexture and r:GetTexture() or "(no GetTexture)"
+			print("  region:", n, "shown:", shown, "tex:", tostring(t))
+		end
+		print("IconBorder field:", btn1.IconBorder ~= nil)
+		print("NormalTexture field:", btn1.NormalTexture ~= nil)
+		print("GetNormalTexture():", btn1:GetNormalTexture() ~= nil)
+		-- Count FontString state (key for diagnosing stacks-not-showing)
+		print("--- btn1 Count/HotKey state ---")
+		local cnt = btn1.Count
+		if cnt then
+			print("  Count type:", type(cnt),
+				"shown:", cnt.IsShown and cnt:IsShown(),
+				"alpha:", cnt.GetAlpha and cnt:GetAlpha(),
+				"text:", cnt.GetText and ("[" .. tostring(cnt:GetText()) .. "]"))
+			-- Text color: if alpha is 0 the text is invisible even when shown
+			if cnt.GetTextColor then
+				local r, g, b, a = cnt:GetTextColor()
+				print("  Count textColor: r=" .. tostring(r)
+					.. " g=" .. tostring(g) .. " b=" .. tostring(b) .. " a=" .. tostring(a))
+			end
+			-- Font info
+			if cnt.GetFont then
+				local fpath, fsize, fflags = cnt:GetFont()
+				print("  Count font:", tostring(fpath), "size=" .. tostring(fsize), tostring(fflags))
+			end
+			-- Draw layer / sublevel
+			if cnt.GetDrawLayer then
+				local layer, sublevel = cnt:GetDrawLayer()
+				print("  Count drawLayer:", tostring(layer), "sublevel=" .. tostring(sublevel))
+			end
+			-- Position relative to btn1
+			if cnt.GetPoint then
+				local point, _, relPoint, offX, offY = cnt:GetPoint(1)
+				print("  Count anchor:", tostring(point), "rel=" .. tostring(relPoint),
+					"x=" .. tostring(offX), "y=" .. tostring(offY))
+			end
+			-- Actual pixel dimensions of the text
+			if cnt.GetStringWidth then
+				print("  Count strWidth=" .. tostring(cnt:GetStringWidth())
+					.. " strHeight=" .. tostring(cnt:GetStringHeight()))
+			end
+		else
+			print("  Count: nil")
+		end
+		local hk = btn1.HotKey
+		if hk then
+			print("  HotKey type:", type(hk),
+				"shown:", hk.IsShown and hk:IsShown(),
+				"text:", hk.GetText and ("[" .. tostring(hk:GetText()) .. "]"))
+		end
+		-- GetDisplayCount via LAB method (only works while in vehicle state)
+		if btn1.GetDisplayCount then
+			local ok, v = pcall(btn1.GetDisplayCount, btn1)
+			print("  GetDisplayCount:", ok and tostring(v) or "error")
 		end
 	end
-	-- OverrideActionBarButton slots
-	print("--- OverrideActionBarButton slots ---")
-	for i = 1, 6 do
-		local btn = _G["OverrideActionBarButton" .. i]
-		if btn then
-			local slot = btn.GetAttribute and btn:GetAttribute("action")
-			local tex  = slot and slot > 0 and GetActionTexture and GetActionTexture(slot)
-			print("  OAB" .. i .. " slot:", tostring(slot), "tex:", tex and "YES" or "nil")
+	-- GetActionDisplayCount for skyriding slots (run this while skyriding)
+	local gadcFn = C_ActionBar and C_ActionBar.GetActionDisplayCount
+	if gadcFn then
+		print("--- GetActionDisplayCount skyriding slots 121-132 ---")
+		for slot = 121, 132 do
+			local ok, v = pcall(gadcFn, slot)
+			if ok and v and v > 0 then
+				print("  slot", slot, "=", v)
+			end
 		end
 	end
+	-- State detection helpers (for diagnosing state driver conditions)
+	print("--- State detection ---")
+	local oab = _G["OverrideActionBar"]
+	print("OverrideActionBar shown:", oab and oab:IsShown())
+	local vmb = _G["VehicleMenuBar"]
+	print("VehicleMenuBar shown:", vmb and vmb:IsShown())
+	print("UnitInVehicle:", UnitInVehicle and UnitInVehicle("player"))
+	print("UnitHasVehicleUI:", UnitHasVehicleUI and UnitHasVehicleUI("player"))
+	print("IsMounted:", IsMounted and IsMounted())
+	-- C_ActionBar (12.x)
+	local cab = C_ActionBar
+	print("C_ActionBar exists:", cab ~= nil)
+	if cab then
+		print("  GetOverrideBarIndex:", cab.GetOverrideBarIndex and (pcall(cab.GetOverrideBarIndex)))
+		print("  GetVehicleBarIndex:", cab.GetVehicleBarIndex and (pcall(cab.GetVehicleBarIndex)))
+		print("  GetBonusBarOffset:", cab.GetBonusBarOffset and (pcall(cab.GetBonusBarOffset)))
+	end
+	-- Legacy globals
+	print("GetBonusBarIndex (global):", GetBonusBarIndex and GetBonusBarIndex())
+	print("GetOverrideBarIndex (global):", GetOverrideBarIndex and GetOverrideBarIndex())
+	print("GetVehicleBarIndex (global):", GetVehicleBarIndex and GetVehicleBarIndex())
 end
 
 SLASH_VTNAMEPLATES1 = "/vtnameplates"
@@ -233,30 +377,336 @@ SlashCmdList["VTNAMEPLATES"] = function()
 	print("TableUtil.TrySet:", TableUtil and TableUtil.TrySet ~= nil)
 end
 
+SLASH_VTCURSOR1 = "/vtcursor"
+SlashCmdList["VTCURSOR"] = function()
+	print("=== VT Cursor Debug ===")
+	-- Global SetCursor
+	print("_G.SetCursor:", _G.SetCursor ~= nil)
+	-- C_Cursor namespace
+	print("C_Cursor:", C_Cursor ~= nil)
+	if C_Cursor then
+		for k, v in pairs(C_Cursor) do
+			print("  C_Cursor." .. tostring(k) .. " =", type(v))
+		end
+	end
+	-- Frame:SetCursor test (12.x frame-level cursor API)
+	local testFrame = CreateFrame("Frame")
+	print("Frame:SetCursor method:", testFrame.SetCursor ~= nil)
+	if testFrame.SetCursor then
+		-- Try each candidate and see if it errors
+		local candidates = { "buy", "BUY", "BUY_CURSOR", "CURSOR_BUY",
+			"Interface/Cursor/BuyArrow.blp", "Interface/Cursor/Buy.blp" }
+		print("  Testing Frame:SetCursor candidates (no error = probably valid):")
+		for _, cursor in ipairs(candidates) do
+			local ok, err = pcall(testFrame.SetCursor, testFrame, cursor)
+			print("    [" .. cursor .. "] ok=" .. tostring(ok)
+				.. (not ok and (" err=" .. tostring(err)) or ""))
+		end
+	end
+	-- Global SetCursor candidates
+	if _G.SetCursor then
+		print("Testing _G.SetCursor candidates (named):")
+		local candidates = {
+			"buy", "BUY", "BUY_CURSOR",
+			"Interface/Cursor/BuyArrow.blp", "Interface/Cursor/Buy.blp",
+			-- Non-buyable / forbidden candidates to find a non-animated icon:
+			"Repair", "Forbidden", "Forbid", "NoEntry", "Stop",
+			"Attack", "Interact", "Point", "Cast",
+			"Inspect", "Skin", "Loot", "Quest",
+			"UnableToInteract",
+		}
+		for _, cursor in ipairs(candidates) do
+			local ok, err = pcall(_G.SetCursor, cursor)
+			print("  [" .. cursor .. "] ok=" .. tostring(ok)
+				.. (not ok and (" err=" .. tostring(err)) or ""))
+			pcall(_G.SetCursor, nil)  -- reset between each so effects are visible
+		end
+		pcall(_G.SetCursor, nil)
+	end
+	-- C_Cursor candidates
+	if C_Cursor then
+		print("Testing C_Cursor.SetCursor candidates:")
+		local candidates = { "buy", "BUY", "BUY_CURSOR" }
+		if C_Cursor.SetCursor then
+			for _, cursor in ipairs(candidates) do
+				local ok, err = pcall(C_Cursor.SetCursor, cursor)
+				print("  [" .. cursor .. "] ok=" .. tostring(ok)
+					.. (not ok and (" err=" .. tostring(err)) or ""))
+			end
+		end
+		if C_Cursor.SetCursorType then
+			print("Testing C_Cursor.SetCursorType candidates:")
+			for _, cursor in ipairs(candidates) do
+				local ok, err = pcall(C_Cursor.SetCursorType, cursor)
+				print("  [" .. cursor .. "] ok=" .. tostring(ok)
+					.. (not ok and (" err=" .. tostring(err)) or ""))
+			end
+		end
+	end
+	-- ResetCursor availability
+	print("ResetCursor:", _G.ResetCursor ~= nil)
+	-- Enum.CursorType (12.x cursor enum)
+	print("Enum.CursorType:", Enum and Enum.CursorType ~= nil)
+	if Enum and Enum.CursorType then
+		for k, v in pairs(Enum.CursorType) do
+			print("  Enum.CursorType." .. tostring(k) .. " =", tostring(v))
+		end
+	end
+	-- SetCursor with integers (file IDs) — try some guesses
+	if _G.SetCursor then
+		print("Testing SetCursor with integer file IDs:")
+		for _, id in ipairs({ 130940, 130985, 132096, 524414 }) do
+			local ok, err = pcall(_G.SetCursor, id)
+			print("  [" .. id .. "] ok=" .. tostring(ok)
+				.. (not ok and (" err=" .. tostring(err)) or ""))
+		end
+		pcall(_G.SetCursor, nil)
+	end
+	-- Check the vendor list row frame cursor
+	local vf = _G["VT_VendorListFrame"]
+	print("VT_VendorListFrame exists:", vf ~= nil)
+	if vf then
+		local row = select(2, vf:GetChildren()) -- first FauxScrollFrame child is the scrollbar
+		if not row then row = (vf:GetChildren()) end
+		-- Try to get child frames to find a row
+		local children = {vf:GetChildren()}
+		print("VT_VendorListFrame child count:", #children)
+		for i, child in ipairs(children) do
+			local n = child:GetName() or "(unnamed)"
+			print("  child[" .. i .. "]:", n,
+				"SetCursor=" .. tostring(child.SetCursor ~= nil))
+		end
+	end
+end
+
+SLASH_VTCOOLDOWN1 = "/vtcooldown"
+SlashCmdList["VTCOOLDOWN"] = function()
+	print("=== VT Cooldown Manager Debug ===")
+	local VIEWERS = { "EssentialCooldownViewer", "UtilityCooldownViewer", "BuffIconCooldownViewer" }
+	for _, viewerName in ipairs(VIEWERS) do
+		local viewer = _G[viewerName]
+		print(viewerName .. ":", viewer ~= nil, viewer and "shown=" .. tostring(viewer:IsShown()))
+		if viewer then
+			local children = {viewer:GetChildren()}
+			print("  child count:", #children)
+			for i, child in ipairs(children) do
+				if i > 3 then print("  ... (showing first 3 only)"); break end
+				local cw, ch = child:GetSize()
+				local cx, cy = child:GetCenter()
+				print("  child[" .. i .. "] size=" .. cw .. "x" .. ch
+					.. " center=" .. tostring(cx) .. "," .. tostring(cy))
+				-- Icon
+				if child.Icon then
+					local iw, ih = child.Icon:GetSize()
+					local il, ib, ir, it = child.Icon:GetRect()
+					print("    .Icon size=" .. iw .. "x" .. ih
+						.. " rect=" .. tostring(il) .. "," .. tostring(ib)
+						.. "," .. tostring(ir) .. "," .. tostring(it))
+					local tc = {child.Icon:GetTexCoord()}
+					print("    .Icon texcoord=" .. table.concat(tc, ","))
+					-- Check masks
+					local maskCount = child.Icon.GetNumMaskTextures
+						and child.Icon:GetNumMaskTextures() or "n/a"
+					print("    .Icon masks:", maskCount)
+				else
+					print("    .Icon: nil")
+				end
+				-- Cooldown
+				if child.Cooldown then
+					local dw, dh = child.Cooldown:GetSize()
+					local dl, db2, dr, dt = child.Cooldown:GetRect()
+					print("    .Cooldown size=" .. dw .. "x" .. dh
+						.. " rect=" .. tostring(dl) .. "," .. tostring(db2)
+						.. "," .. tostring(dr) .. "," .. tostring(dt))
+					print("    .vtCooldownHooked:", child.vtCooldownHooked)
+				else
+					print("    .Cooldown: nil")
+				end
+			end
+		end
+	end
+end
+
+SLASH_VTTIMELINE1 = "/vttimeline"
+SlashCmdList["VTTIMELINE"] = function()
+	print("=== VT Ability Timeline Debug ===")
+	-- Module DB
+	local db = E.db.ValuTools and E.db.ValuTools.abilityTimeline
+	print("module enabled:", db and db.enable or false)
+	-- C_EncounterTimeline API
+	print("C_EncounterTimeline available:", C_EncounterTimeline ~= nil)
+	if C_EncounterTimeline then
+		for k in pairs(C_EncounterTimeline) do print("  C_EncounterTimeline." .. k) end
+	end
+	-- Track frame (created unconditionally in init)
+	local f = _G["VT_AbilityTimelineTrack"]
+	print("VT_AbilityTimelineTrack exists:", f ~= nil)
+	if not f then
+		print("  Track frame not created — module may have errored during load.")
+		return
+	end
+	print("  shown:", f:IsShown(), "  size:", f:GetWidth(), "x", f:GetHeight())
+	-- Count visible children (active icons are parented to the track frame)
+	local totalCh, shownCh = 0, 0
+	for _, child in next, {f:GetChildren()} do
+		totalCh = totalCh + 1
+		if child:IsShown() then shownCh = shownCh + 1 end
+	end
+	print("  children total=" .. totalCh .. " shown(active icons)=" .. shownCh)
+	-- Dump first few visible icon children with their spell icon texture
+	local seen = 0
+	for _, child in next, {f:GetChildren()} do
+		if child:IsShown() then
+			seen = seen + 1
+			local iconTex = child.SpellIcon and child.SpellIcon:GetTexture() or "?"
+			local nameText = child.SpellName and child.SpellName:GetText() or "?"
+			print("  icon[" .. seen .. "] name=" .. tostring(nameText)
+				.. " tex=" .. tostring(iconTex))
+			local nsup = 0
+			if child.supportTextures then
+				for _, t in ipairs(child.supportTextures) do
+					if t:IsShown() then nsup = nsup + 1 end
+				end
+			end
+			print("    supportTextures shown: " .. nsup)
+			if seen >= 5 then print("  ... (first 5 only)"); break end
+		end
+	end
+	-- Dump raw GetEventList items — need to see exact field names for mechanic data
+	if C_EncounterTimeline and C_EncounterTimeline.GetEventList then
+		local ok, list = pcall(C_EncounterTimeline.GetEventList)
+		if ok and list then
+			print("  GetEventList count:", #list)
+			for i, item in ipairs(list) do
+				if i > 3 then print("  ... (first 3 only)"); break end
+				local itype = type(item)
+				print("  item[" .. i .. "] type=" .. itype)
+				if itype == "table" then
+					-- Dump every field so we can identify mechanic/role data
+					for k, v in pairs(item) do
+						local vtype = type(v)
+						local vstr = (vtype == "table") and "{table}" or tostring(v)
+						pcall(print, "    [" .. tostring(k) .. "] = " .. vstr)
+					end
+					-- Also try GetEventInfo with item.id if present
+					if item.id then
+						local ok2, info = pcall(C_EncounterTimeline.GetEventInfo, item.id)
+						if ok2 and info and type(info) == "table" then
+							print("    GetEventInfo(id) fields:")
+							for k, v in pairs(info) do
+								local vstr = (type(v) == "table") and "{table}" or tostring(v)
+								pcall(print, "      [" .. tostring(k) .. "] = " .. vstr)
+							end
+						end
+					end
+				else
+					-- item might be a plain eventID number
+					local ok2, info = pcall(C_EncounterTimeline.GetEventInfo, item)
+					if ok2 and info and type(info) == "table" then
+						print("    GetEventInfo fields:")
+						for k, v in pairs(info) do
+							local vstr = (type(v) == "table") and "{table}" or tostring(v)
+							pcall(print, "      [" .. tostring(k) .. "] = " .. vstr)
+						end
+					else
+						pcall(print, "    GetEventInfo failed or returned: " .. tostring(info))
+					end
+				end
+			end
+		else
+			print("  GetEventList failed or returned nil")
+		end
+	end
+	-- Dump track info — GetTrackList returns TABLES (not integer IDs); dump their fields
+	-- and extract a numeric ID to pass to GetTrackType/GetTrackInfo.
+	if C_EncounterTimeline and C_EncounterTimeline.GetTrackList then
+		local ok, tracks = pcall(C_EncounterTimeline.GetTrackList)
+		if ok and tracks then
+			print("  GetTrackList count:", #tracks)
+			for i, track in ipairs(tracks) do
+				-- Each entry may be a table; look for a numeric id field inside it
+				local numID = (type(track) == "table") and (track.id or track.trackID) or track
+				local ok2, ttype
+				if numID ~= nil then
+					ok2, ttype = pcall(C_EncounterTimeline.GetTrackType, numID)
+				end
+				print("  track[" .. i .. "] numericID=" .. tostring(numID) .. " type=" .. tostring(ok2 and ttype or "err"))
+				if type(track) == "table" then
+					for k, v in pairs(track) do
+						local vstr = (type(v) == "table") and "{table}" or tostring(v)
+						pcall(print, "    [" .. tostring(k) .. "] = " .. vstr)
+					end
+				end
+				if numID then
+					local ok3, tinfo = pcall(C_EncounterTimeline.GetTrackInfo, numID)
+					if ok3 and type(tinfo) == "table" then
+						for k, v in pairs(tinfo) do
+							local vstr = (type(v) == "table") and "{table}" or tostring(v)
+							pcall(print, "    GetTrackInfo [" .. tostring(k) .. "] = " .. vstr)
+						end
+					end
+				end
+			end
+		else
+			print("  GetTrackList failed or returned nil")
+		end
+	end
+	-- For each active event, dump which track it belongs to + that track's type
+	if C_EncounterTimeline and C_EncounterTimeline.GetEventList and C_EncounterTimeline.GetEventTrack then
+		local ok, list = pcall(C_EncounterTimeline.GetEventList)
+		if ok and list then
+			for _, item in ipairs(list) do
+				local eventID = (type(item) == "table") and item.id or item
+				if eventID then
+					local ok2, trackID = pcall(C_EncounterTimeline.GetEventTrack, eventID)
+					local trackStr = tostring(ok2 and trackID or "err")
+					if ok2 and trackID then
+						local ok3, ttype = pcall(C_EncounterTimeline.GetTrackType, trackID)
+						if ok3 then trackStr = trackStr .. " (type=" .. tostring(ttype) .. ")" end
+					end
+					print("  event[" .. tostring(eventID) .. "] → track=" .. trackStr)
+				end
+			end
+		end
+	end
+end
+
 SLASH_VTWQ1 = "/vtwq"
 SlashCmdList["VTWQ"] = function()
 	print("=== VT Hide WQ Debug ===")
+	-- API availability
 	print("C_QuestLog.AddWorldQuestWatch:", C_QuestLog and C_QuestLog.AddWorldQuestWatch ~= nil)
-	print("C_QuestLog.GetNumQuestWatches:", C_QuestLog and C_QuestLog.GetNumQuestWatches ~= nil)
-	print("C_QuestLog.GetQuestWatchInfo:", C_QuestLog and C_QuestLog.GetQuestWatchInfo ~= nil)
-	print("C_SuperTrack.SetSuperTrackedQuestID:", C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID ~= nil)
-	print("C_SuperTrack.SetSuperTrackedContent:", C_SuperTrack and C_SuperTrack.SetSuperTrackedContent ~= nil)
-	print("C_ContentTracking.SetTrackedContent:", C_ContentTracking and C_ContentTracking.SetTrackedContent ~= nil)
+	print("C_SuperTrack:", C_SuperTrack ~= nil)
+	if C_SuperTrack then
+		for k in pairs(C_SuperTrack) do print("  C_SuperTrack." .. k) end
+	end
+	print("C_ContentTracking:", C_ContentTracking ~= nil)
+	if C_ContentTracking then
+		for k in pairs(C_ContentTracking) do print("  C_ContentTracking." .. k) end
+	end
 	print("QuestUtil.TrackWorldQuest:", QuestUtil and QuestUtil.TrackWorldQuest ~= nil)
-	-- Check banner frames
+	-- Check known banner frames
 	local banners = {
 		"ObjectiveTrackerBonusBannerFrame", "BonusObjectiveBannerFrame",
 		"QuestBonusObjectiveFrame", "BonusObjectiveTrackerProgressBar",
-		"ObjectiveTrackerFrame",
+		"ContentToastFrame", "ContentToastManagerFrame",
+		"UIWidgetBelowMinimapFrame", "ObjectiveTrackerFrame",
 	}
 	for _, name in ipairs(banners) do
 		local f = _G[name]
 		print(name .. ":", f ~= nil, f and f:IsShown() and "SHOWN" or "hidden")
 	end
-	if _G["ObjectiveTrackerFrame"] then
-		local children = { _G["ObjectiveTrackerFrame"]:GetChildren() }
-		print("ObjectiveTrackerFrame child count:", #children)
+	-- Dump ALL visible top-level UIParent children — run this right after a WQ popup shows
+	print("--- All VISIBLE top-level frames (run near a WQ popup) ---")
+	local count = 0
+	for _, child in ipairs({UIParent:GetChildren()}) do
+		if child:IsShown() then
+			local n = child:GetName() or "(unnamed)"
+			print("  SHOWN: " .. n)
+			count = count + 1
+		end
 	end
+	print("Total visible:", count)
 end
 
 ----------------------------------------------------------------
@@ -266,14 +716,37 @@ function VT:InsertOptions()
 	E.Options.args.ValuTools = {
 		order = 1000,
 		type = "group",
-		name = "|cffffd100ValuTools|r",
+		name = "|TInterface\\AddOns\\ElvUI_ValuTools\\Media\\logo:16:16|t |cff52dccdValu|r|cffffd100Tools|r",
 		childGroups = "tree",
-		args = {},
+		args = {
+			_logo = {
+				order = 0,
+				type = "execute",
+				name = "",
+				image = "Interface\\AddOns\\ElvUI_ValuTools\\Media\\logo",
+				imageWidth = 96,
+				imageHeight = 96,
+				func = function() end,
+				width = "full",
+			},
+			_title = {
+				order = 1,
+				type = "description",
+				name = "|cff52dccdValu|r|cffffd100Tools|r",
+				fontSize = "large",
+				width = "full",
+			},
+		},
 	}
 
 	-- Each sub-module adds its own tab
 	for _, mod in ipairs(VT.subModules) do
-		if mod.options then mod.options(E.Options.args.ValuTools.args) end
+		if mod.options then
+			local ok, err = pcall(mod.options, E.Options.args.ValuTools.args)
+			if not ok then
+				E:Print("|cffff0000ValuTools:|r options error: " .. tostring(err))
+			end
+		end
 	end
 end
 
