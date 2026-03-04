@@ -47,11 +47,6 @@ local function SafeGetCVar(key)
 	end
 end
 
-local function ReloadNP()
-	local v = SafeGetCVar("UnitNameFriendlyPlayerName")
-	if v then SafeSetCVar("UnitNameFriendlyPlayerName", v) end
-end
-
 ----------------------------------------------------------------
 -- Instance check helpers
 ----------------------------------------------------------------
@@ -84,11 +79,10 @@ local function NPCShouldBeActive()
 end
 
 ----------------------------------------------------------------
--- State (declared before any function that uses them)
+-- State
 ----------------------------------------------------------------
-local isActive          = false
-local lastNPCVarRefresh = 0
-local _refreshGuard     = false  -- re-entrancy guard to prevent infinite recursion
+local isActive      = false
+local _refreshGuard = false
 
 ----------------------------------------------------------------
 -- CVar logic
@@ -109,46 +103,36 @@ local function ApplyCVars(playerOn, npcOn)
 	SafeSetCVar("nameplateShowFriends", friendsVal)
 	SafeSetCVar("nameplateshowfriends", friendsVal)
 
-	-- Only clear the friends-only restriction when NPC plates are enabled
-	-- (NPCs are not on the friends list, so this CVar would block them).
 	if npcOn then
 		SafeSetCVar("nameplateshowfriendsonly", "0")
 	end
 
-	isActive = (playerOn or npcOn)
-	ReloadNP()
+	isActive = playerOn or npcOn
+
+	local v = SafeGetCVar("UnitNameFriendlyPlayerName")
+	if v then SafeSetCVar("UnitNameFriendlyPlayerName", v) end
 end
 
 local function RefreshState()
-	-- Re-entrancy guard: NP.Update hook → RefreshState → SetCVar → ElvUI reacts
-	-- → NP.Update again. Without this guard that becomes infinite recursion.
 	if _refreshGuard then return end
 	_refreshGuard = true
-	if not IsEnabled() then
-		if isActive then ApplyCVars(false, false) end
-		_refreshGuard = false
-		return
-	end
-	ApplyCVars(PlayerShouldBeActive(), NPCShouldBeActive())
+	local ok, err = pcall(function()
+		if not IsEnabled() then
+			if isActive then ApplyCVars(false, false) end
+			return
+		end
+		ApplyCVars(PlayerShouldBeActive(), NPCShouldBeActive())
+	end)
 	_refreshGuard = false
+	if not ok then
+		E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
+	end
 end
 
 local function SafeRefreshState()
 	local ok, err = pcall(RefreshState)
 	if not ok then
-		E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
-	end
-end
-
-local function ApplyFontToUnit(unit)
-	local db = GetDB()
-	if not db then return end
-	local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
-	if not plate then return end
-	local nameFS = plate.unitFrame and plate.unitFrame.name
-	if nameFS and nameFS.SetFont then
-		local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
-		nameFS:SetFont(font, db.fontSize or 12, db.fontStyle or "OUTLINE")
+		E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
 	end
 end
 
@@ -162,57 +146,18 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 		ef:RegisterEvent("ZONE_CHANGED")
-		ef:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 
-		ef:SetScript("OnEvent", function(_, event, unit)
-			local ok, err = pcall(function()
-				if event == "NAME_PLATE_UNIT_ADDED" then
-					ApplyFontToUnit(unit)
-					-- Throttle CVar re-apply: at most once every 5 s from nameplate events.
-					local now = GetTime()
-					if IsEnabled() and (now - lastNPCVarRefresh) > 5 then
-						lastNPCVarRefresh = now
-						RefreshState()
-					end
-				elseif event == "PLAYER_LOGIN" then
-					RefreshState()
-				else
-					C_Timer.After(1, SafeRefreshState)
-					C_Timer.After(3, SafeRefreshState)
-					C_Timer.After(6, SafeRefreshState)
-				end
-			end)
-			if not ok then
-				E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
+		ef:SetScript("OnEvent", function(_, event)
+			if event == "PLAYER_LOGIN" then
+				SafeRefreshState()
+			else
+				C_Timer.After(1, SafeRefreshState)
+				C_Timer.After(3, SafeRefreshState)
 			end
 		end)
 
 		C_Timer.After(2, SafeRefreshState)
 		C_Timer.After(5, SafeRefreshState)
-
-		-- Hook ElvUI nameplate module to re-apply after ElvUI resets CVars.
-		-- The re-entrancy guard in RefreshState prevents any recursive loops.
-		local NP = E:GetModule("NamePlates")
-		if NP and NP.Update then
-			pcall(hooksecurefunc, NP, "Update", function()
-				local ok, err = pcall(function()
-					if IsEnabled() then RefreshState() end
-				end)
-				if not ok then
-					E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
-				end
-			end)
-		end
-		if NP and NP.Enable then
-			pcall(hooksecurefunc, NP, "Enable", function()
-				local ok, err = pcall(function()
-					if IsEnabled() then C_Timer.After(0.5, SafeRefreshState) end
-				end)
-				if not ok then
-					E:Print("|cffff0000ValuTools FriendlyNameplates:|r " .. tostring(err))
-				end
-			end)
-		end
 	end,
 
 	options = function(args)
