@@ -731,10 +731,8 @@ function VT:InsertOptions()
 			},
 			_title = {
 				order = 1,
-				type = "description",
+				type = "header",
 				name = "|cff52dccdValu|r|cffffd100Tools|r",
-				fontSize = "large",
-				width = "full",
 			},
 		},
 	}
