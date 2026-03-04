@@ -137,6 +137,26 @@ local function SafeRefreshState()
 end
 
 ----------------------------------------------------------------
+-- NPC name-only: hide non-name elements on a friendly NPC plate
+----------------------------------------------------------------
+local function MakeNPCNameOnly(unit)
+	if not NPCShouldBeActive() then return end
+	if UnitIsPlayer(unit) then return end
+	local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
+	local uf = plate and plate.unitFrame
+	if not uf then return end
+	-- Blizzard default nameplate frame fields
+	if uf.HealthBarsContainer then uf.HealthBarsContainer:Hide() end
+	if uf.castBar             then uf.castBar:Hide()             end
+	if uf.CastBar             then uf.CastBar:Hide()             end
+	if uf.ClassificationFrame then uf.ClassificationFrame:Hide() end
+	-- ElvUI oUF nameplate frame fields
+	if uf.Health  then uf.Health:Hide()  end
+	if uf.Castbar then uf.Castbar:Hide() end
+	if uf.Power   then uf.Power:Hide()   end
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -146,9 +166,15 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 		ef:RegisterEvent("ZONE_CHANGED")
+		ef:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 
-		ef:SetScript("OnEvent", function(_, event)
-			if event == "PLAYER_LOGIN" then
+		ef:SetScript("OnEvent", function(_, event, unit)
+			if event == "NAME_PLATE_UNIT_ADDED" then
+				local ok, err = pcall(MakeNPCNameOnly, unit)
+				if not ok then
+					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
+				end
+			elseif event == "PLAYER_LOGIN" then
 				SafeRefreshState()
 			else
 				C_Timer.After(1, SafeRefreshState)
@@ -158,6 +184,25 @@ VT:RegisterSubModule({
 
 		C_Timer.After(2, SafeRefreshState)
 		C_Timer.After(5, SafeRefreshState)
+
+		-- Hook Blizzard nameplate unit frame to persist name-only on each unit reassignment.
+		-- Only fires when a nameplate frame is assigned a unit (not at login).
+		if NamePlateUnitFrameMixin and NamePlateUnitFrameMixin.OnUnitSet then
+			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
+				local ok, err = pcall(function()
+					if not IsEnabled() then return end
+					if not NPCShouldBeActive() then return end
+					if self.unit and UnitIsPlayer(self.unit) then return end
+					if self.HealthBarsContainer then self.HealthBarsContainer:Hide() end
+					if self.castBar             then self.castBar:Hide()             end
+					if self.CastBar             then self.CastBar:Hide()             end
+					if self.ClassificationFrame then self.ClassificationFrame:Hide() end
+				end)
+				if not ok then
+					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
+				end
+			end)
+		end
 	end,
 
 	options = function(args)
