@@ -158,6 +158,7 @@ end
 local function MakeNPCNameOnly(unit)
 	if not NPCShouldBeActive() then return end
 	if UnitIsPlayer(unit) then return end
+	if UnitCanAttack("player", unit) then return end  -- skip enemies
 	local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
 	local uf = plate and plate.unitFrame
 	if not uf then return end
@@ -200,7 +201,9 @@ VT:RegisterSubModule({
 				local ok, err = pcall(function()
 					if not IsEnabled() then return end
 					if not NPCShouldBeActive() then return end
-					if self.unit and UnitIsPlayer(self.unit) then return end
+					if not self.unit then return end
+					if UnitIsPlayer(self.unit) then return end
+					if UnitCanAttack("player", self.unit) then return end  -- skip enemies
 					HideNPCExtras(self)
 				end)
 				if not ok then
