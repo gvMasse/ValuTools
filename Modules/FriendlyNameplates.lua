@@ -137,6 +137,18 @@ local function SafeRefreshState()
 end
 
 ----------------------------------------------------------------
+-- Reaction color helper
+----------------------------------------------------------------
+local function GetReactionColor(unit)
+	local reaction = unit and UnitReaction("player", unit)
+	if reaction and FACTION_BAR_COLORS then
+		local c = FACTION_BAR_COLORS[reaction]
+		if c then return c.r, c.g, c.b end
+	end
+	return 1, 1, 1
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -163,7 +175,7 @@ VT:RegisterSubModule({
 		-- matching the DFFriendlyNameplates approach.
 		if not (NamePlateUnitFrameMixin and TableUtil and TableUtil.TrySet) then return end
 
-		-- OnUnitSet: mark friendly NPC frames as name-only when unit is assigned.
+		-- OnUnitSet: mark friendly NPC frames as name-only and apply reaction color.
 		if NamePlateUnitFrameMixin.OnUnitSet then
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
 				local ok, err = pcall(function()
@@ -171,6 +183,9 @@ VT:RegisterSubModule({
 					if not NPCShouldBeActive() then return end
 					if self:IsPlayer() then return end
 					TableUtil.TrySet(self, "showOnlyName")
+					if self.name and self.unit then
+						self.name:SetTextColor(GetReactionColor(self.unit))
+					end
 				end)
 				if not ok then
 					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
@@ -178,16 +193,20 @@ VT:RegisterSubModule({
 			end)
 		end
 
-		-- UpdateNameClassColor: also mark health bar + cast bar as name-only.
-		-- DFF pattern: only fires when GetNamePlateForUnit returns nil, which is
-		-- the state friendly name-only plates are in.
+		-- UpdateNameClassColor: re-apply reaction color (overrides Blizzard's default)
+		-- and mark health bar + cast bar as name-only for plates already in name-only state.
 		if NamePlateUnitFrameMixin.UpdateNameClassColor then
 			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
 				local ok, err = pcall(function()
 					if not IsEnabled() then return end
-					if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
 					if self:IsPlayer() then return end
 					if not NPCShouldBeActive() then return end
+					-- Re-apply reaction color (runs after Blizzard sets its own color)
+					if self.name and self.unit then
+						self.name:SetTextColor(GetReactionColor(self.unit))
+					end
+					-- TrySet on sub-elements only needed when plate is in name-only state
+					if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
 					if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then
 						TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
 					end
