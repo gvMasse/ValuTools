@@ -568,7 +568,10 @@ local function ScanExistingEvents()
 	if ok and list then
 		for _, item in ipairs(list) do
 			local eventID = (type(item) == "table") and item.id or item
-			if eventID then AssignIcon(eventID) end
+			if eventID then
+				local ok, err = pcall(AssignIcon, eventID)
+				if not ok then E:Print("|cffff0000VT Timeline Scan error:|r " .. tostring(err)) end
+			end
 		end
 	end
 end
@@ -757,7 +760,8 @@ VT:RegisterSubModule({
 				if not eventID then return end
 
 				if event == "ENCOUNTER_TIMELINE_EVENT_ADDED" then
-					AssignIcon(eventID)
+					local ok, err = pcall(AssignIcon, eventID)
+					if not ok then E:Print("|cffff0000VT Timeline ADDED error:|r " .. tostring(err)) end
 				elseif event == "ENCOUNTER_TIMELINE_EVENT_REMOVED" then
 					ReleaseIcon(eventID)
 				end
