@@ -229,14 +229,22 @@ UpdateSupportIcons = function(f, eventID)
 	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 126, f.dispelTexture)
 	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 1,   f.dangerTexture)
 
-	-- Position and show textures where Blizzard set alpha > 0
+	-- Determine which textures are active without comparing the secret alpha.
+	-- SetEventIconTextures sets alpha to a secret number (1=match, 0=no match).
+	-- Trick from the reference addon: SetDesaturation(secretAlpha) writes it as a
+	-- desaturation level; IsDesaturated() then returns a plain bool (true = alpha was 1.0).
+	-- Reset with SetDesaturated(false) so the texture renders normally.
 	local sz  = db.supportIconSize or 12
 	local gap = db.supportIconGap  or 2
 	local showName = db.showSpellName ~= false
 	local prev = nil
 
 	for _, t in ipairs(all) do
-		if t:GetAlpha() > 0 then
+		local a = t:GetAlpha()
+		t:SetDesaturation(a)
+		local active = t:IsDesaturated()
+		t:SetDesaturated(false)
+		if active then
 			t:SetSize(sz, sz)
 			t:ClearAllPoints()
 			if not prev then
