@@ -317,18 +317,18 @@ local function UpdateSupportIcons(f, info)
 	addField(info.role)
 	addField(info.targetType)
 
-	-- EJ-style flags bitmask directly on the event info (standard Blizzard encoding)
+	-- EJ-style flags bitmask directly on the event info (standard Blizzard encoding).
+	-- Guard with issecretvalue: secret numbers can't be used in bit ops or as table keys.
 	local flags = info.flags or info.sectionFlags
-	if type(flags) == "number" then
+	if type(flags) == "number" and not issecretvalue(flags) then
 		for flagBit, mechKey in pairs(EJ_FLAG_MECH) do
 			if bit.band(flags, flagBit) ~= 0 then addKey(mechKey) end
 		end
 	end
 
 	-- Fallback: look up flags from the EJ section tree built on ENCOUNTER_START.
-	-- GetEventInfo does NOT expose mechanic fields directly, so we rely on the
-	-- pre-built ejSpellFlags map from C_EncounterJournal.GetSectionInfo.
-	if #collected < MAX_SUPPORT and info.spellID then
+	-- info.spellID may be a secret number from the event payload — skip if so.
+	if #collected < MAX_SUPPORT and info.spellID and not issecretvalue(info.spellID) then
 		local ejFlags = ejSpellFlags[info.spellID]
 		if type(ejFlags) == "number" and ejFlags ~= 0 then
 			for flagBit, mechKey in pairs(EJ_FLAG_MECH) do
