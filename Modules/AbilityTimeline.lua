@@ -561,12 +561,14 @@ UpdateTrackVisibility = function()
 	end
 end
 
--- When the module is enabled mid-encounter, pull existing events
+-- When the module is enabled mid-encounter, pull existing events.
+-- GetEventList may return plain numbers OR tables with an .id field.
 local function ScanExistingEvents()
 	local ok, list = pcall(C_EncounterTimeline.GetEventList)
 	if ok and list then
-		for _, eventID in ipairs(list) do
-			AssignIcon(eventID)
+		for _, item in ipairs(list) do
+			local eventID = (type(item) == "table") and item.id or item
+			if eventID then AssignIcon(eventID) end
 		end
 	end
 end
