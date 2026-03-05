@@ -648,6 +648,11 @@ end
 ----------------------------------------------------------------
 local function EnableModule()
 	if not HAS_API then return end
+	-- Set CVar unconditionally first — events won't fire if this is 0.
+	-- HideBlizzardTimeline() only sets it if the Blizzard frame exists, which
+	-- may not be the case at addon init time.
+	local setFn = (C_CVar and C_CVar.SetCVar) or SetCVar
+	if setFn then pcall(setFn, "encounterTimelineEnabled", "1") end
 	HideBlizzardTimeline()
 	trackFrame:SetScript("OnUpdate", OnUpdate)
 	ScanExistingEvents()
@@ -718,6 +723,7 @@ VT:RegisterSubModule({
 			eventListenerFrame = CreateFrame("Frame")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_ADDED")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_REMOVED")
+			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED")
 			-- Register encounter start/end to build the EJ mechanic flags map
 			eventListenerFrame:RegisterEvent("ENCOUNTER_START")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_END")
@@ -734,8 +740,16 @@ VT:RegisterSubModule({
 				elseif event == "ENCOUNTER_END" then
 					wipe(ejSpellFlags)
 					return
+				elseif event == "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" then
+					-- eventID, newState (Finished=2, Canceled=3 — remove icon)
+					local eventID, newState = ...
+					if newState == 2 or newState == 3 then
+						ReleaseIcon(eventID)
+					end
+					return
 				end
 
+				-- ADDED / REMOVED: eventInfo is a table with .id field
 				local eventInfo = ...
 				local eventID = type(eventInfo) == "table" and eventInfo.id or eventInfo
 				if not eventID then return end
