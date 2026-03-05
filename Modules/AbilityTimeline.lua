@@ -5,10 +5,6 @@ local VT = E:GetModule("ValuTools")
 -- If the API is absent the module registers no-ops and adds a disabled options tab.
 local HAS_API = C_EncounterTimeline ~= nil
 
--- EJ (Encounter Journal) API: used to build spellID→flags map for support icons.
--- Available in retail 12.x alongside C_EncounterTimeline.
-local HAS_EJ = C_EncounterJournal ~= nil and C_EncounterJournal.GetEncounterInfo ~= nil
-
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
@@ -47,42 +43,13 @@ P.ValuTools.abilityTimeline = {
 -- Constants / locals
 ----------------------------------------------------------------
 local MAX_ICON_POOL  = 30
-local MAX_SUPPORT    = 6     -- max support icons per ability icon
 local UPDATE_RATE    = 0.05  -- seconds between position/text refresh
 
--- Support icon textures: mechanic type string → {atlas=} or {tex=}
--- Covers EJ section flags, role targeting, and dispel types.
-local MECH_TEX = {
-	tank         = {atlas = "roleicon-tank"},
-	tankbuster   = {atlas = "roleicon-tank"},
-	tank_buster  = {atlas = "roleicon-tank"},
-	healer       = {atlas = "roleicon-healer"},
-	heal         = {atlas = "roleicon-healer"},
-	healing      = {atlas = "roleicon-healer"},
-	dps          = {atlas = "roleicon-dps"},
-	damage       = {atlas = "roleicon-dps"},
-	-- Dispel types
-	magic        = {tex = "Interface\\Icons\\spell_holy_dispelmagic"},
-	curse        = {tex = "Interface\\Icons\\spell_nature_removecurse"},
-	poison       = {tex = "Interface\\Icons\\ability_poisonsting"},
-	disease      = {tex = "Interface\\Icons\\spell_shadow_animatedead"},
-	-- Other mechanics
-	interrupt    = {tex = "Interface\\Icons\\ability_kick"},
-	interruptible = {tex = "Interface\\Icons\\ability_kick"},
-	enrage       = {tex = "Interface\\Icons\\ability_warrior_innerrage"},
-}
-
--- EJ section flag bits → MECH_TEX key (standard Blizzard encoding)
-local EJ_FLAG_MECH = {
-	[8]    = "interruptible",
-	[16]   = "magic",
-	[32]   = "curse",
-	[64]   = "poison",
-	[128]  = "disease",
-	[256]  = "enrage",
-	[512]  = "tank",
-	[1024] = "healer",
-}
+-- SetEventIconTextures mask values (WoW 12.x C_EncounterTimeline API):
+--   mask=1   → danger icon
+--   mask=126 → all dispel types (enrage=2, bleed=4, magic=8, disease=16, curse=32, poison=64)
+--   mask=896 → role icons (tank=128, healer=256, dps=512)
+-- Blizzard fills the texture objects AND sets their alpha (1=match, 0=no match).
 
 -- Opposite edges for "attach text next to icon" logic
 local EDGE_OPPOSITE = {
@@ -106,38 +73,7 @@ local iconPool    = {}   -- pre-created frames; hidden = available
 local activeIcons = {}   -- [eventID] = frame
 local eventListenerFrame
 local UpdateTrackVisibility  -- forward declaration; assigned below ReleaseAll
-
--- EJ mechanic flags: spellID → bitmask, built on ENCOUNTER_START from the
--- Encounter Journal section tree.  Falls back gracefully if EJ is unavailable.
-local ejSpellFlags = {}
-
-local function BuildEJFlagsForEncounter(encounterID)
-	wipe(ejSpellFlags)
-	if not HAS_EJ or not encounterID then return end
-
-	local ok, info = pcall(C_EncounterJournal.GetEncounterInfo, encounterID)
-	if not ok or not info or not info.rootSectionID then return end
-
-	-- Iterative DFS through the EJ section tree.
-	-- Each section may have firstSection (first child) and sibling (next sibling).
-	local stack   = { info.rootSectionID }
-	local visited = {}
-	while #stack > 0 do
-		local sID = table.remove(stack)
-		if sID and not visited[sID] then
-			visited[sID] = true
-			local ok2, si = pcall(C_EncounterJournal.GetSectionInfo, sID)
-			if ok2 and si then
-				if si.spellID and si.flags and si.flags ~= 0 then
-					ejSpellFlags[si.spellID] = si.flags
-				end
-				-- Queue children before siblings so we go depth-first.
-				if si.sibling     then stack[#stack + 1] = si.sibling     end
-				if si.firstSection then stack[#stack + 1] = si.firstSection end
-			end
-		end
-	end
-end
+local UpdateSupportIcons     -- forward declaration; defined after CreatePooledIcon
 
 local function GetDB()
 	return E.db.ValuTools and E.db.ValuTools.abilityTimeline
@@ -199,14 +135,26 @@ local function CreatePooledIcon(parent)
 	cooldown:SetFontObject(NumberFontNormal)
 	f.Cooldown = cooldown
 
-	-- Support icon pool (role/mechanic/dispel icons below spell name)
-	f.supportTextures = {}
-	for i = 1, MAX_SUPPORT do
+	-- Support icon textures, fed by C_EncounterTimeline.SetEventIconTextures.
+	-- Blizzard sets the texture AND alpha (1=match, 0=no match) per mask.
+	--   roleTextures[3] → mask=896 (tank/healer/dps)
+	--   dispelTexture{1} → mask=126 (any dispel type)
+	--   dangerTexture{1} → mask=1   (danger/deadly icon)
+	f.roleTextures = {}
+	for i = 1, 3 do
 		local t = f:CreateTexture(nil, "ARTWORK")
 		t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 		t:Hide()
-		f.supportTextures[i] = t
+		f.roleTextures[i] = t
 	end
+	local dt = f:CreateTexture(nil, "ARTWORK")
+	dt:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	dt:Hide()
+	f.dispelTexture = {dt}
+	local dn = f:CreateTexture(nil, "ARTWORK")
+	dn:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	dn:Hide()
+	f.dangerTexture = {dn}
 
 	f:Hide()
 	return f
@@ -245,113 +193,50 @@ local function ApplyIconStyle(f)
 		f.Cooldown:SetPoint(a, f, a, db.cdOffsetX or 0, db.cdOffsetY or 0)
 	end
 
-	-- Re-anchor any visible support icons (they anchor to SpellName which just moved)
-	if f.supportTextures then
-		local sz  = db.supportIconSize or 12
-		local gap = db.supportIconGap  or 2
-		local showName = db.showSpellName ~= false
-		local prev = nil
-		for _, t in ipairs(f.supportTextures) do
-			if t:IsShown() then
-				t:SetSize(sz, sz)
-				t:ClearAllPoints()
-				if not prev then
-					if showName then
-						t:SetPoint("TOPLEFT", f.SpellName, "BOTTOMLEFT", 0, -gap)
-					else
-						t:SetPoint("TOP", f, "BOTTOM", 0, -gap)
-					end
-				else
-					t:SetPoint("LEFT", prev, "RIGHT", gap, 0)
-				end
-				prev = t
-			else
-				break  -- icons are always packed 1..N then hidden
-			end
+	-- Re-anchor visible support icons (they anchor to SpellName which may have moved).
+	-- Only reposition shown ones; alpha=0 ones are already invisible.
+	if f.roleTextures then
+		if f.currentEventID then
+			UpdateSupportIcons(f, f.currentEventID)
 		end
 	end
 end
 
 ----------------------------------------------------------------
--- Support icons (mechanic / role / dispel type)
+-- Support icons (role / dispel type / danger)
+-- Uses C_EncounterTimeline.SetEventIconTextures (native 12.x API).
+-- Blizzard fills the texture objects AND sets their alpha based on event data:
+--   alpha=1 if the event matches that mechanic slot, alpha=0 otherwise.
 ----------------------------------------------------------------
-local function UpdateSupportIcons(f, info)
-	if not f.supportTextures then return end
+local function UpdateSupportIcons(f, eventID)
+	if not f.roleTextures then return end
 	local db = GetDB()
-	-- Hide all and return early if feature disabled or no info
-	if not db or not db.showSupportIcons or not info then
-		for _, t in ipairs(f.supportTextures) do t:Hide() end
-		return
-	end
 
-	local collected = {}
+	-- Collect all support textures in display order
+	local all = {}
+	for _, t in ipairs(f.roleTextures) do all[#all + 1] = t end
+	all[#all + 1] = f.dispelTexture[1]
+	all[#all + 1] = f.dangerTexture[1]
 
-	-- Add a mechanic entry by string/number key, deduplicating
-	local seen = {}
-	local function addKey(key)
-		if not key or #collected >= MAX_SUPPORT then return end
-		local k = type(key) == "string" and key:lower() or key
-		local entry = MECH_TEX[k]
-		if entry and not seen[k] then
-			seen[k] = true
-			collected[#collected + 1] = entry
-		end
-	end
+	-- Hide all first
+	for _, t in ipairs(all) do t:Hide() end
 
-	-- Try every field name Blizzard might use for mechanic type lists
-	local function addField(v)
-		if type(v) == "table" then
-			for _, m in ipairs(v) do addKey(m) end
-		elseif v ~= nil then
-			addKey(v)
-		end
-	end
+	if not db or not db.showSupportIcons or not eventID then return end
 
-	addField(info.mechanics)
-	addField(info.mechanic)
-	addField(info.mechTypes)
-	addField(info.mechType)
-	addField(info.spellType)
-	addField(info.encounterSpellType)
-	addField(info.roles)
-	addField(info.role)
-	addField(info.targetType)
+	-- Let Blizzard fill in textures and set alpha based on event mechanic data.
+	-- mask=896: role icons (tank/healer/dps), mask=126: dispel types, mask=1: danger
+	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 896, f.roleTextures)
+	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 126, f.dispelTexture)
+	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 1,   f.dangerTexture)
 
-	-- EJ-style flags bitmask directly on the event info (standard Blizzard encoding).
-	-- Guard with issecretvalue: secret numbers can't be used in bit ops or as table keys.
-	local flags = info.flags or info.sectionFlags
-	if type(flags) == "number" and not issecretvalue(flags) then
-		for flagBit, mechKey in pairs(EJ_FLAG_MECH) do
-			if bit.band(flags, flagBit) ~= 0 then addKey(mechKey) end
-		end
-	end
-
-	-- Fallback: look up flags from the EJ section tree built on ENCOUNTER_START.
-	-- info.spellID may be a secret number from the event payload — skip if so.
-	if #collected < MAX_SUPPORT and info.spellID and not issecretvalue(info.spellID) then
-		local ejFlags = ejSpellFlags[info.spellID]
-		if type(ejFlags) == "number" and ejFlags ~= 0 then
-			for flagBit, mechKey in pairs(EJ_FLAG_MECH) do
-				if bit.band(ejFlags, flagBit) ~= 0 then addKey(mechKey) end
-			end
-		end
-	end
-
-	-- Apply collected entries to the texture pool
+	-- Position and show textures where Blizzard set alpha > 0
 	local sz  = db.supportIconSize or 12
 	local gap = db.supportIconGap  or 2
 	local showName = db.showSpellName ~= false
 	local prev = nil
 
-	for i, t in ipairs(f.supportTextures) do
-		local entry = collected[i]
-		if entry then
-			if entry.atlas then
-				t:SetAtlas(entry.atlas, true)
-			else
-				t:SetTexture(entry.tex)
-				t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-			end
+	for _, t in ipairs(all) do
+		if t:GetAlpha() > 0 then
 			t:SetSize(sz, sz)
 			t:ClearAllPoints()
 			if not prev then
@@ -365,8 +250,6 @@ local function UpdateSupportIcons(f, info)
 			end
 			t:Show()
 			prev = t
-		else
-			t:Hide()
 		end
 	end
 end
@@ -522,8 +405,9 @@ local function AssignIcon(eventID)
 	f.SpellIcon:SetTexture(iconTex)
 	f.SpellName:SetText(info.overrideName or info.spellName or info.name or "")
 	f.Cooldown:SetText("")
+	f.currentEventID = eventID
 	ApplyIconStyle(f)
-	UpdateSupportIcons(f, info)
+	UpdateSupportIcons(f, eventID)
 	activeIcons[eventID] = f
 	f:Show()
 	PositionIcon(f, eventID)
@@ -537,10 +421,10 @@ local function ReleaseIcon(eventID)
 	f.SpellIcon:SetTexture(nil)
 	f.SpellName:SetText("")
 	f.Cooldown:SetText("")
-	for _, t in ipairs(f.supportTextures or {}) do
-		t:SetTexture(nil)
-		t:Hide()
-	end
+	f.currentEventID = nil
+	for _, t in ipairs(f.roleTextures   or {}) do t:SetTexture(nil) t:Hide() end
+	for _, t in ipairs(f.dispelTexture  or {}) do t:SetTexture(nil) t:Hide() end
+	for _, t in ipairs(f.dangerTexture  or {}) do t:SetTexture(nil) t:Hide() end
 	activeIcons[eventID] = nil
 	UpdateTrackVisibility()
 end
@@ -723,29 +607,17 @@ VT:RegisterSubModule({
 			iconPool[i] = CreatePooledIcon(trackFrame)
 		end
 
-		-- Event listener for encounter timeline and EJ events
+		-- Event listener for encounter timeline events
 		if HAS_API then
 			eventListenerFrame = CreateFrame("Frame")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_ADDED")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_REMOVED")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED")
-			-- Register encounter start/end to build the EJ mechanic flags map
-			eventListenerFrame:RegisterEvent("ENCOUNTER_START")
-			eventListenerFrame:RegisterEvent("ENCOUNTER_END")
 			eventListenerFrame:SetScript("OnEvent", function(_, event, ...)
 				local db = GetDB()
 				if not db or not db.enable then return end
 
-				if event == "ENCOUNTER_START" then
-					-- args: encounterID, encounterName, difficultyID, groupSize, instanceID
-					local encounterID = ...
-					-- Defer one frame so EJ data is fully loaded before we query it.
-					C_Timer.After(0, function() BuildEJFlagsForEncounter(encounterID) end)
-					return
-				elseif event == "ENCOUNTER_END" then
-					wipe(ejSpellFlags)
-					return
-				elseif event == "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" then
+				if event == "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" then
 					-- eventID, newState (Finished=2, Canceled=3 — remove icon)
 					local eventID, newState = ...
 					if newState == 2 or newState == 3 then

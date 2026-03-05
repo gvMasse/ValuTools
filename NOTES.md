@@ -33,7 +33,8 @@
 ***All debug info are in screenshots in `~/Downloads`.***
 ***All is needed to analyze and edit is either in `~/Downloads`, in `Projects/snippets/wow_addons` or on the web (either with usefull links or google search).***
 
-- [ ] **Ability Timeline** [P3] — Not showing at all anymore, tested on a full Mythic dungeon (8 dungeons) run during Midnight launch. [updated]
+- [x] **Ability Timeline** [P3] — Fixed. Root causes: `encounterTimelineEnabled` CVar not set early enough; `info.spellID` and `info.flags` from `GetEventInfo()` are secret numbers in 12.x — guarded with `issecretvalue()`. Icons now show correctly. [fixed]
+- [ ] **Ability Timeline** [P3] — Support icons (tank/healer/dispel/danger) implemented via `C_EncounterTimeline.SetEventIconTextures(eventID, mask, textureArray)`. Needs in-game test. [new]
 
 ---
 
