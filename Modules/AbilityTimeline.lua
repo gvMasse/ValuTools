@@ -208,7 +208,7 @@ end
 -- Blizzard fills the texture objects AND sets their alpha based on event data:
 --   alpha=1 if the event matches that mechanic slot, alpha=0 otherwise.
 ----------------------------------------------------------------
-local function UpdateSupportIcons(f, eventID)
+UpdateSupportIcons = function(f, eventID)
 	if not f.roleTextures then return end
 	local db = GetDB()
 
