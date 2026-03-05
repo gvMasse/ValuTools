@@ -552,11 +552,13 @@ SlashCmdList["VTTIMELINE"] = function()
 		if ok and list then
 			for i, item in ipairs(list) do
 				if i > 3 then print("  ..."); break end
-				local id = (type(item) == "table") and item.id or item
-				local _, info = pcall(C_EncounterTimeline.GetEventInfo, id)
+				local itemType = type(item)
+				local id = (itemType == "table") and item.id or item
+				local ok2, info = pcall(C_EncounterTimeline.GetEventInfo, id)
+				local infoType = ok2 and type(info) or "err"
 				local name = (type(info) == "table") and (info.overrideName or info.spellName or info.name) or "?"
 				local _, rem = pcall(C_EncounterTimeline.GetEventTimeRemaining, id)
-				print("  event", id, name, "rem:", rem)
+				print("  ["..i.."] item="..itemType.." id="..tostring(id).." info="..infoType.." name="..tostring(name).." rem="..tostring(rem))
 			end
 		end
 	end
