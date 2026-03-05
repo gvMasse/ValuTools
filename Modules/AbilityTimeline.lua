@@ -512,7 +512,7 @@ local function AssignIcon(eventID)
 
 	-- Icon: try every field name 12.x has used, then GetSpellTexture by spellID
 	local iconTex = info.iconFileID or info.icon or info.iconTexture or info.texture
-	if not iconTex and info.spellID then
+	if not iconTex and info.spellID and not issecretvalue(info.spellID) then
 		local getTexFn = (C_Spell and C_Spell.GetSpellTexture) or _G.GetSpellTexture
 		if getTexFn then
 			local ok, tex = pcall(getTexFn, info.spellID)
