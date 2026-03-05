@@ -529,143 +529,34 @@ end
 
 SLASH_VTTIMELINE1 = "/vttimeline"
 SlashCmdList["VTTIMELINE"] = function()
-	print("=== VT Ability Timeline Debug ===")
-	-- Module DB
+	print("=== VT AbilityTimeline ===")
 	local db = E.db.ValuTools and E.db.ValuTools.abilityTimeline
-	print("module enabled:", db and db.enable or false)
-	-- C_EncounterTimeline API
-	print("C_EncounterTimeline available:", C_EncounterTimeline ~= nil)
+	print("enabled:", db and db.enable or false,
+		"| API:", C_EncounterTimeline ~= nil)
 	if C_EncounterTimeline then
-		for k in pairs(C_EncounterTimeline) do print("  C_EncounterTimeline." .. k) end
+		local _, fe  = pcall(C_EncounterTimeline.IsFeatureEnabled)
+		local _, fa  = pcall(C_EncounterTimeline.IsFeatureAvailable)
+		local _, cv  = pcall((C_CVar and C_CVar.GetCVar or GetCVar), "encounterTimelineEnabled")
+		print("FeatureEnabled:", fe, "| FeatureAvailable:", fa, "| CVar:", cv)
 	end
-	-- Track frame (created unconditionally in init)
 	local f = _G["VT_AbilityTimelineTrack"]
-	print("VT_AbilityTimelineTrack exists:", f ~= nil)
-	if not f then
-		print("  Track frame not created — module may have errored during load.")
-		return
+	if not f then print("track frame missing"); return end
+	local shownCh = 0
+	for _, c in next, {f:GetChildren()} do
+		if c:IsShown() then shownCh = shownCh + 1 end
 	end
-	print("  shown:", f:IsShown(), "  size:", f:GetWidth(), "x", f:GetHeight())
-	-- Count visible children (active icons are parented to the track frame)
-	local totalCh, shownCh = 0, 0
-	for _, child in next, {f:GetChildren()} do
-		totalCh = totalCh + 1
-		if child:IsShown() then shownCh = shownCh + 1 end
-	end
-	print("  children total=" .. totalCh .. " shown(active icons)=" .. shownCh)
-	-- Dump first few visible icon children with their spell icon texture
-	local seen = 0
-	for _, child in next, {f:GetChildren()} do
-		if child:IsShown() then
-			seen = seen + 1
-			local iconTex = child.SpellIcon and child.SpellIcon:GetTexture() or "?"
-			local nameText = child.SpellName and child.SpellName:GetText() or "?"
-			print("  icon[" .. seen .. "] name=" .. tostring(nameText)
-				.. " tex=" .. tostring(iconTex))
-			local nsup = 0
-			if child.supportTextures then
-				for _, t in ipairs(child.supportTextures) do
-					if t:IsShown() then nsup = nsup + 1 end
-				end
-			end
-			print("    supportTextures shown: " .. nsup)
-			if seen >= 5 then print("  ... (first 5 only)"); break end
-		end
-	end
-	-- Dump raw GetEventList items — need to see exact field names for mechanic data
+	print("track shown:", f:IsShown(), "| active icons:", shownCh)
 	if C_EncounterTimeline and C_EncounterTimeline.GetEventList then
 		local ok, list = pcall(C_EncounterTimeline.GetEventList)
+		print("GetEventList:", ok and list and #list or "nil/err")
 		if ok and list then
-			print("  GetEventList count:", #list)
 			for i, item in ipairs(list) do
-				if i > 3 then print("  ... (first 3 only)"); break end
-				local itype = type(item)
-				print("  item[" .. i .. "] type=" .. itype)
-				if itype == "table" then
-					-- Dump every field so we can identify mechanic/role data
-					for k, v in pairs(item) do
-						local vtype = type(v)
-						local vstr = (vtype == "table") and "{table}" or tostring(v)
-						pcall(print, "    [" .. tostring(k) .. "] = " .. vstr)
-					end
-					-- Also try GetEventInfo with item.id if present
-					if item.id then
-						local ok2, info = pcall(C_EncounterTimeline.GetEventInfo, item.id)
-						if ok2 and info and type(info) == "table" then
-							print("    GetEventInfo(id) fields:")
-							for k, v in pairs(info) do
-								local vstr = (type(v) == "table") and "{table}" or tostring(v)
-								pcall(print, "      [" .. tostring(k) .. "] = " .. vstr)
-							end
-						end
-					end
-				else
-					-- item might be a plain eventID number
-					local ok2, info = pcall(C_EncounterTimeline.GetEventInfo, item)
-					if ok2 and info and type(info) == "table" then
-						print("    GetEventInfo fields:")
-						for k, v in pairs(info) do
-							local vstr = (type(v) == "table") and "{table}" or tostring(v)
-							pcall(print, "      [" .. tostring(k) .. "] = " .. vstr)
-						end
-					else
-						pcall(print, "    GetEventInfo failed or returned: " .. tostring(info))
-					end
-				end
-			end
-		else
-			print("  GetEventList failed or returned nil")
-		end
-	end
-	-- Dump track info — GetTrackList returns TABLES (not integer IDs); dump their fields
-	-- and extract a numeric ID to pass to GetTrackType/GetTrackInfo.
-	if C_EncounterTimeline and C_EncounterTimeline.GetTrackList then
-		local ok, tracks = pcall(C_EncounterTimeline.GetTrackList)
-		if ok and tracks then
-			print("  GetTrackList count:", #tracks)
-			for i, track in ipairs(tracks) do
-				-- Each entry may be a table; look for a numeric id field inside it
-				local numID = (type(track) == "table") and (track.id or track.trackID) or track
-				local ok2, ttype
-				if numID ~= nil then
-					ok2, ttype = pcall(C_EncounterTimeline.GetTrackType, numID)
-				end
-				print("  track[" .. i .. "] numericID=" .. tostring(numID) .. " type=" .. tostring(ok2 and ttype or "err"))
-				if type(track) == "table" then
-					for k, v in pairs(track) do
-						local vstr = (type(v) == "table") and "{table}" or tostring(v)
-						pcall(print, "    [" .. tostring(k) .. "] = " .. vstr)
-					end
-				end
-				if numID then
-					local ok3, tinfo = pcall(C_EncounterTimeline.GetTrackInfo, numID)
-					if ok3 and type(tinfo) == "table" then
-						for k, v in pairs(tinfo) do
-							local vstr = (type(v) == "table") and "{table}" or tostring(v)
-							pcall(print, "    GetTrackInfo [" .. tostring(k) .. "] = " .. vstr)
-						end
-					end
-				end
-			end
-		else
-			print("  GetTrackList failed or returned nil")
-		end
-	end
-	-- For each active event, dump which track it belongs to + that track's type
-	if C_EncounterTimeline and C_EncounterTimeline.GetEventList and C_EncounterTimeline.GetEventTrack then
-		local ok, list = pcall(C_EncounterTimeline.GetEventList)
-		if ok and list then
-			for _, item in ipairs(list) do
-				local eventID = (type(item) == "table") and item.id or item
-				if eventID then
-					local ok2, trackID = pcall(C_EncounterTimeline.GetEventTrack, eventID)
-					local trackStr = tostring(ok2 and trackID or "err")
-					if ok2 and trackID then
-						local ok3, ttype = pcall(C_EncounterTimeline.GetTrackType, trackID)
-						if ok3 then trackStr = trackStr .. " (type=" .. tostring(ttype) .. ")" end
-					end
-					print("  event[" .. tostring(eventID) .. "] → track=" .. trackStr)
-				end
+				if i > 3 then print("  ..."); break end
+				local id = (type(item) == "table") and item.id or item
+				local _, info = pcall(C_EncounterTimeline.GetEventInfo, id)
+				local name = (type(info) == "table") and (info.overrideName or info.spellName or info.name) or "?"
+				local _, rem = pcall(C_EncounterTimeline.GetEventTimeRemaining, id)
+				print("  event", id, name, "rem:", rem)
 			end
 		end
 	end
