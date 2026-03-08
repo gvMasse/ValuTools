@@ -108,9 +108,6 @@ local function ApplyCVars(playerOn, npcOn)
 	end
 
 	isActive = playerOn or npcOn
-
-	local v = SafeGetCVar("UnitNameFriendlyPlayerName")
-	if v then SafeSetCVar("UnitNameFriendlyPlayerName", v) end
 end
 
 local function RefreshState()
