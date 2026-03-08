@@ -497,8 +497,10 @@ local function AssignIcon(eventID)
 		end
 	end
 	f.SpellIcon:SetTexture(iconTex)
-	f.SpellName:SetText(info.overrideName or info.spellName or info.name or "")
-	local plainName = f.SpellName:GetText()  -- GetText returns a plain Lua string
+	-- string.format creates a fresh plain Lua string, stripping the taint from
+	-- info.spellName which is a secret string in 12.x (same principle as EvalBool).
+	local plainName = string.format("%s", info.overrideName or info.spellName or info.name or "")
+	f.SpellName:SetText(plainName)
 	f.Cooldown:SetText("")
 	ApplyIconStyle(f)
 	UpdateSupportIcons(f, plainName)

@@ -114,16 +114,19 @@ end
 -- Broad scan of all visible UIParent children — catches renamed/new frames.
 local function BroadScanForWQFrames()
 	for _, child in ipairs({UIParent:GetChildren()}) do
-		if child:IsShown() then
-			local name = child:GetName() or ""
-			for _, pat in ipairs(WQ_FRAME_PATTERNS) do
-				if name:find(pat) then
-					if child.StopBanner then child:StopBanner() end
-					child:Hide()
-					break
+		-- Some UIParent children are forbidden frames in 12.x; pcall guards IsShown/Hide.
+		pcall(function()
+			if child:IsShown() then
+				local name = child:GetName() or ""
+				for _, pat in ipairs(WQ_FRAME_PATTERNS) do
+					if name:find(pat) then
+						if child.StopBanner then child:StopBanner() end
+						child:Hide()
+						break
+					end
 				end
 			end
-		end
+		end)
 	end
 end
 
