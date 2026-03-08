@@ -81,8 +81,9 @@ end
 ----------------------------------------------------------------
 -- State
 ----------------------------------------------------------------
-local isActive      = false
-local _refreshGuard = false
+local isActive        = false
+local _refreshGuard   = false
+local _pendingRefresh = false
 
 ----------------------------------------------------------------
 -- CVar logic
@@ -111,6 +112,13 @@ local function ApplyCVars(playerOn, npcOn)
 end
 
 local function RefreshState()
+	-- SetCVar for nameplate CVars fires CVAR_UPDATE synchronously, which triggers
+	-- Masque (and possibly other addons) in combat — causing ADDON_ACTION_BLOCKED.
+	-- Defer until PLAYER_REGEN_ENABLED (out of combat).
+	if InCombatLockdown() then
+		_pendingRefresh = true
+		return
+	end
 	if _refreshGuard then return end
 	_refreshGuard = true
 	local ok, err = pcall(function()
@@ -143,9 +151,15 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 		ef:RegisterEvent("ZONE_CHANGED")
+		ef:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 		ef:SetScript("OnEvent", function(_, event)
-			if event == "PLAYER_LOGIN" then
+			if event == "PLAYER_REGEN_ENABLED" then
+				if _pendingRefresh then
+					_pendingRefresh = false
+					SafeRefreshState()
+				end
+			elseif event == "PLAYER_LOGIN" then
 				SafeRefreshState()
 			else
 				C_Timer.After(1, SafeRefreshState)
