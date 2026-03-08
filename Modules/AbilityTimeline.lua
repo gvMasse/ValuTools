@@ -281,71 +281,13 @@ end
 -- Uses EJ section flag lookup keyed by plain spell name — no restricted APIs,
 -- no taint propagation. SetEventIconTextures is NOT used (it taints frames).
 ----------------------------------------------------------------
-local function UpdateSupportIcons(f, plainName)
+local function UpdateSupportIcons(f)
 	if not f.supportTextures then return end
-	local db = GetDB()
-	if not db or not db.showSupportIcons then
-		for _, t in ipairs(f.supportTextures) do t:Hide() end
-		return
-	end
-
-	local collected = {}
-	local seen = {}
-	local function addKey(key)
-		if not key or #collected >= MAX_SUPPORT then return end
-		local k = type(key) == "string" and key:lower() or tostring(key)
-		local entry = MECH_TEX[k]
-		if entry and not seen[k] then
-			seen[k] = true
-			collected[#collected + 1] = entry
-		end
-	end
-
-	-- Look up flags by spell name in the EJ map built on ENCOUNTER_START.
-	-- plainName is read from f.SpellName:GetText() in AssignIcon — always a plain Lua string.
-	-- Strip the occurrence-count suffix: "Fel Spray (2)" → "Fel Spray".
-	if plainName and plainName ~= "" then
-		local baseName = plainName:match("^(.-)%s*%(%d+%)%s*$") or plainName
-		local flags = ejFlagsByName[baseName] or ejFlagsByName[plainName]
-		if type(flags) == "number" and flags ~= 0 then
-			for flagBit, mechKey in pairs(EJ_FLAG_MECH) do
-				if bit.band(flags, flagBit) ~= 0 then addKey(mechKey) end
-			end
-		end
-	end
-
-	-- Apply collected entries to the texture pool
-	local sz  = db.supportIconSize or 12
-	local gap = db.supportIconGap  or 2
-	local showName = db.showSpellName ~= false
-	local prev = nil
-
-	for i, t in ipairs(f.supportTextures) do
-		local entry = collected[i]
-		if entry then
-			if entry.atlas then
-				t:SetAtlas(entry.atlas, true)
-			else
-				t:SetTexture(entry.tex)
-				t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-			end
-			t:SetSize(sz, sz)
-			t:ClearAllPoints()
-			if not prev then
-				if showName then
-					t:SetPoint("TOPLEFT", f.SpellName, "BOTTOMLEFT", 0, -gap)
-				else
-					t:SetPoint("TOP", f, "BOTTOM", 0, -gap)
-				end
-			else
-				t:SetPoint("LEFT", prev, "RIGHT", gap, 0)
-			end
-			t:Show()
-			prev = t
-		else
-			t:Hide()
-		end
-	end
+	-- All values from C_EncounterTimeline.GetEventInfo() are secret in 12.x —
+	-- they cannot be used as table keys or in comparisons from addon code.
+	-- EJ name/spellID lookup is therefore not functional until a de-taint
+	-- mechanism is available. Hide all support icons for now.
+	for _, t in ipairs(f.supportTextures) do t:Hide() end
 end
 
 local function RefreshAllIconStyles()
@@ -497,17 +439,14 @@ local function AssignIcon(eventID)
 		end
 	end
 	f.SpellIcon:SetTexture(iconTex)
-	-- string.format creates a fresh plain Lua string, stripping the taint from
-	-- info.spellName which is a secret string in 12.x (same principle as EvalBool).
-	local plainName = string.format("%s", info.overrideName or info.spellName or info.name or "")
-	f.SpellName:SetText(plainName)
+	f.SpellName:SetText(info.overrideName or info.spellName or info.name or "")
 	f.Cooldown:SetText("")
 	ApplyIconStyle(f)
-	UpdateSupportIcons(f, plainName)
 	activeIcons[eventID] = f
 	f:Show()
 	PositionIcon(f, eventID)
 	UpdateTrackVisibility()
+	UpdateSupportIcons(f)  -- after Show; no-op until de-taint is possible
 end
 
 local function ReleaseIcon(eventID)
