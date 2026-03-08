@@ -33,8 +33,9 @@
 ***All debug info are in screenshots in `~/Downloads`.***
 ***All is needed to analyze and edit is either in `~/Downloads`, in `Projects/snippets/wow_addons` or on the web (either with useful links or google search).***
 
-- [ ] **Ability Timeline** [P3] — Support icons: EJ name-based lookup approach. `info.spellName` from `GetEventInfo` is a secret string in 12.x — fixed by reading back `f.SpellName:GetText()` (plain Lua string) after `SetText` and passing that to `UpdateSupportIcons`. Needs in-game test. [updated]
-- [ ] **Friendly Nameplates** [P2] — `ADDON_ACTION_BLOCKED` in BugSack when calling `SafeSetCVar` for nameplate CVars (e.g. `nameplateShowOnlyNameForFriendlyPlayerUnits`). Caught by pcall so no crash. Removed the useless UnitNameFriendlyPlayerName re-set (was one extra ADDON_ACTION_BLOCKED). Remaining question: do the CVar writes actually apply (functionality works) or are they silently rejected? Needs in-game test. [new]
+- [ ] **Ability Timeline** [P3] — Still not showing, some errors. Latest fix: `string.format("%s", secretString)` to de-taint spell name (GetText also returns secret). Needs in-game test. [updated]
+- [ ] **Friendly Nameplates** [P2] — Seems to have worked, no more error, will update again after a few more tests. [updated]
+- [ ] **Hide WQ Popup** [P2] — `calling 'IsShown' on bad self` in `BroadScanForWQFrames`. `UIParent:GetChildren()` returns forbidden frames in 12.x; fixed by wrapping per-child body in pcall. Needs in-game test. [new]
 - [ ] **Detachable Debuff** [P3] — Current behavior: if detached and set to expand right for 3 then down, the debuff readjust their positioning like if centered vertically. Expected behavior: Should not adjust the positioning and just go left/right and up/down depending on settings, maybe add the possibility to center vertically/horizontally as an option. [new]
 
 ---
