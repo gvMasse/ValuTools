@@ -41,6 +41,9 @@ local WQ_FRAME_PATTERNS = {
 ----------------------------------------------------------------
 local function ClearSuperTrack()
 	if not C_SuperTrack then return end
+	-- SetPassThroughButtons is protected in combat; clearing super-track fires events
+	-- that cascade into QuestDataProvider.AcquirePin → SetPassThroughButtons.
+	if InCombatLockdown() then return end
 	pcall(C_SuperTrack.ClearSuperTrackedQuest)
 	if C_SuperTrack.ClearSuperTracking then
 		pcall(C_SuperTrack.ClearSuperTracking)
