@@ -550,15 +550,52 @@ SlashCmdList["VTTIMELINE"] = function()
 		local ok, list = pcall(C_EncounterTimeline.GetEventList)
 		print("GetEventList:", ok and list and #list or "nil/err")
 		if ok and list then
+			-- issecretvalue() probes whether fields from GetEventInfo are tainted.
+			-- S=secret, P=plain. Run during an active boss encounter for real data.
+			local isv = issecretvalue or function() return "?" end
 			for i, item in ipairs(list) do
 				if i > 3 then print("  ..."); break end
 				local itemType = type(item)
 				local id = (itemType == "table") and item.id or item
 				local ok2, info = pcall(C_EncounterTimeline.GetEventInfo, id)
-				local infoType = ok2 and type(info) or "err"
-				local name = (type(info) == "table") and (info.overrideName or info.spellName or info.name) or "?"
-				local _, rem = pcall(C_EncounterTimeline.GetEventTimeRemaining, id)
-				print("  ["..i.."] item="..itemType.." id="..tostring(id).." info="..infoType.." name="..tostring(name).." rem="..tostring(rem))
+				if ok2 and type(info) == "table" then
+					-- Probe each field for secret status (S=secret, P=plain)
+					local sid   = isv(info.id)           -- numeric event id
+					local sspell= isv(info.spellID)      -- spell id (for EJ lookup)
+					local sname = isv(info.spellName or info.overrideName or info.name)
+					local sicon = isv(info.iconFileDataID)
+					local sdur  = isv(info.duration)
+					local ssrc  = isv(info.source)
+					-- GetEventTrack: does it exist? is trackID plain?
+					local oktr, trackID
+					if C_EncounterTimeline.GetEventTrack then
+						oktr, trackID = pcall(C_EncounterTimeline.GetEventTrack, id)
+					end
+					local strk  = oktr and isv(trackID) or "noAPI"
+					-- GetTrackType: is the type enum plain?
+					local oktt, ttype
+					if oktr and trackID and C_EncounterTimeline.GetTrackType then
+						oktt, ttype = pcall(C_EncounterTimeline.GetTrackType, trackID)
+					end
+					local sttype = oktt and isv(ttype) or (oktr and "noAPI" or "-")
+					-- GetEventTimeRemaining
+					local _, rem = pcall(C_EncounterTimeline.GetEventTimeRemaining, id)
+					print(string.format(
+						"  [%d] id=%s spellID=%s name=%s icon=%s dur=%s src=%s trk=%s ttype=%s rem=%s",
+						i,
+						tostring(sid),    -- id field secret?
+						tostring(sspell), -- spellID secret?
+						tostring(sname),  -- name secret?
+						tostring(sicon),  -- icon secret?
+						tostring(sdur),   -- duration secret?
+						tostring(ssrc),   -- source secret?
+						tostring(strk),   -- trackID secret?
+						tostring(sttype), -- track type secret?
+						tostring(rem)     -- remaining (display only)
+					))
+				else
+					print("  ["..i.."] GetEventInfo err/nil for id="..tostring(id))
+				end
 			end
 		end
 	end
