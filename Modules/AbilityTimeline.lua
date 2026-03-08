@@ -281,10 +281,10 @@ end
 -- Uses EJ section flag lookup keyed by plain spell name — no restricted APIs,
 -- no taint propagation. SetEventIconTextures is NOT used (it taints frames).
 ----------------------------------------------------------------
-local function UpdateSupportIcons(f, info)
+local function UpdateSupportIcons(f, plainName)
 	if not f.supportTextures then return end
 	local db = GetDB()
-	if not db or not db.showSupportIcons or not info then
+	if not db or not db.showSupportIcons then
 		for _, t in ipairs(f.supportTextures) do t:Hide() end
 		return
 	end
@@ -302,12 +302,11 @@ local function UpdateSupportIcons(f, info)
 	end
 
 	-- Look up flags by spell name in the EJ map built on ENCOUNTER_START.
-	-- info.spellName / info.name are plain strings (not secret).
+	-- plainName is read from f.SpellName:GetText() in AssignIcon — always a plain Lua string.
 	-- Strip the occurrence-count suffix: "Fel Spray (2)" → "Fel Spray".
-	local name = info.overrideName or info.spellName or info.name
-	if name then
-		local baseName = name:match("^(.-)%s*%(%d+%)%s*$") or name
-		local flags = ejFlagsByName[baseName] or ejFlagsByName[name]
+	if plainName and plainName ~= "" then
+		local baseName = plainName:match("^(.-)%s*%(%d+%)%s*$") or plainName
+		local flags = ejFlagsByName[baseName] or ejFlagsByName[plainName]
 		if type(flags) == "number" and flags ~= 0 then
 			for flagBit, mechKey in pairs(EJ_FLAG_MECH) do
 				if bit.band(flags, flagBit) ~= 0 then addKey(mechKey) end
@@ -499,9 +498,10 @@ local function AssignIcon(eventID)
 	end
 	f.SpellIcon:SetTexture(iconTex)
 	f.SpellName:SetText(info.overrideName or info.spellName or info.name or "")
+	local plainName = f.SpellName:GetText()  -- GetText returns a plain Lua string
 	f.Cooldown:SetText("")
 	ApplyIconStyle(f)
-	UpdateSupportIcons(f, info)
+	UpdateSupportIcons(f, plainName)
 	activeIcons[eventID] = f
 	f:Show()
 	PositionIcon(f, eventID)
