@@ -203,6 +203,7 @@ local function ApplyIconStyle(f)
 					t:SetPoint("LEFT", prev, "RIGHT", supGap, 0)
 				end
 				prev = t
+			end
 		end
 	end
 end
