@@ -221,16 +221,20 @@ local function UpdateSupportIcons(f, eventID)
 	local db = GetDB()
 	if not db or db.showSupportIcons == false then return end
 	if not (C_EncounterTimeline and C_EncounterTimeline.SetEventIconTextures) then return end
+	-- SetEventIconTextures sets texture+alpha but does NOT call Show() itself.
+	-- Show all first so the API can modify them; non-applicable get alpha=0.
+	for _, t in ipairs(f.supportTextures) do t:Show() end
 	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 896, f.roleTextures)
 	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 126, {f.dispelTexture})
 	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 1,   {f.dangerTexture})
-	-- Position any support textures SetEventIconTextures made visible.
+	-- Hide non-applicable textures (alpha=0) and position the rest.
+	-- GetAlpha() is plain here — EJ mechanic flags are static boss-design data.
 	local supSz    = db.supportIconSize or 12
 	local supGap   = db.supportIconGap  or 2
 	local showName = db.showSpellName ~= false
 	local prev = nil
 	for _, t in ipairs(f.supportTextures) do
-		if t:IsShown() then
+		if t:GetAlpha() > 0 then
 			t:SetSize(supSz, supSz)
 			t:ClearAllPoints()
 			if not prev then
@@ -243,6 +247,8 @@ local function UpdateSupportIcons(f, eventID)
 				t:SetPoint("LEFT", prev, "RIGHT", supGap, 0)
 			end
 			prev = t
+		else
+			t:Hide()
 		end
 	end
 end
