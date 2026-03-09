@@ -65,6 +65,7 @@ local EDGE4 = { RIGHT="Right", LEFT="Left", TOP="Top", BOTTOM="Bottom" }
 local trackFrame
 local iconPool    = {}   -- pre-created frames; hidden = available
 local activeIcons = {}   -- [eventID] = frame
+VT._debugTimelineIcons = activeIcons  -- exposed for /vttimeline diagnostics
 local eventListenerFrame
 local UpdateTrackVisibility  -- forward declaration; assigned below ReleaseAll
 
