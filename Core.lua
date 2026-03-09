@@ -613,11 +613,14 @@ SlashCmdList["VTTIMELINE"] = function()
 				.." shown="..tostring(icf:IsShown())
 				.." size="..tostring(icf:GetWidth()).."x"..tostring(icf:GetHeight()))
 			if icf.supportTextures then
+				print("  supportTextures count="..tostring(#icf.supportTextures))
 				for si, t in ipairs(icf.supportTextures) do
 					local w, h = t:GetWidth(), t:GetHeight()
+					local texSecret = (type(issecretvalue) == "function") and tostring(issecretvalue(t:GetTexture())) or "?"
 					print("    sup["..si.."] shown="..tostring(t:IsShown())
 						.." size="..tostring(w).."x"..tostring(h)
-						.." pts="..tostring(t:GetNumPoints()))
+						.." pts="..tostring(t:GetNumPoints())
+						.." texSecret="..texSecret)
 				end
 			else
 				print("  no supportTextures")
