@@ -130,23 +130,30 @@ local function CreatePooledIcon(parent)
 	f.Cooldown = cooldown
 
 	-- Role/dispel/danger textures — set by SetEventIconTextures (eventID is PLAIN,
-	-- confirmed by issecretvalue probe; EJ mechanic flags are static boss-design
-	-- data so the written texture/alpha values are plain, not secret).
+	-- confirmed by issecretvalue probe).
+	-- mask=1   → 1 danger texture  (bit 0)
+	-- mask=126 → 6 dispel textures (bits 1-6)
+	-- mask=896 → 3 role textures   (bits 7-9: tank/healer/dps)
+	-- Three separate calls are required so each mask maps to exactly [1..N] textures.
+	-- With a combined mask=1023 and only 5 textures, slots 6-10 (dispel/role) never fill.
+	f.dangerTexture = f:CreateTexture(nil, "ARTWORK")
+	f.dangerTexture:Hide()
+	f.dispelTextures = {}
+	for i = 1, 6 do
+		local t = f:CreateTexture(nil, "ARTWORK")
+		t:Hide()
+		f.dispelTextures[i] = t
+	end
 	f.roleTextures = {}
 	for i = 1, 3 do
 		local t = f:CreateTexture(nil, "ARTWORK")
 		t:Hide()
 		f.roleTextures[i] = t
 	end
-	f.dispelTexture = f:CreateTexture(nil, "ARTWORK")
-	f.dispelTexture:Hide()
-	f.dangerTexture = f:CreateTexture(nil, "ARTWORK")
-	f.dangerTexture:Hide()
-	-- Flat alias so ApplyIconStyle and ReleaseIcon iterate all support textures uniformly.
-	f.supportTextures = {
-		f.dangerTexture, f.dispelTexture,
-		f.roleTextures[1], f.roleTextures[2], f.roleTextures[3],
-	}
+	-- Flat alias (10 textures) so ApplyIconStyle and ReleaseIcon iterate uniformly.
+	f.supportTextures = {f.dangerTexture}
+	for _, t in ipairs(f.dispelTextures) do f.supportTextures[#f.supportTextures + 1] = t end
+	for _, t in ipairs(f.roleTextures)   do f.supportTextures[#f.supportTextures + 1] = t end
 
 	f:Hide()
 	return f
@@ -223,11 +230,13 @@ local function UpdateSupportIcons(f, eventID)
 	if not db or db.showSupportIcons == false then return end
 	if not (C_EncounterTimeline and C_EncounterTimeline.SetEventIconTextures) then return end
 	-- Show all first; SetEventIconTextures sets texture+alpha but does NOT call Show().
-	-- Use mask 1023 (all mechanic types) — BigWigs/SimpleBossMods pattern.
-	-- GetAlpha() after this call returns a SECRET value and cannot be compared.
-	-- Position all textures unconditionally; non-applicable stay at alpha=0 (invisible).
+	-- GetAlpha() after this returns a SECRET value — do NOT read it.
+	-- Non-applicable textures stay at alpha=0 (invisible but still sized/positioned).
+	-- Three separate calls are required: each mask must match exactly [1..N] textures.
 	for _, t in ipairs(f.supportTextures) do t:Show() end
-	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 1023, f.supportTextures)
+	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 1,   {f.dangerTexture})
+	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 126, f.dispelTextures)
+	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 896, f.roleTextures)
 	local supSz    = db.supportIconSize or 12
 	local supGap   = db.supportIconGap  or 2
 	local showName = db.showSpellName ~= false
