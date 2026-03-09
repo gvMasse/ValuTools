@@ -599,6 +599,34 @@ SlashCmdList["VTTIMELINE"] = function()
 			end
 		end
 	end
+	-- Support icon diagnostics
+	local sdb = E.db.ValuTools and E.db.ValuTools.abilityTimeline
+	print("showSupportIcons:", sdb and sdb.showSupportIcons,
+		"| SetEventIconTextures API:", C_EncounterTimeline and C_EncounterTimeline.SetEventIconTextures ~= nil)
+	local icons = VT._debugTimelineIcons
+	if icons then
+		local count = 0
+		for _ in pairs(icons) do count = count + 1 end
+		print("activeIcons count:", count)
+		for evID, icf in pairs(icons) do
+			print("  icon evID="..tostring(evID)
+				.." shown="..tostring(icf:IsShown())
+				.." size="..tostring(icf:GetWidth()).."x"..tostring(icf:GetHeight()))
+			if icf.supportTextures then
+				for si, t in ipairs(icf.supportTextures) do
+					local w, h = t:GetWidth(), t:GetHeight()
+					print("    sup["..si.."] shown="..tostring(t:IsShown())
+						.." size="..tostring(w).."x"..tostring(h)
+						.." pts="..tostring(t:GetNumPoints()))
+				end
+			else
+				print("  no supportTextures")
+			end
+			break  -- first icon only
+		end
+	else
+		print("VT._debugTimelineIcons not set")
+	end
 end
 
 SLASH_VTWQ1 = "/vtwq"
