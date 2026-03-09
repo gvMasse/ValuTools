@@ -221,34 +221,26 @@ local function UpdateSupportIcons(f, eventID)
 	local db = GetDB()
 	if not db or db.showSupportIcons == false then return end
 	if not (C_EncounterTimeline and C_EncounterTimeline.SetEventIconTextures) then return end
-	-- SetEventIconTextures sets texture+alpha but does NOT call Show() itself.
-	-- Show all first; SetEventIconTextures sets texture+alpha, does NOT call Show().
-	-- Use mask 1023 (all mechanic types) with a flat array — BigWigs/SimpleBossMods pattern:
-	-- the API fills textures in order with applicable icons; non-applicable get alpha=0.
+	-- Show all first; SetEventIconTextures sets texture+alpha but does NOT call Show().
+	-- Use mask 1023 (all mechanic types) — BigWigs/SimpleBossMods pattern.
+	-- GetAlpha() after this call returns a SECRET value and cannot be compared.
+	-- Position all textures unconditionally; non-applicable stay at alpha=0 (invisible).
 	for _, t in ipairs(f.supportTextures) do t:Show() end
 	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 1023, f.supportTextures)
-	-- Hide non-applicable textures (alpha=0) and position the rest.
-	-- GetAlpha() is plain here — EJ mechanic flags are static boss-design data.
 	local supSz    = db.supportIconSize or 12
 	local supGap   = db.supportIconGap  or 2
 	local showName = db.showSpellName ~= false
-	local prev = nil
-	for _, t in ipairs(f.supportTextures) do
-		if t:GetAlpha() > 0 then
-			t:SetSize(supSz, supSz)
-			t:ClearAllPoints()
-			if not prev then
-				if showName then
-					t:SetPoint("TOPLEFT", f.SpellName, "BOTTOMLEFT", 0, -supGap)
-				else
-					t:SetPoint("TOP", f, "BOTTOM", 0, -supGap)
-				end
+	for i, t in ipairs(f.supportTextures) do
+		t:SetSize(supSz, supSz)
+		t:ClearAllPoints()
+		if i == 1 then
+			if showName then
+				t:SetPoint("TOPLEFT", f.SpellName, "BOTTOMLEFT", 0, -supGap)
 			else
-				t:SetPoint("LEFT", prev, "RIGHT", supGap, 0)
+				t:SetPoint("TOP", f, "BOTTOM", 0, -supGap)
 			end
-			prev = t
 		else
-			t:Hide()
+			t:SetPoint("LEFT", f.supportTextures[i-1], "RIGHT", supGap, 0)
 		end
 	end
 end
