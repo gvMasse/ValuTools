@@ -1,6 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local LAB = E.Libs.LAB
+
 
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
@@ -112,8 +112,8 @@ end
 local function RefreshButtonConfig()
 	if not container then return end
 	local db = GetDB() or P.ValuTools.vehicleBar
-	local hideMacro  = not (db.showMacroLabel == true)
-	local hideHotkey = not (db.showHotkey ~= false)
+	local hideMacro  = db.showMacroLabel ~= true
+	local hideHotkey = db.showHotkey == false
 	local hkSize     = db.hotkeySize or 11
 	local hkFont     = E.media.normFont or "Fonts\\ARIALN.TTF"
 

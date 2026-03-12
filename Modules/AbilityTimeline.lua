@@ -322,8 +322,6 @@ local function UpdateQueuedIconPositions()
 	local spacing    = db.queueSpacing   or 4
 	local horiz      = (db.orientation or "VERTICAL") == "HORIZONTAL"
 	local inverse    = db.inverseDir
-	local travelSize = db.travelSize     or 400
-
 	-- Gather parked icons
 	local parked = {}
 	for eventID, f in pairs(activeIcons) do
@@ -384,8 +382,8 @@ local function AssignIcon(eventID)
 	if not iconTex and info.spellID and not issecretvalue(info.spellID) then
 		local getTexFn = (C_Spell and C_Spell.GetSpellTexture) or _G.GetSpellTexture
 		if getTexFn then
-			local ok, tex = pcall(getTexFn, info.spellID)
-			if ok and tex then iconTex = tex end
+			local texOk, tex = pcall(getTexFn, info.spellID)
+			if texOk and tex then iconTex = tex end
 		end
 	end
 	f.SpellIcon:SetTexture(iconTex)
@@ -436,8 +434,8 @@ local function ScanExistingEvents()
 		for _, item in ipairs(list) do
 			local eventID = (type(item) == "table") and item.id or item
 			if eventID then
-				local ok, err = pcall(AssignIcon, eventID)
-				if not ok then E:Print("|cffff0000VT Timeline Scan error:|r " .. tostring(err)) end
+				local scanOk, err = pcall(AssignIcon, eventID)
+				if not scanOk then E:Print("|cffff0000VT Timeline Scan error:|r " .. tostring(err)) end
 			end
 		end
 	end
@@ -456,9 +454,7 @@ local function OnUpdate(_, dt)
 	local db = GetDB()
 	if not db then return end
 
-	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
 	local showCD = db.showCooldown ~= false
-	local cdSz   = db.cdFontSize or 11
 
 	for eventID, f in pairs(activeIcons) do
 		-- Update countdown text
@@ -496,7 +492,7 @@ local function HideBlizzardTimeline()
 	bt:Hide()
 	if not bt.vtHooked then
 		bt:HookScript("OnShow", function(self) self:Hide() end)
-		bt.vtHooked = true
+		bt.vtHooked = true -- luacheck: ignore 122
 	end
 	-- Ensure the CVar is on so encounter events fire even without Blizzard's UI
 	if C_CVar and C_CVar.SetCVar then
