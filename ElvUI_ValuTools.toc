@@ -22,4 +22,5 @@ Modules/SoundAlerts.lua
 Modules/BossBannerHider.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
+Modules/PrivateAuras.lua
 
