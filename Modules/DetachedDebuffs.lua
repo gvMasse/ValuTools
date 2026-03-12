@@ -7,6 +7,7 @@ local UF = E:GetModule("UnitFrames")
 ----------------------------------------------------------------
 P.ValuTools.detachedDebuffs = {
 	enable = false,
+	anchorPoint = "TOPLEFT",  -- which corner/edge of the debuffs frame is pinned to the mover
 	durationFontSize = 0, -- 0 = use ElvUI's global cooldown text size
 }
 
@@ -37,8 +38,9 @@ local function ApplyDetach()
 	if not debuffs or not anchorFrame then return end
 
 	detachApplied = true
+	local pt = db.anchorPoint or "TOPLEFT"
 	debuffs:ClearAllPoints()
-	debuffs:SetPoint("BOTTOMLEFT", anchorFrame, "BOTTOMLEFT")
+	debuffs:SetPoint(pt, anchorFrame, pt)
 	detachApplied = false
 end
 
@@ -179,8 +181,27 @@ VT:RegisterSubModule({
 						Update()
 					end,
 				},
-				durationFontSize = {
+				anchorPoint = {
 					order = 3,
+					type = "select",
+					name = "Anchor Point",
+					desc = "Which point of the debuff block is pinned to the mover frame.\n"
+						.. "Match this to your ElvUI growth direction: TOPLEFT for right-then-down, "
+						.. "BOTTOMLEFT for right-then-up. CENTER/TOP/LEFT etc. enable natural centering.",
+					values = {
+						TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
+						LEFT="Left", CENTER="Center", RIGHT="Right",
+						BOTTOMLEFT="Bottom Left", BOTTOM="Bottom", BOTTOMRIGHT="Bottom Right",
+					},
+					disabled = function() return not E.db.ValuTools.detachedDebuffs.enable end,
+					get = function() return E.db.ValuTools.detachedDebuffs.anchorPoint or "TOPLEFT" end,
+					set = function(_, v)
+						E.db.ValuTools.detachedDebuffs.anchorPoint = v
+						Update()
+					end,
+				},
+				durationFontSize = {
+					order = 4,
 					type = "range",
 					name = "Duration Text Size",
 					desc = "Override the cooldown/duration text size on detached debuffs only. Set to 0 to use ElvUI's default.",
