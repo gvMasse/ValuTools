@@ -206,8 +206,12 @@ globals = {
 
     -- Named frames created by our modules
     "VT_ClassResourcesFrame",
+    "VT_MonkStaggerFrame",
     "VT_VehicleBarFrame",
     "VT_PrivateAurasAnchor",
+
+    -- Blizzard combat text global we wrap for battle-text suppression
+    "CombatText_OnEvent",
 
     -- Legacy debug globals (slash command artifacts)
     "VT_VendorListFrame",

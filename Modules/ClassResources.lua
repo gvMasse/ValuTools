@@ -86,6 +86,27 @@ end
 P.ValuTools.classResources      = { enable=false, formRestrict=false }
 P.ValuTools.classResourceConfig = {}
 
+-- Monk-only stagger info overlay (tick damage text + stagger percent text)
+P.ValuTools.monkStagger = {
+	enable          = false,
+	-- Tick damage text (stagger pool / 10)
+	showTick        = true,
+	tickFontSize    = 13,
+	tickAnchorPt    = "CENTER",
+	tickOffsetX     = 0,
+	tickOffsetY     = 10,
+	tickR = 1.0, tickG = 0.85, tickB = 0.0,
+	-- Stagger percent text (stagger / maxHP * 100, 1 decimal, no % sign)
+	showPct         = true,
+	pctFontSize     = 13,
+	pctAnchorPt     = "CENTER",
+	pctOffsetX      = 0,
+	pctOffsetY      = -10,
+	pctR = 1.0, pctG = 1.0, pctB = 1.0,
+	-- Suppress PERIODIC_DAMAGE_PLAYER floating combat text (stagger ticks)
+	blockBattleText = false,
+}
+
 local RESOURCE_DEFAULTS = {
 	mode      = "separated",
 	-- bar mode
@@ -112,6 +133,19 @@ local RESOURCE_DEFAULTS = {
 ----------------------------------------------------------------
 local function GetGlobalDB()
 	return E.db.ValuTools and E.db.ValuTools.classResources
+end
+
+local function GetMonkStaggerDB()
+	if not E.db.ValuTools then return nil end
+	local db = E.db.ValuTools.monkStagger
+	if not db then
+		E.db.ValuTools.monkStagger = {}
+		db = E.db.ValuTools.monkStagger
+	end
+	for k, v in pairs(P.ValuTools.monkStagger) do
+		if db[k] == nil then db[k] = v end
+	end
+	return db
 end
 
 local function GetResourceDB(key)
@@ -203,6 +237,19 @@ local function GetStaggerColor(pct, rdb)
 	if pct >= 60 then return rdb.colorMaxR,     rdb.colorMaxG,     rdb.colorMaxB     end
 	if pct >= 30 then return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB end
 	return rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB
+end
+
+local ANCHORS9 = {
+	TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
+	LEFT="Left", CENTER="Center", RIGHT="Right",
+	BOTTOMLEFT="Bottom Left", BOTTOM="Bottom", BOTTOMRIGHT="Bottom Right",
+}
+
+local function FormatShortNumber(n)
+	if n >= 1e9 then return string.format("%.1fb", n / 1e9)
+	elseif n >= 1e6 then return string.format("%.1fm", n / 1e6)
+	elseif n >= 1e3 then return string.format("%.0fk", n / 1e3)
+	else return tostring(math.floor(n)) end
 end
 
 -- Maelstrom Weapon: nearMax = 5+ stacks (spendable threshold), max = 10
@@ -299,6 +346,8 @@ end
 -- Container + caches
 ----------------------------------------------------------------
 local container
+local staggerFrame           -- VT_MonkStaggerFrame (Monk only)
+local origCombatTextOnEvent  -- saved when battle-text blocking is active
 local segCache = {}   -- [key] = { seg, ... }
 local barCache = {}   -- [key] = { frame, fill, ticks={} }
 
@@ -679,6 +728,90 @@ local function UpdatePower()
 end
 
 ----------------------------------------------------------------
+-- Monk Stagger info overlay
+----------------------------------------------------------------
+local function ApplyMonkStaggerStyle()
+	if not staggerFrame then return end
+	local db   = GetMonkStaggerDB()
+	if not db then return end
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+
+	local tt = staggerFrame.tickText
+	tt:ClearAllPoints()
+	if db.showTick then
+		tt:SetFont(font, db.tickFontSize or 13, "OUTLINE")
+		tt:SetTextColor(db.tickR or 1, db.tickG or 0.85, db.tickB or 0)
+		local pt = db.tickAnchorPt or "CENTER"
+		tt:SetPoint(pt, staggerFrame, pt, db.tickOffsetX or 0, db.tickOffsetY or 10)
+		tt:Show()
+	else
+		tt:Hide()
+	end
+
+	local pt2 = staggerFrame.pctText
+	pt2:ClearAllPoints()
+	if db.showPct then
+		pt2:SetFont(font, db.pctFontSize or 13, "OUTLINE")
+		pt2:SetTextColor(db.pctR or 1, db.pctG or 1, db.pctB or 1)
+		local pt = db.pctAnchorPt or "CENTER"
+		pt2:SetPoint(pt, staggerFrame, pt, db.pctOffsetX or 0, db.pctOffsetY or -10)
+		pt2:Show()
+	else
+		pt2:Hide()
+	end
+end
+
+local function UpdateMonkStagger()
+	if not staggerFrame then return end
+	local db = GetMonkStaggerDB()
+	if not db or not db.enable then
+		staggerFrame:Hide()
+		return
+	end
+	local stagger = UnitStagger("player") or 0
+	local maxHP   = max(1, UnitHealthMax("player") or 1)
+	if db.showTick then
+		staggerFrame.tickText:SetText(FormatShortNumber(stagger / 10))
+	end
+	if db.showPct then
+		staggerFrame.pctText:SetText(string.format("%.1f", stagger / maxHP * 100))
+	end
+	staggerFrame:Show()
+end
+
+local function SetBlockBattleText(enable)
+	if enable and not origCombatTextOnEvent then
+		if not CombatText_OnEvent then return end -- luacheck: ignore 113
+		origCombatTextOnEvent = CombatText_OnEvent -- luacheck: ignore 113
+		CombatText_OnEvent = function(self, event, ...) -- luacheck: ignore 111
+			if event == "COMBAT_TEXT_UPDATE" then
+				local msgType = ...
+				if msgType == "PERIODIC_DAMAGE_PLAYER" then return end
+			end
+			return origCombatTextOnEvent(self, event, ...)
+		end
+	elseif not enable and origCombatTextOnEvent then
+		CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111
+		origCombatTextOnEvent = nil
+	end
+end
+
+local function UpdateMonkStaggerState()
+	if not staggerFrame then return end
+	local db = GetMonkStaggerDB()
+	if not db or not db.enable or E.myclass ~= "MONK" then
+		staggerFrame:SetScript("OnUpdate", nil)
+		staggerFrame:Hide()
+		SetBlockBattleText(false)
+		return
+	end
+	ApplyMonkStaggerStyle()
+	staggerFrame:SetScript("OnUpdate", UpdateMonkStagger)
+	SetBlockBattleText(db.blockBattleText)
+	UpdateMonkStagger()
+end
+
+----------------------------------------------------------------
 -- Full rebuild
 ----------------------------------------------------------------
 local function Rebuild()
@@ -771,6 +904,7 @@ local function Update()
 	else
 		container:Hide()
 	end
+	UpdateMonkStaggerState()
 end
 
 ----------------------------------------------------------------
@@ -932,11 +1066,7 @@ local function MakeResourceGroup(def, orderIdx)
 			desc="Which corner/edge of the segment the number label is anchored to.",
 			hidden=function() return isBar() or not (rdb() and rdb().showLabel) end,
 			disabled=isDisabled,
-			values={
-				TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
-				LEFT="Left", CENTER="Center", RIGHT="Right",
-				BOTTOMLEFT="Bottom Left", BOTTOM="Bottom", BOTTOMRIGHT="Bottom Right",
-			},
+			values=ANCHORS9,
 			get=function() local d=rdb(); return d and (d.labelAnchor or "CENTER") end,
 			set=function(_,v) local d=rdb(); if d then d.labelAnchor=v end; if activeKey==key then RefreshActive() end end,
 		},
@@ -982,6 +1112,23 @@ VT:RegisterSubModule({
 
 		E:CreateMover(container, "VTClassResourcesMover", "ValuTools: Class Resources",
 			nil, nil, nil, "ALL,GENERAL")
+
+		if E.myclass == "MONK" then
+			staggerFrame = CreateFrame("Frame", "VT_MonkStaggerFrame", E.UIParent)
+			staggerFrame:SetSize(1, 1)
+			staggerFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, -120)
+			staggerFrame:Hide()
+			E:CreateMover(staggerFrame, "VTMonkStaggerMover", "ValuTools: Monk Stagger Info",
+				nil, nil, nil, "ALL,GENERAL")
+			local tt = staggerFrame:CreateFontString(nil, "OVERLAY")
+			tt:SetFontObject(NumberFontNormal)
+			tt:Hide()
+			staggerFrame.tickText = tt
+			local pt = staggerFrame:CreateFontString(nil, "OVERLAY")
+			pt:SetFontObject(NumberFontNormal)
+			pt:Hide()
+			staggerFrame.pctText = pt
+		end
 
 		eventFrame = CreateFrame("Frame")
 		eventFrame:SetScript("OnEvent", function(_, event, unit)
@@ -1030,5 +1177,122 @@ VT:RegisterSubModule({
 		for i, def in ipairs(ResourceDefs) do
 			args.classResources.args["res_"..def.key:lower()] = MakeResourceGroup(def, i)
 		end
+
+		-- ── Monk Stagger info overlay (Monk-only) ─────────────────────────────
+		local function msdb() return GetMonkStaggerDB() end
+		local function msEnabled() local d = msdb(); return d and d.enable end
+		args.classResources.args.monkStaggerGroup = {
+			order = 200, type = "group", name = "Monk Stagger Info", inline = true,
+			hidden = function() return E.myclass ~= "MONK" end,
+			args = {
+				msDesc = {
+					order = 0, type = "description",
+					name = "Displays stagger tick damage (pool÷10) and stagger % as text near "
+						.. "the Monk Stagger Mover. Position each text with anchor + offset. "
+						.. "Move the anchor frame with /moveui.\n",
+				},
+				msEnable = {
+					order = 1, type = "toggle", name = "Enable",
+					get = function() local d = msdb(); return d and d.enable end,
+					set = function(_, v) local d = msdb(); if d then d.enable = v end; UpdateMonkStaggerState() end,
+				},
+				-- ── Tick damage ────────────────────────────────────────────
+				tickHeader = {
+					order = 10, type = "header", name = "Tick Damage",
+					hidden = function() return not msEnabled() end,
+				},
+				showTick = {
+					order = 11, type = "toggle", name = "Show",
+					hidden = function() return not msEnabled() end,
+					get = function() local d = msdb(); return d and d.showTick ~= false end,
+					set = function(_, v) local d = msdb(); if d then d.showTick = v end; ApplyMonkStaggerStyle() end,
+				},
+				tickFontSize = {
+					order = 12, type = "range", name = "Font Size", min = 6, max = 32, step = 0.1,
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
+					get = function() local d = msdb(); return d and (d.tickFontSize or 13) end,
+					set = function(_, v) local d = msdb(); if d then d.tickFontSize = v end; ApplyMonkStaggerStyle() end,
+				},
+				tickColor = {
+					order = 13, type = "color", name = "Color",
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
+					get = function() local d = msdb(); if not d then return 1, 0.85, 0 end; return d.tickR or 1, d.tickG or 0.85, d.tickB or 0 end,
+					set = function(_, r, g, b) local d = msdb(); if d then d.tickR, d.tickG, d.tickB = r, g, b end; ApplyMonkStaggerStyle() end,
+				},
+				tickAnchorPt = {
+					order = 14, type = "select", name = "Anchor", values = ANCHORS9,
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
+					get = function() local d = msdb(); return d and (d.tickAnchorPt or "CENTER") end,
+					set = function(_, v) local d = msdb(); if d then d.tickAnchorPt = v end; ApplyMonkStaggerStyle() end,
+				},
+				tickOffsetX = {
+					order = 15, type = "range", name = "X Offset", min = -200, max = 200, step = 0.1,
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
+					get = function() local d = msdb(); return d and (d.tickOffsetX or 0) end,
+					set = function(_, v) local d = msdb(); if d then d.tickOffsetX = v end; ApplyMonkStaggerStyle() end,
+				},
+				tickOffsetY = {
+					order = 16, type = "range", name = "Y Offset", min = -200, max = 200, step = 0.1,
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
+					get = function() local d = msdb(); return d and (d.tickOffsetY or 10) end,
+					set = function(_, v) local d = msdb(); if d then d.tickOffsetY = v end; ApplyMonkStaggerStyle() end,
+				},
+				-- ── Stagger percent ────────────────────────────────────────
+				pctHeader = {
+					order = 20, type = "header", name = "Stagger Percent",
+					hidden = function() return not msEnabled() end,
+				},
+				showPct = {
+					order = 21, type = "toggle", name = "Show",
+					hidden = function() return not msEnabled() end,
+					get = function() local d = msdb(); return d and d.showPct ~= false end,
+					set = function(_, v) local d = msdb(); if d then d.showPct = v end; ApplyMonkStaggerStyle() end,
+				},
+				pctFontSize = {
+					order = 22, type = "range", name = "Font Size", min = 6, max = 32, step = 0.1,
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
+					get = function() local d = msdb(); return d and (d.pctFontSize or 13) end,
+					set = function(_, v) local d = msdb(); if d then d.pctFontSize = v end; ApplyMonkStaggerStyle() end,
+				},
+				pctColor = {
+					order = 23, type = "color", name = "Color",
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
+					get = function() local d = msdb(); if not d then return 1, 1, 1 end; return d.pctR or 1, d.pctG or 1, d.pctB or 1 end,
+					set = function(_, r, g, b) local d = msdb(); if d then d.pctR, d.pctG, d.pctB = r, g, b end; ApplyMonkStaggerStyle() end,
+				},
+				pctAnchorPt = {
+					order = 24, type = "select", name = "Anchor", values = ANCHORS9,
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
+					get = function() local d = msdb(); return d and (d.pctAnchorPt or "CENTER") end,
+					set = function(_, v) local d = msdb(); if d then d.pctAnchorPt = v end; ApplyMonkStaggerStyle() end,
+				},
+				pctOffsetX = {
+					order = 25, type = "range", name = "X Offset", min = -200, max = 200, step = 0.1,
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
+					get = function() local d = msdb(); return d and (d.pctOffsetX or 0) end,
+					set = function(_, v) local d = msdb(); if d then d.pctOffsetX = v end; ApplyMonkStaggerStyle() end,
+				},
+				pctOffsetY = {
+					order = 26, type = "range", name = "Y Offset", min = -200, max = 200, step = 0.1,
+					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
+					get = function() local d = msdb(); return d and (d.pctOffsetY or -10) end,
+					set = function(_, v) local d = msdb(); if d then d.pctOffsetY = v end; ApplyMonkStaggerStyle() end,
+				},
+				-- ── Battle text suppression ────────────────────────────────
+				btHeader = {
+					order = 30, type = "header", name = "Battle Text",
+					hidden = function() return not msEnabled() end,
+				},
+				blockBattleText = {
+					order = 31, type = "toggle", name = "Block Stagger Battle Text",
+					desc = "Suppresses PERIODIC_DAMAGE_PLAYER floating combat text. "
+						.. "For Brewmaster this is primarily stagger ticks. "
+						.. "Only has effect if Blizzard floating combat text is enabled.",
+					hidden = function() return not msEnabled() end,
+					get = function() local d = msdb(); return d and d.blockBattleText end,
+					set = function(_, v) local d = msdb(); if d then d.blockBattleText = v end; SetBlockBattleText(v) end,
+				},
+			},
+		}
 	end,
 })
