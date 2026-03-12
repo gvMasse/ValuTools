@@ -23,7 +23,6 @@ P.ValuTools.abilityTimeline = {
 	iconSize        = 40,
 	-- Spell name text
 	showSpellName   = true,
-	nameAnchor      = "RIGHT",  -- edge of icon the name sits next to
 	nameOffsetX     = 6,
 	nameOffsetY     = 0,
 	nameFontSize    = 11,
@@ -33,7 +32,7 @@ P.ValuTools.abilityTimeline = {
 	cdOffsetX       = 0,
 	cdOffsetY       = 0,
 	cdFontSize      = 11,
-	-- Support icons (role/mechanic/dispel type shown below spell name)
+	-- Support icons (corner/edge overlays on the ability icon)
 	showSupportIcons = true,
 	supportIconSize  = 12,
 	supportIconGap   = 2,
@@ -45,19 +44,12 @@ P.ValuTools.abilityTimeline = {
 local MAX_ICON_POOL  = 30
 local UPDATE_RATE    = 0.05  -- seconds between position/text refresh
 
--- Opposite edges for "attach text next to icon" logic
-local EDGE_OPPOSITE = {
-	RIGHT = "LEFT",  LEFT  = "RIGHT",
-	TOP   = "BOTTOM", BOTTOM = "TOP",
-}
-
 local ANCHORS9 = {
 	TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
 	LEFT="Left", CENTER="Center", RIGHT="Right",
 	BOTTOMLEFT="Bottom Left", BOTTOM="Bottom", BOTTOMRIGHT="Bottom Right",
 }
 
-local EDGE4 = { RIGHT="Right", LEFT="Left", TOP="Top", BOTTOM="Bottom" }
 
 ----------------------------------------------------------------
 -- Runtime state
@@ -129,24 +121,25 @@ local function CreatePooledIcon(parent)
 	cooldown:SetFontObject(NumberFontNormal)
 	f.Cooldown = cooldown
 
-	-- Role/dispel/danger textures — set by SetEventIconTextures (eventID is PLAIN,
-	-- confirmed by issecretvalue probe).
-	-- mask=1   → 1 danger texture  (bit 0)
-	-- mask=126 → 6 dispel textures (bits 1-6)
-	-- mask=896 → 3 role textures   (bits 7-9: tank/healer/dps)
-	-- Three separate calls are required so each mask maps to exactly [1..N] textures.
-	-- With a combined mask=1023 and only 5 textures, slots 6-10 (dispel/role) never fill.
-	f.dangerTexture = f:CreateTexture(nil, "ARTWORK")
+	-- Support icon overlay: child frame at a higher frame level so its textures
+	-- always render above f's border lines regardless of sublevel ordering.
+	-- Textures are set manually via GetSectionInfo flags — no SetEventIconTextures (taint).
+	local supOverlay = CreateFrame("Frame", nil, f)
+	supOverlay:SetAllPoints(f)
+	supOverlay:SetFrameLevel(f:GetFrameLevel() + 5)
+	f.supportOverlay = supOverlay
+
+	f.dangerTexture = supOverlay:CreateTexture(nil, "OVERLAY")
 	f.dangerTexture:Hide()
 	f.dispelTextures = {}
 	for i = 1, 6 do
-		local t = f:CreateTexture(nil, "ARTWORK")
+		local t = supOverlay:CreateTexture(nil, "OVERLAY")
 		t:Hide()
 		f.dispelTextures[i] = t
 	end
 	f.roleTextures = {}
 	for i = 1, 3 do
-		local t = f:CreateTexture(nil, "ARTWORK")
+		local t = supOverlay:CreateTexture(nil, "OVERLAY")
 		t:Hide()
 		f.roleTextures[i] = t
 	end
@@ -171,15 +164,13 @@ local function ApplyIconStyle(f)
 	f:SetSize(sz, sz)
 	VT:ApplySegmentStyle(f)
 
-	-- Spell name
+	-- Spell name: sits directly to the right of the ability icon
 	local showName = db.showSpellName ~= false
 	f.SpellName:SetShown(showName)
 	if showName then
-		local edge = db.nameAnchor or "RIGHT"
-		local rel  = EDGE_OPPOSITE[edge] or "LEFT"
 		f.SpellName:SetFont(font, db.nameFontSize or 11, "OUTLINE")
 		f.SpellName:ClearAllPoints()
-		f.SpellName:SetPoint(rel, f, edge, db.nameOffsetX or 6, db.nameOffsetY or 0)
+		f.SpellName:SetPoint("LEFT", f, "RIGHT", db.nameOffsetX or 4, db.nameOffsetY or 0)
 	end
 
 	-- Cooldown text
@@ -191,73 +182,66 @@ local function ApplyIconStyle(f)
 		f.Cooldown:ClearAllPoints()
 		f.Cooldown:SetPoint(a, f, a, db.cdOffsetX or 0, db.cdOffsetY or 0)
 	end
-
-	-- Re-anchor any visible support icons (SpellName may have moved).
-	if f.supportTextures then
-		local supSz  = db.supportIconSize or 12
-		local supGap = db.supportIconGap  or 2
-		local prev = nil
-		for _, t in ipairs(f.supportTextures) do
-			if t:IsShown() then
-				t:SetSize(supSz, supSz)
-				t:ClearAllPoints()
-				if not prev then
-					if showName then
-						t:SetPoint("TOPLEFT", f.SpellName, "BOTTOMLEFT", 0, -supGap)
-					else
-						t:SetPoint("TOP", f, "BOTTOM", 0, -supGap)
-					end
-				else
-					t:SetPoint("LEFT", prev, "RIGHT", supGap, 0)
-				end
-				prev = t
-			end
-		end
-	end
 end
 
 ----------------------------------------------------------------
 -- Support icons (role / dispel / danger)
--- Uses SetEventIconTextures with the plain eventID (info.id is confirmed plain
--- by issecretvalue probe). EJ mechanic flags are static boss-design data, so
--- the texture/alpha values the API writes are plain — no taint cascade.
+-- Uses C_EncounterTimeline.SetEventIconTextures (3 separate calls per mask category):
+--   mask=1   → 1 texture  (bit 0: danger)
+--   mask=126 → 6 textures (bits 1-6: dispel types)
+--   mask=896 → 3 textures (bits 7-9: tank/healer/dps)
+-- All 10 textures must be shown BEFORE calling SetEventIconTextures — the API sets
+-- the texture and alpha but does NOT call Show. Non-applicable slots get alpha=0.
+-- NEVER read GetAlpha() after SetEventIconTextures — returns a secret value.
 ----------------------------------------------------------------
-local function UpdateSupportIcons(f, eventID)
+local function UpdateSupportIcons(f)
 	if not f.supportTextures then return end
-	for _, t in ipairs(f.supportTextures) do t:Hide() end
-	if not eventID then return end
 	local db = GetDB()
-	if not db or db.showSupportIcons == false then return end
-	if not (C_EncounterTimeline and C_EncounterTimeline.SetEventIconTextures) then return end
-	-- Show all first; SetEventIconTextures sets texture+alpha but does NOT call Show().
-	-- GetAlpha() after this returns a SECRET value — do NOT read it.
-	-- Non-applicable textures stay at alpha=0 (invisible but still sized/positioned).
-	-- Three separate calls are required: each mask must match exactly [1..N] textures.
-	for _, t in ipairs(f.supportTextures) do t:Show() end
-	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 1,   {f.dangerTexture})
-	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 126, f.dispelTextures)
-	pcall(C_EncounterTimeline.SetEventIconTextures, eventID, 896, f.roleTextures)
-	local supSz    = db.supportIconSize or 12
-	local supGap   = db.supportIconGap  or 2
-	local showName = db.showSpellName ~= false
-	for i, t in ipairs(f.supportTextures) do
+	if not db or db.showSupportIcons == false then
+		for _, t in ipairs(f.supportTextures) do t:Hide() end
+		return
+	end
+	if not f._eventID then
+		for _, t in ipairs(f.supportTextures) do t:Hide() end
+		return
+	end
+
+	local supSz  = db.supportIconSize or 12
+	local supGap = db.supportIconGap  or 2
+
+	-- Position all support textures. SetEventIconTextures controls which are visible
+	-- via alpha (1=applicable, 0=not applicable) — we just need them placed correctly.
+	local dt = f.dangerTexture
+	dt:SetSize(supSz, supSz)
+	dt:ClearAllPoints()
+	if db.showSpellName ~= false then
+		dt:SetPoint("LEFT", f.SpellName, "RIGHT", supGap, 0)
+	else
+		dt:SetPoint("LEFT", f, "RIGHT", supGap, 0)
+	end
+	for i, t in ipairs(f.dispelTextures) do
 		t:SetSize(supSz, supSz)
 		t:ClearAllPoints()
-		if i == 1 then
-			if showName then
-				t:SetPoint("TOPLEFT", f.SpellName, "BOTTOMLEFT", 0, -supGap)
-			else
-				t:SetPoint("TOP", f, "BOTTOM", 0, -supGap)
-			end
-		else
-			t:SetPoint("LEFT", f.supportTextures[i-1], "RIGHT", supGap, 0)
-		end
+		t:SetPoint("CENTER", f, "TOPRIGHT", (i - 1) * -(supSz + supGap), 0)
 	end
+	local roleAnchors = {"BOTTOMRIGHT", "BOTTOMLEFT", "BOTTOM"}
+	for i, t in ipairs(f.roleTextures) do
+		t:SetSize(supSz, supSz)
+		t:ClearAllPoints()
+		t:SetPoint("CENTER", f, roleAnchors[i], 0, 0)
+	end
+
+	-- Show all first, then SetEventIconTextures sets texture + alpha per-slot
+	for _, t in ipairs(f.supportTextures) do t:Show() end
+	pcall(C_EncounterTimeline.SetEventIconTextures, f._eventID, 1,   {f.dangerTexture})
+	pcall(C_EncounterTimeline.SetEventIconTextures, f._eventID, 126, f.dispelTextures)
+	pcall(C_EncounterTimeline.SetEventIconTextures, f._eventID, 896, f.roleTextures)
 end
 
 local function RefreshAllIconStyles()
 	for _, f in pairs(activeIcons) do
 		ApplyIconStyle(f)
+		UpdateSupportIcons(f)
 	end
 end
 
@@ -394,8 +378,9 @@ local function AssignIcon(eventID)
 	local f = AcquireIcon()
 	if not f then return end
 
-	-- Icon: try every field name 12.x has used, then GetSpellTexture by spellID
-	local iconTex = info.iconFileID or info.icon or info.iconTexture or info.texture
+	-- Icon: try every field name 12.x has used, then GetSpellTexture by spellID.
+	local iconTex = info.iconFileDataID or info.iconFileID or info.icon or info.iconTexture or info.texture
+	f._eventID = eventID  -- stored for SetEventIconTextures calls in UpdateSupportIcons
 	if not iconTex and info.spellID and not issecretvalue(info.spellID) then
 		local getTexFn = (C_Spell and C_Spell.GetSpellTexture) or _G.GetSpellTexture
 		if getTexFn then
@@ -411,7 +396,7 @@ local function AssignIcon(eventID)
 	f:Show()
 	PositionIcon(f, eventID)
 	UpdateTrackVisibility()
-	UpdateSupportIcons(f, eventID)  -- eventID is plain (confirmed by issecretvalue)
+	UpdateSupportIcons(f)
 end
 
 local function ReleaseIcon(eventID)
@@ -422,6 +407,7 @@ local function ReleaseIcon(eventID)
 	f.SpellName:SetText("")
 	f.Cooldown:SetText("")
 	for _, t in ipairs(f.supportTextures or {}) do t:SetTexture(nil) t:Hide() end
+	f._eventID = nil
 	activeIcons[eventID] = nil
 	UpdateTrackVisibility()
 end
@@ -479,7 +465,8 @@ local function OnUpdate(_, dt)
 		if showCD then
 			local ok, remaining = pcall(C_EncounterTimeline.GetEventTimeRemaining, eventID)
 			if ok and remaining and remaining > 0 then
-				f.Cooldown:SetText(math.ceil(remaining))
+				local secs = math.ceil(remaining)
+				f.Cooldown:SetText(secs >= 60 and string.format("%d:%02d", math.floor(secs/60), secs%60) or secs)
 			else
 				f.Cooldown:SetText("")
 			end
@@ -604,23 +591,17 @@ VT:RegisterSubModule({
 			iconPool[i] = CreatePooledIcon(trackFrame)
 		end
 
-		-- Event listener for encounter timeline and EJ events
+		-- Event listener for encounter timeline events
 		if HAS_API then
 			eventListenerFrame = CreateFrame("Frame")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_ADDED")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_REMOVED")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED")
-			eventListenerFrame:RegisterEvent("ENCOUNTER_START")
-			eventListenerFrame:RegisterEvent("ENCOUNTER_END")
 			eventListenerFrame:SetScript("OnEvent", function(_, event, ...)
 				local db = GetDB()
 				if not db or not db.enable then return end
 
-				if event == "ENCOUNTER_START" then
-					return
-				elseif event == "ENCOUNTER_END" then
-					return
-				elseif event == "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" then
+				if event == "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" then
 					-- eventID, newState (Finished=2, Canceled=3 — remove icon)
 					local eventID, newState = ...
 					if newState == 2 or newState == 3 then
@@ -807,29 +788,19 @@ VT:RegisterSubModule({
 						RefreshAllIconStyles()
 					end,
 				},
-				nameAnchor = {
-					order = 32, type = "select", name = "Text Side",
-					desc = "Which edge of the icon the spell name appears next to.",
-					values = EDGE4,
-					disabled = isDisabled,
-					get = function() return E.db.ValuTools.abilityTimeline.nameAnchor or "RIGHT" end,
-					set = function(_, v)
-						E.db.ValuTools.abilityTimeline.nameAnchor = v
-						RefreshAllIconStyles()
-					end,
-				},
 				nameOffsetX = {
-					order = 33, type = "range", name = "Name X Offset",
+					order = 32, type = "range", name = "Name Gap",
+					desc = "Gap in pixels between the ability icon edge and the spell name.",
 					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
-					get = function() return E.db.ValuTools.abilityTimeline.nameOffsetX or 6 end,
+					get = function() return E.db.ValuTools.abilityTimeline.nameOffsetX or 4 end,
 					set = function(_, v)
 						E.db.ValuTools.abilityTimeline.nameOffsetX = v
 						RefreshAllIconStyles()
 					end,
 				},
 				nameOffsetY = {
-					order = 34, type = "range", name = "Name Y Offset",
+					order = 33, type = "range", name = "Name Y Offset",
 					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.nameOffsetY or 0 end,
@@ -839,7 +810,7 @@ VT:RegisterSubModule({
 					end,
 				},
 				nameFontSize = {
-					order = 35, type = "range", name = "Name Font Size",
+					order = 34, type = "range", name = "Name Font Size",
 					min = 6, max = 24, step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.nameFontSize or 11 end,
@@ -850,14 +821,15 @@ VT:RegisterSubModule({
 				},
 
 				-- ── Support icons ───────────────────────────────────────
-				suppHeader = { order = 37, type = "header", name = "Support Icons" },
+				suppHeader = { order = 36, type = "header", name = "Support Icons" },
 				suppDesc = {
-					order = 38, type = "description",
-					name = "Small role/mechanic/dispel icons displayed below the spell name. "
-						.. "Populated from encounter timeline mechanic data (tank, healer, magic, curse, etc.).\n",
+					order = 37, type = "description",
+					name = "Dispel icons stack on the top-right corner of the ability icon (only one fires per ability). "
+						.. "Role icons (tank/healer/dps) pin to the bottom corners/edge. "
+						.. "The danger icon trails the spell name text.\n",
 				},
 				showSupportIcons = {
-					order = 39, type = "toggle", name = "Show Support Icons",
+					order = 38, type = "toggle", name = "Show Support Icons",
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.showSupportIcons ~= false end,
 					set = function(_, v)
@@ -878,7 +850,7 @@ VT:RegisterSubModule({
 				},
 				supportIconGap = {
 					order = 41, type = "range", name = "Icon Spacing",
-					desc = "Gap between support icons, and between the spell name and the icon row.",
+					desc = "Gap between support icons in pixels.",
 					min = 0, max = 16, step = 1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.supportIconGap or 2 end,

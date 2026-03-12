@@ -601,8 +601,7 @@ SlashCmdList["VTTIMELINE"] = function()
 	end
 	-- Support icon diagnostics
 	local sdb = E.db.ValuTools and E.db.ValuTools.abilityTimeline
-	print("showSupportIcons:", sdb and sdb.showSupportIcons,
-		"| SetEventIconTextures API:", C_EncounterTimeline and C_EncounterTimeline.SetEventIconTextures ~= nil)
+	print("showSupportIcons:", sdb and sdb.showSupportIcons)
 	local icons = VT._debugTimelineIcons
 	if icons then
 		local count = 0
@@ -610,6 +609,7 @@ SlashCmdList["VTTIMELINE"] = function()
 		print("activeIcons count:", count)
 		for evID, icf in pairs(icons) do
 			print("  icon evID="..tostring(evID)
+				.." _ejIconID="..tostring(icf._ejIconID)
 				.." shown="..tostring(icf:IsShown())
 				.." size="..tostring(icf:GetWidth()).."x"..tostring(icf:GetHeight()))
 			if icf.supportTextures then
