@@ -25,24 +25,42 @@
 - **Sound Alerts** — Play custom sounds on ready checks and group queue pops; preset or custom sound kit IDs
 - **Friendly Nameplates** — Show name-only nameplates for friendly players and NPCs; configurable font, class colors, and instance context
 - **Loot Roll History Hider** — Auto-close the loot roll history frame that appears after boss fights
+- **Private Auras** — Reposition private aura icons to a freely placed ElvUI mover frame; configurable icon size, max icons, growth direction, spacing, countdown swipe, countdown number, and border scale
 
 ---
 
-## Bug Fixes
+## To Test
 
-***All debug info are in screenshots in `~/Downloads`.***
-***All is needed to analyze and edit is either in `~/Downloads`, in `Projects/snippets/wow_addons` or on the web (either with useful links or google search).***
+### Cooldown Manager — Tracked Bars (`BuffBarCooldownViewer`) `[new]`
+- Open Cooldown Manager, switch to the Auras tab and enable some Tracked Cooldowns
+- Trigger an external defensive / tracked cooldown on the player
+- **Expected**: bar fill uses ElvUI normTex (flat, solid), Blizzard overlay atlases hidden, pixel border visible, ability name and timer use configured font sizes
+- Confirm the "Tracked Bars" options section in ValuTools → Cooldown Manager updates text size in real time
+- Confirm `Skin Bars` toggle strips / restores Blizzard textures
 
-- [ ] **Ability Timeline** [P3] — Icons now show (reordered f:Show before UpdateSupportIcons). Support icons blocked: ALL GetEventInfo values are secret in 12.x — standard Lua C functions (string.format, etc.) also propagate taint, only Blizzard-specific C functions (EvalBool, etc.) produce fresh plain values. EJ lookup infrastructure preserved for future. Needs in-game test. [updated]
-- [ ] **Friendly Nameplates** [P2] — Seems to have worked, no more error, will update again after a few more tests. [updated]
-- [ ] **Hide WQ Popup** [P2] — Seems to still work and not triggering anymore errors. [new]
-- [ ] **Detachable Debuff** [P3] — Current behavior: if detached and set to expand right for 3 then down, the debuff readjust their positioning like if centered vertically. Expected behavior: Should not adjust the positioning and just go left/right and up/down depending on settings, maybe add the possibility to center vertically/horizontally as an option. [new]
+### Private Auras `[new]`
+- Enable in ValuTools → Private Auras; confirm the ElvUI mover "Private Auras" appears when frames are unlocked
+- Move the mover to a desired position; confirm position persists after `/reload`
+- Trigger an encounter with private auras (e.g. enter a M+ with BigWigs loaded, or use BigWigs test mode `/bwtest`)
+- **Expected**: private aura icons appear at the mover position, not at their default screen location
+- Test Growth Direction (Right / Left / Up / Down) — icons chain correctly
+- Test Icon Size, Max Icons, Spacing — layout updates immediately
+- Test Show Cooldown Swipe / Show Countdown Number / Border Scale — apply on change
+- Disable the module — confirm icons revert to Blizzard/BigWigs default position
 
 ---
 
-## Improvements (TODO)
+## Issues
 
-- [ ] **Auto Marker** - ***Don't know how fesable this is, treat this after all other features and bugs are resolved.*** **Only for Mythic+.** Would want a module that auto mark the tank and some enemy npcs once pulled. Should be able to define a marker priority (like default blue for tank, rest for npcs but should be able to define like which for tank and which marker should be used first to last). Tank sould be marked on start of Mythic+ dungeon. Npcs Marker should be on the ones that casts something once they are in combat with us and marker should not move from a target unless targeted npc dies or leave combat.[instance][combat]
+_No issues reported. Yet..._
+
+---
+
+## Improvements
+
+- [x] **Cooldown Manager** - Add ElvUI Style skinning and customization to `BuffBarCooldownViewer` (Tracked bars / External Defensives): strip Blizzard overlays, normTex fill, pixel border, configurable Name Text Size and Timer Text Size. Also hooks `OnAcquireItemFrame` for newly spawned bar frames.
+- [ ] **Cooldown Manager** - Add the possibilities to place Cooldown Manager elements using custom ElvUI Movers
+- [x] **Private Auras** - New `Modules/PrivateAuras.lua`: repositions private aura icons to an ElvUI mover frame; configurable icon size, max icons, growth direction, spacing, cooldown display, and border scale.
 
 ---
 
