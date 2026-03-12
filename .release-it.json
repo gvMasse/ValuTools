@@ -1,0 +1,35 @@
+{
+  "plugins": {
+    "@release-it/conventional-changelog": {
+      "preset": {
+        "name": "conventionalcommits",
+        "types": [
+          { "type": "feat",     "section": "✨ Features" },
+          { "type": "fix",      "section": "🐛 Bug Fixes" },
+          { "type": "perf",     "section": "⚡ Performance" },
+          { "type": "refactor", "section": "♻️ Refactoring" }
+        ]
+      },
+      "infile": "CHANGELOG.md",
+      "header": "# Changelog\n\nAll notable changes to ElvUI_ValuTools are documented here.\nGenerated from [Conventional Commits](https://www.conventionalcommits.org/).\n"
+    }
+  },
+  "git": {
+    "commitMessage": "chore: release v${version}",
+    "tagName": "v${version}",
+    "tagAnnotation": "ElvUI_ValuTools v${version}",
+    "requireCleanWorkingDir": false,
+    "requireUpstream": false,
+    "commitArgs": ["--no-verify"]
+  },
+  "hooks": {
+    "after:bump": "perl -i -pe 's/^## Version:.*$/## Version: ${version}/' ElvUI_ValuTools.toc"
+  },
+  "github": {
+    "release": true,
+    "releaseName": "v${version}"
+  },
+  "npm": {
+    "publish": false
+  }
+}

@@ -2,6 +2,7 @@
 .DS_Store
 
 # Editor
+.claude/
 .vscode/
 .idea/
 *.swp
@@ -11,5 +12,11 @@
 .release/
 *.zip
 
+# Node / npm (husky + commitlint)
+node_modules/
+
 # Luacheck / test artifacts
 luac.out
+
+# Dev Debug
+errors/

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Pre-commit hook: lint staged Lua files with luacheck.
+# Install luacheck: brew install luacheck
+
+if ! command -v luacheck >/dev/null 2>&1; then
+  echo "⚠️  luacheck not found — skipping Lua lint."
+  echo "   Install with: brew install luacheck"
+  exit 0
+fi
+
+# Collect staged .lua files (excluding deletions)
+STAGED=$(git diff --cached --name-only --diff-filter=ACM | grep '\.lua$')
+
+if [ -z "$STAGED" ]; then
+  exit 0
+fi
+
+echo "Running luacheck on staged Lua files..."
+echo "$STAGED" | xargs luacheck --config .luacheckrc
+
+if [ $? -ne 0 ]; then
+  echo ""
+  echo "❌ luacheck found errors. Fix them before committing."
+  echo "   Run: luacheck . to see all issues."
+  exit 1
+fi
+
+echo "✅ luacheck passed."

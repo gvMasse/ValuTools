@@ -1,0 +1,22 @@
+name: Lint
+
+on:
+  push:
+    branches: [main]
+    paths: ['**.lua']
+  pull_request:
+    branches: [main]
+    paths: ['**.lua']
+
+jobs:
+  luacheck:
+    name: luacheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install luacheck
+        run: sudo apt-get install -y luacheck
+
+      - name: Run luacheck
+        run: luacheck .
