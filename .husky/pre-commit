@@ -9,7 +9,7 @@ if ! command -v luacheck >/dev/null 2>&1; then
 fi
 
 # Collect staged .lua files (excluding deletions)
-STAGED=$(git diff --cached --name-only --diff-filter=ACM | grep '\.lua$')
+STAGED=$(git diff --cached --name-only --diff-filter=ACM | grep '\.lua$' || true)
 
 if [ -z "$STAGED" ]; then
   exit 0
