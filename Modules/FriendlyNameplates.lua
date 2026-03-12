@@ -36,16 +36,6 @@ local function SafeSetCVar(key, value)
 	end
 end
 
-local function SafeGetCVar(key)
-	if C_CVar and C_CVar.GetCVar then
-		local ok, v = pcall(C_CVar.GetCVar, key)
-		if ok then return v end
-	end
-	if GetCVar then
-		local ok, v = pcall(GetCVar, key)
-		if ok then return v end
-	end
-end
 
 ----------------------------------------------------------------
 -- Instance check helpers

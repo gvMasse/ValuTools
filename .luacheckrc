@@ -16,9 +16,13 @@ max_line_length = 160
 unused_args = false
 
 -- Allow _ as a throwaway variable (common in WoW Lua)
+-- L, V, G are part of the ElvUI unpack pattern in every file even if unused locally
 ignore = {
     "212/_",    -- unused argument named _
     "211/_",    -- unused variable named _
+    "211/L",    -- ElvUI unpack: L (locale table, rarely used per-module)
+    "211/V",    -- ElvUI unpack: V (private vars, rarely used per-module)
+    "211/G",    -- ElvUI unpack: G (global vars, rarely used per-module)
 }
 
 -- ── Read-only globals (WoW API + Blizzard frame globals) ─────────────────────
@@ -52,6 +56,9 @@ read_globals = {
     "GetCVar",
     "InCombatLockdown",
 
+    -- Lua math aliases available as globals in WoW
+    "floor",
+
     -- Unit query
     "UnitExists",
     "UnitName",
@@ -64,6 +71,16 @@ read_globals = {
     "UnitAffectingCombat",
     "UnitInParty",
     "UnitInRaid",
+    "UnitInVehicle",
+    "UnitHasVehicleUI",
+    "IsMounted",
+    "UnitPower",
+    "UnitPowerMax",
+    "UnitStagger",
+    "UnitHealthMax",
+    "GetRuneCooldown",
+    "GetShapeshiftForm",
+    "GetSpecialization",
     "GetInstanceInfo",
     "IsInInstance",
 
@@ -78,6 +95,7 @@ read_globals = {
     "GetSpellTexture",
     "IsSpellKnown",
     "GetItemInfo",
+    "PlaySoundKitID",
 
     -- Cooldowns
     "GetSpellCooldown",
@@ -106,15 +124,26 @@ read_globals = {
 
     -- Action bars
     "C_ActionBar",
+    "GetBonusBarIndex",
+    "GetOverrideBarIndex",
+    "GetVehicleBarIndex",
 
     -- Nameplate
     "C_NamePlate",
+    "NamePlateUnitFrameMixin",
 
     -- LFG / queue
     "C_LFG",
 
+    -- Quest
+    "C_QuestLog",
+    "QuestUtils_IsQuestWorldQuest",
+    "QuestUtil",
+
     -- CVars
     "C_CVar",
+    "C_Cursor",
+    "Enum",
 
     -- Content tracking
     "C_ContentTracking",
@@ -183,6 +212,16 @@ globals = {
     -- Legacy debug globals (slash command artifacts)
     "VT_VendorListFrame",
     "VT_VendorListScrollFrame",
+
+    -- WoW slash command registration (write pattern required by the game)
+    "SlashCmdList",
+    "SLASH_VTVENDOR1",
+    "SLASH_VTVEHICLE1",
+    "SLASH_VTNAMEPLATES1",
+    "SLASH_VTCURSOR1",
+    "SLASH_VTCOOLDOWN1",
+    "SLASH_VTTIMELINE1",
+    "SLASH_VTWQ1",
 }
 
 -- ── Exclude paths ─────────────────────────────────────────────────────────────

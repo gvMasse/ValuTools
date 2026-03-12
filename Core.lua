@@ -121,7 +121,7 @@ SlashCmdList["VTVENDOR"] = function()
 		end
 		-- C_MerchantFrame.GetMerchantItemInfo(1) — older fallback
 		if C_MerchantFrame and C_MerchantFrame.GetMerchantItemInfo then
-			local ok, a, b, c, d, e, f, g, h = pcall(C_MerchantFrame.GetMerchantItemInfo, 1)
+			local ok, a, b, c, d, e, f, g, h = pcall(C_MerchantFrame.GetMerchantItemInfo, 1) -- luacheck: ignore 211
 			print("C_MF.GetMerchantItemInfo(1) ok:", ok)
 			if not ok then
 				print("  error:", tostring(a))
@@ -136,7 +136,7 @@ SlashCmdList["VTVENDOR"] = function()
 		end
 		-- _G.GetMerchantItemInfo(1)
 		if _G.GetMerchantItemInfo then
-			local ok, a, b, c = pcall(_G.GetMerchantItemInfo, 1)
+			local ok, a = pcall(_G.GetMerchantItemInfo, 1)
 			print("_G.GetMerchantItemInfo(1) ok:", ok, "[1]=", type(a), tostring(a))
 		else
 			print("_G.GetMerchantItemInfo: nil")
@@ -189,7 +189,7 @@ SlashCmdList["VTVENDOR"] = function()
 		if fn then
 			print("--- First 5 items: name / isUsable / extCost ---")
 			for idx = 1, math.min(5, numItems) do
-				local ok, a, b, c, d, e, f, g, h = pcall(fn, idx)
+				local ok, a, b, c, d, e, f, g, h = pcall(fn, idx) -- luacheck: ignore 211
 				if ok then
 					local name, isUsable, extCost
 					if type(a) == "table" then
@@ -466,8 +466,6 @@ SlashCmdList["VTCURSOR"] = function()
 	local vf = _G["VT_VendorListFrame"]
 	print("VT_VendorListFrame exists:", vf ~= nil)
 	if vf then
-		local row = select(2, vf:GetChildren()) -- first FauxScrollFrame child is the scrollbar
-		if not row then row = (vf:GetChildren()) end
 		-- Try to get child frames to find a row
 		local children = {vf:GetChildren()}
 		print("VT_VendorListFrame child count:", #children)
@@ -607,7 +605,7 @@ SlashCmdList["VTTIMELINE"] = function()
 		local count = 0
 		for _ in pairs(icons) do count = count + 1 end
 		print("activeIcons count:", count)
-		for evID, icf in pairs(icons) do
+		for evID, icf in pairs(icons) do -- luacheck: ignore 512 (intentional: first icon only)
 			print("  icon evID="..tostring(evID)
 				.." _ejIconID="..tostring(icf._ejIconID)
 				.." shown="..tostring(icf:IsShown())

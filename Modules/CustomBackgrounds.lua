@@ -1,7 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
-local pairs, type, format = pairs, type, format
+local pairs, format = pairs, format
 local CreateFrame = CreateFrame
 
 ----------------------------------------------------------------
