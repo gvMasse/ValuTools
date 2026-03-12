@@ -1,0 +1,23 @@
+{
+  "name": "elvui-valutools",
+  "version": "0.2.0",
+  "description": "Quality-of-life tools for ElvUI",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare": "husky",
+    "lint": "luacheck .",
+    "release": "release-it",
+    "release:patch": "release-it patch",
+    "release:minor": "release-it minor",
+    "release:major": "release-it major",
+    "release:dry": "release-it --dry-run"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.0.0",
+    "@commitlint/config-conventional": "^19.0.0",
+    "@release-it/conventional-changelog": "^8.0.2",
+    "husky": "^9.0.0",
+    "release-it": "^18.1.2"
+  }
+}
