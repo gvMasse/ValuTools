@@ -21,6 +21,10 @@ P.ValuTools.cooldownCenter = {
 	-- Icon spacing override
 	useCustomSpacing = false,
 	iconSpacing      = 2,
+	-- Bar viewer (Tracked Cooldowns / Buff Bars)
+	skinBars         = true,
+	barNameFontSize  = 11,
+	barTimerFontSize = 11,
 }
 
 local VIEWERS = { "EssentialCooldownViewer", "UtilityCooldownViewer", "BuffIconCooldownViewer" }
@@ -160,6 +164,103 @@ end
 local function SkinAll()
 	for _, name in ipairs(VIEWERS) do
 		SkinViewer(name)
+	end
+end
+
+----------------------------------------------------------------
+-- Bar viewer (BuffBarCooldownViewer) — Tracked Cooldowns / Externals
+----------------------------------------------------------------
+local function SkinBarFrame(childFrame)
+	if not childFrame then return end
+	local db = GetDB()
+	if not db or not db.skinBars then return end
+
+	-- The icon on bar frames is nested: frame.Icon.Icon is the texture.
+	-- SkinIcon(frame.Icon) works because it reads childFrame.Icon as the texture.
+	if childFrame.Icon then
+		SkinIcon(childFrame.Icon)
+	end
+
+	-- Skin the status bar
+	local bar = childFrame.Bar
+	if not bar then return end
+
+	-- Replace fill texture with ElvUI's flat normTex
+	local stex = bar:GetStatusBarTexture()
+	if stex then
+		stex:SetTexture(E.media.normTex)
+		if stex.ClearTextureSlice then stex:ClearTextureSlice() end
+		if stex.SetTextureSliceMode then stex:SetTextureSliceMode(0) end
+	end
+
+	-- Strip Blizzard bar atlas textures
+	for _, region in ipairs({ bar:GetRegions() }) do
+		if region:IsObjectType("Texture") then
+			local atlas = region.GetAtlas and region:GetAtlas()
+			if atlas then region:SetAlpha(0) end
+		end
+	end
+
+	-- Pixel border + background on bar (created once per bar)
+	if not bar.vtBorders then
+		local vtBg = bar:CreateTexture(nil, "BACKGROUND")
+		vtBg:SetAllPoints()
+		vtBg:SetTexture(E.media.blankTex)
+		bar.vtBg = vtBg
+
+		local function MakeLine()
+			local t = bar:CreateTexture(nil, "OVERLAY", nil, 7)
+			t:SetColorTexture(0, 0, 0, 1)
+			return t
+		end
+		local top    = MakeLine()
+		local bottom = MakeLine()
+		local left   = MakeLine()
+		local right  = MakeLine()
+		top:SetPoint("TOPLEFT",      bar, "TOPLEFT",     0,  0)
+		top:SetPoint("TOPRIGHT",     bar, "TOPRIGHT",    0,  0)
+		top:SetHeight(1)
+		bottom:SetPoint("BOTTOMLEFT",  bar, "BOTTOMLEFT",  0,  0)
+		bottom:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0,  0)
+		bottom:SetHeight(1)
+		left:SetPoint("TOPLEFT",    bar, "TOPLEFT",    0,  0)
+		left:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0,  0)
+		left:SetWidth(1)
+		right:SetPoint("TOPRIGHT",    bar, "TOPRIGHT",    0,  0)
+		right:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0,  0)
+		right:SetWidth(1)
+		bar.vtBorders = { top = top, bottom = bottom, left = left, right = right }
+		VT:ApplySegmentStyle(bar)
+	end
+end
+
+local function StyleBarTexts(childFrame, db)
+	if not childFrame or not childFrame.Bar then return end
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local bar  = childFrame.Bar
+	if bar.Name then
+		bar.Name:SetFont(font, db.barNameFontSize or 11, "OUTLINE")
+	end
+	if bar.Duration then
+		bar.Duration:SetFont(font, db.barTimerFontSize or 11, "OUTLINE")
+	end
+end
+
+local function SkinBarViewer()
+	local viewer = _G["BuffBarCooldownViewer"]
+	if not viewer or not viewer.itemFramePool then return end
+	for frame in viewer.itemFramePool:EnumerateActive() do
+		SkinBarFrame(frame)
+	end
+end
+
+local function StyleAllBarTexts()
+	local db = GetDB()
+	if not db then return end
+	local viewer = _G["BuffBarCooldownViewer"]
+	if not viewer or not viewer.itemFramePool then return end
+	for frame in viewer.itemFramePool:EnumerateActive() do
+		StyleBarTexts(frame, db)
 	end
 end
 
@@ -343,7 +444,9 @@ local function RefreshAll()
 	if not IsEnabled() then return end
 	ResizeIcons()   -- resize first so centering uses the new dimensions
 	SkinAll()
+	SkinBarViewer()
 	StyleAllTexts()
+	StyleAllBarTexts()
 	CenterWrappedRows("EssentialCooldownViewer")
 	CenterWrappedRows("UtilityCooldownViewer")
 end
@@ -370,6 +473,16 @@ VT:RegisterSubModule({
 			end
 			HookViewer("EssentialCooldownViewer")
 			HookViewer("UtilityCooldownViewer")
+
+			-- Bar viewer: hook OnAcquireItemFrame to skin/style newly created bar frames
+			local bv = _G["BuffBarCooldownViewer"]
+			if bv and bv.OnAcquireItemFrame then
+				hooksecurefunc(bv, "OnAcquireItemFrame", function(_, frame)
+					if not IsEnabled() then return end
+					SkinBarFrame(frame)
+					StyleBarTexts(frame, GetDB())
+				end)
+			end
 
 			-- Hook the top-level settings refresh (triggers all viewers at once)
 			if CooldownViewerSettings and CooldownViewerSettings.RefreshLayout then
@@ -565,6 +678,45 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.cooldownCenter.iconSpacing = v
 						if IsEnabled() then RefreshAll() end
+					end,
+				},
+
+				-- ── Tracked Bars (BuffBarCooldownViewer) ────────────────────
+				barHeader = { order = 40, type = "header", name = "Tracked Bars" },
+				barDesc = {
+					order = 41, type = "description",
+					name = "Skin the Tracked Cooldowns bar viewer (Externals, Defensives, etc.).\n",
+				},
+				skinBars = {
+					order = 42, type = "toggle", name = "Skin Bars",
+					desc = "Strip Blizzard overlay textures, replace fill with ElvUI style, and add border.",
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.cooldownCenter.skinBars end,
+					set = function(_, v)
+						E.db.ValuTools.cooldownCenter.skinBars = v
+						if IsEnabled() then SkinBarViewer() end
+					end,
+				},
+				barNameFontSize = {
+					order = 43, type = "range", name = "Name Text Size",
+					desc = "Font size for the ability name on tracked bars.",
+					min = 6, max = 24, step = 0.5,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.cooldownCenter.barNameFontSize or 11 end,
+					set = function(_, v)
+						E.db.ValuTools.cooldownCenter.barNameFontSize = v
+						StyleAllBarTexts()
+					end,
+				},
+				barTimerFontSize = {
+					order = 44, type = "range", name = "Timer Text Size",
+					desc = "Font size for the duration timer on tracked bars.",
+					min = 6, max = 24, step = 0.5,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.cooldownCenter.barTimerFontSize or 11 end,
+					set = function(_, v)
+						E.db.ValuTools.cooldownCenter.barTimerFontSize = v
+						StyleAllBarTexts()
 					end,
 				},
 			},
