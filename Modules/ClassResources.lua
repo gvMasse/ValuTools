@@ -346,7 +346,6 @@ end
 -- Container + caches
 ----------------------------------------------------------------
 local container
-local staggerFrame           -- VT_MonkStaggerFrame (Monk only)
 local origCombatTextOnEvent  -- saved when battle-text blocking is active
 local segCache = {}   -- [key] = { seg, ... }
 local barCache = {}   -- [key] = { frame, fill, ticks={} }
@@ -713,6 +712,8 @@ local function UpdateBarPower(def, rdb)
 	if numDivisions then ApplyBarTicks(activeBar, numDivisions, rdb) end
 end
 
+local UpdateMonkStagger  -- forward declaration (defined in stagger overlay section below)
+
 local function UpdatePower()
 	if not activeKey then return end
 	local gdb = GetGlobalDB()
@@ -725,58 +726,71 @@ local function UpdatePower()
 	else
 		UpdateSepPower(def, rdb)
 	end
+	if def.isStagger then UpdateMonkStagger() end
 end
 
 ----------------------------------------------------------------
 -- Monk Stagger info overlay
 ----------------------------------------------------------------
 local function ApplyMonkStaggerStyle()
-	if not staggerFrame then return end
-	local db   = GetMonkStaggerDB()
+	if not container then return end
+	local db = GetMonkStaggerDB()
 	if not db then return end
 	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
 
-	local tt = staggerFrame.tickText
-	tt:ClearAllPoints()
-	if db.showTick then
-		tt:SetFont(font, db.tickFontSize or 13, "OUTLINE")
-		tt:SetTextColor(db.tickR or 1, db.tickG or 0.85, db.tickB or 0)
-		local pt = db.tickAnchorPt or "CENTER"
-		tt:SetPoint(pt, staggerFrame, pt, db.tickOffsetX or 0, db.tickOffsetY or 10)
-		tt:Show()
-	else
-		tt:Hide()
+	local tt = container.tickText
+	if tt then
+		tt:ClearAllPoints()
+		if db.showTick then
+			tt:SetFont(font, db.tickFontSize or 13, "OUTLINE")
+			tt:SetTextColor(db.tickR or 1, db.tickG or 0.85, db.tickB or 0)
+			local pt = db.tickAnchorPt or "CENTER"
+			tt:SetPoint(pt, container, pt, db.tickOffsetX or 0, db.tickOffsetY or 10)
+			tt:Show()
+		else
+			tt:Hide()
+		end
 	end
 
-	local pt2 = staggerFrame.pctText
-	pt2:ClearAllPoints()
-	if db.showPct then
-		pt2:SetFont(font, db.pctFontSize or 13, "OUTLINE")
-		pt2:SetTextColor(db.pctR or 1, db.pctG or 1, db.pctB or 1)
-		local pt = db.pctAnchorPt or "CENTER"
-		pt2:SetPoint(pt, staggerFrame, pt, db.pctOffsetX or 0, db.pctOffsetY or -10)
-		pt2:Show()
-	else
-		pt2:Hide()
+	local pt2 = container.pctText
+	if pt2 then
+		pt2:ClearAllPoints()
+		if db.showPct then
+			pt2:SetFont(font, db.pctFontSize or 13, "OUTLINE")
+			pt2:SetTextColor(db.pctR or 1, db.pctG or 1, db.pctB or 1)
+			local pt = db.pctAnchorPt or "CENTER"
+			pt2:SetPoint(pt, container, pt, db.pctOffsetX or 0, db.pctOffsetY or -10)
+			pt2:Show()
+		else
+			pt2:Hide()
+		end
 	end
 end
 
-local function UpdateMonkStagger()
-	if not staggerFrame then return end
+UpdateMonkStagger = function()
+	if not container then return end
 	local db = GetMonkStaggerDB()
 	if not db or not db.enable then
-		staggerFrame:Hide()
+		if container.tickText then container.tickText:Hide() end
+		if container.pctText  then container.pctText:Hide()  end
 		return
 	end
 	local stagger = UnitStagger("player") or 0
-	local maxHP   = max(1, UnitHealthMax("player") or 1)
-	if db.showTick then
-		staggerFrame.tickText:SetText(FormatShortNumber(stagger / 10))
+	-- Hide texts when stagger pool is zero (nothing to display)
+	if stagger <= 0 then
+		if container.tickText then container.tickText:Hide() end
+		if container.pctText  then container.pctText:Hide()  end
+		return
 	end
-	if db.showPct then
-		staggerFrame.pctText:SetText(string.format("%.1f", stagger / maxHP * 100))
+	local maxHP = max(1, UnitHealthMax("player") or 1)
+	if db.showTick and container.tickText then
+		container.tickText:SetText(FormatShortNumber(stagger / 10))
+		container.tickText:Show()
 	end
-	staggerFrame:Show()
+	if db.showPct and container.pctText then
+		container.pctText:SetText(string.format("%.1f", stagger / maxHP * 100))
+		container.pctText:Show()
+	end
 end
 
 local function SetBlockBattleText(enable)
@@ -786,7 +800,7 @@ local function SetBlockBattleText(enable)
 		CombatText_OnEvent = function(self, event, ...) -- luacheck: ignore 111
 			if event == "COMBAT_TEXT_UPDATE" then
 				local msgType = ...
-				if msgType == "PERIODIC_DAMAGE_PLAYER" then return end
+				if msgType == "PERIODIC_DAMAGE" then return end
 			end
 			return origCombatTextOnEvent(self, event, ...)
 		end
@@ -797,16 +811,15 @@ local function SetBlockBattleText(enable)
 end
 
 local function UpdateMonkStaggerState()
-	if not staggerFrame then return end
+	if not container then return end
 	local db = GetMonkStaggerDB()
 	if not db or not db.enable or E.myclass ~= "MONK" then
-		staggerFrame:SetScript("OnUpdate", nil)
-		staggerFrame:Hide()
+		if container.tickText then container.tickText:Hide() end
+		if container.pctText  then container.pctText:Hide()  end
 		SetBlockBattleText(false)
 		return
 	end
 	ApplyMonkStaggerStyle()
-	staggerFrame:SetScript("OnUpdate", UpdateMonkStagger)
 	SetBlockBattleText(db.blockBattleText)
 	UpdateMonkStagger()
 end
@@ -1114,20 +1127,15 @@ VT:RegisterSubModule({
 			nil, nil, nil, "ALL,GENERAL")
 
 		if E.myclass == "MONK" then
-			staggerFrame = CreateFrame("Frame", "VT_MonkStaggerFrame", E.UIParent)
-			staggerFrame:SetSize(1, 1)
-			staggerFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, -120)
-			staggerFrame:Hide()
-			E:CreateMover(staggerFrame, "VTMonkStaggerMover", "ValuTools: Monk Stagger Info",
-				nil, nil, nil, "ALL,GENERAL")
-			local tt = staggerFrame:CreateFontString(nil, "OVERLAY")
+			-- Texts are anchored to container (the stagger bar frame)
+			local tt = container:CreateFontString(nil, "OVERLAY")
 			tt:SetFontObject(NumberFontNormal)
 			tt:Hide()
-			staggerFrame.tickText = tt
-			local pt = staggerFrame:CreateFontString(nil, "OVERLAY")
+			container.tickText = tt
+			local pt = container:CreateFontString(nil, "OVERLAY")
 			pt:SetFontObject(NumberFontNormal)
 			pt:Hide()
-			staggerFrame.pctText = pt
+			container.pctText = pt
 		end
 
 		eventFrame = CreateFrame("Frame")
@@ -1187,9 +1195,9 @@ VT:RegisterSubModule({
 			args = {
 				msDesc = {
 					order = 0, type = "description",
-					name = "Displays stagger tick damage (pool÷10) and stagger % as text near "
-						.. "the Monk Stagger Mover. Position each text with anchor + offset. "
-						.. "Move the anchor frame with /moveui.\n",
+					name = "Displays stagger tick damage (pool/10) and stagger % overlaid on the stagger bar. "
+						.. "Use anchor + offset to position each text relative to the bar. "
+						.. "Texts hide automatically when stagger pool is zero.\n",
 				},
 				msEnable = {
 					order = 1, type = "toggle", name = "Enable",

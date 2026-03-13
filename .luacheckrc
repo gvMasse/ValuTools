@@ -206,7 +206,6 @@ globals = {
 
     -- Named frames created by our modules
     "VT_ClassResourcesFrame",
-    "VT_MonkStaggerFrame",
     "VT_VehicleBarFrame",
     "VT_PrivateAurasAnchor",
 
