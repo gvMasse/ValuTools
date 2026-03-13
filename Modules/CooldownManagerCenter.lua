@@ -25,6 +25,8 @@ local BAR_DEFAULTS = {
 	skinBars         = true,
 	skinIcons        = true,
 	iconSize         = 0,
+	barHeight        = 0,   -- 0 = Blizzard default
+	barWidth         = 0,   -- 0 = Blizzard default
 	barNameFontSize  = 11,
 	barTimerFontSize = 11,
 	useCustomSpacing = false,
@@ -43,16 +45,20 @@ P.ValuTools.cooldownCenter = {
 	utility     = CopyTable(ICON_DEFAULTS),
 	buffIcon    = CopyTable(ICON_DEFAULTS),
 	trackedBars = CopyTable(BAR_DEFAULTS),
+	external    = CopyTable(ICON_DEFAULTS),  -- External Defensives (icon viewer)
 }
 
 ----------------------------------------------------------------
 -- Viewer definitions
+-- NOTE: "ExternalCooldownViewer" is the most likely name for External Defensives.
+-- Run /vtcooldown scan to confirm. If the frame does not exist, it is silently skipped.
 ----------------------------------------------------------------
 local VIEWER_DEFS = {
-	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns", dbKey = "essential",   isBar = false },
-	{ name = "UtilityCooldownViewer",   label = "Utility Cooldowns",   dbKey = "utility",     isBar = false },
-	{ name = "BuffIconCooldownViewer",  label = "Tracked Buffs",       dbKey = "buffIcon",    isBar = false },
-	{ name = "BuffBarCooldownViewer",   label = "Tracked Bars",        dbKey = "trackedBars", isBar = true  },
+	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns",  dbKey = "essential",   isBar = false },
+	{ name = "UtilityCooldownViewer",   label = "Utility Cooldowns",    dbKey = "utility",     isBar = false },
+	{ name = "BuffIconCooldownViewer",  label = "Tracked Buffs",        dbKey = "buffIcon",    isBar = false },
+	{ name = "BuffBarCooldownViewer",   label = "Tracked Bars",         dbKey = "trackedBars", isBar = true  },
+	{ name = "ExternalCooldownViewer",  label = "External Defensives",  dbKey = "external",    isBar = false },
 }
 
 local ANCHORS9 = {
@@ -193,7 +199,17 @@ end
 ----------------------------------------------------------------
 local function SkinBarFrame(childFrame, db)
 	if not childFrame then return end
-	if not db or not db.skinBars then return end
+	if not db then return end
+
+	-- Resize the bar frame if custom dimensions are set
+	local bh = db.barHeight and db.barHeight > 0 and db.barHeight
+	local bw = db.barWidth  and db.barWidth  > 0 and db.barWidth
+	if bh or bw then
+		local cw, ch = childFrame:GetSize()
+		childFrame:SetSize(bw or cw, bh or ch)
+	end
+
+	if not db.skinBars then return end
 
 	if childFrame.Icon and db.skinIcons then
 		SkinIcon(childFrame.Icon)
@@ -553,7 +569,7 @@ local function MakeBarViewerGroup(order)
 	return {
 		order = order, type = "group", name = "Tracked Bars", inline = true,
 		args = {
-			barHeader = { order = 1, type = "header", name = "Tracked Bars (External Defensives, Cooldowns)" },
+			barHeader = { order = 1, type = "header", name = "Tracked Bars (Cooldowns, Externals)" },
 			skinBars = {
 				order = 2, type = "toggle", name = "Skin Bars",
 				desc = "Strip Blizzard overlay textures, replace fill with ElvUI style, and add border.",
@@ -574,6 +590,20 @@ local function MakeBarViewerGroup(order)
 				min = 0, max = 64, step = 0.1, disabled = isDisabled,
 				get = function() local d = vdb(); return d and (d.iconSize or 0) end,
 				set = function(_, v) local d = vdb(); if d then d.iconSize = v end; if IsEnabled() then SkinBarViewer() end end,
+			},
+			barHeight = {
+				order = 5, type = "range", name = "Bar Height",
+				desc = "Override the height of each bar frame. 0 = Blizzard default.",
+				min = 0, max = 60, step = 0.5, disabled = isDisabled,
+				get = function() local d = vdb(); return d and (d.barHeight or 0) end,
+				set = function(_, v) local d = vdb(); if d then d.barHeight = v end; if IsEnabled() then SkinBarViewer() end end,
+			},
+			barWidth = {
+				order = 6, type = "range", name = "Bar Width",
+				desc = "Override the width of each bar frame. 0 = Blizzard default.",
+				min = 0, max = 400, step = 1, disabled = isDisabled,
+				get = function() local d = vdb(); return d and (d.barWidth or 0) end,
+				set = function(_, v) local d = vdb(); if d then d.barWidth = v end; if IsEnabled() then SkinBarViewer() end end,
 			},
 			-- ── Font sizes ──────────────────────────────────────────────
 			fontHeader = { order = 10, type = "header", name = "Font Sizes" },
@@ -629,7 +659,7 @@ VT:RegisterSubModule({
 				if viewer then
 					local anchorName = "VT_CDV_" .. def.name .. "_Anchor"
 					local anchor = CreateFrame("Frame", anchorName, E.UIParent)
-					anchor:SetSize(1, 1)
+					anchor:SetSize(200, 50)
 					-- Default: match viewer's current position so the mover starts there
 					local px, py = viewer:GetCenter()
 					if px and py then
@@ -726,6 +756,7 @@ VT:RegisterSubModule({
 				grpUtility   = MakeIconViewerGroup(VIEWER_DEFS[2], 20),
 				grpBuffIcon  = MakeIconViewerGroup(VIEWER_DEFS[3], 30),
 				grpBars      = MakeBarViewerGroup(40),
+				grpExternal  = MakeIconViewerGroup(VIEWER_DEFS[5], 50),
 			},
 		}
 	end,

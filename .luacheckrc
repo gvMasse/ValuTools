@@ -197,6 +197,7 @@ read_globals = {
     "issecretvalue",
     "CopyTable",
     "C_CurveUtil",
+    "CombatLogGetCurrentEventInfo",
 }
 
 -- ── Writable globals (frames and tables our addon creates) ────────────────────
