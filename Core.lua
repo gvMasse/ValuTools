@@ -480,69 +480,47 @@ end
 SLASH_VTCOOLDOWN1 = "/vtcooldown"
 SlashCmdList["VTCOOLDOWN"] = function()
 	print("=== VT Cooldown Manager Debug ===")
-	-- Scan _G for frames that might be external-defensives viewer (filter out obvious noise)
-	local NOISE = { "CompactArena", "CompactParty", "CompactRaid", "ElvUI_Container",
-	                "MultiBar", "PetAction", "Slot", "TargetFrameToT", "ActionButton", "SpellButton" }
-	local found = {}
-	for k, v in pairs(_G) do
-		if type(k) == "string" and type(v) == "table" and v.IsShown then
-			local noisy = false
-			for _, pat in ipairs(NOISE) do
-				if k:find(pat, 1, true) then noisy = true; break end
-			end
-			if not noisy then
-				if k:find("Viewer", 1, true) or k:find("External", 1, true)
-					or k:find("Defensive", 1, true) or k:find("Defense", 1, true) then
-					found[#found + 1] = k
-				end
-			end
-		end
-	end
-	table.sort(found)
-	print("-- CDM-related globals (Viewer/External/Defense, no noise):")
-	for _, k in ipairs(found) do
-		local v = _G[k]
-		local ok, shown = pcall(function() return v:IsShown() end)
-		print("  " .. k .. " shown=" .. tostring(ok and shown))
-	end
-	-- Detailed dump of known viewers
 	local VIEWERS = {
 		"EssentialCooldownViewer", "UtilityCooldownViewer",
 		"BuffIconCooldownViewer",  "BuffBarCooldownViewer",
 	}
 	for _, viewerName in ipairs(VIEWERS) do
 		local viewer = _G[viewerName]
-		print(viewerName .. ":", viewer ~= nil, viewer and "shown=" .. tostring(viewer:IsShown()))
 		if viewer then
-			local children = {viewer:GetChildren()}
-			print("  child count:", #children)
-			for i, child in ipairs(children) do
-				if i > 3 then print("  ... (showing first 3 only)"); break end
-				local cw, ch = child:GetSize()
-				local cx, cy = child:GetCenter()
-				print("  child[" .. i .. "] size=" .. cw .. "x" .. ch
-					.. " center=" .. tostring(cx) .. "," .. tostring(cy))
-				if child.Icon then
-					local iw, ih = child.Icon:GetSize()
-					print("    .Icon size=" .. iw .. "x" .. ih)
-					local tc = {child.Icon:GetTexCoord()}
-					print("    .Icon texcoord=" .. table.concat(tc, ","))
-				else
-					print("    .Icon: nil")
-				end
-				if child.Cooldown then
-					local dw, dh = child.Cooldown:GetSize()
-					print("    .Cooldown size=" .. dw .. "x" .. dh)
-				else
-					print("    .Cooldown: nil")
-				end
-				if child.Bar then
-					local bw, bh = child.Bar:GetSize()
-					print("    .Bar size=" .. bw .. "x" .. bh)
-					if child.Bar.Name     then print("    .Bar.Name:", child.Bar.Name:GetText()) end
-					if child.Bar.Duration then print("    .Bar.Duration:", child.Bar.Duration:GetText()) end
+			local ok, shown = pcall(function() return viewer:IsShown() end)
+			print(viewerName .. ": exists  shown=" .. tostring(ok and shown))
+			local ok2, children = pcall(function() return {viewer:GetChildren()} end)
+			local childCount = (ok2 and children) and #children or 0
+			print("  children:", childCount)
+			if ok2 and children then
+				for i, child in ipairs(children) do
+					if i > 3 then print("  ... (first 3 shown)"); break end
+					local cw, ch = child:GetSize()
+					print("  [" .. i .. "] size=" .. math.floor(cw) .. "x" .. math.floor(ch)
+						.. " Icon=" .. tostring(child.Icon ~= nil)
+						.. " Cooldown=" .. tostring(child.Cooldown ~= nil)
+						.. " Bar=" .. tostring(child.Bar ~= nil))
 				end
 			end
+		else
+			print(viewerName .. ": nil")
+		end
+	end
+	-- VT anchor frames
+	local VT_ANCHORS = {
+		"VT_CDM_Essential_Anchor", "VT_CDM_Utility_Anchor",
+		"VT_CDM_BuffIcon_Anchor",  "VT_CDM_BuffBar_Anchor",
+	}
+	print("-- VT anchors:")
+	for _, name in ipairs(VT_ANCHORS) do
+		local f = _G[name]
+		if f then
+			local ok, shown = pcall(function() return f:IsShown() end)
+			local w, h = f:GetSize()
+			print("  " .. name .. " shown=" .. tostring(ok and shown)
+				.. " size=" .. math.floor(w) .. "x" .. math.floor(h))
+		else
+			print("  " .. name .. ": nil")
 		end
 	end
 end
@@ -694,30 +672,41 @@ SLASH_VTDMG1 = "/vtdmg"
 SlashCmdList["VTDMG"] = function()
 	print("=== VT Damage Meter Debug ===")
 	local CANDIDATES = {
-		"ScoreFrame", "Blizzard_Scorecard", "CombatAnalyticsFrame",
-		"ScoreCardFrame", "PersonalDPSFrame", "CombatSummaryFrame",
+		"ScoreFrame", "ScoreCardFrame", "Blizzard_Scorecard",
+		"CombatAnalyticsFrame", "PersonalDPSFrame", "CombatSummaryFrame",
+		"DamageMeterFrame", "CombatScoreFrame", "PersonalScoreFrame",
+		"Blizzard_PersonalRoleplay", "PersonalCombatFrame", "HybridScoreboardFrame",
+		"CombatFeedbackFrame", "RaidMarkerScorecardFrame",
 	}
-	print("-- Known candidate frame names:")
+	print("-- Candidate frames (nil = not loaded):")
 	for _, name in ipairs(CANDIDATES) do
 		local f = _G[name]
-		print("  " .. name .. ":", f ~= nil, f and "shown=" .. tostring(f:IsShown()))
-	end
-	-- Broad scan for score/meter/damage/analytic frames
-	local found = {}
-	for k, v in pairs(_G) do
-		if type(k) == "string" and type(v) == "table" and v.IsShown then
-			if k:find("Score") or k:find("Meter") or k:find("Damage")
-				or k:find("Analytic") or k:find("Scorecard") then
-				found[#found + 1] = k
-			end
+		if f then
+			local ok, shown = pcall(function() return f:IsShown() end)
+			print("  " .. name .. ": EXISTS shown=" .. tostring(ok and shown))
+		else
+			print("  " .. name .. ": nil")
 		end
 	end
-	table.sort(found)
-	print("-- Scanned globals (Score/Meter/Damage/Analytic):")
-	for _, k in ipairs(found) do
-		local f = _G[k]
-		local ok, shown = pcall(function() return f:IsShown() end)
-		print("  " .. k .. " shown=" .. tostring(ok and shown))
+	-- CVars
+	local CVARS = {
+		"showDamageMeter", "showPersonalDamageDone", "combatDamage",
+		"PersonalDamageDone", "showCombatDamageMeter",
+	}
+	print("-- CVars:")
+	local getCVar = (C_CVar and C_CVar.GetCVar) or _G.GetCVar
+	for _, cv in ipairs(CVARS) do
+		if getCVar then
+			local ok, val = pcall(getCVar, cv)
+			print("  " .. cv .. " = " .. tostring(ok and val))
+		end
+	end
+	-- Addons
+	local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded)
+	local ADDONS = { "Blizzard_Scorecard", "Blizzard_CombatAnalytics", "Blizzard_HybridMinimap" }
+	print("-- Addons:")
+	for _, a in ipairs(ADDONS) do
+		print("  " .. a .. " loaded=" .. tostring(isLoaded and isLoaded(a)))
 	end
 end
 
