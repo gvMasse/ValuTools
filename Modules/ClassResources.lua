@@ -347,6 +347,11 @@ end
 ----------------------------------------------------------------
 local container
 local origCombatTextOnEvent  -- saved when battle-text blocking is active
+
+-- Stagger spell IDs (Light / Moderate / Heavy Stagger periodic bleed)
+local STAGGER_SPELLS    = { [124273]=true, [124274]=true, [124275]=true }
+local lastStaggerTick   = 0   -- timestamp of most recent stagger CLUE event
+local clueFrame                -- COMBAT_LOG_EVENT_UNFILTERED listener
 local segCache = {}   -- [key] = { seg, ... }
 local barCache = {}   -- [key] = { frame, fill, ticks={} }
 
@@ -795,16 +800,33 @@ end
 
 local function SetBlockBattleText(enable)
 	if enable and not origCombatTextOnEvent then
+		-- CLUE listener: record when a stagger tick actually hits the player
+		if not clueFrame then
+			clueFrame = CreateFrame("Frame")
+			clueFrame:SetScript("OnEvent", function()
+				local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID =
+					CombatLogGetCurrentEventInfo()
+				if subEvent == "SPELL_PERIODIC_DAMAGE"
+					and destGUID == UnitGUID("player")
+					and STAGGER_SPELLS[spellID] then
+					lastStaggerTick = GetTime()
+				end
+			end)
+		end
+		clueFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+
 		if not CombatText_OnEvent then return end -- luacheck: ignore 113
 		origCombatTextOnEvent = CombatText_OnEvent -- luacheck: ignore 113
 		CombatText_OnEvent = function(self, event, ...) -- luacheck: ignore 111
-			if event == "COMBAT_TEXT_UPDATE" then
-				local msgType = ...
-				if msgType == "PERIODIC_DAMAGE" then return end
+			-- Suppress any COMBAT_TEXT_UPDATE that fires within 150 ms of a stagger tick
+			if event == "COMBAT_TEXT_UPDATE"
+				and (GetTime() - lastStaggerTick) < 0.15 then
+				return
 			end
 			return origCombatTextOnEvent(self, event, ...)
 		end
 	elseif not enable and origCombatTextOnEvent then
+		if clueFrame then clueFrame:UnregisterAllEvents() end
 		CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111
 		origCombatTextOnEvent = nil
 	end
@@ -1127,12 +1149,19 @@ VT:RegisterSubModule({
 			nil, nil, nil, "ALL,GENERAL")
 
 		if E.myclass == "MONK" then
-			-- Texts are anchored to container (the stagger bar frame)
-			local tt = container:CreateFontString(nil, "OVERLAY")
+			-- textCarrier is a child of container with a much higher frame level so its
+			-- FontStrings render above the segment child frames (which sit at container+1).
+			local textCarrier = CreateFrame("Frame", nil, container)
+			textCarrier:SetAllPoints()
+			textCarrier:SetFrameLevel(container:GetFrameLevel() + 100)
+			container.textCarrier = textCarrier
+
+			local tt = textCarrier:CreateFontString(nil, "OVERLAY")
 			tt:SetFontObject(NumberFontNormal)
 			tt:Hide()
 			container.tickText = tt
-			local pt = container:CreateFontString(nil, "OVERLAY")
+
+			local pt = textCarrier:CreateFontString(nil, "OVERLAY")
 			pt:SetFontObject(NumberFontNormal)
 			pt:Hide()
 			container.pctText = pt

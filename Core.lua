@@ -480,7 +480,17 @@ end
 SLASH_VTCOOLDOWN1 = "/vtcooldown"
 SlashCmdList["VTCOOLDOWN"] = function()
 	print("=== VT Cooldown Manager Debug ===")
-	local VIEWERS = { "EssentialCooldownViewer", "UtilityCooldownViewer", "BuffIconCooldownViewer" }
+	-- Scan _G for any frame whose name contains "Cooldown" (helps find external defensives name)
+	print("-- Global frames containing 'Cooldown' or 'Viewer':")
+	for k, v in pairs(_G) do
+		if type(k) == "string" and type(v) == "table"
+			and (k:find("Cooldown") or k:find("Viewer"))
+			and v.IsShown then
+			local ok, shown = pcall(function() return v:IsShown() end)
+			print("  " .. k .. " shown=" .. tostring(ok and shown))
+		end
+	end
+	local VIEWERS = { "EssentialCooldownViewer", "UtilityCooldownViewer", "BuffIconCooldownViewer", "ExternalCooldownViewer" }
 	for _, viewerName in ipairs(VIEWERS) do
 		local viewer = _G[viewerName]
 		print(viewerName .. ":", viewer ~= nil, viewer and "shown=" .. tostring(viewer:IsShown()))
