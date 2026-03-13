@@ -307,8 +307,14 @@ VT:RegisterSubModule({
 				ShowTimerBar(duration, "LFGDungeonReadyDialog")
 
 			elseif event == "PVPQUEUE_ANYWHERE_SHOW" then
-				PlayAlert("queuePop")
-				ShowTimerBar(40, "PVPReadyDialog")
+				-- Guard: only fire if the PVP ready dialog actually appears.
+				-- Opening the PVP LFG tab can trigger this event without a real queue pop.
+				C_Timer.After(0, function()
+					if _G.PVPReadyDialog and _G.PVPReadyDialog:IsShown() then
+						PlayAlert("queuePop")
+						ShowTimerBar(40, "PVPReadyDialog")
+					end
+				end)
 
 			elseif event == "READY_CHECK_FINISHED"
 				or event == "LFG_PROPOSAL_DONE"

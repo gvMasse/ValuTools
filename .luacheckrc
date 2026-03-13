@@ -171,6 +171,16 @@ read_globals = {
     "BuffIconCooldownViewer",
     "BuffBarCooldownViewer",
 
+    -- Shapeshift / stance
+    "GetShapeshiftForm",
+    "GetShapeshiftFormInfo",
+
+    -- Combat resurrection
+    "GetCombatResurrectionCharges",
+
+    -- PvP queue
+    "PVPReadyDialog",
+
     -- Blizzard UI globals
     "UIWidgetBelowMinimapFrame",
     "WQBannerFrame",
@@ -226,6 +236,7 @@ globals = {
     "SLASH_VTCOOLDOWN1",
     "SLASH_VTTIMELINE1",
     "SLASH_VTWQ1",
+    "SLASH_VTDMG1",
 }
 
 -- ── Exclude paths ─────────────────────────────────────────────────────────────

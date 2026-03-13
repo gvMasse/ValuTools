@@ -798,12 +798,33 @@ UpdateMonkStagger = function()
 	end
 end
 
+local function TryInstallCombatTextHook()
+	if origCombatTextOnEvent then return end
+	if not _G.CombatText_OnEvent then return end -- luacheck: ignore 113
+	origCombatTextOnEvent = _G.CombatText_OnEvent -- luacheck: ignore 113
+	_G.CombatText_OnEvent = function(self, event, ...) -- luacheck: ignore 111 122
+		-- Suppress COMBAT_TEXT_UPDATE within 300 ms of a detected stagger tick
+		if event == "COMBAT_TEXT_UPDATE"
+			and (GetTime() - lastStaggerTick) < 0.3 then
+			return
+		end
+		return origCombatTextOnEvent(self, event, ...)
+	end
+	if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
+end
+
 local function SetBlockBattleText(enable)
 	if enable and not origCombatTextOnEvent then
-		-- CLUE listener: record when a stagger tick actually hits the player
+		-- CLUE listener: fires on COMBAT_LOG to detect stagger ticks, and on
+		-- ADDON_LOADED to retry the CombatText hook if the addon wasn't loaded yet.
 		if not clueFrame then
 			clueFrame = CreateFrame("Frame")
-			clueFrame:SetScript("OnEvent", function()
+			clueFrame:SetScript("OnEvent", function(_, event, addon)
+				if event == "ADDON_LOADED" then
+					TryInstallCombatTextHook()
+					return
+				end
+				-- COMBAT_LOG_EVENT_UNFILTERED
 				local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID =
 					CombatLogGetCurrentEventInfo()
 				if subEvent == "SPELL_PERIODIC_DAMAGE"
@@ -814,20 +835,14 @@ local function SetBlockBattleText(enable)
 			end)
 		end
 		clueFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-
-		if not CombatText_OnEvent then return end -- luacheck: ignore 113
-		origCombatTextOnEvent = CombatText_OnEvent -- luacheck: ignore 113
-		CombatText_OnEvent = function(self, event, ...) -- luacheck: ignore 111
-			-- Suppress any COMBAT_TEXT_UPDATE that fires within 150 ms of a stagger tick
-			if event == "COMBAT_TEXT_UPDATE"
-				and (GetTime() - lastStaggerTick) < 0.15 then
-				return
-			end
-			return origCombatTextOnEvent(self, event, ...)
-		end
+		clueFrame:RegisterEvent("ADDON_LOADED")
+		TryInstallCombatTextHook()
+		-- Retry in 1 s and 5 s in case CombatText loads after our init
+		C_Timer.After(1, TryInstallCombatTextHook)
+		C_Timer.After(5, TryInstallCombatTextHook)
 	elseif not enable and origCombatTextOnEvent then
 		if clueFrame then clueFrame:UnregisterAllEvents() end
-		CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111
+		_G.CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111 122
 		origCombatTextOnEvent = nil
 	end
 end
