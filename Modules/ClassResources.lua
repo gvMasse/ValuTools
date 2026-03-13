@@ -347,10 +347,11 @@ end
 ----------------------------------------------------------------
 local container
 local origCombatTextOnEvent  -- saved when battle-text blocking is active
+local combatTextHookedFrame  -- frame whose GetScript was hooked (for restoration)
 
 -- Stagger spell IDs (Light / Moderate / Heavy Stagger periodic bleed)
-local STAGGER_SPELLS    = { [124273]=true, [124274]=true, [124275]=true }
-local lastStaggerTick   = 0   -- timestamp of most recent stagger CLUE event
+local STAGGER_SPELLS      = { [124273]=true, [124274]=true, [124275]=true }
+local staggerSuppressUntil = 0  -- suppress combat text until this GetTime() value
 local clueFrame                -- COMBAT_LOG_EVENT_UNFILTERED listener
 local segCache = {}   -- [key] = { seg, ... }
 local barCache = {}   -- [key] = { frame, fill, ticks={} }
@@ -798,19 +799,41 @@ UpdateMonkStagger = function()
 	end
 end
 
-local function TryInstallCombatTextHook()
-	if origCombatTextOnEvent then return end
-	if not _G.CombatText_OnEvent then return end -- luacheck: ignore 113
-	origCombatTextOnEvent = _G.CombatText_OnEvent -- luacheck: ignore 113
-	_G.CombatText_OnEvent = function(self, event, ...) -- luacheck: ignore 111 122
-		-- Suppress COMBAT_TEXT_UPDATE within 300 ms of a detected stagger tick
-		if event == "COMBAT_TEXT_UPDATE"
-			and (GetTime() - lastStaggerTick) < 0.3 then
+local function MakeStaggerWrapper(origFn)
+	return function(self, event, ...)
+		if event == "COMBAT_TEXT_UPDATE" and GetTime() < staggerSuppressUntil then
 			return
 		end
-		return origCombatTextOnEvent(self, event, ...)
+		return origFn(self, event, ...)
 	end
-	if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
+end
+
+local function TryInstallCombatTextHook()
+	if origCombatTextOnEvent then return end
+
+	-- Method 1: _G.CombatText_OnEvent global (older WoW)
+	local fnGlobal = _G.CombatText_OnEvent -- luacheck: ignore 113
+	if fnGlobal then
+		origCombatTextOnEvent = fnGlobal
+		_G.CombatText_OnEvent = MakeStaggerWrapper(fnGlobal) -- luacheck: ignore 111 122
+		if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
+		return
+	end
+
+	-- Method 2: hook the CombatText frame's OnEvent script directly (WoW 12.x)
+	local ctFrame = _G.CombatText -- luacheck: ignore 113
+	if ctFrame and ctFrame.GetScript then
+		local ok, origScript = pcall(ctFrame.GetScript, ctFrame, "OnEvent")
+		if ok and origScript then
+			local wrapped = MakeStaggerWrapper(origScript)
+			local setOk = pcall(ctFrame.SetScript, ctFrame, "OnEvent", wrapped)
+			if setOk then
+				origCombatTextOnEvent = origScript
+				combatTextHookedFrame = ctFrame
+				if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
+			end
+		end
+	end
 end
 
 local function SetBlockBattleText(enable)
@@ -830,7 +853,7 @@ local function SetBlockBattleText(enable)
 				if subEvent == "SPELL_PERIODIC_DAMAGE"
 					and destGUID == UnitGUID("player")
 					and STAGGER_SPELLS[spellID] then
-					lastStaggerTick = GetTime()
+					staggerSuppressUntil = GetTime() + 1.5
 				end
 			end)
 		end
@@ -842,8 +865,16 @@ local function SetBlockBattleText(enable)
 		C_Timer.After(5, TryInstallCombatTextHook)
 	elseif not enable and origCombatTextOnEvent then
 		if clueFrame then clueFrame:UnregisterAllEvents() end
-		_G.CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111 122
+		if combatTextHookedFrame then
+			-- Restore frame script hook (Method 2)
+			pcall(combatTextHookedFrame.SetScript, combatTextHookedFrame,
+				"OnEvent", origCombatTextOnEvent)
+			combatTextHookedFrame = nil
+		else
+			_G.CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111 122
+		end
 		origCombatTextOnEvent = nil
+		staggerSuppressUntil  = 0
 	end
 end
 

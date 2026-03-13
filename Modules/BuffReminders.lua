@@ -1,8 +1,69 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
+local GetTime         = GetTime
+local UnitExists      = UnitExists
+local UnitIsDeadOrGhost = UnitIsDeadOrGhost
+local IsInRaid        = IsInRaid
+local GetNumGroupMembers = GetNumGroupMembers
+local IsSpellKnown    = IsSpellKnown
+local GetSpellTexture = GetSpellTexture
+local GetSpellCooldown = GetSpellCooldown
+
 ----------------------------------------------------------------
--- Battle Resurrection spell IDs by class
+-- Raid buff definitions
+-- spellID: aura ID(s) to check on each group member
+-- class:   provider class (uppercase)
+-- castID:  spell the player casts (may differ from aura ID)
+----------------------------------------------------------------
+local BUFF_DEFS = {
+	{
+		key      = "stamina",
+		name     = "Power Word: Fortitude",
+		spellID  = { 21562 },
+		class    = "PRIEST",
+	},
+	{
+		key      = "attackPower",
+		name     = "Battle Shout",
+		spellID  = { 6673 },
+		class    = "WARRIOR",
+	},
+	{
+		key      = "intellect",
+		name     = "Arcane Intellect",
+		spellID  = { 1459 },
+		class    = "MAGE",
+	},
+	{
+		key      = "versatility",
+		name     = "Mark of the Wild",
+		spellID  = { 1126 },
+		class    = "DRUID",
+	},
+	{
+		key      = "bronze",
+		name     = "Blessing of the Bronze",
+		spellID  = { 381732, 381741, 381746, 381748, 381749,
+		             381750, 381751, 381752, 381753, 381754,
+		             381756, 381757, 381758 },
+		castID   = 364342,
+		class    = "EVOKER",
+	},
+	{
+		key      = "skyfury",
+		name     = "Skyfury",
+		spellID  = { 462854 },
+		class    = "SHAMAN",
+	},
+}
+
+-- Build a lookup table by key for fast access
+local DefByKey = {}
+for _, def in ipairs(BUFF_DEFS) do DefByKey[def.key] = def end
+
+----------------------------------------------------------------
+-- Battle Resurrection
 ----------------------------------------------------------------
 local BR_SPELLS = {
 	[20484]  = true,  -- Rebirth (Druid)
@@ -10,22 +71,29 @@ local BR_SPELLS = {
 	[20707]  = true,  -- Soulstone (Warlock)
 	[351338] = true,  -- Return (Evoker)
 }
-
--- Ordered list for fallback icon lookup
-local BR_SPELL_LIST = { 20484, 61999, 20707, 351338 }
+local BR_SPELL_LIST  = { 20484, 61999, 20707, 351338 }
+local BR_REGEN_TIME  = 90
 
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.buffReminders = {
-	enable         = false,
-	iconSize       = 36,
-	growDirection  = "RIGHT",  -- UP / DOWN / LEFT / RIGHT
-	iconSpacing    = 4,
+	enable        = false,
+	iconSize      = 36,
+	growDirection = "RIGHT",
+	iconSpacing   = 4,
+	buffs = {
+		stamina    = true,
+		attackPower = true,
+		intellect  = true,
+		versatility = true,
+		bronze     = true,
+		skyfury    = true,
+	},
 	battleRes = {
-		enable      = true,
-		showTimer   = true,   -- cooldown overlay
-		showStacks  = true,   -- charge count text
+		enable     = true,
+		showTimer  = true,
+		showStacks = true,
 	},
 }
 
@@ -41,22 +109,69 @@ local function GetBRDB()
 	return db and db.battleRes
 end
 
--- Returns (spellID, texture) for the player's known BR spell, or nil
+-- Check if a buff aura is on a unit
+local function HasBuff(unit, spellIDs)
+	if not C_UnitAuras then return false end
+	for _, id in ipairs(spellIDs) do
+		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id, "HELPFUL")
+		if ok and data then return true end
+	end
+	return false
+end
+
+-- Iterate all group members including player
+local function IterateGroup(fn)
+	fn("player")
+	local n = GetNumGroupMembers()
+	if n > 0 then
+		local prefix = IsInRaid() and "raid" or "party"
+		for i = 1, n do
+			local unit = prefix .. i
+			if UnitExists(unit) then fn(unit) end
+		end
+	end
+end
+
+-- Returns: providerInGroup, buffMissingFromAlive, isPlayerProvider
+local function CheckBuff(def)
+	local providerInGroup = false
+	local buffMissing     = false
+	local isPlayerProvider = false
+
+	local _, playerClass = UnitClass("player")
+	if playerClass == def.class then
+		local castID = def.castID or def.spellID[1]
+		if IsSpellKnown(castID) then isPlayerProvider = true end
+	end
+
+	IterateGroup(function(unit)
+		local _, cls = UnitClass(unit)
+		if cls == def.class then providerInGroup = true end
+		if not UnitIsDeadOrGhost(unit) and not HasBuff(unit, def.spellID) then
+			buffMissing = true
+		end
+	end)
+
+	return providerInGroup, buffMissing, isPlayerProvider
+end
+
+-- Returns (spellID, texture) for the player's known BR spell
 local function GetPlayerBRSpell()
 	for _, sid in ipairs(BR_SPELL_LIST) do
 		if IsSpellKnown(sid) then
-			local tex = GetSpellTexture(sid)
-			return sid, tex
+			return sid, GetSpellTexture(sid)
 		end
 	end
 	return nil, nil
 end
 
--- Offset step for a given grow direction
+----------------------------------------------------------------
+-- Grow offset
+----------------------------------------------------------------
 local GROW_OFFSETS = {
-	UP    = function(sz, sp, i) return 0, (i - 1) * (sz + sp) end,
-	DOWN  = function(sz, sp, i) return 0, -(i - 1) * (sz + sp) end,
-	RIGHT = function(sz, sp, i) return (i - 1) * (sz + sp), 0 end,
+	UP    = function(sz, sp, i) return 0,             (i - 1) * (sz + sp) end,
+	DOWN  = function(sz, sp, i) return 0,            -(i - 1) * (sz + sp) end,
+	RIGHT = function(sz, sp, i) return  (i - 1) * (sz + sp), 0 end,
 	LEFT  = function(sz, sp, i) return -(i - 1) * (sz + sp), 0 end,
 }
 
@@ -64,14 +179,13 @@ local GROW_OFFSETS = {
 -- Module state
 ----------------------------------------------------------------
 local anchorFrame
-local icons = {}   -- array of icon frames in layout order
+local iconSlots   = {}  -- {frame, tex, cooldown, stackText, key} per slot
 
--- Trackers for battle res
-local brSpellID    -- player's own BR spell ID
-local brCharges    = 0   -- raid BR charges available this encounter
+-- BR state
+local brSpellID    = nil
+local brCharges    = 0
 local brMaxCharges = 0
-local brNextTime   = 0   -- GetTime() when next regen tick fires (0 = not tracked)
-local BR_REGEN_TIME = 90  -- seconds per regen tick
+local brNextTime   = 0
 
 ----------------------------------------------------------------
 -- Icon skinning
@@ -79,120 +193,162 @@ local BR_REGEN_TIME = 90  -- seconds per regen tick
 local function SkinIcon(frame)
 	if not frame then return end
 	if frame.tex then
-		frame.tex:SetTexCoord(unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
+		local tc = E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }
+		frame.tex:SetTexCoord(unpack(tc))
 	end
-	if not frame.vtBorder then
+	if not frame._vtBorderDone then
 		local function MakeLine(parent)
 			local t = parent:CreateTexture(nil, "OVERLAY", nil, 7)
 			t:SetColorTexture(0, 0, 0, 1)
 			return t
 		end
-		local t = MakeLine(frame); t:SetPoint("TOPLEFT", frame, 0, 0); t:SetPoint("TOPRIGHT", frame, 0, 0); t:SetHeight(1)
-		local b = MakeLine(frame); b:SetPoint("BOTTOMLEFT", frame, 0, 0); b:SetPoint("BOTTOMRIGHT", frame, 0, 0); b:SetHeight(1)
-		local l = MakeLine(frame); l:SetPoint("TOPLEFT", frame, 0, 0); l:SetPoint("BOTTOMLEFT", frame, 0, 0); l:SetWidth(1)
-		local r = MakeLine(frame); r:SetPoint("TOPRIGHT", frame, 0, 0); r:SetPoint("BOTTOMRIGHT", frame, 0, 0); r:SetWidth(1)
-		frame.vtBorder = true
+		local t = MakeLine(frame)
+		t:SetPoint("TOPLEFT",  frame, "TOPLEFT",  0, 0)
+		t:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+		t:SetHeight(1)
+		local b = MakeLine(frame)
+		b:SetPoint("BOTTOMLEFT",  frame, "BOTTOMLEFT",  0, 0)
+		b:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+		b:SetHeight(1)
+		local l = MakeLine(frame)
+		l:SetPoint("TOPLEFT",    frame, "TOPLEFT",    0,  0)
+		l:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0,  0)
+		l:SetWidth(1)
+		local r = MakeLine(frame)
+		r:SetPoint("TOPRIGHT",    frame, "TOPRIGHT",    0, 0)
+		r:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+		r:SetWidth(1)
+		frame._vtBorderDone = true
 	end
 	VT:ApplySegmentStyle(frame)
+end
+
+local function CreateIconFrame(parent)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetSize(36, 36)
+
+	local tex = f:CreateTexture(nil, "ARTWORK")
+	tex:SetAllPoints()
+	f.tex = tex
+
+	local cd = CreateFrame("Cooldown", nil, f, "CooldownFrameTemplate")
+	cd:SetAllPoints()
+	cd:SetSwipeColor(0, 0, 0, 0.8)
+	cd:SetDrawEdge(false)
+	cd:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
+	f.cooldown = cd
+
+	local st = f:CreateFontString(nil, "OVERLAY")
+	st:SetFont(E.media.normFont or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
+	st:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
+	f.stackText = st
+
+	SkinIcon(f)
+	return f
 end
 
 ----------------------------------------------------------------
 -- Layout
 ----------------------------------------------------------------
-local function LayoutIcons()
+local function LayoutVisible(slots)
 	local db = GetDB()
 	if not db or not anchorFrame then return end
-	local sz  = db.iconSize      or 36
-	local sp  = db.iconSpacing   or 4
+	local sz  = db.iconSize or 36
+	local sp  = db.iconSpacing or 4
 	local dir = db.growDirection or "RIGHT"
 	local fn  = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
-
-	for i, frame in ipairs(icons) do
-		local ox, oy = fn(sz, sp, i)
-		frame:SetSize(sz, sz)
-		frame:ClearAllPoints()
-		frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy)
+	local idx = 0
+	for _, slot in ipairs(slots) do
+		if slot.frame:IsShown() then
+			idx = idx + 1
+			slot.frame:SetSize(sz, sz)
+			local ox, oy = fn(sz, sp, idx)
+			slot.frame:ClearAllPoints()
+			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy)
+		end
 	end
 end
 
 ----------------------------------------------------------------
--- Battle Res icon
+-- Update
 ----------------------------------------------------------------
-local brFrame  -- the one icon for battle res
-
-local function CreateBRFrame()
-	if brFrame then return end
-	brFrame = CreateFrame("Frame", "VT_BuffReminders_BattleRes", anchorFrame)
-	brFrame:SetSize(36, 36)
-
-	local tex = brFrame:CreateTexture(nil, "ARTWORK")
-	tex:SetAllPoints()
-	brFrame.tex = tex
-
-	-- Cooldown frame
-	local cd = CreateFrame("Cooldown", nil, brFrame, "CooldownFrameTemplate")
-	cd:SetAllPoints()
-	cd:SetSwipeColor(0, 0, 0, 0.8)
-	cd:SetDrawEdge(false)
-	cd:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
-	brFrame.cooldown = cd
-
-	-- Stack/charge count text
-	local st = brFrame:CreateFontString(nil, "OVERLAY")
-	st:SetFont(E.media.normFont or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
-	st:SetPoint("BOTTOMRIGHT", brFrame, "BOTTOMRIGHT", -1, 1)
-	brFrame.stackText = st
-
-	SkinIcon(brFrame)
-	icons[#icons + 1] = brFrame
-end
-
-local function UpdateBRIcon()
-	if not brFrame then return end
-	local db    = GetDB()
-	local brdb  = GetBRDB()
-	if not db or not db.enable or not brdb or not brdb.enable then
-		brFrame:Hide()
+local function UpdateAllIcons()
+	local db = GetDB()
+	if not db or not db.enable or not anchorFrame then
+		if anchorFrame then anchorFrame:Hide() end
 		return
 	end
+	anchorFrame:Show()
 
-	brSpellID = brSpellID or (function() local id = GetPlayerBRSpell(); return id end)()
-	local tex = brSpellID and GetSpellTexture(brSpellID)
-		or [[Interface\Icons\Spell_Holy_BlessingOfProtection]]
+	local buffDB   = db.buffs or {}
+	local brdb     = db.battleRes
+	local sz       = db.iconSize or 36
 
-	brFrame.tex:SetTexture(tex)
-	brFrame:Show()
+	-- Buff icons
+	for _, slot in ipairs(iconSlots) do
+		if not slot.key then break end  -- sentinel for BR slot at end
 
-	-- Cooldown overlay (player's own BR spell)
-	if brdb.showTimer and brSpellID then
-		local start, duration = GetSpellCooldown(brSpellID)
-		if start and start > 0 and duration and duration > 1.5 then
-			brFrame.cooldown:SetCooldown(start, duration)
+		local def = DefByKey[slot.key]
+		if not def or not buffDB[slot.key] then
+			slot.frame:Hide()
 		else
-			brFrame.cooldown:SetCooldown(0, 0)
+			local inGroup, missing, _ = CheckBuff(def)
+			if inGroup and missing then
+				local castID = def.castID or def.spellID[1]
+				local tex = GetSpellTexture(castID)
+				slot.frame.tex:SetTexture(tex)
+				slot.frame.cooldown:SetCooldown(0, 0)
+				slot.frame.stackText:Hide()
+				slot.frame:SetSize(sz, sz)
+				slot.frame:Show()
+			else
+				slot.frame:Hide()
+			end
 		end
-	else
-		brFrame.cooldown:SetCooldown(0, 0)
 	end
 
-	-- Stack text (raid BR charges)
-	if brdb.showStacks and brMaxCharges > 0 then
-		brFrame.stackText:SetText(brCharges)
-		brFrame.stackText:Show()
-	else
-		brFrame.stackText:Hide()
+	-- BR icon (last slot, key = nil sentinel is the BR slot)
+	local brSlot = iconSlots[#iconSlots]
+	if brSlot and brSlot.isBR then
+		if not brdb or not brdb.enable then
+			brSlot.frame:Hide()
+		else
+			brSpellID = brSpellID or (function() local id = GetPlayerBRSpell(); return id end)()
+			local tex = brSpellID and GetSpellTexture(brSpellID)
+				or [[Interface\Icons\Spell_Holy_BlessingOfProtection]]
+			brSlot.frame.tex:SetTexture(tex)
+			brSlot.frame:SetSize(sz, sz)
+			brSlot.frame:Show()
+
+			if brdb.showTimer and brSpellID then
+				local start, dur = GetSpellCooldown(brSpellID)
+				if start and start > 0 and dur and dur > 1.5 then
+					brSlot.frame.cooldown:SetCooldown(start, dur)
+				else
+					brSlot.frame.cooldown:SetCooldown(0, 0)
+				end
+			else
+				brSlot.frame.cooldown:SetCooldown(0, 0)
+			end
+
+			if brdb.showStacks and brMaxCharges > 0 then
+				brSlot.frame.stackText:SetText(brCharges)
+				brSlot.frame.stackText:Show()
+			else
+				brSlot.frame.stackText:Hide()
+			end
+		end
 	end
+
+	LayoutVisible(iconSlots)
 end
 
 ----------------------------------------------------------------
--- BR charge tracking
+-- BR tracking
 ----------------------------------------------------------------
-local logFrame
-
 local function InitBRCharges()
-	-- Determine difficulty-based max charges (simple heuristic)
 	local _, _, diff = GetInstanceInfo()
-	if diff == 16 or diff == 17 then  -- Mythic / Mythic+
+	if diff == 16 or diff == 17 then
 		brMaxCharges = 1
 	else
 		brMaxCharges = 3
@@ -201,64 +357,48 @@ local function InitBRCharges()
 	brNextTime = 0
 end
 
+local brLogFrame
 local function SetupBRTracking()
-	if logFrame then return end
-	logFrame = CreateFrame("Frame")
-	logFrame:RegisterEvent("ENCOUNTER_START")
-	logFrame:RegisterEvent("ENCOUNTER_END")
-	logFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-	logFrame:SetScript("OnEvent", function(self, event, eid)
-		if event == "ENCOUNTER_START" then
-			InitBRCharges()
-			UpdateBRIcon()
-		elseif event == "ENCOUNTER_END" then
-			brCharges    = 0
-			brMaxCharges = 0
-			brNextTime   = 0
-			UpdateBRIcon()
-		elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-			local _, subEvent, _, _, _, _, _, _, _, _, _, spellID =
-				CombatLogGetCurrentEventInfo()
-			if subEvent == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
-				if brCharges > 0 then brCharges = brCharges - 1 end
-				if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
-				UpdateBRIcon()
+	if brLogFrame then return end
+	brLogFrame = CreateFrame("Frame")
+	brLogFrame:RegisterEvent("ENCOUNTER_START")
+	brLogFrame:RegisterEvent("ENCOUNTER_END")
+	brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+	brLogFrame:SetScript("OnEvent", function(_, event)
+		local ok, err = pcall(function()
+			if event == "ENCOUNTER_START" then
+				InitBRCharges()
+			elseif event == "ENCOUNTER_END" then
+				brCharges = 0; brMaxCharges = 0; brNextTime = 0
+			else
+				local _, sub, _, _, _, _, _, _, _, _, _, spellID =
+					CombatLogGetCurrentEventInfo()
+				if sub == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
+					if brCharges > 0 then brCharges = brCharges - 1 end
+					if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
+				end
 			end
-		end
+			UpdateAllIcons()
+		end)
+		if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 	end)
 
-	-- Regen ticker
-	local ticker
-	ticker = C_Timer.NewTicker(1, function()
+	C_Timer.NewTicker(1, function()
 		local db = GetDB()
 		if not db or not db.enable then return end
 		if brNextTime > 0 and GetTime() >= brNextTime then
-			if brCharges < brMaxCharges then
-				brCharges = brCharges + 1
-			end
+			if brCharges < brMaxCharges then brCharges = brCharges + 1 end
 			brNextTime = (brCharges < brMaxCharges) and (GetTime() + BR_REGEN_TIME) or 0
-			UpdateBRIcon()
+			UpdateAllIcons()
 		end
 	end)
-	logFrame.ticker = ticker
 end
 
 ----------------------------------------------------------------
--- Full refresh
+-- Full refresh (called on option changes + events)
 ----------------------------------------------------------------
 local function RefreshAll()
-	local db = GetDB()
-	if not anchorFrame then return end
-	if not db or not db.enable then
-		anchorFrame:Hide()
-		return
-	end
-	anchorFrame:Show()
-	if db.battleRes and db.battleRes.enable then
-		CreateBRFrame()
-	end
-	LayoutIcons()
-	UpdateBRIcon()
+	UpdateAllIcons()
 end
 
 ----------------------------------------------------------------
@@ -266,27 +406,59 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Anchor frame with ElvUI mover
+		-- Anchor + mover
 		anchorFrame = CreateFrame("Frame", "VT_BuffRemindersAnchor", E.UIParent)
 		anchorFrame:SetSize(36, 36)
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 		anchorFrame:Hide()
-
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover",
 			"ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL")
 
+		-- Create one icon slot per buff def
+		for _, def in ipairs(BUFF_DEFS) do
+			local slot = { key = def.key, frame = CreateIconFrame(anchorFrame) }
+			slot.frame:Hide()
+			iconSlots[#iconSlots + 1] = slot
+		end
+
+		-- BR slot (last)
+		local brSlot = { isBR = true, frame = CreateIconFrame(anchorFrame) }
+		brSlot.frame:Hide()
+		iconSlots[#iconSlots + 1] = brSlot
+
 		SetupBRTracking()
 
-		-- Update when spells become available (spec change, etc.)
-		local specFrame = CreateFrame("Frame")
-		specFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-		specFrame:RegisterEvent("SPELLS_CHANGED")
-		specFrame:SetScript("OnEvent", function()
-			brSpellID = nil  -- force re-detection
-			UpdateBRIcon()
+		-- Event handler
+		local ef = CreateFrame("Frame")
+		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
+		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+		ef:RegisterEvent("SPELLS_CHANGED")
+		ef:SetScript("OnEvent", function(_, event)
+			local ok, err = pcall(function()
+				if event == "PLAYER_SPECIALIZATION_CHANGED"
+					or event == "SPELLS_CHANGED" then
+					brSpellID = nil
+				end
+				UpdateAllIcons()
+			end)
+			if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 		end)
 
-		C_Timer.After(0, RefreshAll)
+		-- Unit aura updates → throttled refresh
+		local auraFrame = CreateFrame("Frame")
+		auraFrame:RegisterEvent("UNIT_AURA")
+		local auraTimer
+		auraFrame:SetScript("OnEvent", function()
+			if not auraTimer then
+				auraTimer = C_Timer.After(0.5, function()
+					auraTimer = nil
+					UpdateAllIcons()
+				end)
+			end
+		end)
+
+		C_Timer.After(1, RefreshAll)
 	end,
 
 	update = RefreshAll,
@@ -294,13 +466,57 @@ VT:RegisterSubModule({
 	options = function(args)
 		local function isOff() return not (GetDB() and GetDB().enable) end
 
+		-- Buff option helpers
+		local function buffGet(key)
+			return function()
+				local db = GetDB()
+				local buffs = db and db.buffs
+				if not buffs then return true end
+				if buffs[key] == nil then return true end
+				return buffs[key]
+			end
+		end
+		local function buffSet(key)
+			return function(_, v)
+				local db = GetDB()
+				if not db then return end
+				if not db.buffs then db.buffs = {} end
+				db.buffs[key] = v
+				RefreshAll()
+			end
+		end
+
+		-- Build buff toggle args
+		local buffArgs = {
+			buffHeader = {
+				order = 20, type = "header",
+				name = "Raid Buffs — show icon when provider is in group and buff is missing",
+			},
+			buffDesc = {
+				order = 21, type = "description",
+				name = "Icons only appear when the buff provider class is in your group and at least one member is missing the buff.\n",
+			},
+		}
+		local bOrder = 22
+		for _, def in ipairs(BUFF_DEFS) do
+			local k = def.key
+			buffArgs[k] = {
+				order = bOrder, type = "toggle",
+				name  = def.name .. " (" .. def.class:sub(1,1) .. def.class:sub(2):lower() .. ")",
+				disabled = isOff,
+				get  = buffGet(k),
+				set  = buffSet(k),
+			}
+			bOrder = bOrder + 1
+		end
+
 		args.buffReminders = {
 			order = 12, type = "group", name = "Buff Reminders",
 			args = {
 				header = { order = 0, type = "header", name = "Buff Reminders" },
 				desc = {
 					order = 1, type = "description",
-					name = "Show reminder icons for missing buffs or tracked cooldowns.\n"
+					name = "Show reminder icons for missing raid buffs and tracked cooldowns.\n"
 					    .. "Position the anchor with /moveui → ValuTools: Buff Reminders.\n",
 				},
 				enable = {
@@ -316,8 +532,7 @@ VT:RegisterSubModule({
 					min = 12, max = 64, step = 1, disabled = isOff,
 					get = function() local d = GetDB(); return d and d.iconSize or 36 end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.iconSize = v end
-						LayoutIcons()
+						local d = GetDB(); if d then d.iconSize = v end; RefreshAll()
 					end,
 				},
 				iconSpacing = {
@@ -325,8 +540,7 @@ VT:RegisterSubModule({
 					min = 0, max = 20, step = 1, disabled = isOff,
 					get = function() local d = GetDB(); return d and d.iconSpacing or 4 end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.iconSpacing = v end
-						LayoutIcons()
+						local d = GetDB(); if d then d.iconSpacing = v end; RefreshAll()
 					end,
 				},
 				growDirection = {
@@ -335,52 +549,49 @@ VT:RegisterSubModule({
 					disabled = isOff,
 					get = function() local d = GetDB(); return d and d.growDirection or "RIGHT" end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.growDirection = v end
-						LayoutIcons()
-					end,
-				},
-				-- ── Battle Res ────────────────────────────────────────────
-				brHeader = { order = 10, type = "header", name = "Battle Resurrection" },
-				brDesc = {
-					order = 11, type = "description",
-					name = "Shows one icon tracking battle resurrection availability for your class.\n"
-					    .. "Stack count tracks how many raid BR uses remain this encounter.\n"
-					    .. "Cooldown overlay shows your personal BR spell cooldown.\n",
-				},
-				brEnable = {
-					order = 12, type = "toggle", name = "Enable",
-					disabled = isOff,
-					get = function() local d = GetBRDB(); return d and d.enable end,
-					set = function(_, v)
-						local d = GetBRDB(); if d then d.enable = v end
-						RefreshAll()
-					end,
-				},
-				brShowTimer = {
-					order = 13, type = "toggle", name = "Show Cooldown Overlay",
-					desc = "Show a swipe overlay tracking your own BR spell cooldown.",
-					disabled = function()
-						return isOff() or not (GetBRDB() and GetBRDB().enable)
-					end,
-					get = function() local d = GetBRDB(); return d and d.showTimer end,
-					set = function(_, v)
-						local d = GetBRDB(); if d then d.showTimer = v end
-						UpdateBRIcon()
-					end,
-				},
-				brShowStacks = {
-					order = 14, type = "toggle", name = "Show Charge Count",
-					desc = "Show the number of raid BR charges remaining as a stack count.",
-					disabled = function()
-						return isOff() or not (GetBRDB() and GetBRDB().enable)
-					end,
-					get = function() local d = GetBRDB(); return d and d.showStacks end,
-					set = function(_, v)
-						local d = GetBRDB(); if d then d.showStacks = v end
-						UpdateBRIcon()
+						local d = GetDB(); if d then d.growDirection = v end; RefreshAll()
 					end,
 				},
 			},
+		}
+
+		-- Merge buff args
+		for k, v in pairs(buffArgs) do
+			args.buffReminders.args[k] = v
+		end
+
+		-- Battle Res section
+		args.buffReminders.args.brHeader = {
+			order = 50, type = "header", name = "Battle Resurrection",
+		}
+		args.buffReminders.args.brDesc = {
+			order = 51, type = "description",
+			name = "Tracks raid battle resurrection charges. Stack count = charges remaining this encounter.\n"
+			    .. "Cooldown overlay = your personal BR spell cooldown.\n",
+		}
+		args.buffReminders.args.brEnable = {
+			order = 52, type = "toggle", name = "Enable",
+			disabled = isOff,
+			get = function() local d = GetBRDB(); return d and d.enable end,
+			set = function(_, v)
+				local d = GetBRDB(); if d then d.enable = v end; RefreshAll()
+			end,
+		}
+		args.buffReminders.args.brShowTimer = {
+			order = 53, type = "toggle", name = "Show Cooldown Overlay",
+			disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
+			get = function() local d = GetBRDB(); return d and d.showTimer end,
+			set = function(_, v)
+				local d = GetBRDB(); if d then d.showTimer = v end; UpdateAllIcons()
+			end,
+		}
+		args.buffReminders.args.brShowStacks = {
+			order = 54, type = "toggle", name = "Show Charge Count",
+			disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
+			get = function() local d = GetBRDB(); return d and d.showStacks end,
+			set = function(_, v)
+				local d = GetBRDB(); if d then d.showStacks = v end; UpdateAllIcons()
+			end,
 		}
 	end,
 })

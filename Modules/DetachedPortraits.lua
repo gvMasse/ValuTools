@@ -62,8 +62,14 @@ local function GetPortrait(frame)
 end
 
 local function GetDB(unit)
-	return E.db.ValuTools and E.db.ValuTools.detachedPortraits
+	local db = E.db.ValuTools and E.db.ValuTools.detachedPortraits
 		and E.db.ValuTools.detachedPortraits[unit]
+	if not db then return nil end
+	-- Runtime defaults for fields added in later versions
+	if db.showCastIcon   == nil then db.showCastIcon   = true end
+	if db.useClassIcon   == nil then db.useClassIcon   = (unit == "target") end
+	if db.showStanceIcon == nil then db.showStanceIcon = (unit == "player") end
+	return db
 end
 
 -- Returns the current shapeshift form icon (or nil)
@@ -245,8 +251,11 @@ VT:RegisterSubModule({
 			bg:SetColorTexture(0, 0, 0, 0.8)
 			anchor.bg = bg
 
-			-- Overlay texture for cast/class/stance icons
-			local ov = anchor:CreateTexture(nil, "OVERLAY")
+			-- Overlay frame at HIGH strata so it renders above the portrait
+			local ovFrame = CreateFrame("Frame", "VT_PortraitOverlay_" .. unit, anchor)
+			ovFrame:SetAllPoints()
+			ovFrame:SetFrameStrata("HIGH")
+			local ov = ovFrame:CreateTexture(nil, "OVERLAY")
 			ov:SetAllPoints()
 			ov:Hide()
 			overlays[unit] = ov
