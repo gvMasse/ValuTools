@@ -50,15 +50,14 @@ P.ValuTools.cooldownCenter = {
 
 ----------------------------------------------------------------
 -- Viewer definitions
--- NOTE: "ExternalCooldownViewer" is the most likely name for External Defensives.
--- Run /vtcooldown scan to confirm. If the frame does not exist, it is silently skipped.
+-- ExternalCooldownViewer confirmed non-existent via /vtcooldown scan (2026-03-13).
+-- "external" DB key is kept in defaults for when the correct frame name is found.
 ----------------------------------------------------------------
 local VIEWER_DEFS = {
-	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns",  dbKey = "essential",   isBar = false },
-	{ name = "UtilityCooldownViewer",   label = "Utility Cooldowns",    dbKey = "utility",     isBar = false },
-	{ name = "BuffIconCooldownViewer",  label = "Tracked Buffs",        dbKey = "buffIcon",    isBar = false },
-	{ name = "BuffBarCooldownViewer",   label = "Tracked Bars",         dbKey = "trackedBars", isBar = true  },
-	{ name = "ExternalCooldownViewer",  label = "External Defensives",  dbKey = "external",    isBar = false },
+	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns", dbKey = "essential",   isBar = false },
+	{ name = "UtilityCooldownViewer",   label = "Utility Cooldowns",   dbKey = "utility",     isBar = false },
+	{ name = "BuffIconCooldownViewer",  label = "Tracked Buffs",       dbKey = "buffIcon",    isBar = false },
+	{ name = "BuffBarCooldownViewer",   label = "Tracked Bars",        dbKey = "trackedBars", isBar = true  },
 }
 
 local ANCHORS9 = {
@@ -97,11 +96,25 @@ end
 ----------------------------------------------------------------
 local viewerAnchors = {}  -- [defName] = anchor frame
 
+local function GetAnchorSize(def)
+	local db = GetViewerDB(def.dbKey)
+	if def.isBar then
+		local bw = db and db.barWidth  and db.barWidth  > 0 and db.barWidth  or 200
+		local bh = db and db.barHeight and db.barHeight > 0 and db.barHeight or 20
+		return bw, bh
+	else
+		local sz = db and db.iconSize and db.iconSize > 0 and db.iconSize or 30
+		return sz, sz
+	end
+end
+
 local function ApplyViewerAnchoring()
 	for _, def in ipairs(VIEWER_DEFS) do
 		local viewer = _G[def.name]
 		local anchor = viewerAnchors[def.name]
 		if viewer and anchor then
+			local w, h = GetAnchorSize(def)
+			anchor:SetSize(w, h)
 			viewer:ClearAllPoints()
 			viewer:SetPoint("CENTER", anchor, "CENTER", 0, 0)
 		end
@@ -487,7 +500,10 @@ local function MakeIconViewerGroup(def, order)
 				desc = "Override icon size in pixels. 0 = Blizzard default.",
 				min = 0, max = 64, step = 0.1, disabled = isDisabled,
 				get = function() local d = vdb(); return d and (d.iconSize or 0) end,
-				set = function(_, v) local d = vdb(); if d then d.iconSize = v end; if IsEnabled() then SkinViewer(def); StyleAllTexts(); CenterWrappedRows(def) end end,
+				set = function(_, v)
+					local d = vdb(); if d then d.iconSize = v end
+					if IsEnabled() then SkinViewer(def); StyleAllTexts(); CenterWrappedRows(def); ApplyViewerAnchoring() end
+				end,
 			},
 			-- ── Font sizes ──────────────────────────────────────────────
 			fontHeader = { order = 10, type = "header", name = "Font Sizes" },
@@ -596,14 +612,14 @@ local function MakeBarViewerGroup(order)
 				desc = "Override the height of each bar frame. 0 = Blizzard default.",
 				min = 0, max = 60, step = 0.5, disabled = isDisabled,
 				get = function() local d = vdb(); return d and (d.barHeight or 0) end,
-				set = function(_, v) local d = vdb(); if d then d.barHeight = v end; if IsEnabled() then SkinBarViewer() end end,
+				set = function(_, v) local d = vdb(); if d then d.barHeight = v end; if IsEnabled() then SkinBarViewer(); ApplyViewerAnchoring() end end,
 			},
 			barWidth = {
 				order = 6, type = "range", name = "Bar Width",
 				desc = "Override the width of each bar frame. 0 = Blizzard default.",
 				min = 0, max = 400, step = 1, disabled = isDisabled,
 				get = function() local d = vdb(); return d and (d.barWidth or 0) end,
-				set = function(_, v) local d = vdb(); if d then d.barWidth = v end; if IsEnabled() then SkinBarViewer() end end,
+				set = function(_, v) local d = vdb(); if d then d.barWidth = v end; if IsEnabled() then SkinBarViewer(); ApplyViewerAnchoring() end end,
 			},
 			-- ── Font sizes ──────────────────────────────────────────────
 			fontHeader = { order = 10, type = "header", name = "Font Sizes" },
@@ -659,7 +675,8 @@ VT:RegisterSubModule({
 				if viewer then
 					local anchorName = "VT_CDV_" .. def.name .. "_Anchor"
 					local anchor = CreateFrame("Frame", anchorName, E.UIParent)
-					anchor:SetSize(200, 50)
+					local aw, ah = GetAnchorSize(def)
+					anchor:SetSize(aw, ah)
 					-- Default: match viewer's current position so the mover starts there
 					local px, py = viewer:GetCenter()
 					if px and py then
@@ -756,7 +773,6 @@ VT:RegisterSubModule({
 				grpUtility   = MakeIconViewerGroup(VIEWER_DEFS[2], 20),
 				grpBuffIcon  = MakeIconViewerGroup(VIEWER_DEFS[3], 30),
 				grpBars      = MakeBarViewerGroup(40),
-				grpExternal  = MakeIconViewerGroup(VIEWER_DEFS[5], 50),
 			},
 		}
 	end,
