@@ -686,7 +686,7 @@ VT:RegisterSubModule({
 					end
 					local moverName = "VTCdv" .. def.dbKey .. "Mover"
 					E:CreateMover(anchor, moverName, "ValuTools CDM: " .. def.label,
-						nil, nil, nil, "ALL,GENERAL")
+						nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 					viewerAnchors[def.name] = anchor
 				end
 			end

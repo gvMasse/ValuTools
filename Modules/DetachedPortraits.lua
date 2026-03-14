@@ -260,7 +260,7 @@ VT:RegisterSubModule({
 			ov:Hide()
 			overlays[unit] = ov
 
-			E:CreateMover(anchor, info.key, info.label, nil, nil, nil, "ALL,GENERAL")
+			E:CreateMover(anchor, info.key, info.label, nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 			anchors[unit] = anchor
 		end
 

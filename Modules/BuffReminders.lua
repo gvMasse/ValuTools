@@ -1,60 +1,98 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
-local GetTime         = GetTime
-local UnitExists      = UnitExists
+local GetTime           = GetTime
+local UnitExists        = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
-local IsInRaid        = IsInRaid
+local IsInRaid          = IsInRaid
 local GetNumGroupMembers = GetNumGroupMembers
-local IsSpellKnown    = IsSpellKnown
-local GetSpellTexture = GetSpellTexture
-local GetSpellCooldown = GetSpellCooldown
+local IsSpellKnown      = IsSpellKnown
 
 ----------------------------------------------------------------
 -- Raid buff definitions
--- spellID: aura ID(s) to check on each group member
--- class:   provider class (uppercase)
--- castID:  spell the player casts (may differ from aura ID)
+-- spellID:   aura ID(s) to check on each group member
+-- class:     provider class (uppercase)
+-- castID:    spell the player casts (may differ from aura ID)
+-- checkSelf: show when provider in group but doesn't have it on themselves
+-- checkAny:  show when provider in group but nobody in group has it
 ----------------------------------------------------------------
 local BUFF_DEFS = {
+	-- ── Raid buffs ───────────────────────────────────────────────
 	{
-		key      = "stamina",
-		name     = "Power Word: Fortitude",
-		spellID  = { 21562 },
-		class    = "PRIEST",
+		key     = "stamina",
+		name    = "Power Word: Fortitude",
+		spellID = { 21562 },
+		class   = "PRIEST",
 	},
 	{
-		key      = "attackPower",
-		name     = "Battle Shout",
-		spellID  = { 6673 },
-		class    = "WARRIOR",
+		key     = "attackPower",
+		name    = "Battle Shout",
+		spellID = { 6673 },
+		class   = "WARRIOR",
 	},
 	{
-		key      = "intellect",
-		name     = "Arcane Intellect",
-		spellID  = { 1459 },
-		class    = "MAGE",
+		key     = "intellect",
+		name    = "Arcane Intellect",
+		spellID = { 1459, 432778 },
+		class   = "MAGE",
 	},
 	{
-		key      = "versatility",
-		name     = "Mark of the Wild",
-		spellID  = { 1126 },
-		class    = "DRUID",
+		key     = "versatility",
+		name    = "Mark of the Wild",
+		spellID = { 1126, 432661 },
+		class   = "DRUID",
 	},
 	{
-		key      = "bronze",
-		name     = "Blessing of the Bronze",
-		spellID  = { 381732, 381741, 381746, 381748, 381749,
+		key     = "bronze",
+		name    = "Blessing of the Bronze",
+		spellID = { 381732, 381741, 381746, 381748, 381749,
 		             381750, 381751, 381752, 381753, 381754,
 		             381756, 381757, 381758 },
-		castID   = 364342,
-		class    = "EVOKER",
+		castID  = 364342,
+		class   = "EVOKER",
 	},
 	{
-		key      = "skyfury",
-		name     = "Skyfury",
-		spellID  = { 462854 },
+		key     = "skyfury",
+		name    = "Skyfury",
+		spellID = { 462854 },
+		class   = "SHAMAN",
+	},
+	-- ── Presence buffs (provider missing their own active buff) ──
+	{
+		key       = "devotionAura",
+		name      = "Devotion Aura",
+		spellID   = { 465 },
+		class     = "PALADIN",
+		checkSelf = true,
+	},
+	{
+		key       = "atrophicNumbingPoison",
+		name      = "Atrophic/Numbing Poison",
+		spellID   = { 381637, 5761 },
+		class     = "ROGUE",
+		checkSelf = true,
+	},
+	-- ── Group buffs (show if nobody in group has it) ─────────────
+	{
+		key      = "soulstone",
+		name     = "Soulstone",
+		spellID  = { 20707 },
+		class    = "WARLOCK",
+		checkAny = true,
+	},
+	{
+		key      = "earthShieldOthers",
+		name     = "Earth Shield",
+		spellID  = { 974 },
 		class    = "SHAMAN",
+		checkAny = true,
+	},
+	{
+		key      = "sourceOfMagic",
+		name     = "Source of Magic",
+		spellID  = { 369459 },
+		class    = "EVOKER",
+		checkAny = true,
 	},
 }
 
@@ -83,12 +121,17 @@ P.ValuTools.buffReminders = {
 	growDirection = "RIGHT",
 	iconSpacing   = 4,
 	buffs = {
-		stamina    = true,
-		attackPower = true,
-		intellect  = true,
-		versatility = true,
-		bronze     = true,
-		skyfury    = true,
+		stamina               = true,
+		attackPower           = true,
+		intellect             = true,
+		versatility           = true,
+		bronze                = true,
+		skyfury               = true,
+		devotionAura          = true,
+		atrophicNumbingPoison = true,
+		soulstone             = true,
+		earthShieldOthers     = true,
+		sourceOfMagic         = true,
 	},
 	battleRes = {
 		enable     = true,
@@ -132,10 +175,11 @@ local function IterateGroup(fn)
 	end
 end
 
--- Returns: providerInGroup, buffMissingFromAlive, isPlayerProvider
+-- Returns: providerInGroup, buffMissing, isPlayerProvider
 local function CheckBuff(def)
-	local providerInGroup = false
-	local buffMissing     = false
+	local providerInGroup  = false
+	local buffMissing      = false
+	local anyHas           = false
 	local isPlayerProvider = false
 
 	local _, playerClass = UnitClass("player")
@@ -146,23 +190,42 @@ local function CheckBuff(def)
 
 	IterateGroup(function(unit)
 		local _, cls = UnitClass(unit)
-		if cls == def.class then providerInGroup = true end
-		if not UnitIsDeadOrGhost(unit) and not HasBuff(unit, def.spellID) then
-			buffMissing = true
+		local isDead = UnitIsDeadOrGhost(unit)
+
+		if cls == def.class then
+			providerInGroup = true
+			-- checkSelf: show when provider is missing their own buff
+			if def.checkSelf and not isDead and not HasBuff(unit, def.spellID) then
+				buffMissing = true
+			end
+		end
+
+		if not isDead and HasBuff(unit, def.spellID) then
+			anyHas = true
+		end
+
+		-- Default raid: any alive member missing the buff
+		if not def.checkSelf and not def.checkAny then
+			if not isDead and not HasBuff(unit, def.spellID) then
+				buffMissing = true
+			end
 		end
 	end)
+
+	-- checkAny: show if provider in group but nobody has the buff
+	if def.checkAny and providerInGroup then
+		buffMissing = not anyHas
+	end
 
 	return providerInGroup, buffMissing, isPlayerProvider
 end
 
--- Returns (spellID, texture) for the player's known BR spell
+-- Returns the spell ID of the player's known BR spell, or nil
 local function GetPlayerBRSpell()
 	for _, sid in ipairs(BR_SPELL_LIST) do
-		if IsSpellKnown(sid) then
-			return sid, GetSpellTexture(sid)
-		end
+		if IsSpellKnown(sid) then return sid end
 	end
-	return nil, nil
+	return nil
 end
 
 ----------------------------------------------------------------
@@ -179,7 +242,7 @@ local GROW_OFFSETS = {
 -- Module state
 ----------------------------------------------------------------
 local anchorFrame
-local iconSlots   = {}  -- {frame, tex, cooldown, stackText, key} per slot
+local iconSlots   = {}  -- {frame, key} per slot
 
 -- BR state
 local brSpellID    = nil
@@ -280,13 +343,13 @@ local function UpdateAllIcons()
 	end
 	anchorFrame:Show()
 
-	local buffDB   = db.buffs or {}
-	local brdb     = db.battleRes
-	local sz       = db.iconSize or 36
+	local buffDB = db.buffs or {}
+	local brdb   = db.battleRes
+	local sz     = db.iconSize or 36
 
 	-- Buff icons
 	for _, slot in ipairs(iconSlots) do
-		if not slot.key then break end  -- sentinel for BR slot at end
+		if slot.isBR then break end
 
 		local def = DefByKey[slot.key]
 		if not def or not buffDB[slot.key] then
@@ -295,7 +358,7 @@ local function UpdateAllIcons()
 			local inGroup, missing, _ = CheckBuff(def)
 			if inGroup and missing then
 				local castID = def.castID or def.spellID[1]
-				local tex = GetSpellTexture(castID)
+				local tex = C_Spell.GetSpellTexture(castID)
 				slot.frame.tex:SetTexture(tex)
 				slot.frame.cooldown:SetCooldown(0, 0)
 				slot.frame.stackText:Hide()
@@ -307,35 +370,39 @@ local function UpdateAllIcons()
 		end
 	end
 
-	-- BR icon (last slot, key = nil sentinel is the BR slot)
+	-- BR icon (last slot)
 	local brSlot = iconSlots[#iconSlots]
 	if brSlot and brSlot.isBR then
 		if not brdb or not brdb.enable then
 			brSlot.frame:Hide()
 		else
-			brSpellID = brSpellID or (function() local id = GetPlayerBRSpell(); return id end)()
-			local tex = brSpellID and GetSpellTexture(brSpellID)
-				or [[Interface\Icons\Spell_Holy_BlessingOfProtection]]
-			brSlot.frame.tex:SetTexture(tex)
-			brSlot.frame:SetSize(sz, sz)
-			brSlot.frame:Show()
+			if not brSpellID then brSpellID = GetPlayerBRSpell() end
+			if not brSpellID then
+				brSlot.frame:Hide()
+			else
+				local tex = C_Spell.GetSpellTexture(brSpellID)
+					or [[Interface\Icons\Spell_Holy_BlessingOfProtection]]
+				brSlot.frame.tex:SetTexture(tex)
+				brSlot.frame:SetSize(sz, sz)
+				brSlot.frame:Show()
 
-			if brdb.showTimer and brSpellID then
-				local start, dur = GetSpellCooldown(brSpellID)
-				if start and start > 0 and dur and dur > 1.5 then
-					brSlot.frame.cooldown:SetCooldown(start, dur)
+				if brdb.showTimer then
+					local cdInfo = C_Spell.GetSpellCooldown(brSpellID)
+					if cdInfo then
+						brSlot.frame.cooldown:SetCooldown(cdInfo.startTime, cdInfo.duration)
+					else
+						brSlot.frame.cooldown:SetCooldown(0, 0)
+					end
 				else
 					brSlot.frame.cooldown:SetCooldown(0, 0)
 				end
-			else
-				brSlot.frame.cooldown:SetCooldown(0, 0)
-			end
 
-			if brdb.showStacks and brMaxCharges > 0 then
-				brSlot.frame.stackText:SetText(brCharges)
-				brSlot.frame.stackText:Show()
-			else
-				brSlot.frame.stackText:Hide()
+				if brdb.showStacks and brMaxCharges > 0 then
+					brSlot.frame.stackText:SetText(brCharges)
+					brSlot.frame.stackText:Show()
+				else
+					brSlot.frame.stackText:Hide()
+				end
 			end
 		end
 	end
@@ -412,7 +479,7 @@ VT:RegisterSubModule({
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 		anchorFrame:Hide()
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover",
-			"ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL")
+			"ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		-- Create one icon slot per buff def
 		for _, def in ipairs(BUFF_DEFS) do
@@ -426,7 +493,8 @@ VT:RegisterSubModule({
 		brSlot.frame:Hide()
 		iconSlots[#iconSlots + 1] = brSlot
 
-		SetupBRTracking()
+		-- Defer BR tracking setup out of ElvUI's protected init context
+		C_Timer.After(0, SetupBRTracking)
 
 		-- Event handler
 		local ef = CreateFrame("Frame")
@@ -490,19 +558,23 @@ VT:RegisterSubModule({
 		local buffArgs = {
 			buffHeader = {
 				order = 20, type = "header",
-				name = "Raid Buffs — show icon when provider is in group and buff is missing",
+				name = "Raid Buffs",
 			},
 			buffDesc = {
 				order = 21, type = "description",
-				name = "Icons only appear when the buff provider class is in your group and at least one member is missing the buff.\n",
+				name = "Icons appear when the provider class is in your group and the buff is missing.\n"
+				    .. "Presence buffs check if the provider has their own buff active.\n"
+				    .. "Group buffs check if anyone in the group has the buff.\n",
 			},
 		}
 		local bOrder = 22
 		for _, def in ipairs(BUFF_DEFS) do
 			local k = def.key
+			local cls = def.class:sub(1,1) .. def.class:sub(2):lower()
+			local suffix = def.checkSelf and " — presence" or def.checkAny and " — group" or ""
 			buffArgs[k] = {
 				order = bOrder, type = "toggle",
-				name  = def.name .. " (" .. def.class:sub(1,1) .. def.class:sub(2):lower() .. ")",
+				name  = def.name .. " (" .. cls .. suffix .. ")",
 				disabled = isOff,
 				get  = buffGet(k),
 				set  = buffSet(k),

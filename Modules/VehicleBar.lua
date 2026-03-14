@@ -384,7 +384,7 @@ VT:RegisterSubModule({
 
 		-- Mover
 		E:CreateMover(container, "VTVehicleBarMover", "ValuTools: Vehicle Bar",
-			nil, nil, nil, "ALL,GENERAL")
+			nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		-- Apply initial visibility driver
 		UpdateVisibilityDriver()

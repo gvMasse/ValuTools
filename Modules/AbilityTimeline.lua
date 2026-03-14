@@ -580,7 +580,7 @@ VT:RegisterSubModule({
 		trackFrame:Hide()
 
 		E:CreateMover(trackFrame, "VTAbilityTimelineMover", "ValuTools: Ability Timeline",
-			nil, nil, nil, "ALL,GENERAL")
+			nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		-- Pre-build the icon pool
 		for i = 1, MAX_ICON_POOL do

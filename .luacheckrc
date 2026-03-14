@@ -76,6 +76,7 @@ read_globals = {
     "UnitInRaid",
     "UnitInVehicle",
     "UnitHasVehicleUI",
+    "UnitGroupRolesAssigned",
     "IsMounted",
     "UnitPower",
     "UnitPowerMax",
@@ -222,6 +223,7 @@ globals = {
     "VT_ClassResourcesFrame",
     "VT_VehicleBarFrame",
     "VT_PrivateAurasAnchor",
+    "VT_PrivateAurasTanksAnchor",
 
     -- Blizzard combat text global we wrap for battle-text suppression
     "CombatText_OnEvent",
