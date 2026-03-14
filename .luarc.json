@@ -1,0 +1,36 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "workspace.library": [
+    "~/.vscode/extensions/ketho.wow-api-0.22.3/Annotations/Core",
+    "~/.vscode/extensions/ketho.wow-api-0.22.3/Annotations/FrameXML"
+  ],
+  "workspace.ignoreDir": [
+    ".vscode",
+    "node_modules"
+  ],
+  "workspace.preloadFileSize": 5000,
+  "runtime.version": "Lua 5.1",
+  "runtime.builtin": {
+    "basic": "disable",
+    "debug": "disable",
+    "io": "disable",
+    "math": "disable",
+    "os": "disable",
+    "package": "disable",
+    "string": "disable",
+    "table": "disable",
+    "utf8": "disable"
+  },
+  "diagnostics.enable": true,
+  "diagnostics.globals": [
+    "ElvUI",
+    "issecretvalue"
+  ],
+  "diagnostics.disable": [
+    "inject-field",
+    "undefined-field"
+  ],
+  "diagnostics.ignoredFiles": "Disable",
+  "diagnostics.libraryFiles": "Disable",
+  "format.enable": false
+}

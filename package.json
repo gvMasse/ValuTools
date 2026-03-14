@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "prepare": "husky",
+    "setup": "brew install luacheck stylua",
     "lint": "luacheck .",
+    "format": "stylua .",
+    "format:check": "stylua --check .",
     "release": "release-it",
     "release:patch": "release-it patch",
     "release:minor": "release-it minor",

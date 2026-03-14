@@ -1,0 +1,12 @@
+package-as: ElvUI_ValuTools
+
+ignore:
+  - .gitattributes
+  - .github/*
+  - .gitignore
+  - .luacheckrc
+  - .pkgmeta
+  - node_modules/*
+  - stylua.toml
+  - .luarc.json
+  - NOTES.md

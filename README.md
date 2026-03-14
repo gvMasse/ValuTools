@@ -64,18 +64,17 @@ can be repositioned by unlocking ElvUI movers (`/moveui`).
 ### Prerequisites
 
 - **Node.js** ≥ 18 (for git hooks and commit linting)
-- **luacheck** (for Lua linting) — install via Homebrew:
+- **luacheck** + **stylua** — install via Homebrew (macOS):
   ```sh
-  brew install luacheck
+  brew install luacheck stylua
   ```
 
 ### Setup
 
 ```sh
-npm install
+npm install   # installs husky, commitlint, release-it and wires up git hooks
+npm run setup # installs luacheck + stylua via Homebrew (macOS only)
 ```
-
-This installs `husky` and `commitlint` and wires up git hooks automatically.
 
 ### Linting
 
@@ -84,6 +83,15 @@ npm run lint
 ```
 
 Runs `luacheck` over all Lua files using the project's `.luacheckrc`.
+
+### Formatting
+
+```sh
+npm run format        # format all Lua files in-place
+npm run format:check  # check formatting without modifying files (used in CI)
+```
+
+Formatting is driven by `stylua.toml` (Lua 5.1 syntax, Unix line endings).
 
 ### Commit format
 
