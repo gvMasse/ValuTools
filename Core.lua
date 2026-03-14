@@ -743,55 +743,24 @@ end
 SLASH_VTDMG1 = "/vtdmg"
 SlashCmdList["VTDMG"] = function()
 	print("=== VT Damage Meter Debug ===")
-	local CANDIDATES = {
-		"ScoreFrame",
-		"ScoreCardFrame",
-		"Blizzard_Scorecard",
-		"CombatAnalyticsFrame",
-		"PersonalDPSFrame",
-		"CombatSummaryFrame",
-		"DamageMeterFrame",
-		"CombatScoreFrame",
-		"PersonalScoreFrame",
-		"Blizzard_PersonalRoleplay",
-		"PersonalCombatFrame",
-		"HybridScoreboardFrame",
-		"CombatFeedbackFrame",
-		"RaidMarkerScorecardFrame",
-	}
-	print("-- Candidate frames (nil = not loaded):")
-	for _, name in ipairs(CANDIDATES) do
-		local f = _G[name]
-		if f then
-			local ok, shown = pcall(function() return f:IsShown() end)
-			print("  " .. name .. ": EXISTS shown=" .. tostring(ok and shown))
-		else
-			print("  " .. name .. ": nil")
-		end
+	-- Primary frame (confirmed from ElvUI skin source)
+	local dm = _G.DamageMeter
+	if dm then
+		local ok, shown = pcall(function() return dm:IsShown() end)
+		print("  _G.DamageMeter: EXISTS shown=" .. tostring(ok and shown))
+		local ok2, n = pcall(function()
+			local count = 0
+			dm:ForEachSessionWindow(function() count = count + 1 end)
+			return count
+		end)
+		print("  sessionWindows=" .. tostring(ok2 and n))
+	else
+		print("  _G.DamageMeter: nil (Blizzard_DamageMeter not yet loaded)")
 	end
-	-- CVars
-	local CVARS = {
-		"showDamageMeter",
-		"showPersonalDamageDone",
-		"combatDamage",
-		"PersonalDamageDone",
-		"showCombatDamageMeter",
-	}
-	print("-- CVars:")
-	local getCVar = (C_CVar and C_CVar.GetCVar) or _G.GetCVar
-	for _, cv in ipairs(CVARS) do
-		if getCVar then
-			local ok, val = pcall(getCVar, cv)
-			print("  " .. cv .. " = " .. tostring(ok and val))
-		end
-	end
-	-- Addons
-	local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded)
-	local ADDONS = { "Blizzard_Scorecard", "Blizzard_CombatAnalytics", "Blizzard_HybridMinimap" }
-	print("-- Addons:")
-	for _, a in ipairs(ADDONS) do
-		print("  " .. a .. " loaded=" .. tostring(isLoaded and isLoaded(a)))
-	end
+	-- Addon load state
+	local isLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
+	print("  Blizzard_DamageMeter loaded=" .. tostring(isLoaded and isLoaded("Blizzard_DamageMeter")))
+	print("  ElvUI DM skin enabled=" .. tostring(E.private and E.private.skins and E.private.skins.blizzard and E.private.skins.blizzard.damageMeter))
 end
 
 ----------------------------------------------------------------
