@@ -23,7 +23,6 @@ Modules/BossBannerHider.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
 Modules/PrivateAuras.lua
-Modules/MyMedia.lua
 Modules/BuffReminders.lua
 Modules/DamageMeter.lua
 

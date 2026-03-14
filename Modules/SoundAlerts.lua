@@ -134,7 +134,7 @@ local function BuildTimerBar()
 	timerFrame.timerText = timerText
 
 	E:CreateMover(timerFrame, "VTSoundAlertTimerMover",
-		"ValuTools: Alert Timer Bar", nil, nil, nil, "ALL,GENERAL")
+		"ValuTools: Alert Timer Bar", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 end
 
 -- targetFrameName: optional, e.g. "ReadyCheckFrame", "LFGDungeonReadyDialog", "PVPReadyDialog"

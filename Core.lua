@@ -20,6 +20,12 @@ end
 -- Initialization
 ----------------------------------------------------------------
 function VT:Initialize()
+	-- Register this addon's config mode filter so /moveui → ValuTools only shows VT movers.
+	if E.ConfigModeLayouts and E.ConfigModeLocalizedStrings then
+		tinsert(E.ConfigModeLayouts, "VALUTOOLS")
+		E.ConfigModeLocalizedStrings["VALUTOOLS"] = "|cff52dccdValu|r|cffffd100Tools|r"
+	end
+
 	-- Register plugin FIRST so the options tab always appears,
 	-- even if a sub-module init errors.
 	EP:RegisterPlugin(addonName, VT.InsertOptions, VT)

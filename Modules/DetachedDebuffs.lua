@@ -148,7 +148,7 @@ VT:RegisterSubModule({
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, -200)
 
 		E:CreateMover(anchorFrame, "VTDetachedDebuffsMover", "ValuTools: Detached Debuffs",
-			nil, nil, nil, "ALL,GENERAL")
+			nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 	end,
 
 	update = Update,

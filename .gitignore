@@ -19,4 +19,4 @@ node_modules/
 luac.out
 
 # Dev Debug
-errors/
+debug/

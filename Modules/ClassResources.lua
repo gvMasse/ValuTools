@@ -1192,7 +1192,7 @@ VT:RegisterSubModule({
 		container:Hide()
 
 		E:CreateMover(container, "VTClassResourcesMover", "ValuTools: Class Resources",
-			nil, nil, nil, "ALL,GENERAL")
+			nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		if E.myclass == "MONK" then
 			-- textCarrier is a child of container with a much higher frame level so its

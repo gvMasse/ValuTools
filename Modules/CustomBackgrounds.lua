@@ -57,7 +57,7 @@ local function CreatePanel(name)
 	frame:SetTemplate("Transparent")
 
 	local moverName = fname .. "_Mover"
-	E:CreateMover(frame, moverName, "VT BG: " .. name, nil, nil, nil, "ALL,GENERAL")
+	E:CreateMover(frame, moverName, "VT BG: " .. name, nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 	frame.moverName = moverName
 
 	frame:ClearAllPoints()

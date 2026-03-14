@@ -154,7 +154,7 @@ local function CreateMoverAnchor()
 	end
 
 	E:CreateMover(dmgAnchor, "VTDamageMeterMover",
-		"ValuTools: Damage Meter", nil, nil, nil, "ALL,GENERAL")
+		"ValuTools: Damage Meter", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 	hooksecurefunc(dmf, "SetPoint", function()
 		if not IsEnabled() then return end
