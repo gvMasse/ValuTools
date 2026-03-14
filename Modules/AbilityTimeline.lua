@@ -256,48 +256,56 @@ local function UpdateSupportIcons(f)
 	end
 
 	local roles = f.roleTextures -- roles[1]=tank, roles[2]=healer, roles[3]=dps
+	local iconSz = db.iconSize or 40
+	-- Dispel center: vertically midpoint between danger-bottom and roles-top.
+	-- danger occupies [0, -supSz]; roles align with icon bottom [-iconSz, -(iconSz-supSz)].
+	-- Center of the gap = -supSz - (iconSz - 2*supSz)/2 = -(iconSz/2).
+	-- TOP of dispel icon at that center minus half supSz = -(iconSz - supSz)/2.
+	local dispelOffV = -math.floor((iconSz - supSz) / 2)
+	-- Dispel center for horizontal: midpoint between danger-right and roles-left edge.
+	local dispelOffH = math.floor((iconSz - supSz) / 2)
 
 	if horiz then
 		local side = db.textSideHoriz or "BOTTOM"
 		if side == "BOTTOM" then
-			-- Text is BELOW → support icons go ABOVE
-			-- Columns left-to-right: danger (col 0) | dispel (col 1) | roles (col 2, tank=bottom=closest)
+			-- Text is BELOW → support icons go ABOVE the ability icon.
+			-- Danger: left edge aligned. Roles: right edge aligned. Dispel: centred.
 			dt:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, supGap)
 			for _, t in ipairs(f.dispelTextures) do
-				t:SetPoint("BOTTOMLEFT", f, "TOPLEFT", supSz + supGap, supGap)
+				t:SetPoint("BOTTOMLEFT", f, "TOPLEFT", dispelOffH, supGap)
 			end
 			roles[1]:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", 0, supGap)
-			roles[2]:SetPoint("BOTTOMRIGHT", roles[1], "TOPRIGHT", 0, supGap)
-			roles[3]:SetPoint("BOTTOMRIGHT", roles[2], "TOPRIGHT", 0, supGap)
+			roles[2]:SetPoint("BOTTOMLEFT", roles[1], "BOTTOMRIGHT", supGap, 0)
+			roles[3]:SetPoint("BOTTOMLEFT", roles[2], "BOTTOMRIGHT", supGap, 0)
 		else
-			-- side == "TOP": text is ABOVE → support icons go BELOW
+			-- side == "TOP": text is ABOVE → support icons go BELOW.
 			dt:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, -supGap)
 			for _, t in ipairs(f.dispelTextures) do
-				t:SetPoint("TOPLEFT", f, "BOTTOMLEFT", supSz + supGap, -supGap)
+				t:SetPoint("TOPLEFT", f, "BOTTOMLEFT", dispelOffH, -supGap)
 			end
 			roles[1]:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", 0, -supGap)
-			roles[2]:SetPoint("TOPRIGHT", roles[1], "BOTTOMRIGHT", 0, -supGap)
-			roles[3]:SetPoint("TOPRIGHT", roles[2], "BOTTOMRIGHT", 0, -supGap)
+			roles[2]:SetPoint("TOPLEFT", roles[1], "TOPRIGHT", supGap, 0)
+			roles[3]:SetPoint("TOPLEFT", roles[2], "TOPRIGHT", supGap, 0)
 		end
 	else
 		local side = db.textSide or "RIGHT"
 		if side == "RIGHT" then
-			-- Text is RIGHT → support icons go LEFT
-			-- Rows top-to-bottom: danger (row 1) | dispel superposed (row 2) | roles outward (row 3)
+			-- Text is RIGHT → support icons go LEFT.
+			-- Danger: top of icon. Roles: bottom of icon. Dispel: centred between them.
 			dt:SetPoint("TOPRIGHT", f, "TOPLEFT", -supGap, 0)
 			for _, t in ipairs(f.dispelTextures) do
-				t:SetPoint("TOPRIGHT", f, "TOPLEFT", -supGap, -(supSz + supGap))
+				t:SetPoint("TOPRIGHT", f, "TOPLEFT", -supGap, dispelOffV)
 			end
-			roles[1]:SetPoint("TOPRIGHT", f, "TOPLEFT", -supGap, -2 * (supSz + supGap))
+			roles[1]:SetPoint("BOTTOMRIGHT", f, "BOTTOMLEFT", -supGap, 0)
 			roles[2]:SetPoint("TOPRIGHT", roles[1], "TOPLEFT", -supGap, 0)
 			roles[3]:SetPoint("TOPRIGHT", roles[2], "TOPLEFT", -supGap, 0)
 		else
-			-- side == "LEFT": text is LEFT → support icons go RIGHT
+			-- side == "LEFT": text is LEFT → support icons go RIGHT.
 			dt:SetPoint("TOPLEFT", f, "TOPRIGHT", supGap, 0)
 			for _, t in ipairs(f.dispelTextures) do
-				t:SetPoint("TOPLEFT", f, "TOPRIGHT", supGap, -(supSz + supGap))
+				t:SetPoint("TOPLEFT", f, "TOPRIGHT", supGap, dispelOffV)
 			end
-			roles[1]:SetPoint("TOPLEFT", f, "TOPRIGHT", supGap, -2 * (supSz + supGap))
+			roles[1]:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", supGap, 0)
 			roles[2]:SetPoint("TOPLEFT", roles[1], "TOPRIGHT", supGap, 0)
 			roles[3]:SetPoint("TOPLEFT", roles[2], "TOPRIGHT", supGap, 0)
 		end

@@ -109,6 +109,22 @@ local BUFF_DEFS = {
 		checkSelf = true,
 		section = "personal",
 	},
+	{
+		key = "shadowform",
+		name = "Shadowform",
+		spellID = { 232698 },
+		class = "PRIEST",
+		checkSelf = true,
+		section = "personal",
+	},
+	{
+		key = "earthlivingWeapon",
+		name = "Earthliving Weapon",
+		spellID = { 382021 },
+		class = "SHAMAN",
+		checkSelf = true,
+		section = "personal",
+	},
 	-- ── Group buffs (show if nobody in group has it) ─────────────
 	{
 		key = "soulstone",
@@ -179,6 +195,8 @@ P.ValuTools.buffReminders = {
 		windfuryTotem = true,
 		flametongueWeapon = true,
 		crusaderAura = true,
+		shadowform = true,
+		earthlivingWeapon = true,
 		soulstone = true,
 		earthShieldOthers = true,
 		sourceOfMagic = true,
@@ -200,12 +218,18 @@ local function GetBRDB()
 	return db and db.battleRes
 end
 
--- Check if a buff aura is on a unit
+-- Check if a buff aura is on a unit.
+-- Also checks IsSpellActive() for toggle-type spells (paladin auras, stances)
+-- that may not appear in the standard aura list.
 local function HasBuff(unit, spellIDs)
 	if not C_UnitAuras then return false end
 	for _, id in ipairs(spellIDs) do
 		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id, "HELPFUL")
 		if ok and data then return true end
+		if unit == "player" then
+			local ok2, active = pcall(_G.IsSpellActive, id) -- luacheck: ignore 113
+			if ok2 and active then return true end
+		end
 	end
 	return false
 end
@@ -405,8 +429,10 @@ local function UpdateAllIcons()
 		ApplyStackTextPos(slot.frame)
 
 		if slot.isBR then
-			-- BR icon (always first slot)
-			if not brdb or not brdb.enable then
+			-- BR icon (always first slot) — only shown inside instances
+			local _, instanceType = IsInInstance()
+			local inInstance = instanceType ~= "none"
+			if not brdb or not brdb.enable or not inInstance then
 				slot.frame:Hide()
 			else
 				if not brSpellID then brSpellID = GetPlayerBRSpell() end
@@ -476,18 +502,19 @@ local function InitBRCharges()
 	brNextTime = 0
 end
 
+-- RegisterEvent itself is protected during combat lockdown; we cannot create a
+-- new frame and register PLAYER_REGEN_ENABLED while in combat.  Instead, a
+-- persistent regen frame is registered once at module load (outside combat),
+-- and a flag tells it to retry SetupBRTracking when combat ends.
+local brNeedsSetup = false
 local brLogFrame
-local function SetupBRTracking()
+local brRegenWatcher -- set in init, after frames can be created safely
+local SetupBRTracking -- forward declaration; assigned below
+
+SetupBRTracking = function()
 	if brLogFrame then return end
-	-- COMBAT_LOG_EVENT_UNFILTERED is restricted during combat lockdown in 12.x.
-	-- Defer until out of combat if needed.
 	if InCombatLockdown() then
-		local waitFrame = CreateFrame("Frame")
-		waitFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
-		waitFrame:SetScript("OnEvent", function(self)
-			self:UnregisterEvent("PLAYER_REGEN_ENABLED")
-			SetupBRTracking()
-		end)
+		brNeedsSetup = true
 		return
 	end
 	brLogFrame = CreateFrame("Frame")
@@ -553,6 +580,17 @@ VT:RegisterSubModule({
 			slot.frame:Hide()
 			iconSlots[#iconSlots + 1] = slot
 		end
+
+		-- Regen watcher: registered once here (safe, outside combat).
+		-- Used to retry SetupBRTracking if the first attempt hits combat lockdown.
+		brRegenWatcher = CreateFrame("Frame")
+		brRegenWatcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+		brRegenWatcher:SetScript("OnEvent", function()
+			if brNeedsSetup then
+				brNeedsSetup = false
+				SetupBRTracking()
+			end
+		end)
 
 		-- Defer BR tracking setup out of ElvUI's protected init context
 		C_Timer.After(0, SetupBRTracking)

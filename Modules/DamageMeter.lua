@@ -32,6 +32,17 @@ local function SetElvUISkin(on)
 	if E.private and E.private.skins and E.private.skins.blizzard then E.private.skins.blizzard.damageMeter = on end
 end
 
+-- Load and show the damage meter (loads Blizzard_DamageMeter lazily if needed)
+local function ShowDamageMeter()
+	local isLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
+	if isLoaded and not isLoaded(DMG_ADDON) then
+		local loadAddon = C_AddOns and C_AddOns.LoadAddOn or _G.LoadAddOn
+		if loadAddon then pcall(loadAddon, DMG_ADDON) end
+	end
+	local dm = GetDM()
+	if dm then pcall(dm.Show, dm) end
+end
+
 ----------------------------------------------------------------
 -- Entry bar skinning
 ----------------------------------------------------------------
@@ -42,8 +53,8 @@ local function SkinEntry(entry)
 
 	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
 
-	-- The entry may be the StatusBar itself, or it may have a .StatusBar child
-	-- Try both patterns (ElvUI uses .StatusBar child; WindTools treats entry as the bar)
+	-- The entry may be the StatusBar itself, or it may have a .StatusBar child.
+	-- Try both patterns (ElvUI uses .StatusBar child; WindTools treats entry as the bar).
 	local sb = entry.StatusBar or (entry.GetStatusBarTexture and entry)
 	if sb then
 		local stex = sb.GetStatusBarTexture and sb:GetStatusBarTexture()
@@ -56,10 +67,9 @@ local function SkinEntry(entry)
 		if sb.BackgroundEdge then sb.BackgroundEdge:Hide() end
 	end
 
-	-- Height override
 	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
 
-	-- Fonts: Blizzard entries expose GetName()/GetValue() returning FontStrings
+	-- Blizzard entries expose GetName()/GetValue() as custom methods returning FontStrings.
 	local nameFS = entry.GetName and entry:GetName()
 	if nameFS and type(nameFS) ~= "string" then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
 	local valFS = entry.GetValue and entry:GetValue()
@@ -67,7 +77,7 @@ local function SkinEntry(entry)
 end
 
 ----------------------------------------------------------------
--- ScrollBox skinning (hooks ForEachFrame + Update)
+-- ScrollBox skinning
 ----------------------------------------------------------------
 local hookedScrollBoxes = {}
 
@@ -83,6 +93,23 @@ local function SkinScrollBox(scrollBox)
 end
 
 ----------------------------------------------------------------
+-- Session window backdrop
+-- DamageMeter session windows may not have SetBackdrop (removed in 12.x for
+-- non-BackdropTemplate frames).  Use ElvUI's CreateBackdrop() which works on
+-- any frame, then apply VT colours.
+----------------------------------------------------------------
+local function ApplyWindowBackdrop(win)
+	if not win then return end
+	-- ElvUI adds CreateBackdrop to all frames via its metatable; if missing fall back.
+	if win.CreateBackdrop and not win.vtDMBackdrop then
+		pcall(win.CreateBackdrop, win)
+		win.vtDMBackdrop = true
+	end
+	-- Style via VT:ApplySegmentStyle which handles both backdrop and vtBg paths.
+	pcall(VT.ApplySegmentStyle, VT, win)
+end
+
+----------------------------------------------------------------
 -- Session window skinning
 ----------------------------------------------------------------
 local skinnedWindows = {}
@@ -92,37 +119,34 @@ local function SkinSessionWindow(win)
 	local db = GetDB()
 	if not db then return end
 
-	if not skinnedWindows[win] then
-		-- Strip Blizzard background and apply VT backdrop
-		if win.Background then win.Background:Hide() end
-		VT:ApplySegmentStyle(win)
+	local ok, err = pcall(function()
+		if not skinnedWindows[win] then
+			if win.Background then win.Background:Hide() end
+			ApplyWindowBackdrop(win)
 
-		-- Source window (drill-down pane)
-		local sw = win.SourceWindow
-		if sw then
-			if sw.Background then sw.Background:Hide() end
-			VT:ApplySegmentStyle(sw)
+			local sw = win.SourceWindow
+			if sw then
+				if sw.Background then sw.Background:Hide() end
+				ApplyWindowBackdrop(sw)
+			end
+
+			skinnedWindows[win] = true
 		end
 
-		skinnedWindows[win] = true
-	end
+		if db.skinHeader and win.Header then
+			win.Header:SetTexture(nil)
+			win.Header:SetAlpha(0)
+		end
 
-	-- Header texture (re-applied on each call so skinHeader toggle works)
-	if db.skinHeader and win.Header then
-		win.Header:SetTexture(nil)
-		win.Header:SetAlpha(0)
-	end
+		local mainSB = win.GetScrollBox and win:GetScrollBox()
+		if mainSB then SkinScrollBox(mainSB) end
 
-	-- Main scroll box bars
-	local mainSB = win.GetScrollBox and win:GetScrollBox()
-	if mainSB then SkinScrollBox(mainSB) end
+		local sw = win.SourceWindow
+		if sw and sw.GetScrollBox then SkinScrollBox(sw:GetScrollBox()) end
 
-	-- Source window scroll box bars
-	local sw = win.SourceWindow
-	if sw and sw.GetScrollBox then SkinScrollBox(sw:GetScrollBox()) end
-
-	-- ForEachEntryFrame (some builds expose this higher-level iterator)
-	if win.ForEachEntryFrame then win:ForEachEntryFrame(SkinEntry) end
+		if win.ForEachEntryFrame then win:ForEachEntryFrame(SkinEntry) end
+	end)
+	if not ok then E:Print("|cffff0000VT DamageMeter:|r " .. tostring(err)) end
 end
 
 ----------------------------------------------------------------
@@ -132,12 +156,12 @@ local dmHooked = false
 
 local function HookDamageMeter()
 	local dm = GetDM()
-	if not dm or dmHooked then return end
-	dmHooked = true
-
+	if not dm then return end
+	if not dmHooked then
+		dmHooked = true
+		hooksecurefunc(dm, "SetupSessionWindow", function() dm:ForEachSessionWindow(SkinSessionWindow) end)
+	end
 	dm:ForEachSessionWindow(SkinSessionWindow)
-
-	hooksecurefunc(dm, "SetupSessionWindow", function() dm:ForEachSessionWindow(SkinSessionWindow) end)
 end
 
 ----------------------------------------------------------------
@@ -157,8 +181,14 @@ end
 ----------------------------------------------------------------
 local function RefreshAll()
 	if not IsEnabled() then return end
+	SetElvUISkin(false)
 	HookDamageMeter()
 	ApplyWindowWidth()
+end
+
+local function ResetAndRefresh()
+	skinnedWindows = {}
+	RefreshAll()
 end
 
 ----------------------------------------------------------------
@@ -166,17 +196,25 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Suppress ElvUI skin immediately if we are enabled
 		if IsEnabled() then SetElvUISkin(false) end
 
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("ADDON_LOADED")
-		ef:SetScript("OnEvent", function(_, _, addonName)
-			if addonName ~= DMG_ADDON then return end
+		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+		ef:SetScript("OnEvent", function(_, event, addonName)
 			if not IsEnabled() then return end
 			SetElvUISkin(false)
-			C_Timer.After(0, RefreshAll)
-			ef:UnregisterEvent("ADDON_LOADED")
+			if event == "ADDON_LOADED" and addonName == DMG_ADDON then
+				C_Timer.After(0, RefreshAll)
+			elseif event == "PLAYER_ENTERING_WORLD" then
+				-- Restore meter visibility on reload
+				C_Timer.After(1, function()
+					if IsEnabled() then
+						ShowDamageMeter()
+						RefreshAll()
+					end
+				end)
+			end
 		end)
 	end,
 
@@ -192,7 +230,8 @@ VT:RegisterSubModule({
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Skin Blizzard's built-in damage meter with the ValuTools style.\n" .. "Enabling this will disable ElvUI's own damage meter skin.\n",
+					name = "Skin Blizzard's built-in damage meter with the ValuTools style.\n"
+						.. "Enabling this will disable ElvUI's own damage meter skin and show the meter.\n",
 				},
 				enable = {
 					order = 2,
@@ -203,7 +242,10 @@ VT:RegisterSubModule({
 						local db = GetDB()
 						if db then db.enable = v end
 						SetElvUISkin(not v)
-						if v then C_Timer.After(0, RefreshAll) end
+						if v then
+							ShowDamageMeter()
+							C_Timer.After(0, RefreshAll)
+						end
 					end,
 				},
 				skinHdr = { order = 9, type = "header", name = "Skinning" },
@@ -220,8 +262,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetDB()
 						if d then d.skinHeader = v end
-						skinnedWindows = {}
-						RefreshAll()
+						ResetAndRefresh()
 					end,
 				},
 				skinBars = {
@@ -237,8 +278,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetDB()
 						if d then d.skinBars = v end
-						skinnedWindows = {}
-						RefreshAll()
+						ResetAndRefresh()
 					end,
 				},
 				szHdr = { order = 19, type = "header", name = "Size" },
@@ -277,8 +317,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetDB()
 						if d then d.barHeight = v end
-						skinnedWindows = {}
-						RefreshAll()
+						ResetAndRefresh()
 					end,
 				},
 				fontHdr = { order = 29, type = "header", name = "Fonts" },
@@ -297,8 +336,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetDB()
 						if d then d.nameFontSize = v end
-						skinnedWindows = {}
-						RefreshAll()
+						ResetAndRefresh()
 					end,
 				},
 				valFontSize = {
@@ -316,8 +354,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetDB()
 						if d then d.valFontSize = v end
-						skinnedWindows = {}
-						RefreshAll()
+						ResetAndRefresh()
 					end,
 				},
 			},
