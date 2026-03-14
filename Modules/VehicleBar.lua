@@ -1,7 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
-
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
 local RegisterStateDriver, UnregisterStateDriver = RegisterStateDriver, UnregisterStateDriver
@@ -22,50 +21,46 @@ end
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.vehicleBar = {
-	enable          = false,
-	buttonSize      = 36,
-	buttonSpacing   = 4,
-	showHotkey      = true,
-	hotkeySize      = 11,
-	showMacroLabel  = false,
-	countSize       = 11,
-	cooldownSize    = 11,
-	countOffsetX    = 0,
-	countOffsetY    = 0,
-	countAnchor     = "BOTTOMRIGHT",
-	hotkeyOffsetX   = 0,
-	hotkeyOffsetY   = 0,
-	hotkeyAnchor    = "TOPRIGHT",
+	enable = false,
+	buttonSize = 36,
+	buttonSpacing = 4,
+	showHotkey = true,
+	hotkeySize = 11,
+	showMacroLabel = false,
+	countSize = 11,
+	cooldownSize = 11,
+	countOffsetX = 0,
+	countOffsetY = 0,
+	countAnchor = "BOTTOMRIGHT",
+	hotkeyOffsetX = 0,
+	hotkeyOffsetY = 0,
+	hotkeyAnchor = "TOPRIGHT",
 	-- Bar hide toggles
-	hideBar1  = false,
-	hideBar2  = true,
-	hideBar3  = true,
-	hideBar4  = true,
-	hideBar5  = true,
-	hideBar6  = true,
-	hideBar7  = false,
-	hideBar8  = false,
-	hideBar9  = false,
+	hideBar1 = false,
+	hideBar2 = true,
+	hideBar3 = true,
+	hideBar4 = true,
+	hideBar5 = true,
+	hideBar6 = true,
+	hideBar7 = false,
+	hideBar8 = false,
+	hideBar9 = false,
 	hideBar10 = false,
 }
 
 ----------------------------------------------------------------
 -- Locals
 ----------------------------------------------------------------
-local NUM_BUTTONS = 7   -- 6 abilities + 1 exit/dismount (slot 12)
+local NUM_BUTTONS = 7 -- 6 abilities + 1 exit/dismount (slot 12)
 
-local barKeys  = { "hideBar1","hideBar2","hideBar3","hideBar4","hideBar5",
-                   "hideBar6","hideBar7","hideBar8","hideBar9","hideBar10" }
-local barNames = { "ElvUI_Bar1","ElvUI_Bar2","ElvUI_Bar3","ElvUI_Bar4","ElvUI_Bar5",
-                   "ElvUI_Bar6","ElvUI_Bar7","ElvUI_Bar8","ElvUI_Bar9","ElvUI_Bar10" }
+local barKeys = { "hideBar1", "hideBar2", "hideBar3", "hideBar4", "hideBar5", "hideBar6", "hideBar7", "hideBar8", "hideBar9", "hideBar10" }
+local barNames = { "ElvUI_Bar1", "ElvUI_Bar2", "ElvUI_Bar3", "ElvUI_Bar4", "ElvUI_Bar5", "ElvUI_Bar6", "ElvUI_Bar7", "ElvUI_Bar8", "ElvUI_Bar9", "ElvUI_Bar10" }
 
 local container
 local savedVisibility = {}
 local barsHidden = false
 
-local function GetDB()
-	return E.db.ValuTools and E.db.ValuTools.vehicleBar
-end
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.vehicleBar end
 
 ----------------------------------------------------------------
 -- ElvUI bar hide / restore
@@ -112,10 +107,10 @@ end
 local function RefreshButtonConfig()
 	if not container then return end
 	local db = GetDB() or P.ValuTools.vehicleBar
-	local hideMacro  = db.showMacroLabel ~= true
+	local hideMacro = db.showMacroLabel ~= true
 	local hideHotkey = db.showHotkey == false
-	local hkSize     = db.hotkeySize or 11
-	local hkFont     = E.media.normFont or "Fonts\\ARIALN.TTF"
+	local hkSize = db.hotkeySize or 11
+	local hkFont = E.media.normFont or "Fonts\\ARIALN.TTF"
 
 	for _, btn in ipairs(container.buttons) do
 		if btn.UpdateConfig then
@@ -124,9 +119,9 @@ local function RefreshButtonConfig()
 			-- borderIfEmpty=true does the same for empty action slots.
 			btn:UpdateConfig({
 				hideElements = {
-					macro         = hideMacro,
-					hotkey        = hideHotkey,
-					border        = true,
+					macro = hideMacro,
+					hotkey = hideHotkey,
+					border = true,
 					borderIfEmpty = true,
 				},
 				showGrid = true,
@@ -139,8 +134,7 @@ local function RefreshButtonConfig()
 				hkFS:SetFont(hkFont, hkSize, "OUTLINE")
 				local hkAnchor = db.hotkeyAnchor or "TOPRIGHT"
 				hkFS:ClearAllPoints()
-				hkFS:SetPoint(hkAnchor, btn, hkAnchor,
-					db.hotkeyOffsetX or 0, db.hotkeyOffsetY or 0)
+				hkFS:SetPoint(hkAnchor, btn, hkAnchor, db.hotkeyOffsetX or 0, db.hotkeyOffsetY or 0)
 			end
 			-- Re-apply visibility based on user setting (LAB's UpdateHotkeys also
 			-- controls this, but an explicit sync here prevents stale hide state).
@@ -155,13 +149,12 @@ local function RefreshButtonConfig()
 				cntFS:SetFont(hkFont, db.countSize or 11, "OUTLINE")
 				local cAnchor = db.countAnchor or "BOTTOMRIGHT"
 				cntFS:ClearAllPoints()
-				cntFS:SetPoint(cAnchor, btn, cAnchor,
-					db.countOffsetX or 0, db.countOffsetY or 0)
+				cntFS:SetPoint(cAnchor, btn, cAnchor, db.countOffsetX or 0, db.countOffsetY or 0)
 			end
 			-- Force opaque white — LAB or ElvUI skinning can set the text color
 			-- alpha to 0, making the fontstring invisible even when shown:true.
 			if cntFS.SetTextColor then cntFS:SetTextColor(1, 1, 1, 1) end
-			if cntFS.SetAlpha      then cntFS:SetAlpha(1)              end
+			if cntFS.SetAlpha then cntFS:SetAlpha(1) end
 			-- Ensure Count is visible — LAB's UpdateCount sets text but never
 			-- calls Show(), so if anything upstream hid it the text never appears.
 			if cntFS.Show then cntFS:Show() end
@@ -176,8 +169,8 @@ local function RefreshButtonConfig()
 					local text = cnt.GetText and cnt:GetText() or ""
 					if text ~= "" and text ~= "0" then
 						if cnt.SetTextColor then cnt:SetTextColor(1, 1, 1, 1) end
-						if cnt.SetAlpha     then cnt:SetAlpha(1)              end
-						if cnt.Show         then cnt:Show()                   end
+						if cnt.SetAlpha then cnt:SetAlpha(1) end
+						if cnt.Show then cnt:Show() end
 					end
 				end)
 			end
@@ -185,7 +178,7 @@ local function RefreshButtonConfig()
 		-- Enable and resize cooldown countdown text
 		if btn.cooldown then
 			btn.cooldown:SetHideCountdownNumbers(false)
-			for _, region in next, {btn.cooldown:GetRegions()} do
+			for _, region in next, { btn.cooldown:GetRegions() } do
 				if region.IsObjectType and region:IsObjectType("FontString") then
 					region:SetFont(hkFont, db.cooldownSize or 11, "OUTLINE")
 					break
@@ -202,7 +195,7 @@ local function PositionAndSizeBar()
 	if not container then return end
 	local db = GetDB()
 	if not db then return end
-	local size    = db.buttonSize    or 36
+	local size = db.buttonSize or 36
 	local spacing = db.buttonSpacing or 4
 
 	for i, btn in ipairs(container.buttons) do
@@ -214,9 +207,7 @@ local function PositionAndSizeBar()
 			btn:SetPoint("LEFT", container.buttons[i - 1], "RIGHT", spacing, 0)
 		end
 		-- Square icon, trim 8% border
-		if btn.icon then
-			btn.icon:SetTexCoord(unpack(E.TexCoords))
-		end
+		if btn.icon then btn.icon:SetTexCoord(unpack(E.TexCoords)) end
 	end
 
 	local w = size * NUM_BUTTONS + spacing * (NUM_BUTTONS - 1)
@@ -249,9 +240,9 @@ VT:RegisterSubModule({
 
 		-- Get bar page indices with fallbacks (these return 0 before the player logs in;
 		-- fall back to known WoW retail values so the page condition is still valid).
-		local overrideIdx = _barIdx("GetOverrideBarIndex",        14)
-		local vehicleIdx  = _barIdx("GetVehicleBarIndex",         13)
-		local tempIdx     = _barIdx("GetTempShapeshiftBarIndex",  13)
+		local overrideIdx = _barIdx("GetOverrideBarIndex", 14)
+		local vehicleIdx = _barIdx("GetVehicleBarIndex", 13)
+		local tempIdx = _barIdx("GetTempShapeshiftBarIndex", 13)
 
 		-- SecureHandlerStateTemplate is required for RegisterStateDriver.
 		container = CreateFrame("Frame", "VT_VehicleBarFrame", E.UIParent, "SecureHandlerStateTemplate")
@@ -261,14 +252,14 @@ VT:RegisterSubModule({
 
 		-- Page state driver is registered AFTER button creation so that all
 		-- button SetState() calls are done before the driver first fires.
-		local page = format(
-			"[overridebar] %d; [vehicleui][possessbar] %d; [bonusbar:5] 11; [shapeshift] %d;",
-			overrideIdx, vehicleIdx, tempIdx)
+		local page = format("[overridebar] %d; [vehicleui][possessbar] %d; [bonusbar:5] 11; [shapeshift] %d;", overrideIdx, vehicleIdx, tempIdx)
 
 		-- Secure handler: refine page number when WoW can't express it as a simple
 		-- integer (e.g. 'possess'/'11' needs to query which bar is actually active).
 		-- Mirrors S&L vehicle.lua _onstate-page exactly.
-		container:SetAttribute("_onstate-page", [[
+		container:SetAttribute(
+			"_onstate-page",
+			[[
 			if newstate == 'possess' or newstate == '11' then
 				if HasVehicleActionBar() then
 					newstate = GetVehicleBarIndex()
@@ -284,16 +275,14 @@ VT:RegisterSubModule({
 			end
 			self:SetAttribute('state', newstate)
 			control:ChildUpdate('state', newstate)
-		]])
+		]]
+		)
 
 		-- Create LAB buttons (indices 1-6 for abilities, 12 for exit/dismount).
 		-- S&L reference: DVB:CreateBar() loop.
 		for i = 1, NUM_BUTTONS do
 			local index = (i == NUM_BUTTONS) and 12 or i
-			local btn = E.Libs.LAB:CreateButton(
-				index,
-				format(container:GetName() .. "Button%d", index),
-				container)
+			local btn = E.Libs.LAB:CreateButton(index, format(container:GetName() .. "Button%d", index), container)
 			container.buttons[i] = btn
 
 			-- State 0 = default, states 1-18 = bar pages.
@@ -304,9 +293,8 @@ VT:RegisterSubModule({
 			end
 
 			-- Selective strip: clear WoW default button art, preserve btn.icon
-			for _, region in next, {btn:GetRegions()} do
-				if region ~= btn.icon and region.IsObjectType
-						and region:IsObjectType("Texture") then
+			for _, region in next, { btn:GetRegions() } do
+				if region ~= btn.icon and region.IsObjectType and region:IsObjectType("Texture") then
 					region:SetTexture(nil)
 					region:Hide()
 				end
@@ -321,11 +309,11 @@ VT:RegisterSubModule({
 			local keepChildren = {}
 			keepChildren[btn.cooldown] = true
 			-- Preserve sub-cooldown frames (charge, LOC) so they still render
-			if btn.chargeCooldown         then keepChildren[btn.chargeCooldown]        = true end
-			if btn.lossOfControlCooldown  then keepChildren[btn.lossOfControlCooldown] = true end
+			if btn.chargeCooldown then keepChildren[btn.chargeCooldown] = true end
+			if btn.lossOfControlCooldown then keepChildren[btn.lossOfControlCooldown] = true end
 			-- Preserve the text overlay container that parents Count/HotKey/Name.
 			local textElements = { btn.Count, btn.HotKey, btn.Name }
-			for _, child in next, {btn:GetChildren()} do
+			for _, child in next, { btn:GetChildren() } do
 				for _, te in ipairs(textElements) do
 					if te and te.GetParent and te:GetParent() == child then
 						keepChildren[child] = true
@@ -340,7 +328,7 @@ VT:RegisterSubModule({
 			keepIfFrame(btn.HotKey)
 			keepIfFrame(btn.Count)
 			keepIfFrame(btn.Name)
-			for _, child in next, {btn:GetChildren()} do
+			for _, child in next, { btn:GetChildren() } do
 				if not keepChildren[child] then
 					child:SetAlpha(0)
 					child:Hide()
@@ -354,13 +342,15 @@ VT:RegisterSubModule({
 			if btn.SetNormalAtlas then pcall(btn.SetNormalAtlas, btn, "") end
 			-- Also clear via GetNormalTexture in case NormalAtlas isn't exposed
 			local nt = btn:GetNormalTexture()
-			if nt then nt:SetTexture(nil); nt:SetAtlas(nil); nt:Hide() end
+			if nt then
+				nt:SetTexture(nil)
+				nt:SetAtlas(nil)
+				nt:Hide()
+			end
 			-- Per-button backdrop with GlobalStyle colors
 			if btn.CreateBackdrop then
 				btn:CreateBackdrop()
-				if btn.backdrop then
-					VT:ApplySegmentStyle(btn.backdrop)
-				end
+				if btn.backdrop then VT:ApplySegmentStyle(btn.backdrop) end
 			end
 			btn:StyleButton()
 			if btn.icon then
@@ -383,8 +373,7 @@ VT:RegisterSubModule({
 		container:HookScript("OnHide", RestoreBars)
 
 		-- Mover
-		E:CreateMover(container, "VTVehicleBarMover", "ValuTools: Vehicle Bar",
-			nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(container, "VTVehicleBarMover", "ValuTools: Vehicle Bar", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		-- Apply initial visibility driver
 		UpdateVisibilityDriver()
@@ -394,17 +383,22 @@ VT:RegisterSubModule({
 		local function isDisabled() return not E.db.ValuTools.vehicleBar.enable end
 
 		args.vehicleBar = {
-			order = 7, type = "group", name = "Vehicle Bar",
+			order = 7,
+			type = "group",
+			name = "Vehicle Bar",
 			args = {
 				header = { order = 0, type = "header", name = "Vehicle / Skyriding Bar" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Shows a 7-slot action bar when entering a vehicle, override bar, "
 						.. "or while skyriding. Buttons are fully interactive (LAB-backed).\n"
 						.. "Position with /moveui.\n",
 				},
 				enable = {
-					order = 2, type = "toggle", name = "Enable",
+					order = 2,
+					type = "toggle",
+					name = "Enable",
 					get = function() return E.db.ValuTools.vehicleBar.enable end,
 					set = function(_, v)
 						E.db.ValuTools.vehicleBar.enable = v
@@ -412,8 +406,12 @@ VT:RegisterSubModule({
 					end,
 				},
 				buttonSize = {
-					order = 3, type = "range", name = "Button Size",
-					min = 20, max = 64, step = 0.1,
+					order = 3,
+					type = "range",
+					name = "Button Size",
+					min = 20,
+					max = 64,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.buttonSize end,
 					set = function(_, v)
@@ -422,8 +420,12 @@ VT:RegisterSubModule({
 					end,
 				},
 				buttonSpacing = {
-					order = 4, type = "range", name = "Button Spacing",
-					min = 0, max = 20, step = 0.1,
+					order = 4,
+					type = "range",
+					name = "Button Spacing",
+					min = 0,
+					max = 20,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.buttonSpacing end,
 					set = function(_, v)
@@ -434,135 +436,183 @@ VT:RegisterSubModule({
 
 				-- ── Hide bars ───────────────────────────────────────────────
 				-- Text overlays
-			textHeader = { order = 10, type = "header", name = "Text Overlays" },
-			showHotkey = {
-				order = 11, type = "toggle", name = "Show Hotkey",
-				desc = "Show the keybind label on each button.",
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.showHotkey ~= false end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.showHotkey = v
-					RefreshButtonConfig()
-				end,
-			},
-			hotkeySize = {
-				order = 12, type = "range", name = "Hotkey Font Size",
-				min = 6, max = 20, step = 1,
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.hotkeySize or 11 end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.hotkeySize = v
-					RefreshButtonConfig()
-				end,
-			},
-			countSize = {
-				order = 13, type = "range", name = "Stack Count Font Size",
-				desc = "Size of the stack count text on each button.",
-				min = 6, max = 20, step = 1,
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.countSize or 11 end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.countSize = v
-					RefreshButtonConfig()
-				end,
-			},
-			showMacroLabel = {
-				order = 14, type = "toggle", name = "Show Macro Label",
-				desc = "Show the ability/macro name beneath each button.",
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.showMacroLabel == true end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.showMacroLabel = v
-					RefreshButtonConfig()
-				end,
-			},
-			cooldownSize = {
-				order = 15, type = "range", name = "Cooldown Font Size",
-				desc = "Size of the cooldown countdown text on each button.",
-				min = 6, max = 20, step = 1,
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.cooldownSize or 11 end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.cooldownSize = v
-					RefreshButtonConfig()
-				end,
-			},
-			countOffsetX = {
-				order = 16, type = "range", name = "Stack X Offset",
-				desc = "Horizontal offset of the stack count text (positive = moves left).",
-				min = -20, max = 20, step = 1,
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.countOffsetX or 0 end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.countOffsetX = v
-					RefreshButtonConfig()
-				end,
-			},
-			countOffsetY = {
-				order = 17, type = "range", name = "Stack Y Offset",
-				desc = "Vertical offset of the stack count text (positive = moves up).",
-				min = -20, max = 20, step = 1,
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.countOffsetY or 0 end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.countOffsetY = v
-					RefreshButtonConfig()
-				end,
-			},
-			hotkeyAnchor = {
-				order = 18, type = "select", name = "Hotkey Anchor",
-				desc = "Corner/edge of the button to anchor the hotkey text.",
-				disabled = isDisabled,
-				values = {
-					TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
-					LEFT="Left", CENTER="Center", RIGHT="Right",
-					BOTTOMLEFT="Bot Left", BOTTOM="Bottom", BOTTOMRIGHT="Bot Right",
+				textHeader = { order = 10, type = "header", name = "Text Overlays" },
+				showHotkey = {
+					order = 11,
+					type = "toggle",
+					name = "Show Hotkey",
+					desc = "Show the keybind label on each button.",
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.showHotkey ~= false end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.showHotkey = v
+						RefreshButtonConfig()
+					end,
 				},
-				get = function() return E.db.ValuTools.vehicleBar.hotkeyAnchor or "TOPRIGHT" end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.hotkeyAnchor = v
-					RefreshButtonConfig()
-				end,
-			},
-			hotkeyOffsetX = {
-				order = 19, type = "range", name = "Hotkey X Offset",
-				desc = "Horizontal offset of the hotkey text.",
-				min = -20, max = 20, step = 1,
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.hotkeyOffsetX or 0 end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.hotkeyOffsetX = v
-					RefreshButtonConfig()
-				end,
-			},
-			hotkeyOffsetY = {
-				order = 20, type = "range", name = "Hotkey Y Offset",
-				desc = "Vertical offset of the hotkey text.",
-				min = -20, max = 20, step = 1,
-				disabled = isDisabled,
-				get = function() return E.db.ValuTools.vehicleBar.hotkeyOffsetY or 0 end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.hotkeyOffsetY = v
-					RefreshButtonConfig()
-				end,
-			},
-			countAnchor = {
-				order = 21, type = "select", name = "Stack Count Anchor",
-				desc = "Corner/edge of the button to anchor the stack count text.",
-				disabled = isDisabled,
-				values = {
-					TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
-					LEFT="Left", CENTER="Center", RIGHT="Right",
-					BOTTOMLEFT="Bot Left", BOTTOM="Bottom", BOTTOMRIGHT="Bot Right",
+				hotkeySize = {
+					order = 12,
+					type = "range",
+					name = "Hotkey Font Size",
+					min = 6,
+					max = 20,
+					step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.hotkeySize or 11 end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.hotkeySize = v
+						RefreshButtonConfig()
+					end,
 				},
-				get = function() return E.db.ValuTools.vehicleBar.countAnchor or "BOTTOMRIGHT" end,
-				set = function(_, v)
-					E.db.ValuTools.vehicleBar.countAnchor = v
-					RefreshButtonConfig()
-				end,
-			},
-			-- Hide bars
-			hideHeader = { order = 30, type = "header", name = "Hide Bars While Active" },
+				countSize = {
+					order = 13,
+					type = "range",
+					name = "Stack Count Font Size",
+					desc = "Size of the stack count text on each button.",
+					min = 6,
+					max = 20,
+					step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.countSize or 11 end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.countSize = v
+						RefreshButtonConfig()
+					end,
+				},
+				showMacroLabel = {
+					order = 14,
+					type = "toggle",
+					name = "Show Macro Label",
+					desc = "Show the ability/macro name beneath each button.",
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.showMacroLabel == true end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.showMacroLabel = v
+						RefreshButtonConfig()
+					end,
+				},
+				cooldownSize = {
+					order = 15,
+					type = "range",
+					name = "Cooldown Font Size",
+					desc = "Size of the cooldown countdown text on each button.",
+					min = 6,
+					max = 20,
+					step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.cooldownSize or 11 end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.cooldownSize = v
+						RefreshButtonConfig()
+					end,
+				},
+				countOffsetX = {
+					order = 16,
+					type = "range",
+					name = "Stack X Offset",
+					desc = "Horizontal offset of the stack count text (positive = moves left).",
+					min = -20,
+					max = 20,
+					step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.countOffsetX or 0 end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.countOffsetX = v
+						RefreshButtonConfig()
+					end,
+				},
+				countOffsetY = {
+					order = 17,
+					type = "range",
+					name = "Stack Y Offset",
+					desc = "Vertical offset of the stack count text (positive = moves up).",
+					min = -20,
+					max = 20,
+					step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.countOffsetY or 0 end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.countOffsetY = v
+						RefreshButtonConfig()
+					end,
+				},
+				hotkeyAnchor = {
+					order = 18,
+					type = "select",
+					name = "Hotkey Anchor",
+					desc = "Corner/edge of the button to anchor the hotkey text.",
+					disabled = isDisabled,
+					values = {
+						TOPLEFT = "Top Left",
+						TOP = "Top",
+						TOPRIGHT = "Top Right",
+						LEFT = "Left",
+						CENTER = "Center",
+						RIGHT = "Right",
+						BOTTOMLEFT = "Bot Left",
+						BOTTOM = "Bottom",
+						BOTTOMRIGHT = "Bot Right",
+					},
+					get = function() return E.db.ValuTools.vehicleBar.hotkeyAnchor or "TOPRIGHT" end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.hotkeyAnchor = v
+						RefreshButtonConfig()
+					end,
+				},
+				hotkeyOffsetX = {
+					order = 19,
+					type = "range",
+					name = "Hotkey X Offset",
+					desc = "Horizontal offset of the hotkey text.",
+					min = -20,
+					max = 20,
+					step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.hotkeyOffsetX or 0 end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.hotkeyOffsetX = v
+						RefreshButtonConfig()
+					end,
+				},
+				hotkeyOffsetY = {
+					order = 20,
+					type = "range",
+					name = "Hotkey Y Offset",
+					desc = "Vertical offset of the hotkey text.",
+					min = -20,
+					max = 20,
+					step = 1,
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.vehicleBar.hotkeyOffsetY or 0 end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.hotkeyOffsetY = v
+						RefreshButtonConfig()
+					end,
+				},
+				countAnchor = {
+					order = 21,
+					type = "select",
+					name = "Stack Count Anchor",
+					desc = "Corner/edge of the button to anchor the stack count text.",
+					disabled = isDisabled,
+					values = {
+						TOPLEFT = "Top Left",
+						TOP = "Top",
+						TOPRIGHT = "Top Right",
+						LEFT = "Left",
+						CENTER = "Center",
+						RIGHT = "Right",
+						BOTTOMLEFT = "Bot Left",
+						BOTTOM = "Bottom",
+						BOTTOMRIGHT = "Bot Right",
+					},
+					get = function() return E.db.ValuTools.vehicleBar.countAnchor or "BOTTOMRIGHT" end,
+					set = function(_, v)
+						E.db.ValuTools.vehicleBar.countAnchor = v
+						RefreshButtonConfig()
+					end,
+				},
+				-- Hide bars
+				hideHeader = { order = 30, type = "header", name = "Hide Bars While Active" },
 			},
 		}
 
@@ -571,7 +621,8 @@ VT:RegisterSubModule({
 			local k = key
 			local barNum = tonumber(barNames[i]:match("(%d+)$"))
 			args.vehicleBar.args[k] = {
-				order = order, type = "toggle",
+				order = order,
+				type = "toggle",
 				name = "Hide Bar " .. barNum,
 				disabled = isDisabled,
 				get = function() return E.db.ValuTools.vehicleBar[k] end,

@@ -6,46 +6,48 @@ local VT = E:GetModule("ValuTools")
 ----------------------------------------------------------------
 -- Per-viewer icon settings template (copied for each icon viewer)
 local ICON_DEFAULTS = {
-	skinIcons        = true,
-	iconSize         = 0,   -- 0 = Blizzard default
-	cdFontSize       = 11,
-	ctFontSize       = 11,
-	cdAnchor         = "CENTER",
-	cdOffsetX        = 0,
-	cdOffsetY        = 0,
-	ctAnchor         = "BOTTOMRIGHT",
-	ctOffsetX        = -1,
-	ctOffsetY        = 1,
+	skinIcons = true,
+	iconSize = 0, -- 0 = Blizzard default
+	cdFontSize = 11,
+	ctFontSize = 11,
+	cdAnchor = "CENTER",
+	cdOffsetX = 0,
+	cdOffsetY = 0,
+	ctAnchor = "BOTTOMRIGHT",
+	ctOffsetX = -1,
+	ctOffsetY = 1,
 	useCustomSpacing = false,
-	iconSpacing      = 2,
+	iconSpacing = 2,
 }
 
 -- Per-viewer bar settings template
 local BAR_DEFAULTS = {
-	skinBars         = true,
-	skinIcons        = true,
-	iconSize         = 0,
-	barHeight        = 0,   -- 0 = Blizzard default
-	barWidth         = 0,   -- 0 = Blizzard default
-	barNameFontSize  = 11,
+	skinBars = true,
+	skinIcons = true,
+	iconSize = 0,
+	barHeight = 0, -- 0 = Blizzard default
+	barWidth = 0, -- 0 = Blizzard default
+	barNameFontSize = 11,
 	barTimerFontSize = 11,
 	useCustomSpacing = false,
-	iconSpacing      = 2,
+	iconSpacing = 2,
 }
 
 local function CopyTable(t)
 	local c = {}
-	for k, v in pairs(t) do c[k] = v end
+	for k, v in pairs(t) do
+		c[k] = v
+	end
 	return c
 end
 
 P.ValuTools.cooldownCenter = {
-	enable      = false,
-	essential   = CopyTable(ICON_DEFAULTS),
-	utility     = CopyTable(ICON_DEFAULTS),
-	buffIcon    = CopyTable(ICON_DEFAULTS),
+	enable = false,
+	essential = CopyTable(ICON_DEFAULTS),
+	utility = CopyTable(ICON_DEFAULTS),
+	buffIcon = CopyTable(ICON_DEFAULTS),
 	trackedBars = CopyTable(BAR_DEFAULTS),
-	external    = CopyTable(ICON_DEFAULTS),  -- External Defensives (icon viewer)
+	external = CopyTable(ICON_DEFAULTS), -- External Defensives (icon viewer)
 }
 
 ----------------------------------------------------------------
@@ -54,24 +56,24 @@ P.ValuTools.cooldownCenter = {
 -- "external" DB key is kept in defaults for when the correct frame name is found.
 ----------------------------------------------------------------
 local VIEWER_DEFS = {
-	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns",  dbKey = "essential",   isBar = false },
-	{ name = "UtilityCooldownViewer",   label = "Utility Cooldowns",    dbKey = "utility",     isBar = false },
-	{ name = "BuffIconCooldownViewer",  label = "Tracked Buffs",        dbKey = "buffIcon",    isBar = false },
-	{ name = "BuffBarCooldownViewer",   label = "Tracked Bars",         dbKey = "trackedBars", isBar = true  },
+	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns", dbKey = "essential", isBar = false },
+	{ name = "UtilityCooldownViewer", label = "Utility Cooldowns", dbKey = "utility", isBar = false },
+	{ name = "BuffIconCooldownViewer", label = "Tracked Buffs", dbKey = "buffIcon", isBar = false },
+	{ name = "BuffBarCooldownViewer", label = "Tracked Bars", dbKey = "trackedBars", isBar = true },
 	-- External Defensives: frame only exists when externals are active in an encounter.
 	-- Run /vtcooldown during a fight to confirm the exact frame name if this doesn't work.
-	{ name = "ExternalCooldownViewer",  label = "External Defensives",  dbKey = "external",    isBar = false },
+	{ name = "ExternalCooldownViewer", label = "External Defensives", dbKey = "external", isBar = false },
 }
 
 local ANCHORS9 = {
-	TOPLEFT     = "Top Left",
-	TOP         = "Top",
-	TOPRIGHT    = "Top Right",
-	LEFT        = "Left",
-	CENTER      = "Center",
-	RIGHT       = "Right",
-	BOTTOMLEFT  = "Bottom Left",
-	BOTTOM      = "Bottom",
+	TOPLEFT = "Top Left",
+	TOP = "Top",
+	TOPRIGHT = "Top Right",
+	LEFT = "Left",
+	CENTER = "Center",
+	RIGHT = "Right",
+	BOTTOMLEFT = "Bottom Left",
+	BOTTOM = "Bottom",
 	BOTTOMRIGHT = "Bottom Right",
 }
 
@@ -97,12 +99,12 @@ end
 ----------------------------------------------------------------
 -- Viewer anchor frames (ElvUI movers)
 ----------------------------------------------------------------
-local viewerAnchors = {}  -- [defName] = anchor frame
+local viewerAnchors = {} -- [defName] = anchor frame
 
 local function GetAnchorSize(def)
 	local db = GetViewerDB(def.dbKey)
 	if def.isBar then
-		local bw = db and db.barWidth  and db.barWidth  > 0 and db.barWidth  or 200
+		local bw = db and db.barWidth and db.barWidth > 0 and db.barWidth or 200
 		local bh = db and db.barHeight and db.barHeight > 0 and db.barHeight or 20
 		return bw, bh
 	else
@@ -142,20 +144,18 @@ local function SkinIcon(childFrame)
 	end
 
 	for _, region in ipairs({ childFrame:GetRegions() }) do
-		if region:IsObjectType("Texture") and region ~= childFrame.Icon then
-			region:SetAlpha(0)
-		end
+		if region:IsObjectType("Texture") and region ~= childFrame.Icon then region:SetAlpha(0) end
 	end
 
 	if childFrame.CooldownFlash then childFrame.CooldownFlash:SetAlpha(0) end
-	if childFrame.DebuffBorder   then childFrame.DebuffBorder:SetAlpha(0)  end
+	if childFrame.DebuffBorder then childFrame.DebuffBorder:SetAlpha(0) end
 
 	if childFrame.Cooldown then
 		childFrame.Cooldown:SetSwipeColor(0, 0, 0, 0.8)
 		childFrame.Cooldown:SetDrawEdge(false)
 		childFrame.Cooldown:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
 		childFrame.Cooldown:ClearAllPoints()
-		childFrame.Cooldown:SetPoint("TOPLEFT",     childFrame, "TOPLEFT",     0, 0)
+		childFrame.Cooldown:SetPoint("TOPLEFT", childFrame, "TOPLEFT", 0, 0)
 		childFrame.Cooldown:SetPoint("BOTTOMRIGHT", childFrame, "BOTTOMRIGHT", 0, 0)
 	end
 
@@ -166,20 +166,20 @@ local function SkinIcon(childFrame)
 			t:SetColorTexture(0, 0, 0, 1)
 			return t
 		end
-		local top    = MakeLine()
+		local top = MakeLine()
 		local bottom = MakeLine()
-		local left   = MakeLine()
-		local right  = MakeLine()
-		top:SetPoint("TOPLEFT",     anchor, "TOPLEFT",     0, 0)
-		top:SetPoint("TOPRIGHT",    anchor, "TOPRIGHT",    0, 0)
+		local left = MakeLine()
+		local right = MakeLine()
+		top:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+		top:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
 		top:SetHeight(1)
-		bottom:SetPoint("BOTTOMLEFT",  anchor, "BOTTOMLEFT",  0, 0)
+		bottom:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
 		bottom:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
 		bottom:SetHeight(1)
-		left:SetPoint("TOPLEFT",    anchor, "TOPLEFT",    0, 0)
+		left:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
 		left:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
 		left:SetWidth(1)
-		right:SetPoint("TOPRIGHT",    anchor, "TOPRIGHT",    0, 0)
+		right:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
 		right:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
 		right:SetWidth(1)
 		childFrame.vtBorders = { top = top, bottom = bottom, left = left, right = right }
@@ -219,7 +219,7 @@ local function SkinBarFrame(childFrame, db)
 
 	-- Resize the bar frame if custom dimensions are set
 	local bh = db.barHeight and db.barHeight > 0 and db.barHeight
-	local bw = db.barWidth  and db.barWidth  > 0 and db.barWidth
+	local bw = db.barWidth and db.barWidth > 0 and db.barWidth
 	if bh or bw then
 		local cw, ch = childFrame:GetSize()
 		childFrame:SetSize(bw or cw, bh or ch)
@@ -227,9 +227,7 @@ local function SkinBarFrame(childFrame, db)
 
 	if not db.skinBars then return end
 
-	if childFrame.Icon and db.skinIcons then
-		SkinIcon(childFrame.Icon)
-	end
+	if childFrame.Icon and db.skinIcons then SkinIcon(childFrame.Icon) end
 
 	local bar = childFrame.Bar
 	if not bar then return end
@@ -237,8 +235,8 @@ local function SkinBarFrame(childFrame, db)
 	local stex = bar:GetStatusBarTexture()
 	if stex then
 		stex:SetTexture(E.media.normTex)
-		if stex.ClearTextureSlice   then stex:ClearTextureSlice()      end
-		if stex.SetTextureSliceMode then stex:SetTextureSliceMode(0)   end
+		if stex.ClearTextureSlice then stex:ClearTextureSlice() end
+		if stex.SetTextureSliceMode then stex:SetTextureSliceMode(0) end
 	end
 
 	for _, region in ipairs({ bar:GetRegions() }) do
@@ -259,20 +257,20 @@ local function SkinBarFrame(childFrame, db)
 			t:SetColorTexture(0, 0, 0, 1)
 			return t
 		end
-		local top    = MakeLine()
+		local top = MakeLine()
 		local bottom = MakeLine()
-		local left   = MakeLine()
-		local right  = MakeLine()
-		top:SetPoint("TOPLEFT",      bar, "TOPLEFT",     0, 0)
-		top:SetPoint("TOPRIGHT",     bar, "TOPRIGHT",    0, 0)
+		local left = MakeLine()
+		local right = MakeLine()
+		top:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
+		top:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, 0)
 		top:SetHeight(1)
-		bottom:SetPoint("BOTTOMLEFT",  bar, "BOTTOMLEFT",  0, 0)
+		bottom:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
 		bottom:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
 		bottom:SetHeight(1)
-		left:SetPoint("TOPLEFT",    bar, "TOPLEFT",    0, 0)
+		left:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
 		left:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
 		left:SetWidth(1)
-		right:SetPoint("TOPRIGHT",    bar, "TOPRIGHT",    0, 0)
+		right:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, 0)
 		right:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
 		right:SetWidth(1)
 		bar.vtBorders = { top = top, bottom = bottom, left = left, right = right }
@@ -283,13 +281,13 @@ end
 local function StyleBarTexts(childFrame, db)
 	if not childFrame or not childFrame.Bar then return end
 	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
-	local bar  = childFrame.Bar
-	if bar.Name     then bar.Name:SetFont(font,     db.barNameFontSize  or 11, "OUTLINE") end
+	local bar = childFrame.Bar
+	if bar.Name then bar.Name:SetFont(font, db.barNameFontSize or 11, "OUTLINE") end
 	if bar.Duration then bar.Duration:SetFont(font, db.barTimerFontSize or 11, "OUTLINE") end
 end
 
 local function SkinBarViewer()
-	local db     = GetViewerDB("trackedBars")
+	local db = GetViewerDB("trackedBars")
 	local viewer = _G["BuffBarCooldownViewer"]
 	if not viewer or not viewer.itemFramePool then return end
 	for frame in viewer.itemFramePool:EnumerateActive() do
@@ -303,13 +301,13 @@ end
 ----------------------------------------------------------------
 local function StyleIconTexts(childFrame, db)
 	if not childFrame or not db then return end
-	local font     = E.media.normFont or "Fonts\\FRIZQT__.TTF"
-	local cdAnchor = db.cdAnchor  or "CENTER"
-	local cdX      = db.cdOffsetX or 0
-	local cdY      = db.cdOffsetY or 0
-	local ctAnchor = db.ctAnchor  or "BOTTOMRIGHT"
-	local ctX      = db.ctOffsetX or -1
-	local ctY      = db.ctOffsetY or 1
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local cdAnchor = db.cdAnchor or "CENTER"
+	local cdX = db.cdOffsetX or 0
+	local cdY = db.cdOffsetY or 0
+	local ctAnchor = db.ctAnchor or "BOTTOMRIGHT"
+	local ctX = db.ctOffsetX or -1
+	local ctY = db.ctOffsetY or 1
 
 	if childFrame.Cooldown then
 		for _, region in ipairs({ childFrame.Cooldown:GetRegions() }) do
@@ -323,7 +321,7 @@ local function StyleIconTexts(childFrame, db)
 	end
 
 	if childFrame.ChargeCount and childFrame.ChargeCount.Current then
-		local fs     = childFrame.ChargeCount.Current
+		local fs = childFrame.ChargeCount.Current
 		local anchor = childFrame.Icon or childFrame
 		fs:SetFont(font, db.ctFontSize or 11, "OUTLINE")
 		fs:ClearAllPoints()
@@ -331,7 +329,7 @@ local function StyleIconTexts(childFrame, db)
 	end
 
 	if childFrame.Applications and childFrame.Applications.Applications then
-		local fs     = childFrame.Applications.Applications
+		local fs = childFrame.Applications.Applications
 		local anchor = childFrame.Icon or childFrame
 		fs:SetFont(font, db.ctFontSize or 11, "OUTLINE")
 		fs:ClearAllPoints()
@@ -342,7 +340,7 @@ end
 local function StyleAllTexts()
 	for _, def in ipairs(VIEWER_DEFS) do
 		if not def.isBar then
-			local db     = GetViewerDB(def.dbKey)
+			local db = GetViewerDB(def.dbKey)
 			local viewer = _G[def.name]
 			if viewer and db then
 				for _, child in ipairs({ viewer:GetChildren() }) do
@@ -358,7 +356,7 @@ end
 ----------------------------------------------------------------
 local function CenterWrappedRows(def)
 	if not IsEnabled() then return end
-	local db     = GetViewerDB(def.dbKey)
+	local db = GetViewerDB(def.dbKey)
 	local viewer = _G[def.name]
 	if not viewer then return end
 
@@ -367,9 +365,7 @@ local function CenterWrappedRows(def)
 
 	local visible = {}
 	for _, child in ipairs({ viewer:GetChildren() }) do
-		if child and child:IsShown() and child.layoutIndex then
-			visible[#visible + 1] = child
-		end
+		if child and child:IsShown() and child.layoutIndex then visible[#visible + 1] = child end
 	end
 	table.sort(visible, function(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end)
 
@@ -378,23 +374,23 @@ local function CenterWrappedRows(def)
 
 	local iconW = visible[1]:GetWidth()
 	local iconH = visible[1]:GetHeight()
-	local xPad  = (db and db.useCustomSpacing and db.iconSpacing) or viewer.childXPadding or 0
-	local yPad  = (db and db.useCustomSpacing and db.iconSpacing) or viewer.childYPadding or 0
-	local rowH  = math.max(iconH, iconW) + yPad
+	local xPad = (db and db.useCustomSpacing and db.iconSpacing) or viewer.childXPadding or 0
+	local yPad = (db and db.useCustomSpacing and db.iconSpacing) or viewer.childYPadding or 0
+	local rowH = math.max(iconH, iconW) + yPad
 
 	local basePoint, _, _, _, baseY = visible[1]:GetPoint(1)
 	if not basePoint or not baseY then return end
 	local anchor = basePoint:find("BOTTOM") and "BOTTOM" or "TOP"
-	local yDir   = (anchor == "BOTTOM") and 1 or -1
+	local yDir = (anchor == "BOTTOM") and 1 or -1
 
 	local rowCount = math.ceil(count / iconLimit)
 	for rowIdx = 1, rowCount do
 		local rowStart = (rowIdx - 1) * iconLimit + 1
-		local rowEnd   = math.min(rowStart + iconLimit - 1, count)
+		local rowEnd = math.min(rowStart + iconLimit - 1, count)
 		local rowIcons = rowEnd - rowStart + 1
 		local rowWidth = rowIcons * iconW + (rowIcons - 1) * xPad
-		local startX   = math.floor(-rowWidth / 2 + iconW / 2)
-		local rowY     = baseY + yDir * (rowIdx - 1) * rowH
+		local startX = math.floor(-rowWidth / 2 + iconW / 2)
+		local rowY = baseY + yDir * (rowIdx - 1) * rowH
 		for idx = rowStart, rowEnd do
 			local frame = visible[idx]
 			frame:ClearAllPoints()
@@ -406,7 +402,7 @@ end
 ----------------------------------------------------------------
 -- Centering — buff icon viewer (single row or column)
 ----------------------------------------------------------------
-local BUFF_THROTTLE  = 0.05
+local BUFF_THROTTLE = 0.05
 local buffNextUpdate = 0
 
 local function CenterBuffs()
@@ -415,7 +411,7 @@ local function CenterBuffs()
 	if now < buffNextUpdate then return end
 	buffNextUpdate = now + BUFF_THROTTLE
 
-	local db     = GetViewerDB("buffIcon")
+	local db = GetViewerDB("buffIcon")
 	local viewer = _G["BuffIconCooldownViewer"]
 	if not viewer then return end
 
@@ -428,12 +424,12 @@ local function CenterBuffs()
 	local count = #visible
 	if count == 0 then return end
 
-	local iconW    = visible[1]:GetWidth()
-	local iconH    = visible[1]:GetHeight()
+	local iconW = visible[1]:GetWidth()
+	local iconH = visible[1]:GetHeight()
 	local customSp = db and db.useCustomSpacing and db.iconSpacing
 
 	if viewer.isHorizontal then
-		local xPad   = customSp or viewer.childXPadding or 0
+		local xPad = customSp or viewer.childXPadding or 0
 		local totalW = count * iconW + (count - 1) * xPad
 		local startX = math.floor(-totalW / 2 + iconW / 2)
 		for i, frame in ipairs(visible) do
@@ -441,7 +437,7 @@ local function CenterBuffs()
 			frame:SetPoint("CENTER", viewer, "CENTER", startX + (i - 1) * (iconW + xPad), 0)
 		end
 	else
-		local yPad   = customSp or viewer.childYPadding or 0
+		local yPad = customSp or viewer.childYPadding or 0
 		local totalH = count * iconH + (count - 1) * yPad
 		local startY = math.floor(totalH / 2 - iconH / 2)
 		for i, frame in ipairs(visible) do
@@ -483,184 +479,453 @@ end
 local function MakeIconViewerGroup(def, order)
 	local dbKey = def.dbKey
 	local label = def.label
-	local function vdb()         return GetViewerDB(dbKey) end
-	local function isDisabled()  local db = E.db.ValuTools and E.db.ValuTools.cooldownCenter; return not (db and db.enable) end
+	local function vdb() return GetViewerDB(dbKey) end
+	local function isDisabled()
+		local db = E.db.ValuTools and E.db.ValuTools.cooldownCenter
+		return not (db and db.enable)
+	end
 
 	return {
-		order = order, type = "group", name = label, inline = true,
+		order = order,
+		type = "group",
+		name = label,
+		inline = true,
 		args = {
 			-- ── Skinning ────────────────────────────────────────────────
 			skinHeader = { order = 1, type = "header", name = label },
 			skinIcons = {
-				order = 2, type = "toggle", name = "Skin Icons",
+				order = 2,
+				type = "toggle",
+				name = "Skin Icons",
 				desc = "Strip Blizzard overlay textures and apply a 1px border.",
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and d.skinIcons end,
-				set = function(_, v) local d = vdb(); if d then d.skinIcons = v end; if IsEnabled() then SkinViewer(def) end end,
+				get = function()
+					local d = vdb()
+					return d and d.skinIcons
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.skinIcons = v end
+					if IsEnabled() then SkinViewer(def) end
+				end,
 			},
 			iconSize = {
-				order = 3, type = "range", name = "Icon Size",
+				order = 3,
+				type = "range",
+				name = "Icon Size",
 				desc = "Override icon size in pixels. 0 = Blizzard default.",
-				min = 0, max = 64, step = 0.1, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.iconSize or 0) end,
+				min = 0,
+				max = 64,
+				step = 0.1,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.iconSize or 0)
+				end,
 				set = function(_, v)
-					local d = vdb(); if d then d.iconSize = v end
-					if IsEnabled() then SkinViewer(def); StyleAllTexts(); CenterWrappedRows(def); ApplyViewerAnchoring() end
+					local d = vdb()
+					if d then d.iconSize = v end
+					if IsEnabled() then
+						SkinViewer(def)
+						StyleAllTexts()
+						CenterWrappedRows(def)
+						ApplyViewerAnchoring()
+					end
 				end,
 			},
 			-- ── Font sizes ──────────────────────────────────────────────
 			fontHeader = { order = 10, type = "header", name = "Font Sizes" },
 			cdFontSize = {
-				order = 11, type = "range", name = "Cooldown Text Size",
-				min = 6, max = 24, step = 0.5, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.cdFontSize or 11) end,
-				set = function(_, v) local d = vdb(); if d then d.cdFontSize = v end; StyleAllTexts() end,
+				order = 11,
+				type = "range",
+				name = "Cooldown Text Size",
+				min = 6,
+				max = 24,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.cdFontSize or 11)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.cdFontSize = v end
+					StyleAllTexts()
+				end,
 			},
 			ctFontSize = {
-				order = 12, type = "range", name = "Count / Stack Text Size",
-				min = 6, max = 24, step = 0.5, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.ctFontSize or 11) end,
-				set = function(_, v) local d = vdb(); if d then d.ctFontSize = v end; StyleAllTexts() end,
+				order = 12,
+				type = "range",
+				name = "Count / Stack Text Size",
+				min = 6,
+				max = 24,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.ctFontSize or 11)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.ctFontSize = v end
+					StyleAllTexts()
+				end,
 			},
 			-- ── Cooldown text position ──────────────────────────────────
 			cdPosHeader = { order = 20, type = "header", name = "Cooldown Text Position" },
 			cdAnchor = {
-				order = 21, type = "select", name = "Anchor", values = ANCHORS9,
+				order = 21,
+				type = "select",
+				name = "Anchor",
+				values = ANCHORS9,
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.cdAnchor or "CENTER") end,
-				set = function(_, v) local d = vdb(); if d then d.cdAnchor = v end; StyleAllTexts() end,
+				get = function()
+					local d = vdb()
+					return d and (d.cdAnchor or "CENTER")
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.cdAnchor = v end
+					StyleAllTexts()
+				end,
 			},
 			cdOffsetX = {
-				order = 22, type = "range", name = "X Offset", min = -50, max = 50, step = 0.1,
+				order = 22,
+				type = "range",
+				name = "X Offset",
+				min = -50,
+				max = 50,
+				step = 0.1,
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.cdOffsetX or 0) end,
-				set = function(_, v) local d = vdb(); if d then d.cdOffsetX = v end; StyleAllTexts() end,
+				get = function()
+					local d = vdb()
+					return d and (d.cdOffsetX or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.cdOffsetX = v end
+					StyleAllTexts()
+				end,
 			},
 			cdOffsetY = {
-				order = 23, type = "range", name = "Y Offset", min = -50, max = 50, step = 0.1,
+				order = 23,
+				type = "range",
+				name = "Y Offset",
+				min = -50,
+				max = 50,
+				step = 0.1,
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.cdOffsetY or 0) end,
-				set = function(_, v) local d = vdb(); if d then d.cdOffsetY = v end; StyleAllTexts() end,
+				get = function()
+					local d = vdb()
+					return d and (d.cdOffsetY or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.cdOffsetY = v end
+					StyleAllTexts()
+				end,
 			},
 			-- ── Count / stack text position ─────────────────────────────
 			ctPosHeader = { order = 30, type = "header", name = "Count / Stack Text Position" },
 			ctAnchor = {
-				order = 31, type = "select", name = "Anchor", values = ANCHORS9,
+				order = 31,
+				type = "select",
+				name = "Anchor",
+				values = ANCHORS9,
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.ctAnchor or "BOTTOMRIGHT") end,
-				set = function(_, v) local d = vdb(); if d then d.ctAnchor = v end; StyleAllTexts() end,
+				get = function()
+					local d = vdb()
+					return d and (d.ctAnchor or "BOTTOMRIGHT")
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.ctAnchor = v end
+					StyleAllTexts()
+				end,
 			},
 			ctOffsetX = {
-				order = 32, type = "range", name = "X Offset", min = -50, max = 50, step = 0.1,
+				order = 32,
+				type = "range",
+				name = "X Offset",
+				min = -50,
+				max = 50,
+				step = 0.1,
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.ctOffsetX or -1) end,
-				set = function(_, v) local d = vdb(); if d then d.ctOffsetX = v end; StyleAllTexts() end,
+				get = function()
+					local d = vdb()
+					return d and (d.ctOffsetX or -1)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.ctOffsetX = v end
+					StyleAllTexts()
+				end,
 			},
 			ctOffsetY = {
-				order = 33, type = "range", name = "Y Offset", min = -50, max = 50, step = 0.1,
+				order = 33,
+				type = "range",
+				name = "Y Offset",
+				min = -50,
+				max = 50,
+				step = 0.1,
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.ctOffsetY or 1) end,
-				set = function(_, v) local d = vdb(); if d then d.ctOffsetY = v end; StyleAllTexts() end,
+				get = function()
+					local d = vdb()
+					return d and (d.ctOffsetY or 1)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.ctOffsetY = v end
+					StyleAllTexts()
+				end,
 			},
 			-- ── Icon spacing ────────────────────────────────────────────
 			spacingHeader = { order = 40, type = "header", name = "Icon Spacing" },
 			useCustomSpacing = {
-				order = 41, type = "toggle", name = "Override Icon Spacing",
+				order = 41,
+				type = "toggle",
+				name = "Override Icon Spacing",
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and d.useCustomSpacing end,
-				set = function(_, v) local d = vdb(); if d then d.useCustomSpacing = v end; if IsEnabled() then RefreshAll() end end,
+				get = function()
+					local d = vdb()
+					return d and d.useCustomSpacing
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.useCustomSpacing = v end
+					if IsEnabled() then RefreshAll() end
+				end,
 			},
 			iconSpacing = {
-				order = 42, type = "range", name = "Spacing",
-				min = 0, max = 30, step = 0.1,
-				disabled = function() local d = vdb(); return isDisabled() or not (d and d.useCustomSpacing) end,
-				get = function() local d = vdb(); return d and (d.iconSpacing or 2) end,
-				set = function(_, v) local d = vdb(); if d then d.iconSpacing = v end; if IsEnabled() then RefreshAll() end end,
+				order = 42,
+				type = "range",
+				name = "Spacing",
+				min = 0,
+				max = 30,
+				step = 0.1,
+				disabled = function()
+					local d = vdb()
+					return isDisabled() or not (d and d.useCustomSpacing)
+				end,
+				get = function()
+					local d = vdb()
+					return d and (d.iconSpacing or 2)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.iconSpacing = v end
+					if IsEnabled() then RefreshAll() end
+				end,
 			},
 		},
 	}
 end
 
 local function MakeBarViewerGroup(order)
-	local function vdb()         return GetViewerDB("trackedBars") end
-	local function isDisabled()  local db = E.db.ValuTools and E.db.ValuTools.cooldownCenter; return not (db and db.enable) end
+	local function vdb() return GetViewerDB("trackedBars") end
+	local function isDisabled()
+		local db = E.db.ValuTools and E.db.ValuTools.cooldownCenter
+		return not (db and db.enable)
+	end
 
 	return {
-		order = order, type = "group", name = "Tracked Bars", inline = true,
+		order = order,
+		type = "group",
+		name = "Tracked Bars",
+		inline = true,
 		args = {
 			barHeader = { order = 1, type = "header", name = "Tracked Bars (Cooldowns, Externals)" },
 			skinBars = {
-				order = 2, type = "toggle", name = "Skin Bars",
+				order = 2,
+				type = "toggle",
+				name = "Skin Bars",
 				desc = "Strip Blizzard overlay textures, replace fill with ElvUI style, and add border.",
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and d.skinBars end,
-				set = function(_, v) local d = vdb(); if d then d.skinBars = v end; if IsEnabled() then SkinBarViewer() end end,
+				get = function()
+					local d = vdb()
+					return d and d.skinBars
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.skinBars = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
 			},
 			skinIcons = {
-				order = 3, type = "toggle", name = "Skin Bar Icons",
+				order = 3,
+				type = "toggle",
+				name = "Skin Bar Icons",
 				desc = "Apply square skinning to the small icon on each bar frame.",
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and d.skinIcons end,
-				set = function(_, v) local d = vdb(); if d then d.skinIcons = v end; if IsEnabled() then SkinBarViewer() end end,
+				get = function()
+					local d = vdb()
+					return d and d.skinIcons
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.skinIcons = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
 			},
 			iconSize = {
-				order = 4, type = "range", name = "Icon Size",
+				order = 4,
+				type = "range",
+				name = "Icon Size",
 				desc = "Override the icon size on each bar frame. 0 = Blizzard default.",
-				min = 0, max = 64, step = 0.1, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.iconSize or 0) end,
-				set = function(_, v) local d = vdb(); if d then d.iconSize = v end; if IsEnabled() then SkinBarViewer() end end,
+				min = 0,
+				max = 64,
+				step = 0.1,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.iconSize or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.iconSize = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
 			},
 			barHeight = {
-				order = 5, type = "range", name = "Bar Height",
+				order = 5,
+				type = "range",
+				name = "Bar Height",
 				desc = "Override the height of each bar frame. 0 = Blizzard default.",
-				min = 0, max = 60, step = 0.5, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.barHeight or 0) end,
-				set = function(_, v) local d = vdb(); if d then d.barHeight = v end; if IsEnabled() then SkinBarViewer(); ApplyViewerAnchoring() end end,
+				min = 0,
+				max = 60,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.barHeight or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.barHeight = v end
+					if IsEnabled() then
+						SkinBarViewer()
+						ApplyViewerAnchoring()
+					end
+				end,
 			},
 			barWidth = {
-				order = 6, type = "range", name = "Bar Width",
+				order = 6,
+				type = "range",
+				name = "Bar Width",
 				desc = "Override the width of each bar frame. 0 = Blizzard default.",
-				min = 0, max = 400, step = 1, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.barWidth or 0) end,
-				set = function(_, v) local d = vdb(); if d then d.barWidth = v end; if IsEnabled() then SkinBarViewer(); ApplyViewerAnchoring() end end,
+				min = 0,
+				max = 400,
+				step = 1,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.barWidth or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.barWidth = v end
+					if IsEnabled() then
+						SkinBarViewer()
+						ApplyViewerAnchoring()
+					end
+				end,
 			},
 			-- ── Font sizes ──────────────────────────────────────────────
 			fontHeader = { order = 10, type = "header", name = "Font Sizes" },
 			barNameFontSize = {
-				order = 11, type = "range", name = "Name Text Size",
+				order = 11,
+				type = "range",
+				name = "Name Text Size",
 				desc = "Font size for the ability name on tracked bars.",
-				min = 6, max = 24, step = 0.5, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.barNameFontSize or 11) end,
-				set = function(_, v) local d = vdb(); if d then d.barNameFontSize = v end; if IsEnabled() then SkinBarViewer() end end,
+				min = 6,
+				max = 24,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.barNameFontSize or 11)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.barNameFontSize = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
 			},
 			barTimerFontSize = {
-				order = 12, type = "range", name = "Timer Text Size",
+				order = 12,
+				type = "range",
+				name = "Timer Text Size",
 				desc = "Font size for the duration timer on tracked bars.",
-				min = 6, max = 24, step = 0.5, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.barTimerFontSize or 11) end,
-				set = function(_, v) local d = vdb(); if d then d.barTimerFontSize = v end; if IsEnabled() then SkinBarViewer() end end,
+				min = 6,
+				max = 24,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.barTimerFontSize or 11)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.barTimerFontSize = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
 			},
 			cdFontSize = {
-				order = 13, type = "range", name = "Cooldown Text Size",
+				order = 13,
+				type = "range",
+				name = "Cooldown Text Size",
 				desc = "Font size for the cooldown timer on bar icons.",
-				min = 6, max = 24, step = 0.5, disabled = isDisabled,
-				get = function() local d = vdb(); return d and (d.cdFontSize or 11) end,
-				set = function(_, v) local d = vdb(); if d then d.cdFontSize = v end; if IsEnabled() then SkinBarViewer() end end,
+				min = 6,
+				max = 24,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.cdFontSize or 11)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.cdFontSize = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
 			},
 			-- ── Icon spacing ────────────────────────────────────────────
 			spacingHeader = { order = 20, type = "header", name = "Bar Spacing" },
 			useCustomSpacing = {
-				order = 21, type = "toggle", name = "Override Spacing",
+				order = 21,
+				type = "toggle",
+				name = "Override Spacing",
 				disabled = isDisabled,
-				get = function() local d = vdb(); return d and d.useCustomSpacing end,
-				set = function(_, v) local d = vdb(); if d then d.useCustomSpacing = v end; if IsEnabled() then RefreshAll() end end,
+				get = function()
+					local d = vdb()
+					return d and d.useCustomSpacing
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.useCustomSpacing = v end
+					if IsEnabled() then RefreshAll() end
+				end,
 			},
 			iconSpacing = {
-				order = 22, type = "range", name = "Spacing",
-				min = 0, max = 30, step = 0.1,
-				disabled = function() local d = vdb(); return isDisabled() or not (d and d.useCustomSpacing) end,
-				get = function() local d = vdb(); return d and (d.iconSpacing or 2) end,
-				set = function(_, v) local d = vdb(); if d then d.iconSpacing = v end; if IsEnabled() then RefreshAll() end end,
+				order = 22,
+				type = "range",
+				name = "Spacing",
+				min = 0,
+				max = 30,
+				step = 0.1,
+				disabled = function()
+					local d = vdb()
+					return isDisabled() or not (d and d.useCustomSpacing)
+				end,
+				get = function()
+					local d = vdb()
+					return d and (d.iconSpacing or 2)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.iconSpacing = v end
+					if IsEnabled() then RefreshAll() end
+				end,
 			},
 		},
 	}
@@ -688,8 +953,7 @@ VT:RegisterSubModule({
 						anchor:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 					end
 					local moverName = "VTCdv" .. def.dbKey .. "Mover"
-					E:CreateMover(anchor, moverName, "ValuTools CDM: " .. def.label,
-						nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+					E:CreateMover(anchor, moverName, "ValuTools CDM: " .. def.label, nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 					viewerAnchors[def.name] = anchor
 				end
 			end
@@ -699,7 +963,7 @@ VT:RegisterSubModule({
 				if not def.isBar then
 					local v = _G[def.name]
 					if v and v.RefreshLayout then
-						local capDef = def  -- upvalue
+						local capDef = def -- upvalue
 						hooksecurefunc(v, "RefreshLayout", function()
 							if not IsEnabled() then return end
 							C_Timer.After(0, function()
@@ -753,16 +1017,21 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		args.cooldownCenter = {
-			order = 8, type = "group", name = "Cooldown Manager",
+			order = 8,
+			type = "group",
+			name = "Cooldown Manager",
 			args = {
 				header = { order = 0, type = "header", name = "Cooldown Manager" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Skin and center Blizzard's Cooldown Manager. Each viewer has independent settings.\n"
-					    .. "Use /moveui to reposition each viewer frame independently.\n",
+						.. "Use /moveui to reposition each viewer frame independently.\n",
 				},
 				enable = {
-					order = 2, type = "toggle", name = "Enable",
+					order = 2,
+					type = "toggle",
+					name = "Enable",
 					desc = "Enable skinning and centering of Cooldown Manager viewers.",
 					get = function() return E.db.ValuTools.cooldownCenter.enable end,
 					set = function(_, v)
@@ -773,10 +1042,10 @@ VT:RegisterSubModule({
 				},
 				-- ── Per-viewer groups ───────────────────────────────────
 				grpEssential = MakeIconViewerGroup(VIEWER_DEFS[1], 10),
-				grpUtility   = MakeIconViewerGroup(VIEWER_DEFS[2], 20),
-				grpBuffIcon  = MakeIconViewerGroup(VIEWER_DEFS[3], 30),
-				grpBars      = MakeBarViewerGroup(40),
-				grpExternal  = MakeIconViewerGroup(VIEWER_DEFS[5], 50),
+				grpUtility = MakeIconViewerGroup(VIEWER_DEFS[2], 20),
+				grpBuffIcon = MakeIconViewerGroup(VIEWER_DEFS[3], 30),
+				grpBars = MakeBarViewerGroup(40),
+				grpExternal = MakeIconViewerGroup(VIEWER_DEFS[5], 50),
 			},
 		}
 	end,

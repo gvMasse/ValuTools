@@ -5,23 +5,21 @@ local VT = E:GetModule("ValuTools")
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.friendlyNameplates = {
-	enable           = false,
-	showPlayers      = true,
+	enable = false,
+	showPlayers = true,
 	playerOnlyInInst = true,
-	nameOnlyPlayers  = true,
-	classColor       = true,
-	showNPCs         = false,
-	npcContext       = "dungeon_raids", -- "always" | "dungeon" | "raid" | "dungeon_raids"
-	fontSize         = 12,
-	fontStyle        = "OUTLINE",
+	nameOnlyPlayers = true,
+	classColor = true,
+	showNPCs = false,
+	npcContext = "dungeon_raids", -- "always" | "dungeon" | "raid" | "dungeon_raids"
+	fontSize = 12,
+	fontStyle = "OUTLINE",
 }
 
 ----------------------------------------------------------------
 -- Helpers
 ----------------------------------------------------------------
-local function GetDB()
-	return E.db.ValuTools and E.db.ValuTools.friendlyNameplates
-end
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.friendlyNameplates end
 
 local function IsEnabled()
 	local db = GetDB()
@@ -35,7 +33,6 @@ local function SafeSetCVar(key, value)
 		pcall(SetCVar, key, value)
 	end
 end
-
 
 ----------------------------------------------------------------
 -- Instance check helpers
@@ -62,8 +59,8 @@ local function NPCShouldBeActive()
 	if ctx == "always" then return true end
 	local inInst, instType = GetInstanceType()
 	if not inInst then return false end
-	if ctx == "dungeon"       then return instType == "party" end
-	if ctx == "raid"          then return instType == "raid"  end
+	if ctx == "dungeon" then return instType == "party" end
+	if ctx == "raid" then return instType == "raid" end
 	if ctx == "dungeon_raids" then return instType == "party" or instType == "raid" end
 	return false
 end
@@ -71,8 +68,8 @@ end
 ----------------------------------------------------------------
 -- State
 ----------------------------------------------------------------
-local isActive        = false
-local _refreshGuard   = false
+local isActive = false
+local _refreshGuard = false
 local _pendingRefresh = false
 
 ----------------------------------------------------------------
@@ -84,19 +81,15 @@ local function ApplyCVars(playerOn, npcOn)
 
 	SafeSetCVar("nameplateshowfriendlyPlayers", playerOn and "1" or "0")
 
-	SafeSetCVar("nameplateShowOnlyNameForFriendlyPlayerUnits",
-		(playerOn and db.nameOnlyPlayers) and "1" or "0")
+	SafeSetCVar("nameplateShowOnlyNameForFriendlyPlayerUnits", (playerOn and db.nameOnlyPlayers) and "1" or "0")
 
-	SafeSetCVar("nameplateUseClassColorForFriendlyPlayerUnitNames",
-		(playerOn and db.classColor) and "1" or "0")
+	SafeSetCVar("nameplateUseClassColorForFriendlyPlayerUnitNames", (playerOn and db.classColor) and "1" or "0")
 
 	local friendsVal = (playerOn or npcOn) and "1" or "0"
 	SafeSetCVar("nameplateShowFriends", friendsVal)
 	SafeSetCVar("nameplateshowfriends", friendsVal)
 
-	if npcOn then
-		SafeSetCVar("nameplateshowfriendsonly", "0")
-	end
+	if npcOn then SafeSetCVar("nameplateshowfriendsonly", "0") end
 
 	isActive = playerOn or npcOn
 end
@@ -119,16 +112,12 @@ local function RefreshState()
 		ApplyCVars(PlayerShouldBeActive(), NPCShouldBeActive())
 	end)
 	_refreshGuard = false
-	if not ok then
-		E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
-	end
+	if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 end
 
 local function SafeRefreshState()
 	local ok, err = pcall(RefreshState)
-	if not ok then
-		E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
-	end
+	if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 end
 
 ----------------------------------------------------------------
@@ -173,9 +162,7 @@ VT:RegisterSubModule({
 					if self:IsPlayer() then return end
 					TableUtil.TrySet(self, "showOnlyName")
 				end)
-				if not ok then
-					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
-				end
+				if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 			end)
 		end
 
@@ -191,9 +178,7 @@ VT:RegisterSubModule({
 					-- Only operate on forbidden (NPC) nameplates
 					if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
 					-- Reaction color (green=friendly, yellow=neutral, etc.)
-					if self.optionTable then
-						TableUtil.TrySet(self.optionTable, "colorNameBySelection")
-					end
+					if self.optionTable then TableUtil.TrySet(self.optionTable, "colorNameBySelection") end
 					-- Health bar: name-only
 					if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then
 						TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
@@ -204,9 +189,7 @@ VT:RegisterSubModule({
 						TableUtil.TrySet(self.castBar, "widgetsOnly")
 					end
 				end)
-				if not ok then
-					E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err))
-				end
+				if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 			end)
 		end
 	end,
@@ -215,24 +198,29 @@ VT:RegisterSubModule({
 		local function isDisabled() return not IsEnabled() end
 
 		local NPC_CONTEXT_VALUES = {
-			always        = "Always",
-			dungeon       = "Dungeons Only",
-			raid          = "Raids Only",
+			always = "Always",
+			dungeon = "Dungeons Only",
+			raid = "Raids Only",
 			dungeon_raids = "Dungeons & Raids",
 		}
 
 		args.friendlyNameplates = {
-			order = 12, type = "group", name = "Friendly Nameplates",
+			order = 12,
+			type = "group",
+			name = "Friendly Nameplates",
 			args = {
 				header = { order = 0, type = "header", name = "Friendly Nameplates" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Show name-only nameplates for friendly players and NPCs.\n"
-					    .. "Changes apply immediately via a quick nameplate system refresh.\n"
-					    .. "If nameplates don't appear, try entering/leaving a combat area.\n",
+						.. "Changes apply immediately via a quick nameplate system refresh.\n"
+						.. "If nameplates don't appear, try entering/leaving a combat area.\n",
 				},
 				enable = {
-					order = 2, type = "toggle", name = "Enable",
+					order = 2,
+					type = "toggle",
+					name = "Enable",
 					desc = "Enable friendly nameplate management.",
 					get = function() return IsEnabled() and true or false end,
 					set = function(_, v)
@@ -245,7 +233,9 @@ VT:RegisterSubModule({
 				-- ── Player Nameplates ─────────────────────────────────────
 				playerSection = { order = 10, type = "header", name = "Player Nameplates" },
 				showPlayers = {
-					order = 11, type = "toggle", name = "Show Friendly Players",
+					order = 11,
+					type = "toggle",
+					name = "Show Friendly Players",
 					desc = "Show nameplates for friendly players.",
 					disabled = isDisabled,
 					get = function()
@@ -259,7 +249,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				playerOnlyInInst = {
-					order = 12, type = "toggle", name = "Instances Only",
+					order = 12,
+					type = "toggle",
+					name = "Instances Only",
 					desc = "Only show friendly player nameplates inside dungeons, raids, and battlegrounds.",
 					disabled = function()
 						local db = GetDB()
@@ -276,7 +268,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				nameOnlyPlayers = {
-					order = 13, type = "toggle", name = "Name Only",
+					order = 13,
+					type = "toggle",
+					name = "Name Only",
 					desc = "Show only the player name — no health bar or status textures.",
 					disabled = function()
 						local db = GetDB()
@@ -293,7 +287,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				classColor = {
-					order = 14, type = "toggle", name = "Class Colors",
+					order = 14,
+					type = "toggle",
+					name = "Class Colors",
 					desc = "Color friendly player names by class.",
 					disabled = function()
 						local db = GetDB()
@@ -313,7 +309,9 @@ VT:RegisterSubModule({
 				-- ── NPC Nameplates ────────────────────────────────────────
 				npcSection = { order = 20, type = "header", name = "NPC Nameplates" },
 				showNPCs = {
-					order = 21, type = "toggle", name = "Show Friendly NPCs",
+					order = 21,
+					type = "toggle",
+					name = "Show Friendly NPCs",
 					desc = "Show nameplates for friendly NPCs (best-effort via CVar).",
 					disabled = isDisabled,
 					get = function()
@@ -327,7 +325,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				npcContext = {
-					order = 22, type = "select", name = "Show NPC Plates In",
+					order = 22,
+					type = "select",
+					name = "Show NPC Plates In",
 					desc = "Where to show friendly NPC nameplates.",
 					values = NPC_CONTEXT_VALUES,
 					disabled = function()
@@ -348,9 +348,13 @@ VT:RegisterSubModule({
 				-- ── Font ──────────────────────────────────────────────────
 				fontSection = { order = 30, type = "header", name = "Font" },
 				fontSize = {
-					order = 31, type = "range", name = "Font Size",
+					order = 31,
+					type = "range",
+					name = "Font Size",
 					desc = "Font size for friendly nameplate names.",
-					min = 6, max = 32, step = 0.1,
+					min = 6,
+					max = 32,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function()
 						local db = GetDB()
@@ -362,9 +366,11 @@ VT:RegisterSubModule({
 					end,
 				},
 				fontStyle = {
-					order = 32, type = "select", name = "Font Style",
+					order = 32,
+					type = "select",
+					name = "Font Style",
 					desc = "Outline style applied to nameplate name text.",
-					values = { OUTLINE="Outline", THICKOUTLINE="Thick Outline", [""]="None" },
+					values = { OUTLINE = "Outline", THICKOUTLINE = "Thick Outline", [""] = "None" },
 					disabled = isDisabled,
 					get = function()
 						local db = GetDB()

@@ -7,7 +7,7 @@ local UF = E:GetModule("UnitFrames")
 ----------------------------------------------------------------
 P.ValuTools.detachedDebuffs = {
 	enable = false,
-	anchorPoint = "TOPLEFT",  -- which corner/edge of the debuffs frame is pinned to the mover
+	anchorPoint = "TOPLEFT", -- which corner/edge of the debuffs frame is pinned to the mover
 	durationFontSize = 0, -- 0 = use ElvUI's global cooldown text size
 }
 
@@ -17,9 +17,7 @@ P.ValuTools.detachedDebuffs = {
 local anchorFrame
 local detachApplied = false -- recursion guard for SetPoint hook
 
-local function GetDB()
-	return E.db.ValuTools and E.db.ValuTools.detachedDebuffs
-end
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.detachedDebuffs end
 
 local function GetPlayerDebuffs()
 	local player = _G["ElvUF_Player"]
@@ -46,9 +44,7 @@ end
 
 local function RestoreAttach()
 	local player = _G["ElvUF_Player"]
-	if player and UF.Configure_Auras then
-		UF:Configure_Auras(player, "Debuffs")
-	end
+	if player and UF.Configure_Auras then UF:Configure_Auras(player, "Debuffs") end
 end
 
 local function HookDebuffs()
@@ -57,9 +53,7 @@ local function HookDebuffs()
 
 	hooksecurefunc(debuffs, "SetPoint", function()
 		local db = GetDB()
-		if not detachApplied and db and db.enable then
-			C_Timer.After(0, ApplyDetach)
-		end
+		if not detachApplied and db and db.enable then C_Timer.After(0, ApplyDetach) end
 	end)
 
 	debuffs._vtHooked = true
@@ -70,9 +64,7 @@ local function SyncAnchorSize()
 	if not debuffs or not anchorFrame then return end
 
 	local w, h = debuffs:GetSize()
-	if w and w > 0 and h and h > 0 then
-		anchorFrame:SetSize(w, h)
-	end
+	if w and w > 0 and h and h > 0 then anchorFrame:SetSize(w, h) end
 end
 
 ----------------------------------------------------------------
@@ -88,9 +80,7 @@ local function OverrideDurationFont(button)
 	if not text or not text.GetFont then return end
 
 	local font, _, flags = text:GetFont()
-	if font then
-		text:SetFont(font, fontSize, flags)
-	end
+	if font then text:SetFont(font, fontSize, flags) end
 end
 
 local function ApplyDurationFontToAll()
@@ -110,9 +100,7 @@ local function HookPostUpdate()
 
 	hooksecurefunc(debuffs, "PostUpdateButton", function(_, _, button)
 		local db = GetDB()
-		if db and db.enable then
-			OverrideDurationFont(button)
-		end
+		if db and db.enable then OverrideDurationFont(button) end
 	end)
 
 	debuffs._vtPostHooked = true
@@ -147,8 +135,7 @@ VT:RegisterSubModule({
 		anchorFrame:SetSize(200, 36)
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, -200)
 
-		E:CreateMover(anchorFrame, "VTDetachedDebuffsMover", "ValuTools: Detached Debuffs",
-			nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(anchorFrame, "VTDetachedDebuffsMover", "ValuTools: Detached Debuffs", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 	end,
 
 	update = Update,
@@ -189,9 +176,15 @@ VT:RegisterSubModule({
 						.. "Match this to your ElvUI growth direction: TOPLEFT for right-then-down, "
 						.. "BOTTOMLEFT for right-then-up. CENTER/TOP/LEFT etc. enable natural centering.",
 					values = {
-						TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
-						LEFT="Left", CENTER="Center", RIGHT="Right",
-						BOTTOMLEFT="Bottom Left", BOTTOM="Bottom", BOTTOMRIGHT="Bottom Right",
+						TOPLEFT = "Top Left",
+						TOP = "Top",
+						TOPRIGHT = "Top Right",
+						LEFT = "Left",
+						CENTER = "Center",
+						RIGHT = "Right",
+						BOTTOMLEFT = "Bottom Left",
+						BOTTOM = "Bottom",
+						BOTTOMRIGHT = "Bottom Right",
 					},
 					disabled = function() return not E.db.ValuTools.detachedDebuffs.enable end,
 					get = function() return E.db.ValuTools.detachedDebuffs.anchorPoint or "TOPLEFT" end,
@@ -205,7 +198,9 @@ VT:RegisterSubModule({
 					type = "range",
 					name = "Duration Text Size",
 					desc = "Override the cooldown/duration text size on detached debuffs only. Set to 0 to use ElvUI's default.",
-					min = 0, max = 32, step = 0.1,
+					min = 0,
+					max = 32,
+					step = 0.1,
 					disabled = function() return not E.db.ValuTools.detachedDebuffs.enable end,
 					get = function() return E.db.ValuTools.detachedDebuffs.durationFontSize end,
 					set = function(_, v)

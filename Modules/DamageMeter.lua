@@ -1,170 +1,155 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
-----------------------------------------------------------------
--- Candidates to try when frameName is not set manually
--- Run /vtdmg after a combat segment to find the right name.
-----------------------------------------------------------------
-local FRAME_CANDIDATES = {
-	"ScoreFrame", "ScoreCardFrame", "Blizzard_Scorecard",
-	"CombatAnalyticsFrame", "PersonalDPSFrame", "CombatSummaryFrame",
-	"DamageMeterFrame", "CombatScoreFrame", "PersonalScoreFrame",
-}
-
--- CVars that may control the built-in damage meter
-local CVAR_CANDIDATES = {
-	"showDamageMeter", "showPersonalDamageDone", "showCombatDamageMeter",
-	"PersonalDamageDone", "combatDamage",
-}
+local DMG_ADDON = "Blizzard_DamageMeter"
 
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.damageMeter = {
-	enable       = false,
-	frameName    = "",    -- leave blank to auto-detect; or enter exact global name
-	skinFrame    = true,
-	skinBars     = true,
-	skinHeader   = true,
-	barHeight    = 0,    -- 0 = Blizzard default
+	enable = false,
+	skinHeader = true,
+	skinBars = true,
+	barHeight = 0, -- 0 = Blizzard default
+	windowWidth = 0, -- 0 = Blizzard default
 	nameFontSize = 11,
-	valFontSize  = 11,
+	valFontSize = 11,
 }
 
 ----------------------------------------------------------------
 -- Helpers
 ----------------------------------------------------------------
-local function GetDB()
-	return E.db.ValuTools and E.db.ValuTools.damageMeter
-end
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.damageMeter end
 
 local function IsEnabled()
 	local db = GetDB()
 	return db and db.enable
 end
 
--- Returns the live damage meter frame, or nil
-local function GetDMF()
+local function GetDM() return _G.DamageMeter end
+
+local function SetElvUISkin(on)
+	if E.private and E.private.skins and E.private.skins.blizzard then E.private.skins.blizzard.damageMeter = on end
+end
+
+----------------------------------------------------------------
+-- Entry bar skinning
+----------------------------------------------------------------
+local function SkinEntry(entry)
+	if not entry then return end
 	local db = GetDB()
-	if db and db.frameName and db.frameName ~= "" then
-		return _G[db.frameName]
+	if not db or not db.skinBars then return end
+
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+
+	-- The entry may be the StatusBar itself, or it may have a .StatusBar child
+	-- Try both patterns (ElvUI uses .StatusBar child; WindTools treats entry as the bar)
+	local sb = entry.StatusBar or (entry.GetStatusBarTexture and entry)
+	if sb then
+		local stex = sb.GetStatusBarTexture and sb:GetStatusBarTexture()
+		if stex and E.media.normTex then stex:SetTexture(E.media.normTex) end
+		if sb.Background then
+			local r, g, b, a = unpack(E.media.backdropfadecolor)
+			sb.Background:SetTexture(E.media.blankTex)
+			sb.Background:SetVertexColor(r, g, b, a)
+		end
+		if sb.BackgroundEdge then sb.BackgroundEdge:Hide() end
 	end
-	for _, name in ipairs(FRAME_CANDIDATES) do
-		if _G[name] then return _G[name] end
-	end
-	return nil
+
+	-- Height override
+	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
+
+	-- Fonts: Blizzard entries expose GetName()/GetValue() returning FontStrings
+	local nameFS = entry.GetName and entry:GetName()
+	if nameFS and type(nameFS) ~= "string" then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
+	local valFS = entry.GetValue and entry:GetValue()
+	if valFS and type(valFS) ~= "string" then valFS:SetFont(font, db.valFontSize or 11, "OUTLINE") end
 end
 
-local dmgAnchor    -- ElvUI mover anchor for the meter frame
-local dmfMoving    -- recursion guard for SetPoint hook
-
 ----------------------------------------------------------------
--- CVar toggle — tries all known CVars
+-- ScrollBox skinning (hooks ForEachFrame + Update)
 ----------------------------------------------------------------
-local function SetBlizzardMeterCVars(on)
-	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
-	if not setCVar then return end
-	local val = on and "1" or "0"
-	for _, cvar in ipairs(CVAR_CANDIDATES) do
-		pcall(setCVar, cvar, val)
-	end
-end
+local hookedScrollBoxes = {}
 
-----------------------------------------------------------------
--- Skinning
-----------------------------------------------------------------
-local function SkinDamageMeter()
-	local db  = GetDB()
-	local dmf = GetDMF()
-	if not db or not dmf then return end
-
-	if db.skinFrame then
-		for _, region in ipairs({ dmf:GetRegions() }) do
-			if region:IsObjectType("Texture") then
-				region:SetAlpha(0)
-			end
-		end
-		VT:ApplySegmentStyle(dmf)
-	end
-
-	if db.skinHeader then
-		local header = dmf.Header or dmf.TitleBar or dmf.header
-		if header then
-			for _, region in ipairs({ header:GetRegions() }) do
-				if region:IsObjectType("Texture") then region:SetAlpha(0) end
-			end
-			VT:ApplySegmentStyle(header)
-		end
-	end
-
-	if db.skinBars then
-		local font    = E.media.normFont or "Fonts\\FRIZQT__.TTF"
-		local normTex = E.media.normTex
-
-		local function SkinBar(bar)
-			if not bar then return end
-			local sb = bar.Bar or bar.StatusBar or bar
-			if sb and sb.GetStatusBarTexture then
-				local stex = sb:GetStatusBarTexture()
-				if stex and normTex then stex:SetTexture(normTex) end
-			end
-			for _, region in ipairs({ bar:GetRegions() }) do
-				if region:IsObjectType("Texture") then
-					local atlas = region.GetAtlas and region:GetAtlas()
-					if atlas then region:SetAlpha(0) end
-				end
-			end
-			if db.barHeight and db.barHeight > 0 then
-				bar:SetSize(bar:GetWidth(), db.barHeight)
-			end
-			if bar.Name and db.nameFontSize then
-				bar.Name:SetFont(font, db.nameFontSize, "OUTLINE")
-			end
-			if bar.Value and db.valFontSize then
-				bar.Value:SetFont(font, db.valFontSize, "OUTLINE")
-			end
-			VT:ApplySegmentStyle(bar)
-		end
-
-		if dmf.itemFramePool then
-			for bar in dmf.itemFramePool:EnumerateActive() do SkinBar(bar) end
-		else
-			for _, child in ipairs({ dmf:GetChildren() }) do
-				if child.Bar or child.StatusBar then SkinBar(child) end
-			end
-		end
+local function SkinScrollBox(scrollBox)
+	if not scrollBox then return end
+	if scrollBox.ForEachFrame then scrollBox:ForEachFrame(SkinEntry) end
+	if not hookedScrollBoxes[scrollBox] then
+		hooksecurefunc(scrollBox, "Update", function(self)
+			if IsEnabled() then self:ForEachFrame(SkinEntry) end
+		end)
+		hookedScrollBoxes[scrollBox] = true
 	end
 end
 
 ----------------------------------------------------------------
--- Mover anchor
+-- Session window skinning
 ----------------------------------------------------------------
-local function CreateMoverAnchor()
-	if dmgAnchor then return end
-	local dmf = GetDMF()
-	if not dmf then return end
+local skinnedWindows = {}
 
-	dmgAnchor = CreateFrame("Frame", "VT_DamageMeterAnchor", E.UIParent)
-	dmgAnchor:SetSize(dmf:GetSize())
-	local px, py = dmf:GetCenter()
-	if px and py then
-		dmgAnchor:SetPoint("CENTER", E.UIParent, "BOTTOMLEFT", px, py)
-	else
-		dmgAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 200, 0)
+local function SkinSessionWindow(win)
+	if not win then return end
+	local db = GetDB()
+	if not db then return end
+
+	if not skinnedWindows[win] then
+		-- Strip Blizzard background and apply VT backdrop
+		if win.Background then win.Background:Hide() end
+		VT:ApplySegmentStyle(win)
+
+		-- Source window (drill-down pane)
+		local sw = win.SourceWindow
+		if sw then
+			if sw.Background then sw.Background:Hide() end
+			VT:ApplySegmentStyle(sw)
+		end
+
+		skinnedWindows[win] = true
 	end
 
-	E:CreateMover(dmgAnchor, "VTDamageMeterMover",
-		"ValuTools: Damage Meter", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+	-- Header texture (re-applied on each call so skinHeader toggle works)
+	if db.skinHeader and win.Header then
+		win.Header:SetTexture(nil)
+		win.Header:SetAlpha(0)
+	end
 
-	hooksecurefunc(dmf, "SetPoint", function()
-		if not IsEnabled() then return end
-		if dmgAnchor and not dmfMoving then
-			dmfMoving = true
-			dmf:ClearAllPoints()
-			dmf:SetPoint("CENTER", dmgAnchor, "CENTER", 0, 0)
-			dmfMoving = nil
-		end
-	end)
+	-- Main scroll box bars
+	local mainSB = win.GetScrollBox and win:GetScrollBox()
+	if mainSB then SkinScrollBox(mainSB) end
+
+	-- Source window scroll box bars
+	local sw = win.SourceWindow
+	if sw and sw.GetScrollBox then SkinScrollBox(sw:GetScrollBox()) end
+
+	-- ForEachEntryFrame (some builds expose this higher-level iterator)
+	if win.ForEachEntryFrame then win:ForEachEntryFrame(SkinEntry) end
+end
+
+----------------------------------------------------------------
+-- Hook DamageMeter global
+----------------------------------------------------------------
+local dmHooked = false
+
+local function HookDamageMeter()
+	local dm = GetDM()
+	if not dm or dmHooked then return end
+	dmHooked = true
+
+	dm:ForEachSessionWindow(SkinSessionWindow)
+
+	hooksecurefunc(dm, "SetupSessionWindow", function() dm:ForEachSessionWindow(SkinSessionWindow) end)
+end
+
+----------------------------------------------------------------
+-- Window width
+----------------------------------------------------------------
+local function ApplyWindowWidth()
+	local db = GetDB()
+	if not db then return end
+	local dm = GetDM()
+	if not dm then return end
+	local w = db.windowWidth or 0
+	if w > 0 then dm:ForEachSessionWindow(function(win) win:SetWidth(w) end) end
 end
 
 ----------------------------------------------------------------
@@ -172,8 +157,8 @@ end
 ----------------------------------------------------------------
 local function RefreshAll()
 	if not IsEnabled() then return end
-	SkinDamageMeter()
-	CreateMoverAnchor()
+	HookDamageMeter()
+	ApplyWindowWidth()
 end
 
 ----------------------------------------------------------------
@@ -181,19 +166,17 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Try to refresh when any addon loads (meter may load lazily)
+		-- Suppress ElvUI skin immediately if we are enabled
+		if IsEnabled() then SetElvUISkin(false) end
+
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("ADDON_LOADED")
-		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
-		ef:SetScript("OnEvent", function(_, event)
+		ef:SetScript("OnEvent", function(_, _, addonName)
+			if addonName ~= DMG_ADDON then return end
 			if not IsEnabled() then return end
-			if GetDMF() then
-				SetBlizzardMeterCVars(true)
-				C_Timer.After(0, RefreshAll)
-				ef:UnregisterAllEvents()
-			elseif event == "PLAYER_ENTERING_WORLD" then
-				SetBlizzardMeterCVars(true)
-			end
+			SetElvUISkin(false)
+			C_Timer.After(0, RefreshAll)
+			ef:UnregisterEvent("ADDON_LOADED")
 		end)
 	end,
 
@@ -201,92 +184,140 @@ VT:RegisterSubModule({
 		local function dis() return not IsEnabled() end
 
 		args.damageMeter = {
-			order = 13, type = "group", name = "Damage Meter",
+			order = 13,
+			type = "group",
+			name = "Damage Meter",
 			args = {
 				header = { order = 0, type = "header", name = "Damage Meter" },
 				desc = {
-					order = 1, type = "description",
-					name = "Skin Blizzard's built-in damage meter and reposition with /moveui.\n"
-					    .. "Enabling attempts to toggle the meter on in Blizzard's settings.\n"
-					    .. "If the frame is not found automatically, use /vtdmg after combat to find the frame name.\n",
+					order = 1,
+					type = "description",
+					name = "Skin Blizzard's built-in damage meter with the ValuTools style.\n" .. "Enabling this will disable ElvUI's own damage meter skin.\n",
 				},
 				enable = {
-					order = 2, type = "toggle", name = "Enable",
+					order = 2,
+					type = "toggle",
+					name = "Enable",
 					get = function() return IsEnabled() end,
 					set = function(_, v)
-						local db = GetDB(); if db then db.enable = v end
-						if v then
-							SetBlizzardMeterCVars(true)
-							RefreshAll()
-						else
-							SetBlizzardMeterCVars(false)
-						end
+						local db = GetDB()
+						if db then db.enable = v end
+						SetElvUISkin(not v)
+						if v then C_Timer.After(0, RefreshAll) end
 					end,
 				},
-				frameName = {
-					order = 3, type = "input", name = "Frame Name",
-					desc = "Leave blank for auto-detect. Enter the exact global frame name if auto-detect fails.\n"
-					    .. "Use /vtdmg after a combat encounter to find candidates.",
-					width = "full",
-					get = function() local d = GetDB(); return d and d.frameName or "" end,
+				skinHdr = { order = 9, type = "header", name = "Skinning" },
+				skinHeader = {
+					order = 10,
+					type = "toggle",
+					name = "Skin Header",
+					desc = "Hide the default header texture.",
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.skinHeader
+					end,
 					set = function(_, v)
 						local d = GetDB()
-						if d then d.frameName = (v and v ~= "") and v or "" end
-						dmgAnchor = nil  -- reset anchor so it re-creates with new frame
+						if d then d.skinHeader = v end
+						skinnedWindows = {}
 						RefreshAll()
 					end,
 				},
-				skinHeader2 = { order = 9, type = "header", name = "Skinning" },
-				skinFrame = {
-					order = 10, type = "toggle", name = "Skin Frame",
-					desc = "Strip default Blizzard textures and apply ElvUI backdrop.",
-					disabled = dis,
-					get = function() local d = GetDB(); return d and d.skinFrame end,
-					set = function(_, v)
-						local d = GetDB(); if d then d.skinFrame = v end; RefreshAll()
-					end,
-				},
-				skinHeader = {
-					order = 11, type = "toggle", name = "Skin Header",
-					disabled = dis,
-					get = function() local d = GetDB(); return d and d.skinHeader end,
-					set = function(_, v)
-						local d = GetDB(); if d then d.skinHeader = v end; RefreshAll()
-					end,
-				},
 				skinBars = {
-					order = 12, type = "toggle", name = "Skin Bars",
-					desc = "Replace bar textures with ElvUI normTex and apply borders.",
+					order = 11,
+					type = "toggle",
+					name = "Skin Bars",
+					desc = "Replace bar textures with the ElvUI normal texture.",
 					disabled = dis,
-					get = function() local d = GetDB(); return d and d.skinBars end,
+					get = function()
+						local d = GetDB()
+						return d and d.skinBars
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.skinBars = v end; RefreshAll()
+						local d = GetDB()
+						if d then d.skinBars = v end
+						skinnedWindows = {}
+						RefreshAll()
+					end,
+				},
+				szHdr = { order = 19, type = "header", name = "Size" },
+				windowWidth = {
+					order = 20,
+					type = "range",
+					name = "Window Width",
+					desc = "Override the damage meter window width. 0 = Blizzard default.",
+					min = 0,
+					max = 600,
+					step = 5,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.windowWidth or 0
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.windowWidth = v end
+						ApplyWindowWidth()
 					end,
 				},
 				barHeight = {
-					order = 13, type = "range", name = "Bar Height",
+					order = 21,
+					type = "range",
+					name = "Bar Height",
 					desc = "Override each player bar height. 0 = Blizzard default.",
-					min = 0, max = 40, step = 0.5, disabled = dis,
-					get = function() local d = GetDB(); return d and d.barHeight or 0 end,
+					min = 0,
+					max = 50,
+					step = 1,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.barHeight or 0
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.barHeight = v end; RefreshAll()
+						local d = GetDB()
+						if d then d.barHeight = v end
+						skinnedWindows = {}
+						RefreshAll()
 					end,
 				},
-				fontHeader = { order = 20, type = "header", name = "Fonts" },
+				fontHdr = { order = 29, type = "header", name = "Fonts" },
 				nameFontSize = {
-					order = 21, type = "range", name = "Name Font Size",
-					min = 6, max = 20, step = 0.5, disabled = dis,
-					get = function() local d = GetDB(); return d and d.nameFontSize or 11 end,
+					order = 30,
+					type = "range",
+					name = "Name Font Size",
+					min = 6,
+					max = 20,
+					step = 0.5,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.nameFontSize or 11
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.nameFontSize = v end; RefreshAll()
+						local d = GetDB()
+						if d then d.nameFontSize = v end
+						skinnedWindows = {}
+						RefreshAll()
 					end,
 				},
 				valFontSize = {
-					order = 22, type = "range", name = "Value Font Size",
-					min = 6, max = 20, step = 0.5, disabled = dis,
-					get = function() local d = GetDB(); return d and d.valFontSize or 11 end,
+					order = 31,
+					type = "range",
+					name = "Value Font Size",
+					min = 6,
+					max = 20,
+					step = 0.5,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.valFontSize or 11
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.valFontSize = v end; RefreshAll()
+						local d = GetDB()
+						if d then d.valFontSize = v end
+						skinnedWindows = {}
+						RefreshAll()
 					end,
 				},
 			},

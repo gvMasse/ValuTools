@@ -1,44 +1,56 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
-local IsInRaid           = IsInRaid
+local IsInRaid = IsInRaid
 local GetNumGroupMembers = GetNumGroupMembers
-local UnitExists         = UnitExists
+local UnitExists = UnitExists
 
 -- Dispel type → border color mapping for auto-color feature
 local DISPEL_COLORS = {
-	Magic   = { r = 0.2, g = 0.6, b = 1.0, a = 1 },
-	Poison  = { r = 0.0, g = 0.7, b = 0.0, a = 1 },
-	Curse   = { r = 0.6, g = 0.0, b = 1.0, a = 1 },
+	Magic = { r = 0.2, g = 0.6, b = 1.0, a = 1 },
+	Poison = { r = 0.0, g = 0.7, b = 0.0, a = 1 },
+	Curse = { r = 0.6, g = 0.0, b = 1.0, a = 1 },
 	Disease = { r = 0.6, g = 0.4, b = 0.0, a = 1 },
 }
 
 -- Used to lazily initialise db.tanks for profiles that predate the tanks feature
 local TANKS_DEFAULTS = {
-	enable = false, iconSize = 32, maxIcons = 5, spacing = 4,
-	growDir = "RIGHT", showCountdown = true, showCountdownNum = true,
-	borderScale = 1, borderColor = { r = 1, g = 0.5, b = 0, a = 1 },
-	onlyWhenTank = true,  -- hide when you are not a tank (BigWigs pattern)
+	enable = false,
+	iconSize = 32,
+	maxIcons = 5,
+	spacing = 4,
+	growDir = "RIGHT",
+	showCountdown = true,
+	showCountdownNum = true,
+	borderScale = 1,
+	borderColor = { r = 1, g = 0.5, b = 0, a = 1 },
+	onlyWhenTank = true, -- hide when you are not a tank (BigWigs pattern)
 }
 
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.privateAuras = {
-	enable           = false,
-	iconSize         = 40,
-	maxIcons         = 5,
-	growDir          = "RIGHT",
-	spacing          = 4,
-	showCountdown    = true,
+	enable = false,
+	iconSize = 40,
+	maxIcons = 5,
+	growDir = "RIGHT",
+	spacing = 4,
+	showCountdown = true,
 	showCountdownNum = true,
-	borderScale      = 2.5,
-	borderColor      = { r = 1, g = 0, b = 0, a = 1 },
-	autoColorBorder  = false,
+	borderScale = 2.5,
+	borderColor = { r = 1, g = 0, b = 0, a = 1 },
+	autoColorBorder = false,
 	tanks = {
-		enable = false, iconSize = 32, maxIcons = 5, spacing = 4,
-		growDir = "RIGHT", showCountdown = true, showCountdownNum = true,
-		borderScale = 1, borderColor = { r = 1, g = 0.5, b = 0, a = 1 },
+		enable = false,
+		iconSize = 32,
+		maxIcons = 5,
+		spacing = 4,
+		growDir = "RIGHT",
+		showCountdown = true,
+		showCountdownNum = true,
+		borderScale = 1,
+		borderColor = { r = 1, g = 0.5, b = 0, a = 1 },
 		onlyWhenTank = true,
 	},
 }
@@ -48,18 +60,16 @@ local MAX_TANKS = 3
 
 -- Player auras
 local anchor
-local slots   = {}
+local slots = {}
 local slotIDs = {}
 
 -- Other-tanks auras
 local tanksAnchor
-local tankSlots   = {}
+local tankSlots = {}
 local tankSlotIDs = {}
-local tankUnits   = {}
+local tankUnits = {}
 
-local function GetDB()
-	return E.db.ValuTools and E.db.ValuTools.privateAuras
-end
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.privateAuras end
 
 local function GetTanksDB()
 	local db = GetDB()
@@ -72,10 +82,10 @@ end
 -- Growth directions
 ----------------------------------------------------------------
 local GROW = {
-	RIGHT = { point = "LEFT",   relPoint = "RIGHT",  ox = 1,  oy = 0  },
-	LEFT  = { point = "RIGHT",  relPoint = "LEFT",   ox = -1, oy = 0  },
-	UP    = { point = "BOTTOM", relPoint = "TOP",    ox = 0,  oy = 1  },
-	DOWN  = { point = "TOP",    relPoint = "BOTTOM", ox = 0,  oy = -1 },
+	RIGHT = { point = "LEFT", relPoint = "RIGHT", ox = 1, oy = 0 },
+	LEFT = { point = "RIGHT", relPoint = "LEFT", ox = -1, oy = 0 },
+	UP = { point = "BOTTOM", relPoint = "TOP", ox = 0, oy = 1 },
+	DOWN = { point = "TOP", relPoint = "BOTTOM", ox = 0, oy = -1 },
 }
 
 ----------------------------------------------------------------
@@ -88,23 +98,23 @@ local function AddSlotBorder(f)
 	local function Line()
 		local t = f:CreateTexture(nil, "OVERLAY", nil, 7)
 		t:SetColorTexture(1, 0, 0, 1)
-		t:Hide()   -- hidden by default; shown only during encounters
+		t:Hide() -- hidden by default; shown only during encounters
 		return t
 	end
 	local top = Line()
-	top:SetPoint("TOPLEFT",  f, "TOPLEFT",  0, 0)
+	top:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
 	top:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
 	top:SetHeight(1)
 	local bot = Line()
-	bot:SetPoint("BOTTOMLEFT",  f, "BOTTOMLEFT",  0, 0)
+	bot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
 	bot:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
 	bot:SetHeight(1)
 	local lft = Line()
-	lft:SetPoint("TOPLEFT",    f, "TOPLEFT",    0, 0)
+	lft:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
 	lft:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
 	lft:SetWidth(1)
 	local rgt = Line()
-	rgt:SetPoint("TOPRIGHT",    f, "TOPRIGHT",    0, 0)
+	rgt:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
 	rgt:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
 	rgt:SetWidth(1)
 	f._borderLines = { top, bot, lft, rgt }
@@ -113,7 +123,11 @@ end
 local function SetSlotBordersVisible(f, show)
 	if f._borderLines then
 		for _, ln in ipairs(f._borderLines) do
-			if show then ln:Show() else ln:Hide() end
+			if show then
+				ln:Show()
+			else
+				ln:Hide()
+			end
 		end
 	end
 end
@@ -159,7 +173,7 @@ local function GetDispelColor()
 			local dt = auraData and auraData.debuffType
 			if dt and dt ~= "" and DISPEL_COLORS[dt] then
 				col = DISPEL_COLORS[dt]
-				return true  -- stop iteration
+				return true -- stop iteration
 			end
 		end)
 	end)
@@ -169,9 +183,7 @@ end
 local function RefreshPlayerBorderColors()
 	local db = GetDB()
 	if not db then return end
-	if C_UnitAuras.TriggerPrivateAuraShowDispelType then
-		pcall(C_UnitAuras.TriggerPrivateAuraShowDispelType, db.autoColorBorder == true)
-	end
+	if C_UnitAuras.TriggerPrivateAuraShowDispelType then pcall(C_UnitAuras.TriggerPrivateAuraShowDispelType, db.autoColorBorder == true) end
 	local c = (db.autoColorBorder and GetDispelColor()) or db.borderColor or { r = 1, g = 0, b = 0, a = 1 }
 	for _, s in ipairs(slots) do
 		SetSlotBorderColor(s, c.r, c.g, c.b, c.a or 1)
@@ -199,9 +211,9 @@ end
 local function LayoutSlots()
 	local db = GetDB()
 	if not db or not anchor then return end
-	local sz      = db.iconSize or 40
-	local sp      = db.spacing  or 4
-	local gr      = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
+	local sz = db.iconSize or 40
+	local sp = db.spacing or 4
+	local gr = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
 	local maxShow = math.min(db.maxIcons or 5, MAX_SLOTS)
 	for i = 1, MAX_SLOTS do
 		local s = slots[i]
@@ -229,9 +241,9 @@ end
 local function LayoutTankSlots()
 	local db = GetTanksDB()
 	if not db or not tanksAnchor then return end
-	local sz      = db.iconSize or 32
-	local sp      = db.spacing  or 4
-	local gr      = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
+	local sz = db.iconSize or 32
+	local sp = db.spacing or 4
+	local gr = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
 	local maxShow = math.min(db.maxIcons or 5, MAX_SLOTS)
 	for t = 1, MAX_TANKS do
 		if tankSlots[t] then
@@ -272,27 +284,27 @@ end
 local function AddAnchors()
 	local db = GetDB()
 	if not db or not db.enable then return end
-	local sz  = db.iconSize or 40
+	local sz = db.iconSize or 40
 	local max = math.min(db.maxIcons or 5, MAX_SLOTS)
 	for i = 1, max do
 		local s = slots[i]
 		if s then
 			local ok, id = pcall(C_UnitAuras.AddPrivateAuraAnchor, {
-				unitToken            = "player",
-				auraIndex            = i,
-				parent               = s,
-				showCountdownFrame   = db.showCountdown ~= false,
+				unitToken = "player",
+				auraIndex = i,
+				parent = s,
+				showCountdownFrame = db.showCountdown ~= false,
 				showCountdownNumbers = db.showCountdownNum ~= false,
 				iconInfo = {
 					iconAnchor = {
-						point         = "CENTER",
-						relativeTo    = s,
+						point = "CENTER",
+						relativeTo = s,
 						relativePoint = "CENTER",
-						offsetX       = 0,
-						offsetY       = 0,
+						offsetX = 0,
+						offsetY = 0,
 					},
-					iconWidth   = sz,
-					iconHeight  = sz,
+					iconWidth = sz,
+					iconHeight = sz,
 					borderScale = db.borderScale or 2.5,
 				},
 			})
@@ -341,7 +353,7 @@ end
 local function AddTankAnchors()
 	local db = GetTanksDB()
 	if not db or not db.enable then return end
-	local sz  = db.iconSize or 32
+	local sz = db.iconSize or 32
 	local max = math.min(db.maxIcons or 5, MAX_SLOTS)
 	for t = 1, MAX_TANKS do
 		local unit = tankUnits[t]
@@ -351,21 +363,21 @@ local function AddTankAnchors()
 				local s = tankSlots[t] and tankSlots[t][i]
 				if s then
 					local ok, id = pcall(C_UnitAuras.AddPrivateAuraAnchor, {
-						unitToken            = unit,
-						auraIndex            = i,
-						parent               = s,
-						showCountdownFrame   = db.showCountdown ~= false,
+						unitToken = unit,
+						auraIndex = i,
+						parent = s,
+						showCountdownFrame = db.showCountdown ~= false,
 						showCountdownNumbers = db.showCountdownNum ~= false,
 						iconInfo = {
 							iconAnchor = {
-								point         = "CENTER",
-								relativeTo    = s,
+								point = "CENTER",
+								relativeTo = s,
 								relativePoint = "CENTER",
-								offsetX       = 0,
-								offsetY       = 0,
+								offsetX = 0,
+								offsetY = 0,
 							},
-							iconWidth   = sz,
-							iconHeight  = sz,
+							iconWidth = sz,
+							iconHeight = sz,
 							borderScale = db.borderScale or 1,
 						},
 					})
@@ -441,7 +453,7 @@ VT:RegisterSubModule({
 		tanksAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 0, 155)
 		tanksAnchor:Hide()
 		for t = 1, MAX_TANKS do
-			tankSlots[t]   = {}
+			tankSlots[t] = {}
 			tankSlotIDs[t] = {}
 			for i = 1, MAX_SLOTS do
 				tankSlots[t][i] = CreateFrame("Frame", nil, tanksAnchor)
@@ -457,9 +469,7 @@ VT:RegisterSubModule({
 		rosterFrame:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 		rosterFrame:SetScript("OnEvent", function()
 			local ok, err = pcall(function()
-				if GetTanksDB() and GetTanksDB().enable then
-					ApplyTanks()
-				end
+				if GetTanksDB() and GetTanksDB().enable then ApplyTanks() end
 			end)
 			if not ok then E:Print("|cffff0000VT PrivateAuras:|r " .. tostring(err)) end
 		end)
@@ -472,9 +482,7 @@ VT:RegisterSubModule({
 			encounterActive = (event == "ENCOUNTER_START")
 			if encounterActive then
 				local db = GetDB()
-				if db and db.enable then
-					RefreshPlayerBorderColors()
-				end
+				if db and db.enable then RefreshPlayerBorderColors() end
 			else
 				HideAllBorders()
 			end
@@ -486,9 +494,7 @@ VT:RegisterSubModule({
 		auraFrame:SetScript("OnEvent", function(_, _, unit)
 			if unit ~= "player" then return end
 			local db = GetDB()
-			if db and db.autoColorBorder then
-				RefreshPlayerBorderColors()
-			end
+			if db and db.autoColorBorder then RefreshPlayerBorderColors() end
 		end)
 
 		C_Timer.After(0, ApplyAll)
@@ -502,26 +508,39 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		local function isOff()
-			local db = GetDB(); return not (db and db.enable)
+			local db = GetDB()
+			return not (db and db.enable)
 		end
 		local function isTanksOff()
-			local db = GetTanksDB(); return not (db and db.enable)
+			local db = GetTanksDB()
+			return not (db and db.enable)
 		end
 
 		args.privateAuras = {
-			order = 9, type = "group", name = "Private Auras",
+			order = 9,
+			type = "group",
+			name = "Private Auras",
 			args = {
 				header = { order = 0, type = "header", name = "Private Auras" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Reposition private aura icons (boss-placed marks, role-specific effects) "
-					    .. "using an ElvUI mover. Supports up to " .. MAX_SLOTS .. " simultaneous auras.\n",
+						.. "using an ElvUI mover. Supports up to "
+						.. MAX_SLOTS
+						.. " simultaneous auras.\n",
 				},
 				enable = {
-					order = 2, type = "toggle", name = "Enable",
-					get = function() local d = GetDB(); return d and d.enable end,
+					order = 2,
+					type = "toggle",
+					name = "Enable",
+					get = function()
+						local d = GetDB()
+						return d and d.enable
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.enable = v end
+						local d = GetDB()
+						if d then d.enable = v end
 						ApplyAll()
 					end,
 				},
@@ -529,98 +548,171 @@ VT:RegisterSubModule({
 				-- ── Layout ───────────────────────────────────────────────
 				layoutHeader = { order = 10, type = "header", name = "Layout" },
 				iconSize = {
-					order = 11, type = "range", name = "Icon Size",
-					min = 16, max = 128, step = 1, disabled = isOff,
-					get = function() local d = GetDB(); return d and d.iconSize or 40 end,
+					order = 11,
+					type = "range",
+					name = "Icon Size",
+					min = 16,
+					max = 128,
+					step = 1,
+					disabled = isOff,
+					get = function()
+						local d = GetDB()
+						return d and d.iconSize or 40
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.iconSize = v end; ApplyAll()
+						local d = GetDB()
+						if d then d.iconSize = v end
+						ApplyAll()
 					end,
 				},
 				maxIcons = {
-					order = 12, type = "range", name = "Max Icons",
-					min = 1, max = MAX_SLOTS, step = 1, disabled = isOff,
-					get = function() local d = GetDB(); return d and d.maxIcons or 5 end,
+					order = 12,
+					type = "range",
+					name = "Max Icons",
+					min = 1,
+					max = MAX_SLOTS,
+					step = 1,
+					disabled = isOff,
+					get = function()
+						local d = GetDB()
+						return d and d.maxIcons or 5
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.maxIcons = v end; ApplyAll()
+						local d = GetDB()
+						if d then d.maxIcons = v end
+						ApplyAll()
 					end,
 				},
 				growDir = {
-					order = 13, type = "select", name = "Growth Direction",
+					order = 13,
+					type = "select",
+					name = "Growth Direction",
 					values = { RIGHT = "Right", LEFT = "Left", UP = "Up", DOWN = "Down" },
 					disabled = isOff,
-					get = function() local d = GetDB(); return d and d.growDir or "RIGHT" end,
+					get = function()
+						local d = GetDB()
+						return d and d.growDir or "RIGHT"
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.growDir = v end; LayoutSlots()
+						local d = GetDB()
+						if d then d.growDir = v end
+						LayoutSlots()
 					end,
 				},
 				spacing = {
-					order = 14, type = "range", name = "Spacing",
-					min = 0, max = 30, step = 1, disabled = isOff,
-					get = function() local d = GetDB(); return d and d.spacing or 4 end,
+					order = 14,
+					type = "range",
+					name = "Spacing",
+					min = 0,
+					max = 30,
+					step = 1,
+					disabled = isOff,
+					get = function()
+						local d = GetDB()
+						return d and d.spacing or 4
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.spacing = v end; LayoutSlots()
+						local d = GetDB()
+						if d then d.spacing = v end
+						LayoutSlots()
 					end,
 				},
 
 				-- ── Display ──────────────────────────────────────────────
 				displayHeader = { order = 20, type = "header", name = "Display" },
 				showCountdown = {
-					order = 21, type = "toggle", name = "Show Cooldown Swipe",
+					order = 21,
+					type = "toggle",
+					name = "Show Cooldown Swipe",
 					disabled = isOff,
-					get = function() local d = GetDB(); return d and d.showCountdown ~= false end,
+					get = function()
+						local d = GetDB()
+						return d and d.showCountdown ~= false
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.showCountdown = v end; ApplyAll()
+						local d = GetDB()
+						if d then d.showCountdown = v end
+						ApplyAll()
 					end,
 				},
 				showCountdownNum = {
-					order = 22, type = "toggle", name = "Show Countdown Number",
+					order = 22,
+					type = "toggle",
+					name = "Show Countdown Number",
 					disabled = isOff,
-					get = function() local d = GetDB(); return d and d.showCountdownNum ~= false end,
+					get = function()
+						local d = GetDB()
+						return d and d.showCountdownNum ~= false
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.showCountdownNum = v end; ApplyAll()
+						local d = GetDB()
+						if d then d.showCountdownNum = v end
+						ApplyAll()
 					end,
 				},
 				borderScale = {
-					order = 23, type = "range", name = "Blizzard Border Scale",
+					order = 23,
+					type = "range",
+					name = "Blizzard Border Scale",
 					desc = "Scale of the engine-rendered border around the icon. Set to 0 to disable it.",
-					min = 0, max = 5, step = 0.1, disabled = isOff,
-					get = function() local d = GetDB(); return d and d.borderScale or 2.5 end,
+					min = 0,
+					max = 5,
+					step = 0.1,
+					disabled = isOff,
+					get = function()
+						local d = GetDB()
+						return d and d.borderScale or 2.5
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.borderScale = v end; ApplyAll()
+						local d = GetDB()
+						if d then d.borderScale = v end
+						ApplyAll()
 					end,
 				},
 
 				-- ── Custom border ─────────────────────────────────────────
 				borderHeader = { order = 30, type = "header", name = "Custom Border" },
 				borderDesc = {
-					order = 31, type = "description",
+					order = 31,
+					type = "description",
 					name = "Adds a 1px colored border around each icon slot. "
-					    .. "Auto-color attempts to match the dispel type of your active harmful auras "
-					    .. "(Magic=blue, Poison=green, Curse=purple, Disease=brown). "
-					    .. "Falls back to Border Color if no dispel type is found.\n",
+						.. "Auto-color attempts to match the dispel type of your active harmful auras "
+						.. "(Magic=blue, Poison=green, Curse=purple, Disease=brown). "
+						.. "Falls back to Border Color if no dispel type is found.\n",
 				},
 				borderColor = {
-					order = 32, type = "color", name = "Border Color", hasAlpha = true,
+					order = 32,
+					type = "color",
+					name = "Border Color",
+					hasAlpha = true,
 					disabled = isOff,
 					get = function()
-						local d = GetDB(); local c = d and d.borderColor or {}
+						local d = GetDB()
+						local c = d and d.borderColor or {}
 						return c.r or 1, c.g or 0, c.b or 0, c.a or 1
 					end,
 					set = function(_, r, g, b, a)
-						local d = GetDB(); if not d then return end
+						local d = GetDB()
+						if not d then return end
 						if not d.borderColor then d.borderColor = {} end
 						d.borderColor.r, d.borderColor.g, d.borderColor.b, d.borderColor.a = r, g, b, a
 						RefreshPlayerBorderColors()
 					end,
 				},
 				autoColorBorder = {
-					order = 33, type = "toggle", name = "Auto-Color by Dispel Type",
+					order = 33,
+					type = "toggle",
+					name = "Auto-Color by Dispel Type",
 					desc = "Overrides Border Color based on the dispel type of your active debuffs. "
-					    .. "Best-effort: private auras are not directly readable by addons.",
+						.. "Best-effort: private auras are not directly readable by addons.",
 					disabled = isOff,
-					get = function() local d = GetDB(); return d and d.autoColorBorder end,
+					get = function()
+						local d = GetDB()
+						return d and d.autoColorBorder
+					end,
 					set = function(_, v)
-						local d = GetDB(); if d then d.autoColorBorder = v end
+						local d = GetDB()
+						if d then d.autoColorBorder = v end
 						RefreshPlayerBorderColors()
 					end,
 				},
@@ -628,93 +720,176 @@ VT:RegisterSubModule({
 				-- ── Other Tanks ───────────────────────────────────────────
 				tanksHeader = { order = 40, type = "header", name = "Other Tanks" },
 				tanksDesc = {
-					order = 41, type = "description",
-					name = "Show private auras of other tanks in your group (up to " .. MAX_TANKS .. " tanks). "
-					    .. "Each tank gets a row of icons stacked below the previous. "
-					    .. "Position with /moveui → Private Auras (Tanks).\n",
+					order = 41,
+					type = "description",
+					name = "Show private auras of other tanks in your group (up to "
+						.. MAX_TANKS
+						.. " tanks). "
+						.. "Each tank gets a row of icons stacked below the previous. "
+						.. "Position with /moveui → Private Auras (Tanks).\n",
 				},
 				tanksEnable = {
-					order = 42, type = "toggle", name = "Enable",
-					get = function() local d = GetTanksDB(); return d and d.enable end,
+					order = 42,
+					type = "toggle",
+					name = "Enable",
+					get = function()
+						local d = GetTanksDB()
+						return d and d.enable
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.enable = v end; ApplyTanks()
+						local d = GetTanksDB()
+						if d then d.enable = v end
+						ApplyTanks()
 					end,
 				},
 				tanksOnlyWhenTank = {
-					order = 42.5, type = "toggle", name = "Only When You Are Tank",
+					order = 42.5,
+					type = "toggle",
+					name = "Only When You Are Tank",
 					desc = "Hide other tanks' auras when your own role is not Tank (same as BigWigs/DBM behaviour).",
-					get = function() local d = GetTanksDB(); return d == nil or d.onlyWhenTank ~= false end,
+					get = function()
+						local d = GetTanksDB()
+						return d == nil or d.onlyWhenTank ~= false
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.onlyWhenTank = v end; ApplyTanks()
+						local d = GetTanksDB()
+						if d then d.onlyWhenTank = v end
+						ApplyTanks()
 					end,
 				},
 				tanksIconSize = {
-					order = 43, type = "range", name = "Icon Size",
-					min = 16, max = 96, step = 1, disabled = isTanksOff,
-					get = function() local d = GetTanksDB(); return d and d.iconSize or 32 end,
+					order = 43,
+					type = "range",
+					name = "Icon Size",
+					min = 16,
+					max = 96,
+					step = 1,
+					disabled = isTanksOff,
+					get = function()
+						local d = GetTanksDB()
+						return d and d.iconSize or 32
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.iconSize = v end; ApplyTanks()
+						local d = GetTanksDB()
+						if d then d.iconSize = v end
+						ApplyTanks()
 					end,
 				},
 				tanksMaxIcons = {
-					order = 44, type = "range", name = "Max Icons per Tank",
-					min = 1, max = MAX_SLOTS, step = 1, disabled = isTanksOff,
-					get = function() local d = GetTanksDB(); return d and d.maxIcons or 5 end,
+					order = 44,
+					type = "range",
+					name = "Max Icons per Tank",
+					min = 1,
+					max = MAX_SLOTS,
+					step = 1,
+					disabled = isTanksOff,
+					get = function()
+						local d = GetTanksDB()
+						return d and d.maxIcons or 5
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.maxIcons = v end; ApplyTanks()
+						local d = GetTanksDB()
+						if d then d.maxIcons = v end
+						ApplyTanks()
 					end,
 				},
 				tanksSpacing = {
-					order = 45, type = "range", name = "Spacing",
-					min = 0, max = 30, step = 1, disabled = isTanksOff,
-					get = function() local d = GetTanksDB(); return d and d.spacing or 4 end,
+					order = 45,
+					type = "range",
+					name = "Spacing",
+					min = 0,
+					max = 30,
+					step = 1,
+					disabled = isTanksOff,
+					get = function()
+						local d = GetTanksDB()
+						return d and d.spacing or 4
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.spacing = v end; LayoutTankSlots()
+						local d = GetTanksDB()
+						if d then d.spacing = v end
+						LayoutTankSlots()
 					end,
 				},
 				tanksGrowDir = {
-					order = 46, type = "select", name = "Icon Growth Direction",
+					order = 46,
+					type = "select",
+					name = "Icon Growth Direction",
 					desc = "Direction icons grow within each tank's row.",
 					values = { RIGHT = "Right", LEFT = "Left", UP = "Up", DOWN = "Down" },
 					disabled = isTanksOff,
-					get = function() local d = GetTanksDB(); return d and d.growDir or "RIGHT" end,
+					get = function()
+						local d = GetTanksDB()
+						return d and d.growDir or "RIGHT"
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.growDir = v end; LayoutTankSlots()
+						local d = GetTanksDB()
+						if d then d.growDir = v end
+						LayoutTankSlots()
 					end,
 				},
 				tanksShowCountdown = {
-					order = 47, type = "toggle", name = "Show Cooldown Swipe",
+					order = 47,
+					type = "toggle",
+					name = "Show Cooldown Swipe",
 					disabled = isTanksOff,
-					get = function() local d = GetTanksDB(); return d and d.showCountdown ~= false end,
+					get = function()
+						local d = GetTanksDB()
+						return d and d.showCountdown ~= false
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.showCountdown = v end; ApplyTanks()
+						local d = GetTanksDB()
+						if d then d.showCountdown = v end
+						ApplyTanks()
 					end,
 				},
 				tanksShowCountdownNum = {
-					order = 48, type = "toggle", name = "Show Countdown Number",
+					order = 48,
+					type = "toggle",
+					name = "Show Countdown Number",
 					disabled = isTanksOff,
-					get = function() local d = GetTanksDB(); return d and d.showCountdownNum ~= false end,
+					get = function()
+						local d = GetTanksDB()
+						return d and d.showCountdownNum ~= false
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.showCountdownNum = v end; ApplyTanks()
+						local d = GetTanksDB()
+						if d then d.showCountdownNum = v end
+						ApplyTanks()
 					end,
 				},
 				tanksBorderScale = {
-					order = 49, type = "range", name = "Blizzard Border Scale",
-					min = 0, max = 5, step = 0.1, disabled = isTanksOff,
-					get = function() local d = GetTanksDB(); return d and d.borderScale or 1 end,
+					order = 49,
+					type = "range",
+					name = "Blizzard Border Scale",
+					min = 0,
+					max = 5,
+					step = 0.1,
+					disabled = isTanksOff,
+					get = function()
+						local d = GetTanksDB()
+						return d and d.borderScale or 1
+					end,
 					set = function(_, v)
-						local d = GetTanksDB(); if d then d.borderScale = v end; ApplyTanks()
+						local d = GetTanksDB()
+						if d then d.borderScale = v end
+						ApplyTanks()
 					end,
 				},
 				tanksBorderColor = {
-					order = 50, type = "color", name = "Border Color", hasAlpha = true,
+					order = 50,
+					type = "color",
+					name = "Border Color",
+					hasAlpha = true,
 					disabled = isTanksOff,
 					get = function()
-						local d = GetTanksDB(); local c = d and d.borderColor or {}
+						local d = GetTanksDB()
+						local c = d and d.borderColor or {}
 						return c.r or 1, c.g or 0.5, c.b or 0, c.a or 1
 					end,
 					set = function(_, r, g, b, a)
-						local d = GetTanksDB(); if not d then return end
+						local d = GetTanksDB()
+						if not d then return end
 						if not d.borderColor then d.borderColor = {} end
 						d.borderColor.r, d.borderColor.g, d.borderColor.b, d.borderColor.a = r, g, b, a
 						RefreshTankBorderColors()
