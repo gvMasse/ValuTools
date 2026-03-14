@@ -10,12 +10,18 @@ local CreateFrame = CreateFrame
 P.ValuTools.customBG = { panels = {} }
 
 local PanelDefaults = {
-	enable       = true,
-	width        = 200,
-	height       = 100,
-	backdropR    = 0, backdropG = 0, backdropB = 0, backdropA = 0.5,
-	borderR      = 0, borderG   = 0, borderB   = 0, borderA   = 1,
-	strata       = "BACKGROUND",
+	enable = true,
+	width = 200,
+	height = 100,
+	backdropR = 0,
+	backdropG = 0,
+	backdropB = 0,
+	backdropA = 0.5,
+	borderR = 0,
+	borderG = 0,
+	borderB = 0,
+	borderA = 1,
+	strata = "BACKGROUND",
 	clickThrough = true,
 }
 
@@ -86,8 +92,11 @@ end
 
 local function UpdateAllPanels()
 	for name in pairs(E.db.ValuTools.customBG.panels) do
-		if not createdPanels[name] then CreatePanel(name)
-		else UpdatePanel(name) end
+		if not createdPanels[name] then
+			CreatePanel(name)
+		else
+			UpdatePanel(name)
+		end
 	end
 end
 
@@ -96,7 +105,9 @@ end
 ----------------------------------------------------------------
 local function CopyDefaults()
 	local t = {}
-	for k, v in pairs(PanelDefaults) do t[k] = v end
+	for k, v in pairs(PanelDefaults) do
+		t[k] = v
+	end
 	return t
 end
 
@@ -118,25 +129,52 @@ local function BuildPanelArgs()
 	for name in pairs(E.db.ValuTools.customBG.panels) do
 		local n = name -- upvalue capture
 		a["p_" .. n] = {
-			order = order, type = "group", name = n, inline = true,
+			order = order,
+			type = "group",
+			name = n,
+			inline = true,
 			args = {
 				enable = {
-					order = 1, type = "toggle", name = "Enable",
+					order = 1,
+					type = "toggle",
+					name = "Enable",
 					get = function() return E.db.ValuTools.customBG.panels[n].enable end,
-					set = function(_, v) E.db.ValuTools.customBG.panels[n].enable = v; UpdatePanel(n) end,
+					set = function(_, v)
+						E.db.ValuTools.customBG.panels[n].enable = v
+						UpdatePanel(n)
+					end,
 				},
 				width = {
-					order = 2, type = "range", name = "Width", min = 10, max = 2000, step = 0.5,
+					order = 2,
+					type = "range",
+					name = "Width",
+					min = 10,
+					max = 2000,
+					step = 0.5,
 					get = function() return E.db.ValuTools.customBG.panels[n].width end,
-					set = function(_, v) E.db.ValuTools.customBG.panels[n].width = v; UpdatePanel(n) end,
+					set = function(_, v)
+						E.db.ValuTools.customBG.panels[n].width = v
+						UpdatePanel(n)
+					end,
 				},
 				height = {
-					order = 3, type = "range", name = "Height", min = 10, max = 2000, step = 0.5,
+					order = 3,
+					type = "range",
+					name = "Height",
+					min = 10,
+					max = 2000,
+					step = 0.5,
 					get = function() return E.db.ValuTools.customBG.panels[n].height end,
-					set = function(_, v) E.db.ValuTools.customBG.panels[n].height = v; UpdatePanel(n) end,
+					set = function(_, v)
+						E.db.ValuTools.customBG.panels[n].height = v
+						UpdatePanel(n)
+					end,
 				},
 				backdrop = {
-					order = 4, type = "color", name = "Backdrop", hasAlpha = true,
+					order = 4,
+					type = "color",
+					name = "Backdrop",
+					hasAlpha = true,
 					get = function()
 						local d = E.db.ValuTools.customBG.panels[n]
 						return d.backdropR, d.backdropG, d.backdropB, d.backdropA
@@ -148,7 +186,10 @@ local function BuildPanelArgs()
 					end,
 				},
 				border = {
-					order = 5, type = "color", name = "Border", hasAlpha = true,
+					order = 5,
+					type = "color",
+					name = "Border",
+					hasAlpha = true,
 					get = function()
 						local d = E.db.ValuTools.customBG.panels[n]
 						return d.borderR, d.borderG, d.borderB, d.borderA
@@ -160,19 +201,32 @@ local function BuildPanelArgs()
 					end,
 				},
 				strata = {
-					order = 6, type = "select", name = "Strata",
+					order = 6,
+					type = "select",
+					name = "Strata",
 					values = { BACKGROUND = "Background", LOW = "Low", MEDIUM = "Medium", HIGH = "High" },
 					get = function() return E.db.ValuTools.customBG.panels[n].strata end,
-					set = function(_, v) E.db.ValuTools.customBG.panels[n].strata = v; UpdatePanel(n) end,
+					set = function(_, v)
+						E.db.ValuTools.customBG.panels[n].strata = v
+						UpdatePanel(n)
+					end,
 				},
 				clickThrough = {
-					order = 7, type = "toggle", name = "Click Through",
+					order = 7,
+					type = "toggle",
+					name = "Click Through",
 					get = function() return E.db.ValuTools.customBG.panels[n].clickThrough end,
-					set = function(_, v) E.db.ValuTools.customBG.panels[n].clickThrough = v; UpdatePanel(n) end,
+					set = function(_, v)
+						E.db.ValuTools.customBG.panels[n].clickThrough = v
+						UpdatePanel(n)
+					end,
 				},
 				delete = {
-					order = 8, type = "execute", name = "|cffff3333Delete|r",
-					confirm = true, confirmText = format("Delete panel '%s'?", n),
+					order = 8,
+					type = "execute",
+					name = "|cffff3333Delete|r",
+					confirm = true,
+					confirmText = format("Delete panel '%s'?", n),
 					func = function()
 						DeletePanel(n)
 						BuildPanelArgs()
@@ -189,29 +243,33 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
-	init = function()
-		CreateAllPanels()
-	end,
+	init = function() CreateAllPanels() end,
 
 	update = UpdateAllPanels,
 
 	options = function(args)
 		args.customBG = {
-			order = 4, type = "group", name = "Custom Backgrounds",
+			order = 4,
+			type = "group",
+			name = "Custom Backgrounds",
 			args = {
 				header = { order = 0, type = "header", name = "Custom Background Panels" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Create movable background panels with ElvUI styling. Position them with /moveui.\n",
 				},
 				newName = {
-					order = 2, type = "input", name = "New Panel Name",
+					order = 2,
+					type = "input",
+					name = "New Panel Name",
 					desc = "Type a name and press Enter to create a new panel.",
 					get = function() return "" end,
 					set = function(_, name)
 						if name == "" then return end
 						if E.db.ValuTools.customBG.panels[name] then
-							E:Print("Panel '" .. name .. "' already exists."); return
+							E:Print("Panel '" .. name .. "' already exists.")
+							return
 						end
 						E.db.ValuTools.customBG.panels[name] = CopyDefaults()
 						CreatePanel(name)

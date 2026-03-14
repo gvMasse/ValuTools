@@ -5,9 +5,7 @@ P.ValuTools.hideWQPopup = {
 	enable = false,
 }
 
-local function IsEnabled()
-	return E.db.ValuTools and E.db.ValuTools.hideWQPopup and E.db.ValuTools.hideWQPopup.enable
-end
+local function IsEnabled() return E.db.ValuTools and E.db.ValuTools.hideWQPopup and E.db.ValuTools.hideWQPopup.enable end
 
 ----------------------------------------------------------------
 -- Known banner / popup frame names to scan
@@ -32,8 +30,13 @@ local BANNER_FRAMES = {
 -- Name substrings that identify WQ-related frames in a broad UIParent scan.
 -- Used as a fallback when none of the above named frames exist.
 local WQ_FRAME_PATTERNS = {
-	"WQ", "WorldQuest", "BonusObj", "BonusBanner", "ContentToast",
-	"QuestBanner", "ObjectiveTracker.*Banner",
+	"WQ",
+	"WorldQuest",
+	"BonusObj",
+	"BonusBanner",
+	"ContentToast",
+	"QuestBanner",
+	"ObjectiveTracker.*Banner",
 }
 
 ----------------------------------------------------------------
@@ -45,12 +48,8 @@ local function ClearSuperTrack()
 	-- that cascade into QuestDataProvider.AcquirePin → SetPassThroughButtons.
 	if InCombatLockdown() then return end
 	pcall(C_SuperTrack.ClearSuperTrackedQuest)
-	if C_SuperTrack.ClearSuperTracking then
-		pcall(C_SuperTrack.ClearSuperTracking)
-	end
-	if C_SuperTrack.ClearSuperTrackedContent then
-		pcall(C_SuperTrack.ClearSuperTrackedContent)
-	end
+	if C_SuperTrack.ClearSuperTracking then pcall(C_SuperTrack.ClearSuperTracking) end
+	if C_SuperTrack.ClearSuperTrackedContent then pcall(C_SuperTrack.ClearSuperTrackedContent) end
 end
 
 local function GetTrackedQuestID()
@@ -95,9 +94,7 @@ end
 local function HideIfBanner(frame)
 	if not frame or not frame:IsShown() then return end
 	if frame.StopBanner then frame:StopBanner() end
-	if frame.PlayBanner or frame.StopBanner then
-		frame:Hide()
-	end
+	if frame.PlayBanner or frame.StopBanner then frame:Hide() end
 end
 
 -- Scan children (and grandchildren) of a frame for banner-style frames.
@@ -116,7 +113,7 @@ end
 
 -- Broad scan of all visible UIParent children — catches renamed/new frames.
 local function BroadScanForWQFrames()
-	for _, child in ipairs({UIParent:GetChildren()}) do
+	for _, child in ipairs({ UIParent:GetChildren() }) do
 		-- Some UIParent children are forbidden frames in 12.x; pcall guards IsShown/Hide.
 		pcall(function()
 			if child:IsShown() then
@@ -166,29 +163,21 @@ VT:RegisterSubModule({
 		-- 1) Remove world-quest watch immediately after the game adds it
 		if C_QuestLog and C_QuestLog.AddWorldQuestWatch then
 			hooksecurefunc(C_QuestLog, "AddWorldQuestWatch", function(questID)
-				if IsEnabled() then
-					C_Timer.After(0, function()
-						pcall(C_QuestLog.RemoveWorldQuestWatch, questID)
-					end)
-				end
+				if IsEnabled() then C_Timer.After(0, function() pcall(C_QuestLog.RemoveWorldQuestWatch, questID) end) end
 			end)
 		end
 
 		-- 2) Hook legacy SetSuperTrackedQuestID (pre-12.x)
 		if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
 			hooksecurefunc(C_SuperTrack, "SetSuperTrackedQuestID", function(questID)
-				if IsEnabled() and IsWorldQuest(questID) then
-					StartTicker()
-				end
+				if IsEnabled() and IsWorldQuest(questID) then StartTicker() end
 			end)
 		end
 
 		-- 3) Hook 12.x SetSuperTrackedContent
 		if C_SuperTrack and C_SuperTrack.SetSuperTrackedContent then
 			hooksecurefunc(C_SuperTrack, "SetSuperTrackedContent", function(_, id)
-				if IsEnabled() and IsWorldQuest(id) then
-					StartTicker()
-				end
+				if IsEnabled() and IsWorldQuest(id) then StartTicker() end
 			end)
 		end
 
@@ -197,9 +186,7 @@ VT:RegisterSubModule({
 			hooksecurefunc(QuestUtil, "TrackWorldQuest", function(questID)
 				if IsEnabled() then
 					StartTicker()
-					C_Timer.After(0, function()
-						pcall(C_QuestLog.RemoveWorldQuestWatch, questID)
-					end)
+					C_Timer.After(0, function() pcall(C_QuestLog.RemoveWorldQuestWatch, questID) end)
 				end
 			end)
 		end
@@ -216,13 +203,17 @@ VT:RegisterSubModule({
 					end
 				end)
 			end
-			if banner.Show then
-				hooksecurefunc(banner, "Show", function(self)
-					if IsEnabled() then self:Hide(); StartTicker() end
-				end)
-			end
+			if banner.Show then hooksecurefunc(banner, "Show", function(self)
+				if IsEnabled() then
+					self:Hide()
+					StartTicker()
+				end
+			end) end
 			pcall(banner.HookScript, banner, "OnShow", function(self)
-				if IsEnabled() then self:Hide(); StartTicker() end
+				if IsEnabled() then
+					self:Hide()
+					StartTicker()
+				end
 			end)
 		end
 
@@ -263,19 +254,14 @@ VT:RegisterSubModule({
 
 		ef:SetScript("OnEvent", function(_, event, questID)
 			if not IsEnabled() then return end
-			if event == "ZONE_CHANGED"
-					or event == "ZONE_CHANGED_NEW_AREA"
-					or event == "ZONE_CHANGED_INDOORS" then
+			if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED_INDOORS" then
 				PurgeWQWatches()
 				StartTicker()
-			elseif event == "QUEST_WATCH_LIST_CHANGED"
-					or event == "TRACKED_QUEST_LIST_CHANGED" then
+			elseif event == "QUEST_WATCH_LIST_CHANGED" or event == "TRACKED_QUEST_LIST_CHANGED" then
 				-- Fire next frame so Blizzard finishes adding before we remove
 				C_Timer.After(0, PurgeWQWatches)
 				StartTicker()
-			elseif event == "SUPER_TRACKING_CHANGED"
-					or event == "CONTENT_TRACKING_UPDATE"
-					or event == "AREA_POIS_UPDATED" then
+			elseif event == "SUPER_TRACKING_CHANGED" or event == "CONTENT_TRACKING_UPDATE" or event == "AREA_POIS_UPDATED" then
 				-- Always fire the ticker on these — covers 12.x tracking changes
 				C_Timer.After(0, PurgeWQWatches)
 				StartTicker()
@@ -314,16 +300,14 @@ VT:RegisterSubModule({
 			-- Hook individual toast children if the manager exists
 			local ctm = _G["ContentToastManagerFrame"]
 			if ctm then
-				for _, child in ipairs({ctm:GetChildren()}) do
+				for _, child in ipairs({ ctm:GetChildren() }) do
 					pcall(child.HookScript, child, "OnShow", function(self)
 						if IsEnabled() then self:Hide() end
 					end)
 				end
 			end
 			-- Purge any WQ watches that slipped through during login
-			if IsEnabled() then
-				C_Timer.After(2, PurgeWQWatches)
-			end
+			if IsEnabled() then C_Timer.After(2, PurgeWQWatches) end
 		end)
 	end,
 
@@ -335,12 +319,14 @@ VT:RegisterSubModule({
 			args = {
 				header = { order = 0, type = "header", name = "Hide World Quest Popups" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Suppress the auto-tracking popup and super-track that appears when entering a world quest area.\n"
-					    .. "Uses an aggressive 10-second scan (every 0.1s) after any zone change or WQ tracking event.\n",
+						.. "Uses an aggressive 10-second scan (every 0.1s) after any zone change or WQ tracking event.\n",
 				},
 				enable = {
-					order = 2, type = "toggle",
+					order = 2,
+					type = "toggle",
 					name = "Enable",
 					desc = "Prevent world quests from being auto-tracked when you enter their area.",
 					get = function() return E.db.ValuTools.hideWQPopup.enable end,

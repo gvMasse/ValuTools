@@ -17,9 +17,7 @@ local HISTORY_FRAMES = {
 	"LootRollHistoryFrame",
 }
 
-local function GetDB()
-	return E.db.ValuTools and E.db.ValuTools.lootRollHistory
-end
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.lootRollHistory end
 
 -- Set after ENCOUNTER_END so the first automatic appearance is suppressed.
 -- Cleared once the frame is auto-hidden; subsequent shows (user manually opening) pass through.
@@ -51,23 +49,26 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("ENCOUNTER_END")
 		ef:SetScript("OnEvent", function()
 			local db = GetDB()
-			if db and db.enable then
-				suppressNextShow = true
-			end
+			if db and db.enable then suppressNextShow = true end
 		end)
 	end,
 
 	options = function(args)
 		args.lootRollHistory = {
-			order = 14, type = "group", name = "Loot Roll History",
+			order = 14,
+			type = "group",
+			name = "Loot Roll History",
 			args = {
 				header = { order = 0, type = "header", name = "Loot Roll History" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Automatically close the loot roll history frame that opens after a boss fight.\n",
 				},
 				enable = {
-					order = 2, type = "toggle", name = "Enable",
+					order = 2,
+					type = "toggle",
+					name = "Enable",
 					get = function() return E.db.ValuTools.lootRollHistory.enable end,
 					set = function(_, v) E.db.ValuTools.lootRollHistory.enable = v end,
 				},

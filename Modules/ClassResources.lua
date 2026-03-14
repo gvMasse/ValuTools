@@ -36,23 +36,35 @@ end
 --               "stagger"  = 4 colours (low/medium/high/paused)
 ----------------------------------------------------------------
 local ResourceDefs = {
-	{ key="RUNES",           count=6,  label="DK: Runes",                   isRunes=true,
-	  colorStyle="binary",   colorMinLabel="On Cooldown",  colorMaxLabel="Available"  },
-	{ key="STAGGER",         count=10, label="Monk: Stagger",               isStagger=true,
-	  colorStyle="stagger"                                                             },
-	{ key="CHI",             count=5,  label="Monk: Chi",                   colorStyle="standard" },
-	{ key="HOLYPOWER",       count=5,  label="Paladin: Holy Power",         colorStyle="standard" },
-	{ key="SOULSHARDS",      count=5,  label="Warlock: Soul Shards",        colorStyle="standard" },
-	{ key="ARCANECHARGES",   count=4,  label="Mage: Arcane Charges",        colorStyle="standard" },
-	{ key="ESSENCE",         count=6,  label="Evoker: Essence",
-	  colorStyle="binary",   colorMinLabel="Recharging",   colorMaxLabel="Full"       },
-	{ key="COMBOPOINTS",     count=8,  label="Rogue/Druid: Combo Points",   colorStyle="standard" },
-	{ key="MAELSTROMWEAPON", count=10, label="Shaman (Enh): Maelstrom Weapon",
-	  isMaelstrom=true, colorStyle="standard" },
+	{
+		key = "RUNES",
+		count = 6,
+		label = "DK: Runes",
+		isRunes = true,
+		colorStyle = "binary",
+		colorMinLabel = "On Cooldown",
+		colorMaxLabel = "Available",
+	},
+	{
+		key = "STAGGER",
+		count = 10,
+		label = "Monk: Stagger",
+		isStagger = true,
+		colorStyle = "stagger",
+	},
+	{ key = "CHI", count = 5, label = "Monk: Chi", colorStyle = "standard" },
+	{ key = "HOLYPOWER", count = 5, label = "Paladin: Holy Power", colorStyle = "standard" },
+	{ key = "SOULSHARDS", count = 5, label = "Warlock: Soul Shards", colorStyle = "standard" },
+	{ key = "ARCANECHARGES", count = 4, label = "Mage: Arcane Charges", colorStyle = "standard" },
+	{ key = "ESSENCE", count = 6, label = "Evoker: Essence", colorStyle = "binary", colorMinLabel = "Recharging", colorMaxLabel = "Full" },
+	{ key = "COMBOPOINTS", count = 8, label = "Rogue/Druid: Combo Points", colorStyle = "standard" },
+	{ key = "MAELSTROMWEAPON", count = 10, label = "Shaman (Enh): Maelstrom Weapon", isMaelstrom = true, colorStyle = "standard" },
 }
 
 local DefByKey = {}
-for _, def in ipairs(ResourceDefs) do DefByKey[def.key] = def end
+for _, def in ipairs(ResourceDefs) do
+	DefByKey[def.key] = def
+end
 
 ----------------------------------------------------------------
 -- Class → resource mapping
@@ -60,22 +72,22 @@ for _, def in ipairs(ResourceDefs) do DefByKey[def.key] = def end
 local PowerMap = {}
 if E.Retail then
 	local PT = Enum.PowerType
-	PowerMap.DEATHKNIGHT = { resourceKey="RUNES" }
+	PowerMap.DEATHKNIGHT = { resourceKey = "RUNES" }
 	PowerMap.MONK = {
 		specMap = {
-			[1] = { resourceKey="STAGGER" },
-			[3] = { resourceKey="CHI", powerType=PT.Chi },
+			[1] = { resourceKey = "STAGGER" },
+			[3] = { resourceKey = "CHI", powerType = PT.Chi },
 		},
 	}
-	PowerMap.PALADIN     = { resourceKey="HOLYPOWER",     powerType=PT.HolyPower     }
-	PowerMap.WARLOCK     = { resourceKey="SOULSHARDS",    powerType=PT.SoulShards    }
-	PowerMap.MAGE        = { resourceKey="ARCANECHARGES", powerType=PT.ArcaneCharges }
-	PowerMap.EVOKER      = { resourceKey="ESSENCE",       powerType=PT.Essence       }
-	PowerMap.ROGUE       = { resourceKey="COMBOPOINTS",   powerType=PT.ComboPoints   }
-	PowerMap.DRUID       = { resourceKey="COMBOPOINTS",   powerType=PT.ComboPoints,  formRestrict=2 }
-	PowerMap.SHAMAN      = {
+	PowerMap.PALADIN = { resourceKey = "HOLYPOWER", powerType = PT.HolyPower }
+	PowerMap.WARLOCK = { resourceKey = "SOULSHARDS", powerType = PT.SoulShards }
+	PowerMap.MAGE = { resourceKey = "ARCANECHARGES", powerType = PT.ArcaneCharges }
+	PowerMap.EVOKER = { resourceKey = "ESSENCE", powerType = PT.Essence }
+	PowerMap.ROGUE = { resourceKey = "COMBOPOINTS", powerType = PT.ComboPoints }
+	PowerMap.DRUID = { resourceKey = "COMBOPOINTS", powerType = PT.ComboPoints, formRestrict = 2 }
+	PowerMap.SHAMAN = {
 		specMap = {
-			[2] = { resourceKey="MAELSTROMWEAPON" },  -- Enhancement only
+			[2] = { resourceKey = "MAELSTROMWEAPON" }, -- Enhancement only
 		},
 	}
 end
@@ -83,57 +95,69 @@ end
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
-P.ValuTools.classResources      = { enable=false, formRestrict=false }
+P.ValuTools.classResources = { enable = false, formRestrict = false }
 P.ValuTools.classResourceConfig = {}
 
 -- Monk-only stagger info overlay (tick damage text + stagger percent text)
 P.ValuTools.monkStagger = {
-	enable          = false,
+	enable = false,
 	-- Tick damage text (stagger pool / 10)
-	showTick        = true,
-	tickFontSize    = 13,
-	tickAnchorPt    = "CENTER",
-	tickOffsetX     = 0,
-	tickOffsetY     = 10,
-	tickR = 1.0, tickG = 0.85, tickB = 0.0,
+	showTick = true,
+	tickFontSize = 13,
+	tickAnchorPt = "CENTER",
+	tickOffsetX = 0,
+	tickOffsetY = 10,
+	tickR = 1.0,
+	tickG = 0.85,
+	tickB = 0.0,
 	-- Stagger percent text (stagger / maxHP * 100, 1 decimal, no % sign)
-	showPct         = true,
-	pctFontSize     = 13,
-	pctAnchorPt     = "CENTER",
-	pctOffsetX      = 0,
-	pctOffsetY      = -10,
-	pctR = 1.0, pctG = 1.0, pctB = 1.0,
+	showPct = true,
+	pctFontSize = 13,
+	pctAnchorPt = "CENTER",
+	pctOffsetX = 0,
+	pctOffsetY = -10,
+	pctR = 1.0,
+	pctG = 1.0,
+	pctB = 1.0,
 	-- Suppress PERIODIC_DAMAGE_PLAYER floating combat text (stagger ticks)
 	blockBattleText = false,
 }
 
 local RESOURCE_DEFAULTS = {
-	mode      = "separated",
+	mode = "separated",
 	-- bar mode
-	barWidth  = 150, barHeight = 16, showTicks = true,
+	barWidth = 150,
+	barHeight = 16,
+	showTicks = true,
 	-- separated mode
-	width     = 28,  height    = 28, spacing   = 2,
+	width = 28,
+	height = 28,
+	spacing = 2,
 	-- common
-	orientation   = "HORIZONTAL",
+	orientation = "HORIZONTAL",
 	fillDirection = "HORIZONTAL",
-	showLabel     = false,
+	showLabel = false,
 	-- label text position / size (separated mode)
-	labelAnchor   = "CENTER",
-	labelOffsetX  = 0,
-	labelOffsetY  = 0,
+	labelAnchor = "CENTER",
+	labelOffsetX = 0,
+	labelOffsetY = 0,
 	labelFontSize = 10,
 	-- colours (semantics vary by colorStyle)
-	colorDefaultR=0.9, colorDefaultG=0.1,  colorDefaultB=0.1,
-	colorNearMaxR=1.0, colorNearMaxG=0.65, colorNearMaxB=0.0,
-	colorMaxR=0.0,     colorMaxG=1.0,      colorMaxB=0.0,
+	colorDefaultR = 0.9,
+	colorDefaultG = 0.1,
+	colorDefaultB = 0.1,
+	colorNearMaxR = 1.0,
+	colorNearMaxG = 0.65,
+	colorNearMaxB = 0.0,
+	colorMaxR = 0.0,
+	colorMaxG = 1.0,
+	colorMaxB = 0.0,
 }
 
 ----------------------------------------------------------------
 -- DB helpers
 ----------------------------------------------------------------
-local function GetGlobalDB()
-	return E.db.ValuTools and E.db.ValuTools.classResources
-end
+local function GetGlobalDB() return E.db.ValuTools and E.db.ValuTools.classResources end
 
 local function GetMonkStaggerDB()
 	if not E.db.ValuTools then return nil end
@@ -150,31 +174,47 @@ end
 
 local function GetResourceDB(key)
 	if not E.db.ValuTools then return nil end
-	if not E.db.ValuTools.classResourceConfig then
-		E.db.ValuTools.classResourceConfig = {}
-	end
+	if not E.db.ValuTools.classResourceConfig then E.db.ValuTools.classResourceConfig = {} end
 	local t = E.db.ValuTools.classResourceConfig
 	if not t[key] then
 		local d = RESOURCE_DEFAULTS
 		t[key] = {
-			mode=d.mode, barWidth=d.barWidth, barHeight=d.barHeight, showTicks=d.showTicks,
-			width=d.width, height=d.height, spacing=d.spacing,
-			orientation=d.orientation, fillDirection=d.fillDirection, showLabel=d.showLabel,
-			labelAnchor=d.labelAnchor, labelOffsetX=d.labelOffsetX, labelOffsetY=d.labelOffsetY, labelFontSize=d.labelFontSize,
-			colorDefaultR=d.colorDefaultR, colorDefaultG=d.colorDefaultG, colorDefaultB=d.colorDefaultB,
-			colorNearMaxR=d.colorNearMaxR, colorNearMaxG=d.colorNearMaxG, colorNearMaxB=d.colorNearMaxB,
-			colorMaxR=d.colorMaxR,         colorMaxG=d.colorMaxG,         colorMaxB=d.colorMaxB,
+			mode = d.mode,
+			barWidth = d.barWidth,
+			barHeight = d.barHeight,
+			showTicks = d.showTicks,
+			width = d.width,
+			height = d.height,
+			spacing = d.spacing,
+			orientation = d.orientation,
+			fillDirection = d.fillDirection,
+			showLabel = d.showLabel,
+			labelAnchor = d.labelAnchor,
+			labelOffsetX = d.labelOffsetX,
+			labelOffsetY = d.labelOffsetY,
+			labelFontSize = d.labelFontSize,
+			colorDefaultR = d.colorDefaultR,
+			colorDefaultG = d.colorDefaultG,
+			colorDefaultB = d.colorDefaultB,
+			colorNearMaxR = d.colorNearMaxR,
+			colorNearMaxG = d.colorNearMaxG,
+			colorNearMaxB = d.colorNearMaxB,
+			colorMaxR = d.colorMaxR,
+			colorMaxG = d.colorMaxG,
+			colorMaxB = d.colorMaxB,
 		}
 	end
 	local entry = t[key]
 	-- Lazy-add fields that may be missing from old saved data
 	if entry.fillDirection == nil then entry.fillDirection = RESOURCE_DEFAULTS.fillDirection end
-	if entry.labelAnchor   == nil then entry.labelAnchor   = RESOURCE_DEFAULTS.labelAnchor   end
-	if entry.labelOffsetX  == nil then entry.labelOffsetX  = RESOURCE_DEFAULTS.labelOffsetX  end
-	if entry.labelOffsetY  == nil then entry.labelOffsetY  = RESOURCE_DEFAULTS.labelOffsetY  end
-	if entry.labelFontSize == nil then entry.labelFontSize = RESOURCE_DEFAULTS.labelFontSize  end
+	if entry.labelAnchor == nil then entry.labelAnchor = RESOURCE_DEFAULTS.labelAnchor end
+	if entry.labelOffsetX == nil then entry.labelOffsetX = RESOURCE_DEFAULTS.labelOffsetX end
+	if entry.labelOffsetY == nil then entry.labelOffsetY = RESOURCE_DEFAULTS.labelOffsetY end
+	if entry.labelFontSize == nil then entry.labelFontSize = RESOURCE_DEFAULTS.labelFontSize end
 	if key == "STAGGER" and entry.colorPausedR == nil then
-		entry.colorPausedR = 0.5; entry.colorPausedG = 0.5; entry.colorPausedB = 0.5
+		entry.colorPausedR = 0.5
+		entry.colorPausedG = 0.5
+		entry.colorPausedB = 0.5
 	end
 	return entry
 end
@@ -210,9 +250,7 @@ local function ShouldShow()
 	local key = GetCurrentResourceKey()
 	if not key then return false end
 	local base = PowerMap[E.myclass]
-	if base and base.formRestrict and gdb.formRestrict then
-		return GetShapeshiftForm() == base.formRestrict
-	end
+	if base and base.formRestrict and gdb.formRestrict then return GetShapeshiftForm() == base.formRestrict end
 	return true
 end
 
@@ -221,7 +259,7 @@ end
 ----------------------------------------------------------------
 local function GetStateColor(cur, mx, rdb)
 	if not rdb then return 0.9, 0.1, 0.1 end
-	if cur >= mx     then return rdb.colorMaxR,     rdb.colorMaxG,     rdb.colorMaxB     end
+	if cur >= mx then return rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB end
 	if cur >= mx - 1 then return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB end
 	return rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB
 end
@@ -233,30 +271,41 @@ end
 
 local function GetStaggerColor(pct, rdb)
 	if not rdb then return 0.5, 0.5, 0.5 end
-	if pct <= 0  then return rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5 end
-	if pct >= 60 then return rdb.colorMaxR,     rdb.colorMaxG,     rdb.colorMaxB     end
+	if pct <= 0 then return rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5 end
+	if pct >= 60 then return rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB end
 	if pct >= 30 then return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB end
 	return rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB
 end
 
 local ANCHORS9 = {
-	TOPLEFT="Top Left", TOP="Top", TOPRIGHT="Top Right",
-	LEFT="Left", CENTER="Center", RIGHT="Right",
-	BOTTOMLEFT="Bottom Left", BOTTOM="Bottom", BOTTOMRIGHT="Bottom Right",
+	TOPLEFT = "Top Left",
+	TOP = "Top",
+	TOPRIGHT = "Top Right",
+	LEFT = "Left",
+	CENTER = "Center",
+	RIGHT = "Right",
+	BOTTOMLEFT = "Bottom Left",
+	BOTTOM = "Bottom",
+	BOTTOMRIGHT = "Bottom Right",
 }
 
 local function FormatShortNumber(n)
-	if n >= 1e9 then return string.format("%.1fb", n / 1e9)
-	elseif n >= 1e6 then return string.format("%.1fm", n / 1e6)
-	elseif n >= 1e3 then return string.format("%.0fk", n / 1e3)
-	else return tostring(math.floor(n)) end
+	if n >= 1e9 then
+		return string.format("%.1fb", n / 1e9)
+	elseif n >= 1e6 then
+		return string.format("%.1fm", n / 1e6)
+	elseif n >= 1e3 then
+		return string.format("%.0fk", n / 1e3)
+	else
+		return tostring(math.floor(n))
+	end
 end
 
 -- Maelstrom Weapon: nearMax = 5+ stacks (spendable threshold), max = 10
 local function GetMaelstromColor(stacks, maxStacks, rdb)
 	if not rdb then return 0.9, 0.1, 0.1 end
-	if stacks >= maxStacks then return rdb.colorMaxR,     rdb.colorMaxG,     rdb.colorMaxB     end
-	if stacks >= 5         then return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB end
+	if stacks >= maxStacks then return rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB end
+	if stacks >= 5 then return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB end
 	return rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB
 end
 
@@ -268,10 +317,10 @@ end
 local function SetFillAnchors(fill, seg, fillHoriz)
 	fill:ClearAllPoints()
 	if fillHoriz then
-		fill:SetPoint("TOPLEFT",    seg, "TOPLEFT",    1, -1)
-		fill:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 1,  1)
+		fill:SetPoint("TOPLEFT", seg, "TOPLEFT", 1, -1)
+		fill:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 1, 1)
 	else
-		fill:SetPoint("BOTTOMLEFT",  seg, "BOTTOMLEFT",  1,  1)
+		fill:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 1, 1)
 		fill:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", -1, 1)
 	end
 end
@@ -281,10 +330,14 @@ local function UpdateSegmentFill(seg, pct, r, g, b, fillHoriz)
 	if not fill then return end
 	fill:SetVertexColor(r, g, b, 1)
 	if pct <= 0 then
-		if fillHoriz then fill:SetWidth(0.1) else fill:SetHeight(0.1) end
+		if fillHoriz then
+			fill:SetWidth(0.1)
+		else
+			fill:SetHeight(0.1)
+		end
 	else
 		if fillHoriz then
-			fill:SetWidth(max(0.1,  (seg:GetWidth()  - 2) * pct))
+			fill:SetWidth(max(0.1, (seg:GetWidth() - 2) * pct))
 		else
 			fill:SetHeight(max(0.1, (seg:GetHeight() - 2) * pct))
 		end
@@ -313,21 +366,21 @@ local function CreateSegment(parent)
 		t:SetTexture(E.media.blankTex)
 		return t
 	end
-	local top    = MakeBorderLine()
-	top:SetPoint("TOPLEFT",     seg, "TOPLEFT",     0,  0)
-	top:SetPoint("TOPRIGHT",    seg, "TOPRIGHT",    0,  0)
+	local top = MakeBorderLine()
+	top:SetPoint("TOPLEFT", seg, "TOPLEFT", 0, 0)
+	top:SetPoint("TOPRIGHT", seg, "TOPRIGHT", 0, 0)
 	top:SetHeight(1)
 	local bottom = MakeBorderLine()
-	bottom:SetPoint("BOTTOMLEFT",  seg, "BOTTOMLEFT",  0,  0)
-	bottom:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", 0,  0)
+	bottom:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 0, 0)
+	bottom:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", 0, 0)
 	bottom:SetHeight(1)
-	local left   = MakeBorderLine()
-	left:SetPoint("TOPLEFT",    seg, "TOPLEFT",    0,  0)
-	left:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 0,  0)
+	local left = MakeBorderLine()
+	left:SetPoint("TOPLEFT", seg, "TOPLEFT", 0, 0)
+	left:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 0, 0)
 	left:SetWidth(1)
-	local right  = MakeBorderLine()
-	right:SetPoint("TOPRIGHT",    seg, "TOPRIGHT",    0,  0)
-	right:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", 0,  0)
+	local right = MakeBorderLine()
+	right:SetPoint("TOPRIGHT", seg, "TOPRIGHT", 0, 0)
+	right:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", 0, 0)
 	right:SetWidth(1)
 	seg.vtBorders = { top = top, bottom = bottom, left = left, right = right }
 
@@ -346,45 +399,47 @@ end
 -- Container + caches
 ----------------------------------------------------------------
 local container
-local origCombatTextOnEvent  -- saved when battle-text blocking is active
-local combatTextHookedFrame  -- frame whose GetScript was hooked (for restoration)
+local origCombatTextOnEvent -- saved when battle-text blocking is active
+local combatTextHookedFrame -- frame whose GetScript was hooked (for restoration)
 
 -- Stagger spell IDs (Light / Moderate / Heavy Stagger periodic bleed)
-local STAGGER_SPELLS      = { [124273]=true, [124274]=true, [124275]=true }
-local staggerSuppressUntil = 0  -- suppress combat text until this GetTime() value
-local clueFrame                -- COMBAT_LOG_EVENT_UNFILTERED listener
-local segCache = {}   -- [key] = { seg, ... }
-local barCache = {}   -- [key] = { frame, fill, ticks={} }
+local STAGGER_SPELLS = { [124273] = true, [124274] = true, [124275] = true }
+local staggerSuppressUntil = 0 -- suppress combat text until this GetTime() value
+local clueFrame -- COMBAT_LOG_EVENT_UNFILTERED listener
+local segCache = {} -- [key] = { seg, ... }
+local barCache = {} -- [key] = { frame, fill, ticks={} }
 
-local activeKey  = nil
-local activeMode = nil   -- "bar" | "separated"
+local activeKey = nil
+local activeMode = nil -- "bar" | "separated"
 local activeSegs = nil
-local activeBar  = nil
+local activeBar = nil
 
 local function HideActive()
 	if activeSegs then
-		for _, seg in ipairs(activeSegs) do seg:Hide() end
+		for _, seg in ipairs(activeSegs) do
+			seg:Hide()
+		end
 		activeSegs = nil
 	end
 	if activeBar then
 		activeBar.frame:Hide()
-		for _, tick in ipairs(activeBar.ticks) do tick:Hide() end
+		for _, tick in ipairs(activeBar.ticks) do
+			tick:Hide()
+		end
 		activeBar = nil
 	end
-	activeKey  = nil
+	activeKey = nil
 	activeMode = nil
 end
 
 local function GetOrCreateSegs(key, def)
-	if not segCache[key] then
-		segCache[key] = {}
-	end
+	if not segCache[key] then segCache[key] = {} end
 	local segs = segCache[key]
 	-- Determine needed count: max of the static definition and the current
 	-- UnitPowerMax so talent-based increases (e.g. Ascension → 6 Chi) are covered.
-	local pt      = GetCurrentPowerType()
-	local dynMax  = (pt and UnitPowerMax("player", pt)) or 0
-	local needed  = max(def.count, dynMax)
+	local pt = GetCurrentPowerType()
+	local dynMax = (pt and UnitPowerMax("player", pt)) or 0
+	local needed = max(def.count, dynMax)
 	while #segs < needed do
 		segs[#segs + 1] = CreateSegment(container)
 	end
@@ -397,8 +452,8 @@ local function GetOrCreateBar(key)
 
 		local fill = bf:CreateTexture(nil, "ARTWORK")
 		fill:SetTexture(E.media.blankTex)
-		fill:SetPoint("TOPLEFT",    bf, "TOPLEFT",    1, -1)
-		fill:SetPoint("BOTTOMLEFT", bf, "BOTTOMLEFT", 1,  1)
+		fill:SetPoint("TOPLEFT", bf, "TOPLEFT", 1, -1)
+		fill:SetPoint("BOTTOMLEFT", bf, "BOTTOMLEFT", 1, 1)
 		fill:SetWidth(0.1)
 		bf.fill = fill
 		bf.ticks = {}
@@ -409,27 +464,27 @@ local function GetOrCreateBar(key)
 			t:SetTexture(E.media.blankTex)
 			return t
 		end
-		local top    = MakeBorderLine()
-		top:SetPoint("TOPLEFT",     bf, "TOPLEFT",     0,  0)
-		top:SetPoint("TOPRIGHT",    bf, "TOPRIGHT",    0,  0)
+		local top = MakeBorderLine()
+		top:SetPoint("TOPLEFT", bf, "TOPLEFT", 0, 0)
+		top:SetPoint("TOPRIGHT", bf, "TOPRIGHT", 0, 0)
 		top:SetHeight(1)
 		local bottom = MakeBorderLine()
-		bottom:SetPoint("BOTTOMLEFT",  bf, "BOTTOMLEFT",  0,  0)
-		bottom:SetPoint("BOTTOMRIGHT", bf, "BOTTOMRIGHT", 0,  0)
+		bottom:SetPoint("BOTTOMLEFT", bf, "BOTTOMLEFT", 0, 0)
+		bottom:SetPoint("BOTTOMRIGHT", bf, "BOTTOMRIGHT", 0, 0)
 		bottom:SetHeight(1)
-		local left   = MakeBorderLine()
-		left:SetPoint("TOPLEFT",    bf, "TOPLEFT",    0,  0)
-		left:SetPoint("BOTTOMLEFT", bf, "BOTTOMLEFT", 0,  0)
+		local left = MakeBorderLine()
+		left:SetPoint("TOPLEFT", bf, "TOPLEFT", 0, 0)
+		left:SetPoint("BOTTOMLEFT", bf, "BOTTOMLEFT", 0, 0)
 		left:SetWidth(1)
-		local right  = MakeBorderLine()
-		right:SetPoint("TOPRIGHT",    bf, "TOPRIGHT",    0,  0)
-		right:SetPoint("BOTTOMRIGHT", bf, "BOTTOMRIGHT", 0,  0)
+		local right = MakeBorderLine()
+		right:SetPoint("TOPRIGHT", bf, "TOPRIGHT", 0, 0)
+		right:SetPoint("BOTTOMRIGHT", bf, "BOTTOMRIGHT", 0, 0)
 		right:SetWidth(1)
 		bf.vtBorders = { top = top, bottom = bottom, left = left, right = right }
 
 		VT:ApplySegmentStyle(bf)
 
-		barCache[key] = { frame=bf, fill=fill, ticks=bf.ticks }
+		barCache[key] = { frame = bf, fill = fill, ticks = bf.ticks }
 	end
 	return barCache[key]
 end
@@ -438,9 +493,9 @@ end
 -- Bar mode: tick marks
 ----------------------------------------------------------------
 local function ApplyBarTicks(bar, numDivisions, rdb)
-	local bf        = bar.frame
+	local bf = bar.frame
 	local showTicks = rdb.showTicks ~= false
-	local barW      = (rdb.barWidth or 150) - 2
+	local barW = (rdb.barWidth or 150) - 2
 
 	for i = 1, numDivisions - 1 do
 		local tick = bar.ticks[i]
@@ -452,8 +507,8 @@ local function ApplyBarTicks(bar, numDivisions, rdb)
 		end
 		local x = 1 + (i / numDivisions) * barW
 		tick:ClearAllPoints()
-		tick:SetPoint("TOPLEFT",    bf, "TOPLEFT",    x, -1)
-		tick:SetPoint("BOTTOMLEFT", bf, "BOTTOMLEFT", x,  1)
+		tick:SetPoint("TOPLEFT", bf, "TOPLEFT", x, -1)
+		tick:SetPoint("BOTTOMLEFT", bf, "BOTTOMLEFT", x, 1)
 		tick:SetShown(showTicks)
 	end
 	for i = numDivisions, #bar.ticks do
@@ -466,12 +521,12 @@ end
 ----------------------------------------------------------------
 local function LayoutSegs(key, def, rdb)
 	if not activeSegs or activeKey ~= key then return end
-	local w           = rdb.width   or 28
-	local h           = rdb.height  or 28
-	local spacing     = rdb.spacing or 0
+	local w = rdb.width or 28
+	local h = rdb.height or 28
+	local spacing = rdb.spacing or 0
 	local layoutHoriz = rdb.orientation == "HORIZONTAL"
-	local fillHoriz   = (rdb.fillDirection or "HORIZONTAL") == "HORIZONTAL"
-	local count       = #activeSegs
+	local fillHoriz = (rdb.fillDirection or "HORIZONTAL") == "HORIZONTAL"
+	local count = #activeSegs
 
 	local totalW = layoutHoriz and (w * count + spacing * (count - 1)) or w
 	local totalH = layoutHoriz and h or (h * count + spacing * (count - 1))
@@ -498,7 +553,7 @@ local function LayoutSegs(key, def, rdb)
 				local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
 				seg.label:SetFont(font, rdb.labelFontSize or 10, "OUTLINE")
 				seg.label:ClearAllPoints()
-				local lbA = rdb.labelAnchor  or "CENTER"
+				local lbA = rdb.labelAnchor or "CENTER"
 				local lbX = rdb.labelOffsetX or 0
 				local lbY = rdb.labelOffsetY or 0
 				seg.label:SetPoint(lbA, seg, lbA, lbX, lbY)
@@ -515,11 +570,11 @@ end
 -- visible ones so the bar is centered correctly under the mover.
 local function ApplyVisibleLayout(rdb)
 	if not activeSegs or not rdb then return end
-	local w        = rdb.width    or 28
-	local h        = rdb.height   or 28
-	local spacing  = rdb.spacing  or 0
-	local layoutH  = rdb.orientation == "HORIZONTAL"
-	local fillH    = (rdb.fillDirection or "HORIZONTAL") == "HORIZONTAL"
+	local w = rdb.width or 28
+	local h = rdb.height or 28
+	local spacing = rdb.spacing or 0
+	local layoutH = rdb.orientation == "HORIZONTAL"
+	local fillH = (rdb.fillDirection or "HORIZONTAL") == "HORIZONTAL"
 
 	-- Collect segments that are currently shown, in order
 	local visSegs = {}
@@ -554,8 +609,8 @@ end
 local function LayoutBar(key, def, rdb)
 	if not activeBar or activeKey ~= key then return end
 	local bf = activeBar.frame
-	local w  = rdb.barWidth  or 150
-	local h  = rdb.barHeight or 16
+	local w = rdb.barWidth or 150
+	local h = rdb.barHeight or 16
 	bf:SetSize(w, h)
 	container:SetSize(w, h)
 	bf:ClearAllPoints()
@@ -575,58 +630,51 @@ local function UpdateSepPower(def, rdb)
 		for i = 1, 6 do
 			local start, duration, runeReady = GetRuneCooldown(i)
 			if runeReady then
-				runeData[i] = { pct=1, ready=true }
+				runeData[i] = { pct = 1, ready = true }
 			elseif start and duration and duration > 0 then
-				runeData[i] = { pct=(GetTime()-start)/duration }
+				runeData[i] = { pct = (GetTime() - start) / duration }
 			else
-				runeData[i] = { pct=0 }
+				runeData[i] = { pct = 0 }
 			end
 		end
 		for i = 1, 6 do
 			local seg = activeSegs[i]
 			if seg then
-				local rd    = runeData[i]
-				local r,g,b = GetBinaryColor(rd.ready, rdb)
+				local rd = runeData[i]
+				local r, g, b = GetBinaryColor(rd.ready, rdb)
 				UpdateSegmentFill(seg, rd.pct, r, g, b, fillHoriz)
 			end
 		end
-
 	elseif def.isStagger then
 		local stagger = UnitStagger("player") or 0
-		local maxHP   = max(1, UnitHealthMax("player") or 1)
-		local pct     = stagger / maxHP * 100
-		local r,g,b   = GetStaggerColor(pct, rdb)
-		local filled  = floor(pct / 10)
+		local maxHP = max(1, UnitHealthMax("player") or 1)
+		local pct = stagger / maxHP * 100
+		local r, g, b = GetStaggerColor(pct, rdb)
+		local filled = floor(pct / 10)
 		for i = 1, 10 do
 			local seg = activeSegs[i]
-			if seg then
-				UpdateSegmentFill(seg, (i <= filled) and 1 or 0, r, g, b, fillHoriz)
-			end
+			if seg then UpdateSegmentFill(seg, (i <= filled) and 1 or 0, r, g, b, fillHoriz) end
 		end
-
 	elseif def.isMaelstrom then
-		local stacks  = GetMaelstromStacks()
+		local stacks = GetMaelstromStacks()
 		local r, g, b = GetMaelstromColor(stacks, def.count, rdb)
 		for i = 1, def.count do
 			local seg = activeSegs[i]
-			if seg then
-				UpdateSegmentFill(seg, (i <= stacks) and 1 or 0, r, g, b, fillHoriz)
-			end
+			if seg then UpdateSegmentFill(seg, (i <= stacks) and 1 or 0, r, g, b, fillHoriz) end
 		end
-
 	elseif def.colorStyle == "binary" then
 		-- Essence and similar: discrete, binary colour
 		local pt = GetCurrentPowerType()
 		if not pt then return end
-		local cur    = UnitPower("player", pt)
+		local cur = UnitPower("player", pt)
 		local maxRes = max(1, UnitPowerMax("player", pt))
 		for i = 1, #activeSegs do
 			local seg = activeSegs[i]
 			if seg then
 				if i <= maxRes then
 					seg:Show()
-					local on    = (i <= cur)
-					local r,g,b = GetBinaryColor(on, rdb)
+					local on = (i <= cur)
+					local r, g, b = GetBinaryColor(on, rdb)
 					UpdateSegmentFill(seg, on and 1 or 0, r, g, b, fillHoriz)
 				else
 					seg:Hide()
@@ -634,14 +682,13 @@ local function UpdateSepPower(def, rdb)
 			end
 		end
 		ApplyVisibleLayout(rdb)
-
 	else
 		-- Standard 3-colour discrete
 		local pt = GetCurrentPowerType()
 		if not pt then return end
-		local cur    = UnitPower("player", pt)
+		local cur = UnitPower("player", pt)
 		local maxRes = max(1, UnitPowerMax("player", pt))
-		local r,g,b  = GetStateColor(cur, maxRes, rdb)
+		local r, g, b = GetStateColor(cur, maxRes, rdb)
 		for i = 1, #activeSegs do
 			local seg = activeSegs[i]
 			if seg then
@@ -664,7 +711,7 @@ end
 ----------------------------------------------------------------
 local function UpdateBarPower(def, rdb)
 	if not activeBar then return end
-	local bf   = activeBar.frame
+	local bf = activeBar.frame
 	local barW = (rdb.barWidth or 150) - 2
 
 	local fillPct, r, g, b
@@ -676,40 +723,36 @@ local function UpdateBarPower(def, rdb)
 			local _, _, runeReady = GetRuneCooldown(i)
 			if runeReady then readyCount = readyCount + 1 end
 		end
-		fillPct      = readyCount / 6
-		r, g, b      = rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB
+		fillPct = readyCount / 6
+		r, g, b = rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB
 		numDivisions = 6
-
 	elseif def.isStagger then
 		local stagger = UnitStagger("player") or 0
-		local maxHP   = max(1, UnitHealthMax("player") or 1)
-		local pct     = stagger / maxHP * 100
-		fillPct      = stagger / maxHP
-		r, g, b      = GetStaggerColor(pct, rdb)
+		local maxHP = max(1, UnitHealthMax("player") or 1)
+		local pct = stagger / maxHP * 100
+		fillPct = stagger / maxHP
+		r, g, b = GetStaggerColor(pct, rdb)
 		numDivisions = 10
-
 	elseif def.isMaelstrom then
 		local stacks = GetMaelstromStacks()
-		fillPct      = stacks / def.count
-		r, g, b      = GetMaelstromColor(stacks, def.count, rdb)
+		fillPct = stacks / def.count
+		r, g, b = GetMaelstromColor(stacks, def.count, rdb)
 		numDivisions = def.count
-
 	elseif def.colorStyle == "binary" then
 		local pt = GetCurrentPowerType()
 		if not pt then return end
-		local cur    = UnitPower("player", pt)
+		local cur = UnitPower("player", pt)
 		local maxRes = max(1, UnitPowerMax("player", pt))
-		fillPct      = maxRes > 0 and (cur / maxRes) or 0
-		r, g, b      = rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB
+		fillPct = maxRes > 0 and (cur / maxRes) or 0
+		r, g, b = rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB
 		numDivisions = maxRes
-
 	else
 		local pt = GetCurrentPowerType()
 		if not pt then return end
-		local cur    = UnitPower("player", pt)
+		local cur = UnitPower("player", pt)
 		local maxRes = max(1, UnitPowerMax("player", pt))
-		fillPct      = maxRes > 0 and (cur / maxRes) or 0
-		r, g, b      = GetStateColor(cur, maxRes, rdb)
+		fillPct = maxRes > 0 and (cur / maxRes) or 0
+		r, g, b = GetStateColor(cur, maxRes, rdb)
 		numDivisions = maxRes
 	end
 
@@ -718,14 +761,16 @@ local function UpdateBarPower(def, rdb)
 	if numDivisions then ApplyBarTicks(activeBar, numDivisions, rdb) end
 end
 
-local UpdateMonkStagger  -- forward declaration (defined in stagger overlay section below)
+local UpdateMonkStagger -- forward declaration (defined in stagger overlay section below)
 
 local function UpdatePower()
 	if not activeKey then return end
 	local gdb = GetGlobalDB()
 	if not gdb or not gdb.enable then return end
-	local def = DefByKey[activeKey]; if not def then return end
-	local rdb = GetResourceDB(activeKey); if not rdb then return end
+	local def = DefByKey[activeKey]
+	if not def then return end
+	local rdb = GetResourceDB(activeKey)
+	if not rdb then return end
 
 	if activeMode == "bar" then
 		UpdateBarPower(def, rdb)
@@ -778,14 +823,14 @@ UpdateMonkStagger = function()
 	local db = GetMonkStaggerDB()
 	if not db or not db.enable then
 		if container.tickText then container.tickText:Hide() end
-		if container.pctText  then container.pctText:Hide()  end
+		if container.pctText then container.pctText:Hide() end
 		return
 	end
 	local stagger = UnitStagger("player") or 0
 	-- Hide texts when stagger pool is zero (nothing to display)
 	if stagger <= 0 then
 		if container.tickText then container.tickText:Hide() end
-		if container.pctText  then container.pctText:Hide()  end
+		if container.pctText then container.pctText:Hide() end
 		return
 	end
 	local maxHP = max(1, UnitHealthMax("player") or 1)
@@ -801,9 +846,7 @@ end
 
 local function MakeStaggerWrapper(origFn)
 	return function(self, event, ...)
-		if event == "COMBAT_TEXT_UPDATE" and GetTime() < staggerSuppressUntil then
-			return
-		end
+		if event == "COMBAT_TEXT_UPDATE" and GetTime() < staggerSuppressUntil then return end
 		return origFn(self, event, ...)
 	end
 end
@@ -848,11 +891,8 @@ local function SetBlockBattleText(enable)
 					return
 				end
 				-- COMBAT_LOG_EVENT_UNFILTERED
-				local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID =
-					CombatLogGetCurrentEventInfo()
-				if subEvent == "SPELL_PERIODIC_DAMAGE"
-					and destGUID == UnitGUID("player")
-					and STAGGER_SPELLS[spellID] then
+				local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+				if subEvent == "SPELL_PERIODIC_DAMAGE" and destGUID == UnitGUID("player") and STAGGER_SPELLS[spellID] then
 					staggerSuppressUntil = GetTime() + 1.5
 				end
 			end)
@@ -867,14 +907,13 @@ local function SetBlockBattleText(enable)
 		if clueFrame then clueFrame:UnregisterAllEvents() end
 		if combatTextHookedFrame then
 			-- Restore frame script hook (Method 2)
-			pcall(combatTextHookedFrame.SetScript, combatTextHookedFrame,
-				"OnEvent", origCombatTextOnEvent)
+			pcall(combatTextHookedFrame.SetScript, combatTextHookedFrame, "OnEvent", origCombatTextOnEvent)
 			combatTextHookedFrame = nil
 		else
 			_G.CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111 122
 		end
 		origCombatTextOnEvent = nil
-		staggerSuppressUntil  = 0
+		staggerSuppressUntil = 0
 	end
 end
 
@@ -883,7 +922,7 @@ local function UpdateMonkStaggerState()
 	local db = GetMonkStaggerDB()
 	if not db or not db.enable or E.myclass ~= "MONK" then
 		if container.tickText then container.tickText:Hide() end
-		if container.pctText  then container.pctText:Hide()  end
+		if container.pctText then container.pctText:Hide() end
 		SetBlockBattleText(false)
 		return
 	end
@@ -900,12 +939,18 @@ local function Rebuild()
 	HideActive()
 
 	local key = GetCurrentResourceKey()
-	if not key then container:Hide(); return end
+	if not key then
+		container:Hide()
+		return
+	end
 	local def = DefByKey[key]
 	local rdb = GetResourceDB(key)
-	if not def or not rdb then container:Hide(); return end
+	if not def or not rdb then
+		container:Hide()
+		return
+	end
 
-	activeKey  = key
+	activeKey = key
 	activeMode = rdb.mode or "separated"
 
 	if activeMode == "bar" then
@@ -921,8 +966,10 @@ end
 
 local function RefreshActive()
 	if not activeKey then return end
-	local def = DefByKey[activeKey]; if not def then return end
-	local rdb = GetResourceDB(activeKey); if not rdb then return end
+	local def = DefByKey[activeKey]
+	if not def then return end
+	local rdb = GetResourceDB(activeKey)
+	if not rdb then return end
 	local newMode = rdb.mode or "separated"
 
 	if newMode ~= activeMode then
@@ -992,72 +1039,191 @@ end
 -- Options helpers
 ----------------------------------------------------------------
 local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
-	local o    = startOrder or 30
-	local args = { colorHeader = { order=o, type="header", name="Colors" } }
+	local o = startOrder or 30
+	local args = { colorHeader = { order = o, type = "header", name = "Colors" } }
 	o = o + 1
 	local s = def.colorStyle or "standard"
 	local key = def.key
 
 	if s == "stagger" then
 		args.colorLow = {
-			order=o, type="color", name="Low", desc="Below 30% stagger.",
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 0.9,0.1,0.1 end; return d.colorDefaultR,d.colorDefaultG,d.colorDefaultB end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorDefaultR,d.colorDefaultG,d.colorDefaultB=r,g,b end; if activeKey==key then UpdatePower() end end,
-		}; o=o+1
+			order = o,
+			type = "color",
+			name = "Low",
+			desc = "Below 30% stagger.",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 0.9, 0.1, 0.1 end
+				return d.colorDefaultR, d.colorDefaultG, d.colorDefaultB
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorDefaultR, d.colorDefaultG, d.colorDefaultB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
+		}
+		o = o + 1
 		args.colorMedium = {
-			order=o, type="color", name="Medium", desc="30–60% stagger.",
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 1.0,0.65,0.0 end; return d.colorNearMaxR,d.colorNearMaxG,d.colorNearMaxB end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorNearMaxR,d.colorNearMaxG,d.colorNearMaxB=r,g,b end; if activeKey==key then UpdatePower() end end,
-		}; o=o+1
+			order = o,
+			type = "color",
+			name = "Medium",
+			desc = "30–60% stagger.",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 1.0, 0.65, 0.0 end
+				return d.colorNearMaxR, d.colorNearMaxG, d.colorNearMaxB
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorNearMaxR, d.colorNearMaxG, d.colorNearMaxB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
+		}
+		o = o + 1
 		args.colorHigh = {
-			order=o, type="color", name="High", desc="Above 60% stagger.",
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 0.0,1.0,0.0 end; return d.colorMaxR,d.colorMaxG,d.colorMaxB end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorMaxR,d.colorMaxG,d.colorMaxB=r,g,b end; if activeKey==key then UpdatePower() end end,
-		}; o=o+1
+			order = o,
+			type = "color",
+			name = "High",
+			desc = "Above 60% stagger.",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 0.0, 1.0, 0.0 end
+				return d.colorMaxR, d.colorMaxG, d.colorMaxB
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorMaxR, d.colorMaxG, d.colorMaxB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
+		}
+		o = o + 1
 		args.colorPaused = {
-			order=o, type="color", name="Paused / None", desc="No active stagger.",
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 0.5,0.5,0.5 end; return d.colorPausedR or 0.5,d.colorPausedG or 0.5,d.colorPausedB or 0.5 end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorPausedR,d.colorPausedG,d.colorPausedB=r,g,b end; if activeKey==key then UpdatePower() end end,
+			order = o,
+			type = "color",
+			name = "Paused / None",
+			desc = "No active stagger.",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 0.5, 0.5, 0.5 end
+				return d.colorPausedR or 0.5, d.colorPausedG or 0.5, d.colorPausedB or 0.5
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorPausedR, d.colorPausedG, d.colorPausedB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
 		}
 	elseif s == "binary" then
 		args.colorMin = {
-			order=o, type="color", name=def.colorMinLabel or "Off",
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 0.9,0.1,0.1 end; return d.colorDefaultR,d.colorDefaultG,d.colorDefaultB end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorDefaultR,d.colorDefaultG,d.colorDefaultB=r,g,b end; if activeKey==key then UpdatePower() end end,
-		}; o=o+1
-		args.colorMax = {
-			order=o, type="color", name=def.colorMaxLabel or "On",
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 0.0,1.0,0.0 end; return d.colorMaxR,d.colorMaxG,d.colorMaxB end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorMaxR,d.colorMaxG,d.colorMaxB=r,g,b end; if activeKey==key then UpdatePower() end end,
+			order = o,
+			type = "color",
+			name = def.colorMinLabel or "Off",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 0.9, 0.1, 0.1 end
+				return d.colorDefaultR, d.colorDefaultG, d.colorDefaultB
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorDefaultR, d.colorDefaultG, d.colorDefaultB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
 		}
-	else  -- standard (including Maelstrom)
-		local nearMaxLabel = def.isMaelstrom and "5+ Stacks (Spendable)" or "Near Max"
-		local nearMaxDesc  = def.isMaelstrom and "5 or more stacks (can be spent on instant casts)." or "One below maximum."
-		args.colorDefault = {
-			order=o, type="color", name="Default",
-			desc=def.isMaelstrom and "1–4 stacks." or "Below near-max.",
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 0.9,0.1,0.1 end; return d.colorDefaultR,d.colorDefaultG,d.colorDefaultB end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorDefaultR,d.colorDefaultG,d.colorDefaultB=r,g,b end; if activeKey==key then UpdatePower() end end,
-		}; o=o+1
-		args.colorNearMax = {
-			order=o, type="color", name=nearMaxLabel, desc=nearMaxDesc,
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 1.0,0.65,0.0 end; return d.colorNearMaxR,d.colorNearMaxG,d.colorNearMaxB end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorNearMaxR,d.colorNearMaxG,d.colorNearMaxB=r,g,b end; if activeKey==key then UpdatePower() end end,
-		}; o=o+1
+		o = o + 1
 		args.colorMax = {
-			order=o, type="color", name="Max",
-			desc=def.isMaelstrom and "10 stacks." or "All resources full.",
-			disabled=isDisabled,
-			get=function() local d=rdb_fn(); if not d then return 0.0,1.0,0.0 end; return d.colorMaxR,d.colorMaxG,d.colorMaxB end,
-			set=function(_,r,g,b) local d=rdb_fn(); if d then d.colorMaxR,d.colorMaxG,d.colorMaxB=r,g,b end; if activeKey==key then UpdatePower() end end,
+			order = o,
+			type = "color",
+			name = def.colorMaxLabel or "On",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 0.0, 1.0, 0.0 end
+				return d.colorMaxR, d.colorMaxG, d.colorMaxB
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorMaxR, d.colorMaxG, d.colorMaxB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
+		}
+	else -- standard (including Maelstrom)
+		local nearMaxLabel = def.isMaelstrom and "5+ Stacks (Spendable)" or "Near Max"
+		local nearMaxDesc = def.isMaelstrom and "5 or more stacks (can be spent on instant casts)." or "One below maximum."
+		args.colorDefault = {
+			order = o,
+			type = "color",
+			name = "Default",
+			desc = def.isMaelstrom and "1–4 stacks." or "Below near-max.",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 0.9, 0.1, 0.1 end
+				return d.colorDefaultR, d.colorDefaultG, d.colorDefaultB
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorDefaultR, d.colorDefaultG, d.colorDefaultB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
+		}
+		o = o + 1
+		args.colorNearMax = {
+			order = o,
+			type = "color",
+			name = nearMaxLabel,
+			desc = nearMaxDesc,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 1.0, 0.65, 0.0 end
+				return d.colorNearMaxR, d.colorNearMaxG, d.colorNearMaxB
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorNearMaxR, d.colorNearMaxG, d.colorNearMaxB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
+		}
+		o = o + 1
+		args.colorMax = {
+			order = o,
+			type = "color",
+			name = "Max",
+			desc = def.isMaelstrom and "10 stacks." or "All resources full.",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 0.0, 1.0, 0.0 end
+				return d.colorMaxR, d.colorMaxG, d.colorMaxB
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorMaxR, d.colorMaxG, d.colorMaxB = r, g, b
+				end
+				if activeKey == key then UpdatePower() end
+			end,
 		}
 	end
 	return args
@@ -1066,111 +1232,278 @@ end
 local function MakeResourceGroup(def, orderIdx)
 	local key = def.key
 	local function rdb() return GetResourceDB(key) end
-	local function isDisabled() local gdb=GetGlobalDB(); return not(gdb and gdb.enable) end
-	local function isBar()      local d=rdb(); return d and (d.mode or "separated") == "bar" end
+	local function isDisabled()
+		local gdb = GetGlobalDB()
+		return not (gdb and gdb.enable)
+	end
+	local function isBar()
+		local d = rdb()
+		return d and (d.mode or "separated") == "bar"
+	end
 
 	local gArgs = {
 		mode = {
-			order=0, type="select", name="Display Mode",
-			values={ bar="Bar", separated="Segments" },
-			disabled=isDisabled,
-			get=function() local d=rdb(); return d and (d.mode or "separated") end,
-			set=function(_,v) local d=rdb(); if d then d.mode=v end; if activeKey==key then RefreshActive() end end,
+			order = 0,
+			type = "select",
+			name = "Display Mode",
+			values = { bar = "Bar", separated = "Segments" },
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and (d.mode or "separated")
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.mode = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		barWidth = {
-			order=1, type="range", name="Bar Width", min=20, max=600, step=0.1,
-			hidden=function() return not isBar() end, disabled=isDisabled,
-			get=function() local d=rdb(); return d and (d.barWidth or 150) end,
-			set=function(_,v) local d=rdb(); if d then d.barWidth=v end; if activeKey==key then RefreshActive() end end,
+			order = 1,
+			type = "range",
+			name = "Bar Width",
+			min = 20,
+			max = 600,
+			step = 0.1,
+			hidden = function() return not isBar() end,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and (d.barWidth or 150)
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.barWidth = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		barHeight = {
-			order=2, type="range", name="Bar Height", min=4, max=100, step=0.1,
-			hidden=function() return not isBar() end, disabled=isDisabled,
-			get=function() local d=rdb(); return d and (d.barHeight or 16) end,
-			set=function(_,v) local d=rdb(); if d then d.barHeight=v end; if activeKey==key then RefreshActive() end end,
+			order = 2,
+			type = "range",
+			name = "Bar Height",
+			min = 4,
+			max = 100,
+			step = 0.1,
+			hidden = function() return not isBar() end,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and (d.barHeight or 16)
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.barHeight = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		showTicks = {
-			order=3, type="toggle", name="Show Tick Marks",
-			desc="Draw dividing lines inside the bar at each resource increment.",
-			hidden=function() return not isBar() end, disabled=isDisabled,
-			get=function() local d=rdb(); return d and (d.showTicks ~= false) end,
-			set=function(_,v) local d=rdb(); if d then d.showTicks=v end; if activeKey==key then UpdatePower() end end,
+			order = 3,
+			type = "toggle",
+			name = "Show Tick Marks",
+			desc = "Draw dividing lines inside the bar at each resource increment.",
+			hidden = function() return not isBar() end,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and (d.showTicks ~= false)
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.showTicks = v end
+				if activeKey == key then UpdatePower() end
+			end,
 		},
 		widthOpt = {
-			order=4, type="range", name="Segment Width", min=4, max=100, step=0.1,
-			hidden=isBar, disabled=isDisabled,
-			get=function() local d=rdb(); return d and d.width end,
-			set=function(_,v) local d=rdb(); if d then d.width=v end; if activeKey==key then RefreshActive() end end,
+			order = 4,
+			type = "range",
+			name = "Segment Width",
+			min = 4,
+			max = 100,
+			step = 0.1,
+			hidden = isBar,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and d.width
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.width = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		heightOpt = {
-			order=5, type="range", name="Segment Height", min=4, max=100, step=0.1,
-			hidden=isBar, disabled=isDisabled,
-			get=function() local d=rdb(); return d and d.height end,
-			set=function(_,v) local d=rdb(); if d then d.height=v end; if activeKey==key then RefreshActive() end end,
+			order = 5,
+			type = "range",
+			name = "Segment Height",
+			min = 4,
+			max = 100,
+			step = 0.1,
+			hidden = isBar,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and d.height
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.height = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		spacing = {
-			order=6, type="range", name="Spacing", min=0, max=20, step=0.1,
-			desc="Pixel gap between segments (visual gap = spacing + 2 border pixels).",
-			hidden=isBar, disabled=isDisabled,
-			get=function() local d=rdb(); return d and d.spacing end,
-			set=function(_,v) local d=rdb(); if d then d.spacing=v end; if activeKey==key then RefreshActive() end end,
+			order = 6,
+			type = "range",
+			name = "Spacing",
+			min = 0,
+			max = 20,
+			step = 0.1,
+			desc = "Pixel gap between segments (visual gap = spacing + 2 border pixels).",
+			hidden = isBar,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and d.spacing
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.spacing = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		showLabel = {
-			order=7, type="toggle", name="Show Number Labels",
-			hidden=isBar, disabled=isDisabled,
-			get=function() local d=rdb(); return d and d.showLabel end,
-			set=function(_,v) local d=rdb(); if d then d.showLabel=v end; if activeKey==key then RefreshActive() end end,
+			order = 7,
+			type = "toggle",
+			name = "Show Number Labels",
+			hidden = isBar,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and d.showLabel
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.showLabel = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		orientation = {
-			order=8, type="select", name="Layout Orientation",
-			desc="Direction segments are arranged.",
-			values={ HORIZONTAL="Horizontal", VERTICAL="Vertical" },
-			hidden=isBar, disabled=isDisabled,
-			get=function() local d=rdb(); return d and d.orientation end,
-			set=function(_,v) local d=rdb(); if d then d.orientation=v end; if activeKey==key then RefreshActive() end end,
+			order = 8,
+			type = "select",
+			name = "Layout Orientation",
+			desc = "Direction segments are arranged.",
+			values = { HORIZONTAL = "Horizontal", VERTICAL = "Vertical" },
+			hidden = isBar,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and d.orientation
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.orientation = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		fillDirection = {
-			order=9, type="select", name="Fill Direction",
-			desc="Direction the fill grows within each segment (independent of layout orientation).",
-			hidden=isBar, disabled=isDisabled,
-			values={ HORIZONTAL="Horizontal (left → right)", VERTICAL="Vertical (bottom → top)" },
-			get=function() local d=rdb(); return d and (d.fillDirection or "HORIZONTAL") end,
-			set=function(_,v) local d=rdb(); if d then d.fillDirection=v end; if activeKey==key then RefreshActive() end end,
+			order = 9,
+			type = "select",
+			name = "Fill Direction",
+			desc = "Direction the fill grows within each segment (independent of layout orientation).",
+			hidden = isBar,
+			disabled = isDisabled,
+			values = { HORIZONTAL = "Horizontal (left → right)", VERTICAL = "Vertical (bottom → top)" },
+			get = function()
+				local d = rdb()
+				return d and (d.fillDirection or "HORIZONTAL")
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.fillDirection = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		-- ── Label text position ────────────────────────────────────────
 		labelPosHeader = {
-			order=20, type="header", name="Label Text Position",
-			hidden=function() return isBar() or not (rdb() and rdb().showLabel) end,
+			order = 20,
+			type = "header",
+			name = "Label Text Position",
+			hidden = function() return isBar() or not (rdb() and rdb().showLabel) end,
 		},
 		labelAnchor = {
-			order=21, type="select", name="Label Anchor",
-			desc="Which corner/edge of the segment the number label is anchored to.",
-			hidden=function() return isBar() or not (rdb() and rdb().showLabel) end,
-			disabled=isDisabled,
-			values=ANCHORS9,
-			get=function() local d=rdb(); return d and (d.labelAnchor or "CENTER") end,
-			set=function(_,v) local d=rdb(); if d then d.labelAnchor=v end; if activeKey==key then RefreshActive() end end,
+			order = 21,
+			type = "select",
+			name = "Label Anchor",
+			desc = "Which corner/edge of the segment the number label is anchored to.",
+			hidden = function() return isBar() or not (rdb() and rdb().showLabel) end,
+			disabled = isDisabled,
+			values = ANCHORS9,
+			get = function()
+				local d = rdb()
+				return d and (d.labelAnchor or "CENTER")
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.labelAnchor = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		labelOffsetX = {
-			order=22, type="range", name="Label X Offset", min=-50, max=50, step=0.1,
-			hidden=function() return isBar() or not (rdb() and rdb().showLabel) end,
-			disabled=isDisabled,
-			get=function() local d=rdb(); return d and (d.labelOffsetX or 0) end,
-			set=function(_,v) local d=rdb(); if d then d.labelOffsetX=v end; if activeKey==key then RefreshActive() end end,
+			order = 22,
+			type = "range",
+			name = "Label X Offset",
+			min = -50,
+			max = 50,
+			step = 0.1,
+			hidden = function() return isBar() or not (rdb() and rdb().showLabel) end,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and (d.labelOffsetX or 0)
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.labelOffsetX = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		labelOffsetY = {
-			order=23, type="range", name="Label Y Offset", min=-50, max=50, step=0.1,
-			hidden=function() return isBar() or not (rdb() and rdb().showLabel) end,
-			disabled=isDisabled,
-			get=function() local d=rdb(); return d and (d.labelOffsetY or 0) end,
-			set=function(_,v) local d=rdb(); if d then d.labelOffsetY=v end; if activeKey==key then RefreshActive() end end,
+			order = 23,
+			type = "range",
+			name = "Label Y Offset",
+			min = -50,
+			max = 50,
+			step = 0.1,
+			hidden = function() return isBar() or not (rdb() and rdb().showLabel) end,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and (d.labelOffsetY or 0)
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.labelOffsetY = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 		labelFontSize = {
-			order=24, type="range", name="Label Font Size", min=4, max=32, step=0.1,
-			hidden=function() return isBar() or not (rdb() and rdb().showLabel) end,
-			disabled=isDisabled,
-			get=function() local d=rdb(); return d and (d.labelFontSize or 10) end,
-			set=function(_,v) local d=rdb(); if d then d.labelFontSize=v end; if activeKey==key then RefreshActive() end end,
+			order = 24,
+			type = "range",
+			name = "Label Font Size",
+			min = 4,
+			max = 32,
+			step = 0.1,
+			hidden = function() return isBar() or not (rdb() and rdb().showLabel) end,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and (d.labelFontSize or 10)
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.labelFontSize = v end
+				if activeKey == key then RefreshActive() end
+			end,
 		},
 	}
 
@@ -1178,7 +1511,7 @@ local function MakeResourceGroup(def, orderIdx)
 		gArgs[k] = v
 	end
 
-	return { order=10+orderIdx, type="group", name=def.label, inline=true, args=gArgs }
+	return { order = 10 + orderIdx, type = "group", name = def.label, inline = true, args = gArgs }
 end
 
 ----------------------------------------------------------------
@@ -1191,8 +1524,7 @@ VT:RegisterSubModule({
 		container:SetPoint("CENTER", E.UIParent, "CENTER", 0, -150)
 		container:Hide()
 
-		E:CreateMover(container, "VTClassResourcesMover", "ValuTools: Class Resources",
-			nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(container, "VTClassResourcesMover", "ValuTools: Class Resources", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		if E.myclass == "MONK" then
 			-- textCarrier is a child of container with a much higher frame level so its
@@ -1221,8 +1553,11 @@ VT:RegisterSubModule({
 				C_Timer.After(0.1, Update)
 			else
 				if unit and unit ~= "player" then return end
-				if ShouldShow() then UpdatePower()
-				elseif container then container:Hide() end
+				if ShouldShow() then
+					UpdatePower()
+				elseif container then
+					container:Hide()
+				end
 			end
 		end)
 
@@ -1233,147 +1568,366 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		args.classResources = {
-			order=2, type="group", name="Class Resources",
+			order = 2,
+			type = "group",
+			name = "Class Resources",
 			args = {
-				header = { order=0, type="header", name="Class Resources" },
-				desc   = {
-					order=1, type="description",
-					name="Standalone class resource display. Each resource type is configured independently.\n"
-					   .."Only the active resource for your current spec is shown at runtime. Position with /moveui.\n"
-					   .."Note: segment spacing=0 gives 2px visual gap (both 1px borders touching).\n",
+				header = { order = 0, type = "header", name = "Class Resources" },
+				desc = {
+					order = 1,
+					type = "description",
+					name = "Standalone class resource display. Each resource type is configured independently.\n"
+						.. "Only the active resource for your current spec is shown at runtime. Position with /moveui.\n"
+						.. "Note: segment spacing=0 gives 2px visual gap (both 1px borders touching).\n",
 				},
 				enable = {
-					order=2, type="toggle", name="Enable",
-					get=function() local gdb=GetGlobalDB(); return gdb and gdb.enable end,
-					set=function(_,v) local gdb=GetGlobalDB(); if gdb then gdb.enable=v end; Update() end,
+					order = 2,
+					type = "toggle",
+					name = "Enable",
+					get = function()
+						local gdb = GetGlobalDB()
+						return gdb and gdb.enable
+					end,
+					set = function(_, v)
+						local gdb = GetGlobalDB()
+						if gdb then gdb.enable = v end
+						Update()
+					end,
 				},
 				formRestrict = {
-					order=3, type="toggle", name="Only Show in Relevant Form",
-					desc="For Druids: only show combo points while in cat form.",
-					hidden=function() return E.myclass ~= "DRUID" end,
-					disabled=function() local gdb=GetGlobalDB(); return not(gdb and gdb.enable) end,
-					get=function() local gdb=GetGlobalDB(); return gdb and gdb.formRestrict end,
-					set=function(_,v) local gdb=GetGlobalDB(); if gdb then gdb.formRestrict=v end; Update() end,
+					order = 3,
+					type = "toggle",
+					name = "Only Show in Relevant Form",
+					desc = "For Druids: only show combo points while in cat form.",
+					hidden = function() return E.myclass ~= "DRUID" end,
+					disabled = function()
+						local gdb = GetGlobalDB()
+						return not (gdb and gdb.enable)
+					end,
+					get = function()
+						local gdb = GetGlobalDB()
+						return gdb and gdb.formRestrict
+					end,
+					set = function(_, v)
+						local gdb = GetGlobalDB()
+						if gdb then gdb.formRestrict = v end
+						Update()
+					end,
 				},
 			},
 		}
 		for i, def in ipairs(ResourceDefs) do
-			args.classResources.args["res_"..def.key:lower()] = MakeResourceGroup(def, i)
+			args.classResources.args["res_" .. def.key:lower()] = MakeResourceGroup(def, i)
 		end
 
 		-- ── Monk Stagger info overlay (Monk-only) ─────────────────────────────
 		local function msdb() return GetMonkStaggerDB() end
-		local function msEnabled() local d = msdb(); return d and d.enable end
+		local function msEnabled()
+			local d = msdb()
+			return d and d.enable
+		end
 		args.classResources.args.monkStaggerGroup = {
-			order = 200, type = "group", name = "Monk Stagger Info", inline = true,
+			order = 200,
+			type = "group",
+			name = "Monk Stagger Info",
+			inline = true,
 			hidden = function() return E.myclass ~= "MONK" end,
 			args = {
 				msDesc = {
-					order = 0, type = "description",
+					order = 0,
+					type = "description",
 					name = "Displays stagger tick damage (pool/10) and stagger % overlaid on the stagger bar. "
 						.. "Use anchor + offset to position each text relative to the bar. "
 						.. "Texts hide automatically when stagger pool is zero.\n",
 				},
 				msEnable = {
-					order = 1, type = "toggle", name = "Enable",
-					get = function() local d = msdb(); return d and d.enable end,
-					set = function(_, v) local d = msdb(); if d then d.enable = v end; UpdateMonkStaggerState() end,
+					order = 1,
+					type = "toggle",
+					name = "Enable",
+					get = function()
+						local d = msdb()
+						return d and d.enable
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.enable = v end
+						UpdateMonkStaggerState()
+					end,
 				},
 				-- ── Tick damage ────────────────────────────────────────────
 				tickHeader = {
-					order = 10, type = "header", name = "Tick Damage",
+					order = 10,
+					type = "header",
+					name = "Tick Damage",
 					hidden = function() return not msEnabled() end,
 				},
 				showTick = {
-					order = 11, type = "toggle", name = "Show",
+					order = 11,
+					type = "toggle",
+					name = "Show",
 					hidden = function() return not msEnabled() end,
-					get = function() local d = msdb(); return d and d.showTick ~= false end,
-					set = function(_, v) local d = msdb(); if d then d.showTick = v end; ApplyMonkStaggerStyle() end,
+					get = function()
+						local d = msdb()
+						return d and d.showTick ~= false
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.showTick = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				tickFontSize = {
-					order = 12, type = "range", name = "Font Size", min = 6, max = 32, step = 0.1,
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
-					get = function() local d = msdb(); return d and (d.tickFontSize or 13) end,
-					set = function(_, v) local d = msdb(); if d then d.tickFontSize = v end; ApplyMonkStaggerStyle() end,
+					order = 12,
+					type = "range",
+					name = "Font Size",
+					min = 6,
+					max = 32,
+					step = 0.1,
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showTick ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						return d and (d.tickFontSize or 13)
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.tickFontSize = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				tickColor = {
-					order = 13, type = "color", name = "Color",
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
-					get = function() local d = msdb(); if not d then return 1, 0.85, 0 end; return d.tickR or 1, d.tickG or 0.85, d.tickB or 0 end,
-					set = function(_, r, g, b) local d = msdb(); if d then d.tickR, d.tickG, d.tickB = r, g, b end; ApplyMonkStaggerStyle() end,
+					order = 13,
+					type = "color",
+					name = "Color",
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showTick ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						if not d then return 1, 0.85, 0 end
+						return d.tickR or 1, d.tickG or 0.85, d.tickB or 0
+					end,
+					set = function(_, r, g, b)
+						local d = msdb()
+						if d then
+							d.tickR, d.tickG, d.tickB = r, g, b
+						end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				tickAnchorPt = {
-					order = 14, type = "select", name = "Anchor", values = ANCHORS9,
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
-					get = function() local d = msdb(); return d and (d.tickAnchorPt or "CENTER") end,
-					set = function(_, v) local d = msdb(); if d then d.tickAnchorPt = v end; ApplyMonkStaggerStyle() end,
+					order = 14,
+					type = "select",
+					name = "Anchor",
+					values = ANCHORS9,
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showTick ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						return d and (d.tickAnchorPt or "CENTER")
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.tickAnchorPt = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				tickOffsetX = {
-					order = 15, type = "range", name = "X Offset", min = -200, max = 200, step = 0.1,
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
-					get = function() local d = msdb(); return d and (d.tickOffsetX or 0) end,
-					set = function(_, v) local d = msdb(); if d then d.tickOffsetX = v end; ApplyMonkStaggerStyle() end,
+					order = 15,
+					type = "range",
+					name = "X Offset",
+					min = -200,
+					max = 200,
+					step = 0.1,
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showTick ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						return d and (d.tickOffsetX or 0)
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.tickOffsetX = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				tickOffsetY = {
-					order = 16, type = "range", name = "Y Offset", min = -200, max = 200, step = 0.1,
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showTick ~= false) end,
-					get = function() local d = msdb(); return d and (d.tickOffsetY or 10) end,
-					set = function(_, v) local d = msdb(); if d then d.tickOffsetY = v end; ApplyMonkStaggerStyle() end,
+					order = 16,
+					type = "range",
+					name = "Y Offset",
+					min = -200,
+					max = 200,
+					step = 0.1,
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showTick ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						return d and (d.tickOffsetY or 10)
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.tickOffsetY = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				-- ── Stagger percent ────────────────────────────────────────
 				pctHeader = {
-					order = 20, type = "header", name = "Stagger Percent",
+					order = 20,
+					type = "header",
+					name = "Stagger Percent",
 					hidden = function() return not msEnabled() end,
 				},
 				showPct = {
-					order = 21, type = "toggle", name = "Show",
+					order = 21,
+					type = "toggle",
+					name = "Show",
 					hidden = function() return not msEnabled() end,
-					get = function() local d = msdb(); return d and d.showPct ~= false end,
-					set = function(_, v) local d = msdb(); if d then d.showPct = v end; ApplyMonkStaggerStyle() end,
+					get = function()
+						local d = msdb()
+						return d and d.showPct ~= false
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.showPct = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				pctFontSize = {
-					order = 22, type = "range", name = "Font Size", min = 6, max = 32, step = 0.1,
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
-					get = function() local d = msdb(); return d and (d.pctFontSize or 13) end,
-					set = function(_, v) local d = msdb(); if d then d.pctFontSize = v end; ApplyMonkStaggerStyle() end,
+					order = 22,
+					type = "range",
+					name = "Font Size",
+					min = 6,
+					max = 32,
+					step = 0.1,
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showPct ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						return d and (d.pctFontSize or 13)
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.pctFontSize = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				pctColor = {
-					order = 23, type = "color", name = "Color",
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
-					get = function() local d = msdb(); if not d then return 1, 1, 1 end; return d.pctR or 1, d.pctG or 1, d.pctB or 1 end,
-					set = function(_, r, g, b) local d = msdb(); if d then d.pctR, d.pctG, d.pctB = r, g, b end; ApplyMonkStaggerStyle() end,
+					order = 23,
+					type = "color",
+					name = "Color",
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showPct ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						if not d then return 1, 1, 1 end
+						return d.pctR or 1, d.pctG or 1, d.pctB or 1
+					end,
+					set = function(_, r, g, b)
+						local d = msdb()
+						if d then
+							d.pctR, d.pctG, d.pctB = r, g, b
+						end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				pctAnchorPt = {
-					order = 24, type = "select", name = "Anchor", values = ANCHORS9,
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
-					get = function() local d = msdb(); return d and (d.pctAnchorPt or "CENTER") end,
-					set = function(_, v) local d = msdb(); if d then d.pctAnchorPt = v end; ApplyMonkStaggerStyle() end,
+					order = 24,
+					type = "select",
+					name = "Anchor",
+					values = ANCHORS9,
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showPct ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						return d and (d.pctAnchorPt or "CENTER")
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.pctAnchorPt = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				pctOffsetX = {
-					order = 25, type = "range", name = "X Offset", min = -200, max = 200, step = 0.1,
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
-					get = function() local d = msdb(); return d and (d.pctOffsetX or 0) end,
-					set = function(_, v) local d = msdb(); if d then d.pctOffsetX = v end; ApplyMonkStaggerStyle() end,
+					order = 25,
+					type = "range",
+					name = "X Offset",
+					min = -200,
+					max = 200,
+					step = 0.1,
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showPct ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						return d and (d.pctOffsetX or 0)
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.pctOffsetX = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				pctOffsetY = {
-					order = 26, type = "range", name = "Y Offset", min = -200, max = 200, step = 0.1,
-					hidden = function() local d = msdb(); return not (msEnabled() and d and d.showPct ~= false) end,
-					get = function() local d = msdb(); return d and (d.pctOffsetY or -10) end,
-					set = function(_, v) local d = msdb(); if d then d.pctOffsetY = v end; ApplyMonkStaggerStyle() end,
+					order = 26,
+					type = "range",
+					name = "Y Offset",
+					min = -200,
+					max = 200,
+					step = 0.1,
+					hidden = function()
+						local d = msdb()
+						return not (msEnabled() and d and d.showPct ~= false)
+					end,
+					get = function()
+						local d = msdb()
+						return d and (d.pctOffsetY or -10)
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.pctOffsetY = v end
+						ApplyMonkStaggerStyle()
+					end,
 				},
 				-- ── Battle text suppression ────────────────────────────────
 				btHeader = {
-					order = 30, type = "header", name = "Battle Text",
+					order = 30,
+					type = "header",
+					name = "Battle Text",
 					hidden = function() return not msEnabled() end,
 				},
 				blockBattleText = {
-					order = 31, type = "toggle", name = "Block Stagger Battle Text",
+					order = 31,
+					type = "toggle",
+					name = "Block Stagger Battle Text",
 					desc = "Suppresses PERIODIC_DAMAGE_PLAYER floating combat text. "
 						.. "For Brewmaster this is primarily stagger ticks. "
 						.. "Only has effect if Blizzard floating combat text is enabled.",
 					hidden = function() return not msEnabled() end,
-					get = function() local d = msdb(); return d and d.blockBattleText end,
-					set = function(_, v) local d = msdb(); if d then d.blockBattleText = v end; SetBlockBattleText(v) end,
+					get = function()
+						local d = msdb()
+						return d and d.blockBattleText
+					end,
+					set = function(_, v)
+						local d = msdb()
+						if d then d.blockBattleText = v end
+						SetBlockBattleText(v)
+					end,
 				},
 			},
 		}

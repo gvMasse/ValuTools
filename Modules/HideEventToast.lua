@@ -8,10 +8,7 @@ P.ValuTools.hideEventToast = {
 	enable = false,
 }
 
-local function IsEnabled()
-	return E.db.ValuTools and E.db.ValuTools.hideEventToast
-		and E.db.ValuTools.hideEventToast.enable
-end
+local function IsEnabled() return E.db.ValuTools and E.db.ValuTools.hideEventToast and E.db.ValuTools.hideEventToast.enable end
 
 ----------------------------------------------------------------
 -- Target frames
@@ -52,7 +49,7 @@ local function ApplyAll()
 	-- Walk children of EventToastManagerFrame and hide any already shown
 	local mgr = _G["EventToastManagerFrame"]
 	if mgr then
-		for _, child in next, {mgr:GetChildren()} do
+		for _, child in next, { mgr:GetChildren() } do
 			if child:IsShown() then child:Hide() end
 		end
 	end
@@ -65,17 +62,13 @@ VT:RegisterSubModule({
 	init = function()
 		local function SafeApplyAll()
 			local ok, err = pcall(ApplyAll)
-			if not ok then
-				E:Print("|cffff0000ValuTools HideEventToast:|r " .. tostring(err))
-			end
+			if not ok then E:Print("|cffff0000ValuTools HideEventToast:|r " .. tostring(err)) end
 		end
 
 		-- Late-bind: EventToastManagerFrame may not exist at load time.
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
-		ef:SetScript("OnEvent", function()
-			C_Timer.After(0, SafeApplyAll)
-		end)
+		ef:SetScript("OnEvent", function() C_Timer.After(0, SafeApplyAll) end)
 
 		-- Hook the show methods once ElvUI finishes moving the frame.
 		-- ElvUI's WidgetsUI module runs on PLAYER_LOGIN / early PLAYER_ENTERING_WORLD;
@@ -85,17 +78,22 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		args.hideEventToast = {
-			order = 12, type = "group", name = "Hide Event Toasts",
+			order = 12,
+			type = "group",
+			name = "Hide Event Toasts",
 			args = {
 				header = { order = 0, type = "header", name = "Hide Event Toasts" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Suppress all event toast notifications managed by ElvUI's "
 						.. "EventToastWidget (level-up, XP milestones, quest completion banners, etc.).\n"
 						.. "Targets Blizzard's EventToastManagerFrame which ElvUI repositions.\n",
 				},
 				enable = {
-					order = 2, type = "toggle", name = "Enable",
+					order = 2,
+					type = "toggle",
+					name = "Enable",
 					desc = "Hide event toasts while this is enabled.",
 					get = function() return E.db.ValuTools.hideEventToast.enable end,
 					set = function(_, v)

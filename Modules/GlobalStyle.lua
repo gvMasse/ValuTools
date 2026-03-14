@@ -5,17 +5,22 @@ local VT = E:GetModule("ValuTools")
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.globalStyle = {
-	borderR = 0, borderG = 0, borderB = 0,
-	bgR     = 0, bgG     = 0, bgB     = 0, bgA = 0.5,
+	borderR = 0,
+	borderG = 0,
+	borderB = 0,
+	bgR = 0,
+	bgG = 0,
+	bgB = 0,
+	bgA = 0.5,
 	-- Font settings (empty string = use ElvUI default font/flags)
-	fontName    = "",   -- LSM font name; "" = E.media.normFont
-	fontOutline = "",   -- "OUTLINE" | "THICKOUTLINE" | "" (none)
-	fontShadow  = false,
+	fontName = "", -- LSM font name; "" = E.media.normFont
+	fontOutline = "", -- "OUTLINE" | "THICKOUTLINE" | "" (none)
+	fontShadow = false,
 	shadowOffsetX = 1,
 	shadowOffsetY = -1,
 	-- Texture settings (empty string = use E.media.blankTex)
-	borderTex = "",     -- LSM border name
-	bgTex     = "",     -- LSM background name
+	borderTex = "", -- LSM border name
+	bgTex = "", -- LSM background name
 }
 
 VT._styledFrames = VT._styledFrames or {}
@@ -27,9 +32,7 @@ local VT_BACKDROP
 ----------------------------------------------------------------
 -- LSM helpers
 ----------------------------------------------------------------
-local function LSM()
-	return E.Libs and E.Libs.LSM
-end
+local function LSM() return E.Libs and E.Libs.LSM end
 
 local function FetchLSM(mediaType, name)
 	if not name or name == "" then return nil end
@@ -41,11 +44,12 @@ local function EnsureBackdrop()
 	if not VT_BACKDROP then
 		local db = E.db.ValuTools and E.db.ValuTools.globalStyle
 		VT_BACKDROP = {
-			bgFile   = FetchLSM("background", db and db.bgTex)   or E.media.blankTex,
-			edgeFile = FetchLSM("border",     db and db.borderTex) or E.media.blankTex,
-			tile     = false, tileSize = 0,
+			bgFile = FetchLSM("background", db and db.bgTex) or E.media.blankTex,
+			edgeFile = FetchLSM("border", db and db.borderTex) or E.media.blankTex,
+			tile = false,
+			tileSize = 0,
 			edgeSize = 1,
-			insets   = { left=1, right=1, top=1, bottom=1 },
+			insets = { left = 1, right = 1, top = 1, bottom = 1 },
 		}
 	end
 	return VT_BACKDROP
@@ -59,15 +63,11 @@ end
 function VT:GetFont(size)
 	local db = E.db.ValuTools and E.db.ValuTools.globalStyle
 	local fontPath = E.media.normFont
-	local flags    = ""
+	local flags = ""
 
 	if db then
-		if db.fontName and db.fontName ~= "" then
-			fontPath = FetchLSM("font", db.fontName) or fontPath
-		end
-		if db.fontOutline and db.fontOutline ~= "" then
-			flags = db.fontOutline
-		end
+		if db.fontName and db.fontName ~= "" then fontPath = FetchLSM("font", db.fontName) or fontPath end
+		if db.fontOutline and db.fontOutline ~= "" then flags = db.fontOutline end
 	end
 
 	return fontPath, size or 12, flags
@@ -90,9 +90,7 @@ end
 
 -- Register a callback invoked by VT:RefreshAllStyles() after backdrop/color updates.
 -- Use this to re-apply font changes to module-owned font strings.
-function VT:RegisterStyleRefresh(callback)
-	VT.styleRefreshCallbacks[#VT.styleRefreshCallbacks + 1] = callback
-end
+function VT:RegisterStyleRefresh(callback) VT.styleRefreshCallbacks[#VT.styleRefreshCallbacks + 1] = callback end
 
 ----------------------------------------------------------------
 -- API
@@ -108,9 +106,9 @@ end
 ----------------------------------------------------------------
 function VT:ApplySegmentStyle(frame)
 	local db = E.db.ValuTools and E.db.ValuTools.globalStyle
-	local bR  = (db and db.borderR) or 0
-	local bG  = (db and db.borderG) or 0
-	local bB  = (db and db.borderB) or 0
+	local bR = (db and db.borderR) or 0
+	local bG = (db and db.borderG) or 0
+	local bB = (db and db.borderB) or 0
 	local bgR = (db and db.bgR) or 0
 	local bgG = (db and db.bgG) or 0
 	local bgB = (db and db.bgB) or 0
@@ -156,22 +154,21 @@ end
 VT:RegisterSubModule({
 	init = function()
 		-- Safety net: re-apply our colours if ElvUI does a media refresh
-		if E.UpdateMedia then
-			hooksecurefunc(E, "UpdateMedia", function()
-				VT:RefreshAllStyles()
-			end)
-		end
+		if E.UpdateMedia then hooksecurefunc(E, "UpdateMedia", function() VT:RefreshAllStyles() end) end
 	end,
 
 	options = function(args)
 		local lsm = LSM()
 
 		args.globalStyle = {
-			order = 0, type = "group", name = "Global Style",
+			order = 0,
+			type = "group",
+			name = "Global Style",
 			args = {
 				header = { order = 0, type = "header", name = "Global Style" },
 				desc = {
-					order = 1, type = "description",
+					order = 1,
+					type = "description",
 					name = "Border/background colors, textures, and font applied to all ValuTools frames.\n"
 						.. "Texture pickers use LibSharedMedia — leave blank to use the built-in flat texture.\n",
 				},
@@ -179,7 +176,9 @@ VT:RegisterSubModule({
 				-- ── Colors ──────────────────────────────────────────────
 				colorHeader = { order = 2, type = "header", name = "Colors" },
 				borderColor = {
-					order = 3, type = "color", name = "Border Color",
+					order = 3,
+					type = "color",
+					name = "Border Color",
 					get = function()
 						local db = E.db.ValuTools.globalStyle
 						return db.borderR, db.borderG, db.borderB
@@ -191,7 +190,10 @@ VT:RegisterSubModule({
 					end,
 				},
 				bgColor = {
-					order = 4, type = "color", name = "Background Color", hasAlpha = true,
+					order = 4,
+					type = "color",
+					name = "Background Color",
+					hasAlpha = true,
 					get = function()
 						local db = E.db.ValuTools.globalStyle
 						return db.bgR, db.bgG, db.bgB, db.bgA
@@ -206,16 +208,16 @@ VT:RegisterSubModule({
 				-- ── Textures ─────────────────────────────────────────────
 				texHeader = { order = 10, type = "header", name = "Textures" },
 				texDesc = {
-					order = 11, type = "description",
-					name = "Select LibSharedMedia textures for borders and backgrounds. "
-						.. "Leave blank to use the default flat texture.\n",
+					order = 11,
+					type = "description",
+					name = "Select LibSharedMedia textures for borders and backgrounds. " .. "Leave blank to use the default flat texture.\n",
 				},
 				borderTex = {
-					order = 12, type = "select", name = "Border Texture",
+					order = 12,
+					type = "select",
+					name = "Border Texture",
 					dialogControl = "LSM30_Border",
-					values = function()
-						return lsm and lsm:HashTable("border") or {}
-					end,
+					values = function() return lsm and lsm:HashTable("border") or {} end,
 					get = function() return E.db.ValuTools.globalStyle.borderTex or "" end,
 					set = function(_, v)
 						E.db.ValuTools.globalStyle.borderTex = v
@@ -224,7 +226,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				borderTexReset = {
-					order = 13, type = "execute", name = "Reset Border",
+					order = 13,
+					type = "execute",
+					name = "Reset Border",
 					desc = "Revert to the default flat border texture.",
 					func = function()
 						E.db.ValuTools.globalStyle.borderTex = ""
@@ -233,11 +237,11 @@ VT:RegisterSubModule({
 					end,
 				},
 				bgTex = {
-					order = 14, type = "select", name = "Background Texture",
+					order = 14,
+					type = "select",
+					name = "Background Texture",
 					dialogControl = "LSM30_Background",
-					values = function()
-						return lsm and lsm:HashTable("background") or {}
-					end,
+					values = function() return lsm and lsm:HashTable("background") or {} end,
 					get = function() return E.db.ValuTools.globalStyle.bgTex or "" end,
 					set = function(_, v)
 						E.db.ValuTools.globalStyle.bgTex = v
@@ -246,7 +250,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				bgTexReset = {
-					order = 15, type = "execute", name = "Reset Background",
+					order = 15,
+					type = "execute",
+					name = "Reset Background",
 					desc = "Revert to the default solid background texture.",
 					func = function()
 						E.db.ValuTools.globalStyle.bgTex = ""
@@ -258,16 +264,17 @@ VT:RegisterSubModule({
 				-- ── Font ─────────────────────────────────────────────────
 				fontHeader = { order = 20, type = "header", name = "Font" },
 				fontDesc = {
-					order = 21, type = "description",
+					order = 21,
+					type = "description",
 					name = "Font settings applied via |cffffd100VT:ApplyFontStyle()|r to ValuTools text elements. "
 						.. "Leave Font blank to follow ElvUI's active font.\n",
 				},
 				fontName = {
-					order = 22, type = "select", name = "Font",
+					order = 22,
+					type = "select",
+					name = "Font",
 					dialogControl = "LSM30_Font",
-					values = function()
-						return lsm and lsm:HashTable("font") or {}
-					end,
+					values = function() return lsm and lsm:HashTable("font") or {} end,
 					get = function() return E.db.ValuTools.globalStyle.fontName or "" end,
 					set = function(_, v)
 						E.db.ValuTools.globalStyle.fontName = v
@@ -275,7 +282,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				fontNameReset = {
-					order = 23, type = "execute", name = "Reset Font",
+					order = 23,
+					type = "execute",
+					name = "Reset Font",
 					desc = "Revert to following ElvUI's active font.",
 					func = function()
 						E.db.ValuTools.globalStyle.fontName = ""
@@ -283,7 +292,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				fontOutline = {
-					order = 24, type = "select", name = "Outline",
+					order = 24,
+					type = "select",
+					name = "Outline",
 					values = { [""] = "None", OUTLINE = "Outline", THICKOUTLINE = "Thick Outline" },
 					get = function() return E.db.ValuTools.globalStyle.fontOutline or "" end,
 					set = function(_, v)
@@ -292,7 +303,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				fontShadow = {
-					order = 25, type = "toggle", name = "Shadow",
+					order = 25,
+					type = "toggle",
+					name = "Shadow",
 					get = function() return E.db.ValuTools.globalStyle.fontShadow end,
 					set = function(_, v)
 						E.db.ValuTools.globalStyle.fontShadow = v
@@ -300,9 +313,13 @@ VT:RegisterSubModule({
 					end,
 				},
 				shadowOffsetX = {
-					order = 26, type = "range", name = "Shadow X",
+					order = 26,
+					type = "range",
+					name = "Shadow X",
 					desc = "Horizontal shadow offset.",
-					min = -5, max = 5, step = 0.5,
+					min = -5,
+					max = 5,
+					step = 0.5,
 					disabled = function() return not E.db.ValuTools.globalStyle.fontShadow end,
 					get = function() return E.db.ValuTools.globalStyle.shadowOffsetX or 1 end,
 					set = function(_, v)
@@ -311,9 +328,13 @@ VT:RegisterSubModule({
 					end,
 				},
 				shadowOffsetY = {
-					order = 27, type = "range", name = "Shadow Y",
+					order = 27,
+					type = "range",
+					name = "Shadow Y",
 					desc = "Vertical shadow offset.",
-					min = -5, max = 5, step = 0.5,
+					min = -5,
+					max = 5,
+					step = 0.5,
 					disabled = function() return not E.db.ValuTools.globalStyle.fontShadow end,
 					get = function() return E.db.ValuTools.globalStyle.shadowOffsetY or -1 end,
 					set = function(_, v)
