@@ -165,18 +165,24 @@ end
 local function LayoutSlots()
 	local db = GetDB()
 	if not db or not anchor then return end
-	local sz = db.iconSize or 40
-	local sp = db.spacing  or 4
-	local gr = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
+	local sz      = db.iconSize or 40
+	local sp      = db.spacing  or 4
+	local gr      = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
+	local maxShow = math.min(db.maxIcons or 5, MAX_SLOTS)
 	for i = 1, MAX_SLOTS do
 		local s = slots[i]
 		if s then
-			s:SetSize(sz, sz)
-			s:ClearAllPoints()
-			if i == 1 then
-				s:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+			if i > maxShow then
+				s:Hide()
 			else
-				s:SetPoint(gr.point, slots[i - 1], gr.relPoint, gr.ox * sp, gr.oy * sp)
+				s:SetSize(sz, sz)
+				s:ClearAllPoints()
+				if i == 1 then
+					s:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+				else
+					s:SetPoint(gr.point, slots[i - 1], gr.relPoint, gr.ox * sp, gr.oy * sp)
+				end
+				s:Show()
 			end
 		end
 	end
@@ -189,21 +195,27 @@ end
 local function LayoutTankSlots()
 	local db = GetTanksDB()
 	if not db or not tanksAnchor then return end
-	local sz = db.iconSize or 32
-	local sp = db.spacing  or 4
-	local gr = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
+	local sz      = db.iconSize or 32
+	local sp      = db.spacing  or 4
+	local gr      = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
+	local maxShow = math.min(db.maxIcons or 5, MAX_SLOTS)
 	for t = 1, MAX_TANKS do
 		if tankSlots[t] then
 			local rowOffY = -(t - 1) * (sz + sp)
 			for i = 1, MAX_SLOTS do
 				local s = tankSlots[t][i]
 				if s then
-					s:SetSize(sz, sz)
-					s:ClearAllPoints()
-					if i == 1 then
-						s:SetPoint("TOPLEFT", tanksAnchor, "TOPLEFT", 0, rowOffY)
+					if i > maxShow then
+						s:Hide()
 					else
-						s:SetPoint(gr.point, tankSlots[t][i - 1], gr.relPoint, gr.ox * sp, gr.oy * sp)
+						s:SetSize(sz, sz)
+						s:ClearAllPoints()
+						if i == 1 then
+							s:SetPoint("TOPLEFT", tanksAnchor, "TOPLEFT", 0, rowOffY)
+						else
+							s:SetPoint(gr.point, tankSlots[t][i - 1], gr.relPoint, gr.ox * sp, gr.oy * sp)
+						end
+						s:Show()
 					end
 				end
 			end
@@ -354,18 +366,22 @@ local function ApplyTanks()
 	if not tanksAnchor then return end
 	RemoveTankAnchors()
 	local db = GetTanksDB()
-	local youAreTank = UnitGroupRolesAssigned("player") == "TANK"
-	if not db or not db.enable or (db.onlyWhenTank and not youAreTank) then
+	if not db or not db.enable then
 		tanksAnchor:Hide()
 		if tanksAnchor.mover then E:DisableMover(tanksAnchor.mover.name) end
 		return
 	end
+	-- Mover is always enabled when tanks feature is on, so it can be positioned freely.
 	tanksAnchor:Show()
 	if tanksAnchor.mover then E:EnableMover(tanksAnchor.mover.name) end
-	RefreshTankUnits()
-	LayoutTankSlots()
-	AddTankAnchors()
-	RefreshTankBorderColors()
+	-- Only populate tank data when role requirement is met.
+	local youAreTank = UnitGroupRolesAssigned("player") == "TANK"
+	if not db.onlyWhenTank or youAreTank then
+		RefreshTankUnits()
+		LayoutTankSlots()
+		AddTankAnchors()
+		RefreshTankBorderColors()
+	end
 end
 
 ----------------------------------------------------------------
