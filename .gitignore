@@ -20,3 +20,7 @@ luac.out
 
 # Dev Debug
 debug/
+
+# Local scratchpads (never committed)
+feedback.md
+NOTES.md
