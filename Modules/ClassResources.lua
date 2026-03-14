@@ -120,7 +120,7 @@ P.ValuTools.monkStagger = {
 	pctG = 1.0,
 	pctB = 1.0,
 	-- Suppress PERIODIC_DAMAGE_PLAYER floating combat text (stagger ticks)
-	blockBattleText = false,
+	blockBattleText = true,
 }
 
 local RESOURCE_DEFAULTS = {

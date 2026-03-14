@@ -460,10 +460,29 @@ end
 ----------------------------------------------------------------
 -- Full refresh
 ----------------------------------------------------------------
+local hookedViewers = {} -- [defName] = true once RefreshLayout is hooked
+
 local function RefreshAll()
 	if not IsEnabled() then return end
 	for _, def in ipairs(VIEWER_DEFS) do
 		if not def.isBar then
+			-- Lazily hook viewers that appear after initial load (e.g. ExternalCooldownViewer)
+			if not hookedViewers[def.name] then
+				local v = _G[def.name]
+				if v and v.RefreshLayout then
+					local capDef = def
+					hooksecurefunc(v, "RefreshLayout", function()
+						if not IsEnabled() then return end
+						C_Timer.After(0, function()
+							SkinViewer(capDef)
+							StyleAllTexts()
+							CenterWrappedRows(capDef)
+							ApplyViewerAnchoring()
+						end)
+					end)
+					hookedViewers[def.name] = true
+				end
+			end
 			SkinViewer(def)
 			StyleAllTexts()
 			CenterWrappedRows(def)
@@ -937,25 +956,28 @@ end
 VT:RegisterSubModule({
 	init = function()
 		local function OnCDVLoaded()
-			-- Create ElvUI mover anchors for each viewer
+			-- Create ElvUI mover anchors for ALL viewers unconditionally.
+			-- ExternalCooldownViewer may not exist at load time (only during encounters),
+			-- so we always create the anchor and position it when the viewer appears.
 			for _, def in ipairs(VIEWER_DEFS) do
+				local anchorName = "VT_CDV_" .. def.name .. "_Anchor"
+				local anchor = CreateFrame("Frame", anchorName, E.UIParent)
+				local aw, ah = GetAnchorSize(def)
+				anchor:SetSize(aw, ah)
 				local viewer = _G[def.name]
 				if viewer then
-					local anchorName = "VT_CDV_" .. def.name .. "_Anchor"
-					local anchor = CreateFrame("Frame", anchorName, E.UIParent)
-					local aw, ah = GetAnchorSize(def)
-					anchor:SetSize(aw, ah)
-					-- Default: match viewer's current position so the mover starts there
 					local px, py = viewer:GetCenter()
 					if px and py then
 						anchor:SetPoint("CENTER", E.UIParent, "BOTTOMLEFT", px, py)
 					else
 						anchor:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 					end
-					local moverName = "VTCdv" .. def.dbKey .. "Mover"
-					E:CreateMover(anchor, moverName, "ValuTools CDM: " .. def.label, nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
-					viewerAnchors[def.name] = anchor
+				else
+					anchor:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 				end
+				local moverName = "VTCdv" .. def.dbKey .. "Mover"
+				E:CreateMover(anchor, moverName, "ValuTools CDM: " .. def.label, nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+				viewerAnchors[def.name] = anchor
 			end
 
 			-- Hook per-viewer icon layout refresh

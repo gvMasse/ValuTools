@@ -47,13 +47,6 @@ local BUFF_DEFS = {
 		section = "raid",
 	},
 	{
-		key = "blessingOfKings",
-		name = "Blessing of Kings",
-		spellID = { 20217 },
-		class = "PALADIN",
-		section = "raid",
-	},
-	{
 		key = "bronze",
 		name = "Blessing of the Bronze",
 		spellID = { 381732, 381741, 381746, 381748, 381749, 381750, 381751, 381752, 381753, 381754, 381756, 381757, 381758 },
@@ -69,12 +62,14 @@ local BUFF_DEFS = {
 		section = "raid",
 	},
 	-- ── Personal buffs (provider missing their own active buff) ──
+	-- requireInstance: only show inside dungeons/raids (relevant in-combat auras)
 	{
 		key = "devotionAura",
 		name = "Devotion Aura",
 		spellID = { 465 },
 		class = "PALADIN",
 		checkSelf = true,
+		requireInstance = true,
 		section = "personal",
 	},
 	{
@@ -86,7 +81,7 @@ local BUFF_DEFS = {
 		section = "personal",
 	},
 	{
-		key = "windfuryTotem",
+		key = "windfuryWeapon",
 		name = "Windfury Weapon",
 		spellID = { 33757 },
 		class = "SHAMAN",
@@ -102,27 +97,48 @@ local BUFF_DEFS = {
 		section = "personal",
 	},
 	{
-		key = "crusaderAura",
-		name = "Crusader Aura",
-		spellID = { 32223 },
-		class = "PALADIN",
+		key = "earthlivingWeapon",
+		name = "Earthliving Weapon",
+		spellID = { 382021 },
+		class = "SHAMAN",
+		checkSelf = true,
+		section = "personal",
+	},
+	-- Shaman: need a shield (Earth/Lightning/Water — any one qualifies)
+	{
+		key = "shamanShield",
+		name = "Shaman Shield",
+		spellID = { 974, 192106, 52127 },
+		class = "SHAMAN",
 		checkSelf = true,
 		section = "personal",
 	},
 	{
 		key = "shadowform",
 		name = "Shadowform",
-		spellID = { 232698 },
+		spellID = { 232698, 194249 },
 		class = "PRIEST",
 		checkSelf = true,
 		section = "personal",
 	},
 	{
-		key = "earthlivingWeapon",
-		name = "Earthliving Weapon",
-		spellID = { 382021 },
-		class = "SHAMAN",
+		key = "arcaneFamiliar",
+		name = "Arcane Familiar",
+		spellID = { 210126 },
+		castID = 205022,
+		class = "MAGE",
 		checkSelf = true,
+		defaultEnabled = false,
+		section = "personal",
+	},
+	{
+		key = "grimoireOfSacrifice",
+		name = "Grimoire of Sacrifice",
+		spellID = { 196099 },
+		castID = 108503,
+		class = "WARLOCK",
+		checkSelf = true,
+		defaultEnabled = false,
 		section = "personal",
 	},
 	-- ── Group buffs (show if nobody in group has it) ─────────────
@@ -136,7 +152,7 @@ local BUFF_DEFS = {
 	},
 	{
 		key = "earthShieldOthers",
-		name = "Earth Shield",
+		name = "Earth Shield (Ally)",
 		spellID = { 974 },
 		class = "SHAMAN",
 		checkAny = true,
@@ -150,7 +166,30 @@ local BUFF_DEFS = {
 		checkAny = true,
 		section = "raid",
 	},
-	-- Pet tracking: coming soon
+	{
+		key = "blisteringScales",
+		name = "Blistering Scales",
+		spellID = { 360827 },
+		class = "EVOKER",
+		checkAny = true,
+		section = "raid",
+	},
+	{
+		key = "symbioticRelationship",
+		name = "Symbiotic Relationship",
+		spellID = { 474750, 474754 },
+		class = "DRUID",
+		checkAny = true,
+		section = "raid",
+	},
+	{
+		key = "beaconOfLight",
+		name = "Beacon of Light",
+		spellID = { 53563 },
+		class = "PALADIN",
+		checkAny = true,
+		section = "raid",
+	},
 }
 
 -- Build a lookup table by key for fast access
@@ -187,19 +226,23 @@ P.ValuTools.buffReminders = {
 		attackPower = true,
 		intellect = true,
 		versatility = true,
-		blessingOfKings = true,
 		bronze = true,
 		skyfury = true,
 		devotionAura = true,
 		atrophicNumbingPoison = true,
-		windfuryTotem = true,
+		windfuryWeapon = true,
 		flametongueWeapon = true,
-		crusaderAura = true,
-		shadowform = true,
 		earthlivingWeapon = true,
+		shamanShield = true,
+		shadowform = true,
+		arcaneFamiliar = false,
+		grimoireOfSacrifice = false,
 		soulstone = true,
 		earthShieldOthers = true,
 		sourceOfMagic = true,
+		blisteringScales = true,
+		symbioticRelationship = true,
+		beaconOfLight = true,
 	},
 	battleRes = {
 		enable = true,
@@ -249,6 +292,12 @@ end
 
 -- Returns: providerInGroup, buffMissing, isPlayerProvider
 local function CheckBuff(def)
+	-- requireInstance: only relevant inside dungeons/raids (not open world)
+	if def.requireInstance then
+		local _, instanceType = IsInInstance()
+		if instanceType == "none" then return false, false, false end
+	end
+
 	local providerInGroup = false
 	local buffMissing = false
 	local anyHas = false
@@ -645,8 +694,14 @@ VT:RegisterSubModule({
 			return function()
 				local db = GetDB()
 				local buffs = db and db.buffs
-				if not buffs then return true end
-				if buffs[key] == nil then return true end
+				if not buffs then
+					local def = DefByKey[key]
+					return not (def and def.defaultEnabled == false)
+				end
+				if buffs[key] == nil then
+					local def = DefByKey[key]
+					return not (def and def.defaultEnabled == false)
+				end
 				return buffs[key]
 			end
 		end
