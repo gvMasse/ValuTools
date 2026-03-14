@@ -81,10 +81,14 @@ local GROW = {
 ----------------------------------------------------------------
 -- Slot border helpers
 ----------------------------------------------------------------
+-- True while an encounter is in progress; drives border visibility.
+local encounterActive = false
+
 local function AddSlotBorder(f)
 	local function Line()
 		local t = f:CreateTexture(nil, "OVERLAY", nil, 7)
 		t:SetColorTexture(1, 0, 0, 1)
+		t:Hide()   -- hidden by default; shown only during encounters
 		return t
 	end
 	local top = Line()
@@ -104,6 +108,36 @@ local function AddSlotBorder(f)
 	rgt:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
 	rgt:SetWidth(1)
 	f._borderLines = { top, bot, lft, rgt }
+end
+
+local function SetSlotBordersVisible(f, show)
+	if f._borderLines then
+		for _, ln in ipairs(f._borderLines) do
+			if show then ln:Show() else ln:Hide() end
+		end
+	end
+end
+
+local function ShowActiveBorders()
+	local db = GetDB()
+	if not db or not db.enable then return end
+	local maxShow = math.min(db.maxIcons or 5, MAX_SLOTS)
+	for i = 1, MAX_SLOTS do
+		if slots[i] then SetSlotBordersVisible(slots[i], i <= maxShow) end
+	end
+end
+
+local function HideAllBorders()
+	for i = 1, MAX_SLOTS do
+		if slots[i] then SetSlotBordersVisible(slots[i], false) end
+	end
+	for t = 1, MAX_TANKS do
+		if tankSlots[t] then
+			for i = 1, MAX_SLOTS do
+				if tankSlots[t][i] then SetSlotBordersVisible(tankSlots[t][i], false) end
+			end
+		end
+	end
 end
 
 local function SetSlotBorderColor(f, r, g, b, a)
@@ -135,8 +169,6 @@ end
 local function RefreshPlayerBorderColors()
 	local db = GetDB()
 	if not db then return end
-	-- Let Blizzard's engine show dispel-type coloured borders when auto-color is on.
-	-- This is the same API BigWigs uses; it colours the engine-rendered border by dispel type.
 	if C_UnitAuras.TriggerPrivateAuraShowDispelType then
 		pcall(C_UnitAuras.TriggerPrivateAuraShowDispelType, db.autoColorBorder == true)
 	end
@@ -144,6 +176,8 @@ local function RefreshPlayerBorderColors()
 	for _, s in ipairs(slots) do
 		SetSlotBorderColor(s, c.r, c.g, c.b, c.a or 1)
 	end
+	-- Show borders only during encounters
+	if encounterActive then ShowActiveBorders() end
 end
 
 local function RefreshTankBorderColors()
@@ -428,6 +462,22 @@ VT:RegisterSubModule({
 				end
 			end)
 			if not ok then E:Print("|cffff0000VT PrivateAuras:|r " .. tostring(err)) end
+		end)
+
+		-- ENCOUNTER_START/END: show borders only while an encounter is active.
+		local encFrame = CreateFrame("Frame")
+		encFrame:RegisterEvent("ENCOUNTER_START")
+		encFrame:RegisterEvent("ENCOUNTER_END")
+		encFrame:SetScript("OnEvent", function(_, event)
+			encounterActive = (event == "ENCOUNTER_START")
+			if encounterActive then
+				local db = GetDB()
+				if db and db.enable then
+					RefreshPlayerBorderColors()
+				end
+			else
+				HideAllBorders()
+			end
 		end)
 
 		-- UNIT_AURA: refresh player border colors when auto-color is on

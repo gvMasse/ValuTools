@@ -54,10 +54,13 @@ P.ValuTools.cooldownCenter = {
 -- "external" DB key is kept in defaults for when the correct frame name is found.
 ----------------------------------------------------------------
 local VIEWER_DEFS = {
-	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns", dbKey = "essential",   isBar = false },
-	{ name = "UtilityCooldownViewer",   label = "Utility Cooldowns",   dbKey = "utility",     isBar = false },
-	{ name = "BuffIconCooldownViewer",  label = "Tracked Buffs",       dbKey = "buffIcon",    isBar = false },
-	{ name = "BuffBarCooldownViewer",   label = "Tracked Bars",        dbKey = "trackedBars", isBar = true  },
+	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns",  dbKey = "essential",   isBar = false },
+	{ name = "UtilityCooldownViewer",   label = "Utility Cooldowns",    dbKey = "utility",     isBar = false },
+	{ name = "BuffIconCooldownViewer",  label = "Tracked Buffs",        dbKey = "buffIcon",    isBar = false },
+	{ name = "BuffBarCooldownViewer",   label = "Tracked Bars",         dbKey = "trackedBars", isBar = true  },
+	-- External Defensives: frame only exists when externals are active in an encounter.
+	-- Run /vtcooldown during a fight to confirm the exact frame name if this doesn't work.
+	{ name = "ExternalCooldownViewer",  label = "External Defensives",  dbKey = "external",    isBar = false },
 }
 
 local ANCHORS9 = {
@@ -773,6 +776,7 @@ VT:RegisterSubModule({
 				grpUtility   = MakeIconViewerGroup(VIEWER_DEFS[2], 20),
 				grpBuffIcon  = MakeIconViewerGroup(VIEWER_DEFS[3], 30),
 				grpBars      = MakeBarViewerGroup(40),
+				grpExternal  = MakeIconViewerGroup(VIEWER_DEFS[5], 50),
 			},
 		}
 	end,

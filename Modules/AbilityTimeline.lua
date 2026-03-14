@@ -32,6 +32,9 @@ P.ValuTools.abilityTimeline = {
 	cdOffsetX       = 0,
 	cdOffsetY       = 0,
 	cdFontSize      = 11,
+	-- Spell name side (support icons go on the opposite side)
+	textSide      = "RIGHT",  -- vertical orientation: "LEFT" or "RIGHT"
+	textSideHoriz = "BOTTOM", -- horizontal orientation: "TOP" or "BOTTOM"
 	-- Support icons (corner/edge overlays on the ability icon)
 	showSupportIcons = true,
 	supportIconSize  = 12,
@@ -164,13 +167,28 @@ local function ApplyIconStyle(f)
 	f:SetSize(sz, sz)
 	VT:ApplySegmentStyle(f)
 
-	-- Spell name: sits directly to the right of the ability icon
+	-- Spell name: orientation + side-aware placement
+	local horiz = (db.orientation or "VERTICAL") == "HORIZONTAL"
 	local showName = db.showSpellName ~= false
 	f.SpellName:SetShown(showName)
 	if showName then
 		f.SpellName:SetFont(font, db.nameFontSize or 11, "OUTLINE")
 		f.SpellName:ClearAllPoints()
-		f.SpellName:SetPoint("LEFT", f, "RIGHT", db.nameOffsetX or 4, db.nameOffsetY or 0)
+		if horiz then
+			local side = db.textSideHoriz or "BOTTOM"
+			if side == "TOP" then
+				f.SpellName:SetPoint("BOTTOM", f, "TOP",    db.nameOffsetY or 0, db.nameOffsetX or 4)
+			else
+				f.SpellName:SetPoint("TOP",    f, "BOTTOM", db.nameOffsetY or 0, -(db.nameOffsetX or 4))
+			end
+		else
+			local side = db.textSide or "RIGHT"
+			if side == "LEFT" then
+				f.SpellName:SetPoint("RIGHT", f, "LEFT",  -(db.nameOffsetX or 4), db.nameOffsetY or 0)
+			else
+				f.SpellName:SetPoint("LEFT",  f, "RIGHT",   db.nameOffsetX or 4,  db.nameOffsetY or 0)
+			end
+		end
 	end
 
 	-- Cooldown text
@@ -208,27 +226,70 @@ local function UpdateSupportIcons(f)
 
 	local supSz  = db.supportIconSize or 12
 	local supGap = db.supportIconGap  or 2
+	local horiz  = (db.orientation or "VERTICAL") == "HORIZONTAL"
 
 	-- Position all support textures. SetEventIconTextures controls which are visible
 	-- via alpha (1=applicable, 0=not applicable) — we just need them placed correctly.
+	-- Support icons go on the OPPOSITE side from the spell name text.
 	local dt = f.dangerTexture
 	dt:SetSize(supSz, supSz)
 	dt:ClearAllPoints()
-	if db.showSpellName ~= false then
-		dt:SetPoint("LEFT", f.SpellName, "RIGHT", supGap, 0)
-	else
-		dt:SetPoint("LEFT", f, "RIGHT", supGap, 0)
-	end
+
 	for i, t in ipairs(f.dispelTextures) do
 		t:SetSize(supSz, supSz)
 		t:ClearAllPoints()
-		t:SetPoint("CENTER", f, "TOPRIGHT", (i - 1) * -(supSz + supGap), 0)
 	end
-	local roleAnchors = {"BOTTOMRIGHT", "BOTTOMLEFT", "BOTTOM"}
-	for i, t in ipairs(f.roleTextures) do
+	for _, t in ipairs(f.roleTextures) do
 		t:SetSize(supSz, supSz)
 		t:ClearAllPoints()
-		t:SetPoint("CENTER", f, roleAnchors[i], 0, 0)
+	end
+
+	local roles = f.roleTextures  -- roles[1]=tank, roles[2]=healer, roles[3]=dps
+
+	if horiz then
+		local side = db.textSideHoriz or "BOTTOM"
+		if side == "BOTTOM" then
+			-- Text is BELOW → support icons go ABOVE
+			-- Columns left-to-right: danger (col 0) | dispel (col 1) | roles (col 2, tank=bottom=closest)
+			dt:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, supGap)
+			for _, t in ipairs(f.dispelTextures) do
+				t:SetPoint("BOTTOMLEFT", f, "TOPLEFT", supSz + supGap, supGap)
+			end
+			roles[1]:SetPoint("BOTTOMRIGHT", f,        "TOPRIGHT", 0, supGap)
+			roles[2]:SetPoint("BOTTOMRIGHT", roles[1], "TOPRIGHT", 0, supGap)
+			roles[3]:SetPoint("BOTTOMRIGHT", roles[2], "TOPRIGHT", 0, supGap)
+		else
+			-- side == "TOP": text is ABOVE → support icons go BELOW
+			dt:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, -supGap)
+			for _, t in ipairs(f.dispelTextures) do
+				t:SetPoint("TOPLEFT", f, "BOTTOMLEFT", supSz + supGap, -supGap)
+			end
+			roles[1]:SetPoint("TOPRIGHT", f,        "BOTTOMRIGHT", 0, -supGap)
+			roles[2]:SetPoint("TOPRIGHT", roles[1], "BOTTOMRIGHT", 0, -supGap)
+			roles[3]:SetPoint("TOPRIGHT", roles[2], "BOTTOMRIGHT", 0, -supGap)
+		end
+	else
+		local side = db.textSide or "RIGHT"
+		if side == "RIGHT" then
+			-- Text is RIGHT → support icons go LEFT
+			-- Rows top-to-bottom: danger (row 1) | dispel superposed (row 2) | roles outward (row 3)
+			dt:SetPoint("TOPRIGHT", f, "TOPLEFT", -supGap, 0)
+			for _, t in ipairs(f.dispelTextures) do
+				t:SetPoint("TOPRIGHT", f, "TOPLEFT", -supGap, -(supSz + supGap))
+			end
+			roles[1]:SetPoint("TOPRIGHT", f,        "TOPLEFT", -supGap, -2 * (supSz + supGap))
+			roles[2]:SetPoint("TOPRIGHT", roles[1], "TOPLEFT", -supGap, 0)
+			roles[3]:SetPoint("TOPRIGHT", roles[2], "TOPLEFT", -supGap, 0)
+		else
+			-- side == "LEFT": text is LEFT → support icons go RIGHT
+			dt:SetPoint("TOPLEFT", f, "TOPRIGHT", supGap, 0)
+			for _, t in ipairs(f.dispelTextures) do
+				t:SetPoint("TOPLEFT", f, "TOPRIGHT", supGap, -(supSz + supGap))
+			end
+			roles[1]:SetPoint("TOPLEFT", f,        "TOPRIGHT", supGap, -2 * (supSz + supGap))
+			roles[2]:SetPoint("TOPLEFT", roles[1], "TOPRIGHT", supGap, 0)
+			roles[3]:SetPoint("TOPLEFT", roles[2], "TOPRIGHT", supGap, 0)
+		end
 	end
 
 	-- Show all first, then SetEventIconTextures sets texture + alpha per-slot
@@ -785,7 +846,7 @@ VT:RegisterSubModule({
 					end,
 				},
 				nameOffsetX = {
-					order = 32, type = "range", name = "Name Gap",
+					order = 32, type = "range", name = "Text Gap",
 					desc = "Gap in pixels between the ability icon edge and the spell name.",
 					min = -50, max = 50, step = 0.1,
 					disabled = isDisabled,
@@ -818,12 +879,6 @@ VT:RegisterSubModule({
 
 				-- ── Support icons ───────────────────────────────────────
 				suppHeader = { order = 36, type = "header", name = "Support Icons" },
-				suppDesc = {
-					order = 37, type = "description",
-					name = "Dispel icons stack on the top-right corner of the ability icon (only one fires per ability). "
-						.. "Role icons (tank/healer/dps) pin to the bottom corners/edge. "
-						.. "The danger icon trails the spell name text.\n",
-				},
 				showSupportIcons = {
 					order = 38, type = "toggle", name = "Show Support Icons",
 					disabled = isDisabled,
@@ -832,6 +887,22 @@ VT:RegisterSubModule({
 						E.db.ValuTools.abilityTimeline.showSupportIcons = v
 						RefreshAllIconStyles()
 					end,
+				},
+				textSide = {
+					order = 39, type = "select", name = "Text Side (Vertical)",
+					desc = "Which side the spell name appears on for vertical orientation. Support icons go on the opposite side.",
+					values = { LEFT="Left", RIGHT="Right" },
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.textSide or "RIGHT" end,
+					set = function(_, v) E.db.ValuTools.abilityTimeline.textSide = v; RefreshAllIconStyles() end,
+				},
+				textSideHoriz = {
+					order = 39.5, type = "select", name = "Text Side (Horizontal)",
+					desc = "Which side the spell name appears on for horizontal orientation. Support icons go on the opposite side.",
+					values = { TOP="Top", BOTTOM="Bottom" },
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.textSideHoriz or "BOTTOM" end,
+					set = function(_, v) E.db.ValuTools.abilityTimeline.textSideHoriz = v; RefreshAllIconStyles() end,
 				},
 				supportIconSize = {
 					order = 40, type = "range", name = "Icon Size",
