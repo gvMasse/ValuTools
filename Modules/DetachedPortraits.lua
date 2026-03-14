@@ -141,7 +141,7 @@ local function OnCastStart(unit, spellID)
 	local db = GetDB(unit)
 	if not db or not db.enable or not db.showCastIcon then return end
 	if not anchors[unit] or not anchors[unit]:IsShown() then return end
-	local tex = spellID and GetSpellTexture(spellID)
+	local tex = spellID and C_Spell.GetSpellTexture(spellID)
 	if tex then
 		ShowOverlay(unit, tex, false)
 	end

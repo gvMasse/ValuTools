@@ -21,12 +21,17 @@ local function GetDB()
 	return E.db.ValuTools and E.db.ValuTools.lootRollHistory
 end
 
+-- Set after ENCOUNTER_END so the first automatic appearance is suppressed.
+-- Cleared once the frame is auto-hidden; subsequent shows (user manually opening) pass through.
+local suppressNextShow = false
+
 local function HookHistoryFrame(frameName)
 	local frame = _G[frameName]
 	if not frame then return end
 	frame:HookScript("OnShow", function(self)
 		local db = GetDB()
-		if db and db.enable then
+		if db and db.enable and suppressNextShow then
+			suppressNextShow = false
 			self:Hide()
 		end
 	end)
@@ -40,6 +45,16 @@ VT:RegisterSubModule({
 		for _, name in ipairs(HISTORY_FRAMES) do
 			pcall(HookHistoryFrame, name)
 		end
+
+		-- Suppress only the first auto-show after each encounter ends.
+		local ef = CreateFrame("Frame")
+		ef:RegisterEvent("ENCOUNTER_END")
+		ef:SetScript("OnEvent", function()
+			local db = GetDB()
+			if db and db.enable then
+				suppressNextShow = true
+			end
+		end)
 	end,
 
 	options = function(args)

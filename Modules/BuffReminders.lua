@@ -427,6 +427,17 @@ end
 local brLogFrame
 local function SetupBRTracking()
 	if brLogFrame then return end
+	-- COMBAT_LOG_EVENT_UNFILTERED is restricted during combat lockdown in 12.x.
+	-- Defer until out of combat if needed.
+	if InCombatLockdown() then
+		local waitFrame = CreateFrame("Frame")
+		waitFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+		waitFrame:SetScript("OnEvent", function(self)
+			self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+			SetupBRTracking()
+		end)
+		return
+	end
 	brLogFrame = CreateFrame("Frame")
 	brLogFrame:RegisterEvent("ENCOUNTER_START")
 	brLogFrame:RegisterEvent("ENCOUNTER_END")
