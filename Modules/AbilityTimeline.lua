@@ -37,7 +37,7 @@ P.ValuTools.abilityTimeline = {
 	textSideHoriz = "BOTTOM", -- horizontal orientation: "TOP" or "BOTTOM"
 	-- Support icons (corner/edge overlays on the ability icon)
 	showSupportIcons = true,
-	supportIconSize = 12,
+	supportIconSize = 11,
 	supportIconGap = 2,
 }
 

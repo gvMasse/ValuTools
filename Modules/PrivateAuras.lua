@@ -20,6 +20,7 @@ local TANKS_DEFAULTS = {
 	maxIcons = 5,
 	spacing = 4,
 	growDir = "RIGHT",
+	rowDir = "DOWN", -- direction rows stack (DOWN/UP/LEFT/RIGHT)
 	showCountdown = true,
 	showCountdownNum = true,
 	borderScale = 1,
@@ -47,6 +48,7 @@ P.ValuTools.privateAuras = {
 		maxIcons = 5,
 		spacing = 4,
 		growDir = "RIGHT",
+		rowDir = "DOWN",
 		showCountdown = true,
 		showCountdownNum = true,
 		borderScale = 1,
@@ -238,16 +240,27 @@ end
 -- Tank slot layout — icons grow by growDir within each tank row;
 -- rows stack downward from the tanksAnchor.
 ----------------------------------------------------------------
+-- Row direction: how tank rows are stacked relative to tanksAnchor
+local ROW_DIR = {
+	DOWN = { anchor = "TOPLEFT", relAnchor = "TOPLEFT", ox = 0, oy = -1 },
+	UP = { anchor = "BOTTOMLEFT", relAnchor = "BOTTOMLEFT", ox = 0, oy = 1 },
+	RIGHT = { anchor = "TOPLEFT", relAnchor = "TOPLEFT", ox = 1, oy = 0 },
+	LEFT = { anchor = "TOPRIGHT", relAnchor = "TOPRIGHT", ox = -1, oy = 0 },
+}
+
 local function LayoutTankSlots()
 	local db = GetTanksDB()
 	if not db or not tanksAnchor then return end
 	local sz = db.iconSize or 32
 	local sp = db.spacing or 4
 	local gr = GROW[db.growDir or "RIGHT"] or GROW["RIGHT"]
+	local rd = ROW_DIR[db.rowDir or "DOWN"] or ROW_DIR["DOWN"]
 	local maxShow = math.min(db.maxIcons or 5, MAX_SLOTS)
 	for t = 1, MAX_TANKS do
 		if tankSlots[t] then
-			local rowOffY = -(t - 1) * (sz + sp)
+			-- Offset each row in the rowDir direction from the anchor
+			local rowOffX = rd.ox * (t - 1) * (sz + sp)
+			local rowOffY = rd.oy * (t - 1) * (sz + sp)
 			for i = 1, MAX_SLOTS do
 				local s = tankSlots[t][i]
 				if s then
@@ -257,7 +270,7 @@ local function LayoutTankSlots()
 						s:SetSize(sz, sz)
 						s:ClearAllPoints()
 						if i == 1 then
-							s:SetPoint("TOPLEFT", tanksAnchor, "TOPLEFT", 0, rowOffY)
+							s:SetPoint(rd.anchor, tanksAnchor, rd.relAnchor, rowOffX, rowOffY)
 						else
 							s:SetPoint(gr.point, tankSlots[t][i - 1], gr.relPoint, gr.ox * sp, gr.oy * sp)
 						end
@@ -825,6 +838,23 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetTanksDB()
 						if d then d.growDir = v end
+						LayoutTankSlots()
+					end,
+				},
+				tanksRowDir = {
+					order = 46.5,
+					type = "select",
+					name = "Row Stack Direction",
+					desc = "Direction that successive tank rows are stacked (DOWN = tank 2 below tank 1, UP = above, etc.).",
+					values = { DOWN = "Down", UP = "Up", RIGHT = "Right", LEFT = "Left" },
+					disabled = isTanksOff,
+					get = function()
+						local d = GetTanksDB()
+						return d and d.rowDir or "DOWN"
+					end,
+					set = function(_, v)
+						local d = GetTanksDB()
+						if d then d.rowDir = v end
 						LayoutTankSlots()
 					end,
 				},
