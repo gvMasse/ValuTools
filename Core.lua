@@ -489,6 +489,9 @@ SlashCmdList["VTCOOLDOWN"] = function()
 	local VIEWERS = {
 		"EssentialCooldownViewer", "UtilityCooldownViewer",
 		"BuffIconCooldownViewer",  "BuffBarCooldownViewer",
+		-- External Defensives candidates (only one will exist in-game)
+		"ExternalCooldownViewer", "ExternalDefensivesCooldownViewer",
+		"ExternalBarCooldownViewer", "DefensiveCooldownViewer",
 	}
 	for _, viewerName in ipairs(VIEWERS) do
 		local viewer = _G[viewerName]

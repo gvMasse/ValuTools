@@ -23,24 +23,35 @@ local BUFF_DEFS = {
 		name    = "Power Word: Fortitude",
 		spellID = { 21562 },
 		class   = "PRIEST",
+		section = "raid",
 	},
 	{
 		key     = "attackPower",
 		name    = "Battle Shout",
 		spellID = { 6673 },
 		class   = "WARRIOR",
+		section = "raid",
 	},
 	{
 		key     = "intellect",
 		name    = "Arcane Intellect",
 		spellID = { 1459, 432778 },
 		class   = "MAGE",
+		section = "raid",
 	},
 	{
 		key     = "versatility",
 		name    = "Mark of the Wild",
 		spellID = { 1126, 432661 },
 		class   = "DRUID",
+		section = "raid",
+	},
+	{
+		key     = "blessingOfKings",
+		name    = "Blessing of Kings",
+		spellID = { 20217 },
+		class   = "PALADIN",
+		section = "raid",
 	},
 	{
 		key     = "bronze",
@@ -50,20 +61,23 @@ local BUFF_DEFS = {
 		             381756, 381757, 381758 },
 		castID  = 364342,
 		class   = "EVOKER",
+		section = "raid",
 	},
 	{
 		key     = "skyfury",
 		name    = "Skyfury",
 		spellID = { 462854 },
 		class   = "SHAMAN",
+		section = "raid",
 	},
-	-- ── Presence buffs (provider missing their own active buff) ──
+	-- ── Personal buffs (provider missing their own active buff) ──
 	{
 		key       = "devotionAura",
 		name      = "Devotion Aura",
 		spellID   = { 465 },
 		class     = "PALADIN",
 		checkSelf = true,
+		section   = "personal",
 	},
 	{
 		key       = "atrophicNumbingPoison",
@@ -71,6 +85,31 @@ local BUFF_DEFS = {
 		spellID   = { 381637, 5761 },
 		class     = "ROGUE",
 		checkSelf = true,
+		section   = "personal",
+	},
+	{
+		key       = "windfuryTotem",
+		name      = "Windfury Weapon",
+		spellID   = { 33757 },
+		class     = "SHAMAN",
+		checkSelf = true,
+		section   = "personal",
+	},
+	{
+		key       = "flametongueWeapon",
+		name      = "Flametongue Weapon",
+		spellID   = { 318038 },
+		class     = "SHAMAN",
+		checkSelf = true,
+		section   = "personal",
+	},
+	{
+		key       = "crusaderAura",
+		name      = "Crusader Aura",
+		spellID   = { 32223 },
+		class     = "PALADIN",
+		checkSelf = true,
+		section   = "personal",
 	},
 	-- ── Group buffs (show if nobody in group has it) ─────────────
 	{
@@ -79,6 +118,7 @@ local BUFF_DEFS = {
 		spellID  = { 20707 },
 		class    = "WARLOCK",
 		checkAny = true,
+		section  = "raid",
 	},
 	{
 		key      = "earthShieldOthers",
@@ -86,6 +126,7 @@ local BUFF_DEFS = {
 		spellID  = { 974 },
 		class    = "SHAMAN",
 		checkAny = true,
+		section  = "raid",
 	},
 	{
 		key      = "sourceOfMagic",
@@ -93,7 +134,9 @@ local BUFF_DEFS = {
 		spellID  = { 369459 },
 		class    = "EVOKER",
 		checkAny = true,
+		section  = "raid",
 	},
+	-- Pet tracking: coming soon
 }
 
 -- Build a lookup table by key for fast access
@@ -120,15 +163,22 @@ P.ValuTools.buffReminders = {
 	iconSize      = 36,
 	growDirection = "RIGHT",
 	iconSpacing   = 4,
+	stackAnchor   = "BOTTOMRIGHT",
+	stackOffsetX  = -1,
+	stackOffsetY  = 1,
 	buffs = {
 		stamina               = true,
 		attackPower           = true,
 		intellect             = true,
 		versatility           = true,
+		blessingOfKings       = true,
 		bronze                = true,
 		skyfury               = true,
 		devotionAura          = true,
 		atrophicNumbingPoison = true,
+		windfuryTotem         = true,
+		flametongueWeapon     = true,
+		crusaderAura          = true,
 		soulstone             = true,
 		earthShieldOthers     = true,
 		sourceOfMagic         = true,
@@ -286,6 +336,19 @@ local function SkinIcon(frame)
 	VT:ApplySegmentStyle(frame)
 end
 
+local function ApplyStackTextPos(frame)
+	if not frame or not frame.stackText then return end
+	local db = GetDB()
+	local anchor = (db and db.stackAnchor) or "BOTTOMRIGHT"
+	local ox, oy = -1, 1
+	if db then
+		if db.stackOffsetX ~= nil then ox = db.stackOffsetX end
+		if db.stackOffsetY ~= nil then oy = db.stackOffsetY end
+	end
+	frame.stackText:ClearAllPoints()
+	frame.stackText:SetPoint(anchor, frame, anchor, ox, oy)
+end
+
 local function CreateIconFrame(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(36, 36)
@@ -303,6 +366,7 @@ local function CreateIconFrame(parent)
 
 	local st = f:CreateFontString(nil, "OVERLAY")
 	st:SetFont(E.media.normFont or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
+	-- Initial position; will be overridden by ApplyStackTextPos on RefreshAll
 	st:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
 	f.stackText = st
 
@@ -347,61 +411,60 @@ local function UpdateAllIcons()
 	local brdb   = db.battleRes
 	local sz     = db.iconSize or 36
 
-	-- Buff icons
 	for _, slot in ipairs(iconSlots) do
-		if slot.isBR then break end
+		ApplyStackTextPos(slot.frame)
 
-		local def = DefByKey[slot.key]
-		if not def or not buffDB[slot.key] then
-			slot.frame:Hide()
-		else
-			local inGroup, missing, _ = CheckBuff(def)
-			if inGroup and missing then
-				local castID = def.castID or def.spellID[1]
-				local tex = C_Spell.GetSpellTexture(castID)
-				slot.frame.tex:SetTexture(tex)
-				slot.frame.cooldown:SetCooldown(0, 0)
-				slot.frame.stackText:Hide()
-				slot.frame:SetSize(sz, sz)
-				slot.frame:Show()
-			else
+		if slot.isBR then
+			-- BR icon (always first slot)
+			if not brdb or not brdb.enable then
 				slot.frame:Hide()
-			end
-		end
-	end
-
-	-- BR icon (last slot)
-	local brSlot = iconSlots[#iconSlots]
-	if brSlot and brSlot.isBR then
-		if not brdb or not brdb.enable then
-			brSlot.frame:Hide()
-		else
-			if not brSpellID then brSpellID = GetPlayerBRSpell() end
-			if not brSpellID then
-				brSlot.frame:Hide()
 			else
-				local tex = C_Spell.GetSpellTexture(brSpellID)
-					or [[Interface\Icons\Spell_Holy_BlessingOfProtection]]
-				brSlot.frame.tex:SetTexture(tex)
-				brSlot.frame:SetSize(sz, sz)
-				brSlot.frame:Show()
+				if not brSpellID then brSpellID = GetPlayerBRSpell() end
+				if not brSpellID then
+					slot.frame:Hide()
+				else
+					local tex = C_Spell.GetSpellTexture(brSpellID)
+						or [[Interface\Icons\Spell_Holy_BlessingOfProtection]]
+					slot.frame.tex:SetTexture(tex)
+					slot.frame:SetSize(sz, sz)
+					slot.frame:Show()
 
-				if brdb.showTimer then
-					local cdInfo = C_Spell.GetSpellCooldown(brSpellID)
-					if cdInfo then
-						brSlot.frame.cooldown:SetCooldown(cdInfo.startTime, cdInfo.duration)
+					if brdb.showTimer then
+						local cdInfo = C_Spell.GetSpellCooldown(brSpellID)
+						if cdInfo then
+							slot.frame.cooldown:SetCooldown(cdInfo.startTime, cdInfo.duration)
+						else
+							slot.frame.cooldown:SetCooldown(0, 0)
+						end
 					else
-						brSlot.frame.cooldown:SetCooldown(0, 0)
+						slot.frame.cooldown:SetCooldown(0, 0)
 					end
-				else
-					brSlot.frame.cooldown:SetCooldown(0, 0)
-				end
 
-				if brdb.showStacks and brMaxCharges > 0 then
-					brSlot.frame.stackText:SetText(brCharges)
-					brSlot.frame.stackText:Show()
+					if brdb.showStacks and brMaxCharges > 0 then
+						slot.frame.stackText:SetText(brCharges)
+						slot.frame.stackText:Show()
+					else
+						slot.frame.stackText:Hide()
+					end
+				end
+			end
+		else
+			-- Regular buff icons
+			local def = DefByKey[slot.key]
+			if not def or not buffDB[slot.key] then
+				slot.frame:Hide()
+			else
+				local inGroup, missing, _ = CheckBuff(def)
+				if inGroup and missing then
+					local castID = def.castID or def.spellID[1]
+					local tex = C_Spell.GetSpellTexture(castID)
+					slot.frame.tex:SetTexture(tex)
+					slot.frame.cooldown:SetCooldown(0, 0)
+					slot.frame.stackText:Hide()
+					slot.frame:SetSize(sz, sz)
+					slot.frame:Show()
 				else
-					brSlot.frame.stackText:Hide()
+					slot.frame:Hide()
 				end
 			end
 		end
@@ -492,17 +555,17 @@ VT:RegisterSubModule({
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover",
 			"ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
-		-- Create one icon slot per buff def
+		-- BR slot (always first)
+		local brSlot = { isBR = true, frame = CreateIconFrame(anchorFrame) }
+		brSlot.frame:Hide()
+		iconSlots[#iconSlots + 1] = brSlot
+
+		-- Create one icon slot per buff def (after BR)
 		for _, def in ipairs(BUFF_DEFS) do
 			local slot = { key = def.key, frame = CreateIconFrame(anchorFrame) }
 			slot.frame:Hide()
 			iconSlots[#iconSlots + 1] = slot
 		end
-
-		-- BR slot (last)
-		local brSlot = { isBR = true, frame = CreateIconFrame(anchorFrame) }
-		brSlot.frame:Hide()
-		iconSlots[#iconSlots + 1] = brSlot
 
 		-- Defer BR tracking setup out of ElvUI's protected init context
 		C_Timer.After(0, SetupBRTracking)
@@ -545,6 +608,18 @@ VT:RegisterSubModule({
 	options = function(args)
 		local function isOff() return not (GetDB() and GetDB().enable) end
 
+		local ANCHORS9 = {
+			TOPLEFT     = "Top Left",
+			TOP         = "Top",
+			TOPRIGHT    = "Top Right",
+			LEFT        = "Left",
+			CENTER      = "Center",
+			RIGHT       = "Right",
+			BOTTOMLEFT  = "Bottom Left",
+			BOTTOM      = "Bottom",
+			BOTTOMRIGHT = "Bottom Right",
+		}
+
 		-- Buff option helpers
 		local function buffGet(key)
 			return function()
@@ -563,34 +638,6 @@ VT:RegisterSubModule({
 				db.buffs[key] = v
 				RefreshAll()
 			end
-		end
-
-		-- Build buff toggle args
-		local buffArgs = {
-			buffHeader = {
-				order = 20, type = "header",
-				name = "Raid Buffs",
-			},
-			buffDesc = {
-				order = 21, type = "description",
-				name = "Icons appear when the provider class is in your group and the buff is missing.\n"
-				    .. "Presence buffs check if the provider has their own buff active.\n"
-				    .. "Group buffs check if anyone in the group has the buff.\n",
-			},
-		}
-		local bOrder = 22
-		for _, def in ipairs(BUFF_DEFS) do
-			local k = def.key
-			local cls = def.class:sub(1,1) .. def.class:sub(2):lower()
-			local suffix = def.checkSelf and " — presence" or def.checkAny and " — group" or ""
-			buffArgs[k] = {
-				order = bOrder, type = "toggle",
-				name  = def.name .. " (" .. cls .. suffix .. ")",
-				disabled = isOff,
-				get  = buffGet(k),
-				set  = buffSet(k),
-			}
-			bOrder = bOrder + 1
 		end
 
 		args.buffReminders = {
@@ -635,46 +682,118 @@ VT:RegisterSubModule({
 						local d = GetDB(); if d then d.growDirection = v end; RefreshAll()
 					end,
 				},
+				stackHeader = {
+					order = 9, type = "header", name = "Stack Count Text",
+				},
+				stackAnchor = {
+					order = 10, type = "select", name = "Stack Text Anchor",
+					values = ANCHORS9, disabled = isOff,
+					get = function()
+						local d = GetDB(); return d and d.stackAnchor or "BOTTOMRIGHT"
+					end,
+					set = function(_, v)
+						local d = GetDB(); if d then d.stackAnchor = v end; RefreshAll()
+					end,
+				},
+				stackOffsetX = {
+					order = 11, type = "range", name = "Stack Text X Offset",
+					min = -20, max = 20, step = 1, disabled = isOff,
+					get = function()
+						local d = GetDB(); return d and d.stackOffsetX or -1
+					end,
+					set = function(_, v)
+						local d = GetDB(); if d then d.stackOffsetX = v end; RefreshAll()
+					end,
+				},
+				stackOffsetY = {
+					order = 12, type = "range", name = "Stack Text Y Offset",
+					min = -20, max = 20, step = 1, disabled = isOff,
+					get = function()
+						local d = GetDB(); return d and d.stackOffsetY or 1
+					end,
+					set = function(_, v)
+						local d = GetDB(); if d then d.stackOffsetY = v end; RefreshAll()
+					end,
+				},
+				-- ── Battle Resurrection ───────────────────────────────
+				brHeader = {
+					order = 20, type = "header", name = "Battle Resurrection",
+				},
+				brDesc = {
+					order = 21, type = "description",
+					name = "Tracks raid battle resurrection charges. Stack count = charges remaining this encounter.\n"
+					    .. "Cooldown overlay = your personal BR spell cooldown.\n"
+					    .. "The BR icon is always displayed first in the row.\n",
+				},
+				brEnable = {
+					order = 22, type = "toggle", name = "Enable",
+					disabled = isOff,
+					get = function() local d = GetBRDB(); return d and d.enable end,
+					set = function(_, v)
+						local d = GetBRDB(); if d then d.enable = v end; RefreshAll()
+					end,
+				},
+				brShowTimer = {
+					order = 23, type = "toggle", name = "Show Cooldown Overlay",
+					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
+					get = function() local d = GetBRDB(); return d and d.showTimer end,
+					set = function(_, v)
+						local d = GetBRDB(); if d then d.showTimer = v end; UpdateAllIcons()
+					end,
+				},
+				brShowStacks = {
+					order = 24, type = "toggle", name = "Show Charge Count",
+					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
+					get = function() local d = GetBRDB(); return d and d.showStacks end,
+					set = function(_, v)
+						local d = GetBRDB(); if d then d.showStacks = v end; UpdateAllIcons()
+					end,
+				},
+				-- ── Raid Buffs ────────────────────────────────────────
+				raidHeader = {
+					order = 30, type = "header", name = "Raid Buffs",
+				},
+				raidDesc = {
+					order = 31, type = "description",
+					name = "Icons appear when the provider class is in your group and the buff is missing from any member.\n"
+					    .. "Group buffs (marked 'group') show if nobody in the group has the buff.\n",
+				},
+				-- ── Personal Buffs ────────────────────────────────────
+				personalHeader = {
+					order = 50, type = "header", name = "Personal Buffs",
+				},
+				personalDesc = {
+					order = 51, type = "description",
+					name = "Icons appear when the provider class is in your group but does not have their own buff active.\n",
+				},
 			},
 		}
 
-		-- Merge buff args
-		for k, v in pairs(buffArgs) do
-			args.buffReminders.args[k] = v
+		-- Build buff toggle args organized by section
+		local raidOrder    = 32
+		local personalOrder = 52
+		for _, def in ipairs(BUFF_DEFS) do
+			local k   = def.key
+			local cls = def.class:sub(1,1) .. def.class:sub(2):lower()
+			local suffix = def.checkSelf and " (personal)"
+			            or def.checkAny  and " (group)"
+			            or ""
+			local sect = def.section or "raid"
+			local ord
+			if sect == "personal" then
+				ord = personalOrder
+				personalOrder = personalOrder + 1
+			else
+				ord = raidOrder
+				raidOrder = raidOrder + 1
+			end
+			args.buffReminders.args[k] = {
+				order = ord, type = "toggle",
+				name  = def.name .. " (" .. cls .. suffix .. ")",
+				disabled = isOff,
+				get  = buffGet(k),
+				set  = buffSet(k),
+			}
 		end
-
-		-- Battle Res section
-		args.buffReminders.args.brHeader = {
-			order = 50, type = "header", name = "Battle Resurrection",
-		}
-		args.buffReminders.args.brDesc = {
-			order = 51, type = "description",
-			name = "Tracks raid battle resurrection charges. Stack count = charges remaining this encounter.\n"
-			    .. "Cooldown overlay = your personal BR spell cooldown.\n",
-		}
-		args.buffReminders.args.brEnable = {
-			order = 52, type = "toggle", name = "Enable",
-			disabled = isOff,
-			get = function() local d = GetBRDB(); return d and d.enable end,
-			set = function(_, v)
-				local d = GetBRDB(); if d then d.enable = v end; RefreshAll()
-			end,
-		}
-		args.buffReminders.args.brShowTimer = {
-			order = 53, type = "toggle", name = "Show Cooldown Overlay",
-			disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
-			get = function() local d = GetBRDB(); return d and d.showTimer end,
-			set = function(_, v)
-				local d = GetBRDB(); if d then d.showTimer = v end; UpdateAllIcons()
-			end,
-		}
-		args.buffReminders.args.brShowStacks = {
-			order = 54, type = "toggle", name = "Show Charge Count",
-			disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
-			get = function() local d = GetBRDB(); return d and d.showStacks end,
-			set = function(_, v)
-				local d = GetBRDB(); if d then d.showStacks = v end; UpdateAllIcons()
-			end,
-		}
 	end,
 })
