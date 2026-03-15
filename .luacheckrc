@@ -85,6 +85,8 @@ read_globals = {
     "GetRuneCooldown",
     "GetShapeshiftForm",
     "GetSpecialization",
+    "GetSpecializationInfo",
+    "GetWeaponEnchantInfo",
     "GetInstanceInfo",
     "IsInInstance",
 
