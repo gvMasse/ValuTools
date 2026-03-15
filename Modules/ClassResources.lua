@@ -399,8 +399,9 @@ end
 -- Container + caches
 ----------------------------------------------------------------
 local container
-local origCombatTextOnEvent -- saved when battle-text blocking is active
-local combatTextHookedFrame -- frame whose GetScript was hooked (for restoration)
+local origCombatTextOnEvent    -- saved when battle-text blocking is active
+local combatTextHookedFrame    -- frame whose GetScript was hooked (for restoration)
+local origCombatTextAddMessage -- saved when Method 3 (CombatText_AddMessage) is used
 
 -- Stagger spell IDs (Light / Moderate / Heavy Stagger periodic bleed)
 local STAGGER_SPELLS = { [124273] = true, [124274] = true, [124275] = true }
@@ -874,8 +875,21 @@ local function TryInstallCombatTextHook()
 				origCombatTextOnEvent = origScript
 				combatTextHookedFrame = ctFrame
 				if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
+				return
 			end
 		end
+	end
+
+	-- Method 3: replace CombatText_AddMessage (named global Lua function, not protected)
+	local origAddMsg = _G.CombatText_AddMessage -- luacheck: ignore 113
+	if origAddMsg then
+		origCombatTextAddMessage = origAddMsg
+		_G.CombatText_AddMessage = function(text, scrollFn, r, g, b, ...) -- luacheck: ignore 111 122
+			if GetTime() < staggerSuppressUntil then return end
+			return origAddMsg(text, scrollFn, r, g, b, ...)
+		end
+		origCombatTextOnEvent = origAddMsg -- non-nil = hook installed
+		if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
 	end
 end
 
@@ -909,7 +923,12 @@ local function SetBlockBattleText(enable)
 			-- Restore frame script hook (Method 2)
 			pcall(combatTextHookedFrame.SetScript, combatTextHookedFrame, "OnEvent", origCombatTextOnEvent)
 			combatTextHookedFrame = nil
+		elseif origCombatTextAddMessage then
+			-- Restore CombatText_AddMessage global (Method 3)
+			_G.CombatText_AddMessage = origCombatTextAddMessage -- luacheck: ignore 111 122
+			origCombatTextAddMessage = nil
 		else
+			-- Restore CombatText_OnEvent global (Method 1)
 			_G.CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111 122
 		end
 		origCombatTextOnEvent = nil

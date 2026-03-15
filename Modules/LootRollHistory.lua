@@ -45,11 +45,15 @@ VT:RegisterSubModule({
 		end
 
 		-- Suppress only the first auto-show after each encounter ends.
+		-- Auto-clear after 10 s so the user can manually reopen the frame later.
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("ENCOUNTER_END")
 		ef:SetScript("OnEvent", function()
 			local db = GetDB()
-			if db and db.enable then suppressNextShow = true end
+			if db and db.enable then
+				suppressNextShow = true
+				C_Timer.After(10, function() suppressNextShow = false end)
+			end
 		end)
 	end,
 

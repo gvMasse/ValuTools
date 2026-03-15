@@ -100,6 +100,7 @@ local BUFF_DEFS = {
 		spellID = { 360827 },
 		class = "EVOKER",
 		checkAny = true,
+		requireSpec = { 1473 }, -- Augmentation only
 		section = "group",
 	},
 	{
@@ -116,6 +117,16 @@ local BUFF_DEFS = {
 		spellID = { 53563 },
 		class = "PALADIN",
 		checkAny = true,
+		requireSpec = { 65 }, -- Holy Paladin only
+		section = "group",
+	},
+	{
+		key = "beaconOfFaith",
+		name = "Beacon of Faith",
+		spellID = { 156910 },
+		class = "PALADIN",
+		checkAny = true,
+		requireSpec = { 65 }, -- Holy Paladin only
 		section = "group",
 	},
 	-- ── Personal buffs (PLAYER is missing their own buff) ──────────
@@ -207,6 +218,26 @@ local BUFF_DEFS = {
 		defaultEnabled = false,
 		section = "personal",
 	},
+	{
+		key = "riteOfAdjuration",
+		name = "Rite of Adjuration",
+		spellID = { 433584 },
+		castID = 433583,
+		enchantID = 7144,
+		class = "PALADIN",
+		checkSelf = true,
+		section = "personal",
+	},
+	{
+		key = "riteOfSanctification",
+		name = "Rite of Sanctification",
+		spellID = { 433550 },
+		castID = 433568,
+		enchantID = 7143,
+		class = "PALADIN",
+		checkSelf = true,
+		section = "personal",
+	},
 }
 
 -- Build a lookup table by key for fast access
@@ -260,6 +291,9 @@ P.ValuTools.buffReminders = {
 		shadowform = true,
 		arcaneFamiliar = false,
 		grimoireOfSacrifice = false,
+		beaconOfFaith = true,
+		riteOfAdjuration = true,
+		riteOfSanctification = true,
 	},
 	battleRes = {
 		enable = true,
@@ -331,6 +365,16 @@ local function CheckBuff(def)
 		if instanceType == "none" then return false, false end
 	end
 
+	-- Spec gate: applies to all check types
+	if def.requireSpec then
+		local specID = GetPlayerSpecID()
+		local valid = false
+		for _, s in ipairs(def.requireSpec) do
+			if s == specID then valid = true; break end
+		end
+		if not valid then return false, false end
+	end
+
 	local _, playerClass = UnitClass("player")
 
 	-- checkSelf: ONLY the player is checked.
@@ -338,18 +382,6 @@ local function CheckBuff(def)
 	-- for other priests, devout aura reminders for other paladins, etc.
 	if def.checkSelf then
 		if playerClass ~= def.class then return false, false end
-		-- Spec gate: only show if the player is in the right spec
-		if def.requireSpec then
-			local specID = GetPlayerSpecID()
-			local valid = false
-			for _, s in ipairs(def.requireSpec) do
-				if s == specID then
-					valid = true
-					break
-				end
-			end
-			if not valid then return false, false end
-		end
 		-- Spell gate: player must know the cast spell
 		local castID = def.castID or def.spellID[1]
 		if not IsSpellKnown(castID) then return false, false end
