@@ -2,6 +2,7 @@ local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
 local DMG_ADDON = "Blizzard_DamageMeter"
+local HEADER_H = 24 -- estimated Blizzard header height in pixels
 
 ----------------------------------------------------------------
 -- Defaults
@@ -10,11 +11,15 @@ P.ValuTools.damageMeter = {
 	enable = false,
 	skinHeader = true,
 	skinBars = true,
-	barHeight = 0, -- 0 = Blizzard default
+	barHeight = 16,
 	windowWidth = 0, -- 0 = Blizzard default
+	numBarsDisplayed = 10, -- 0 = Blizzard default (no height override)
 	nameFontSize = 11,
 	valFontSize = 11,
-	formatNumbers = true, -- format 14,000 as 14k
+	headerFontSize = 11,
+	formatNumbers = true,
+	showClassIcon = true,
+	showCombatTimer = true,
 }
 
 ----------------------------------------------------------------
@@ -35,7 +40,6 @@ end
 
 local function SetBlizzardDMEnabled(on) pcall(C_CVar.SetCVar, "damageMeterEnabled", on and "1" or "0") end
 
--- Load and show the damage meter (loads Blizzard_DamageMeter lazily if needed)
 local function ShowDamageMeter()
 	local isLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
 	if isLoaded and not isLoaded(DMG_ADDON) then
@@ -65,6 +69,66 @@ local function FormatDMNumber(s)
 end
 
 ----------------------------------------------------------------
+-- Class/spec icon cache  [playerName] = textureID
+----------------------------------------------------------------
+local classIconCache = {} -- [playerName] = icon (texture path or atlas)
+local classIconIsAtlas = {} -- [playerName] = true when value is atlas name
+
+local function RebuildIconCache()
+	wipe(classIconCache)
+	wipe(classIconIsAtlas)
+
+	-- Local player: prefer spec icon
+	local specIdx = GetSpecialization and GetSpecialization()
+	local pName = UnitName("player")
+	if specIdx and specIdx > 0 then
+		local _, _, _, specIcon = GetSpecializationInfo(specIdx)
+		if specIcon and pName then classIconCache[pName] = specIcon end
+	elseif pName then
+		local _, classFile = UnitClass("player")
+		if classFile then
+			classIconCache[pName] = "classicon-" .. classFile:lower()
+			classIconIsAtlas[pName] = true
+		end
+	end
+
+	-- Group members: class icon atlas
+	local n = GetNumGroupMembers()
+	local prefix = IsInRaid() and "raid" or "party"
+	for i = 1, n do
+		local unit = prefix .. i
+		local name = UnitName(unit)
+		if name then
+			local _, classFile = UnitClass(unit)
+			if classFile then
+				classIconCache[name] = "classicon-" .. classFile:lower()
+				classIconIsAtlas[name] = true
+			end
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- Combat timer state
+----------------------------------------------------------------
+local combatStart = 0
+local combatTimerTicker = nil
+local headerTimers = {} -- [win] = FontString for timer
+
+local function FormatCombatTime()
+	if combatStart == 0 then return "" end
+	local elapsed = math.floor(GetTime() - combatStart)
+	return string.format("%d:%02d", math.floor(elapsed / 60), elapsed % 60)
+end
+
+local function UpdateAllTimers()
+	local timeStr = FormatCombatTime()
+	for _, fs in pairs(headerTimers) do
+		if fs and fs.SetText then pcall(fs.SetText, fs, timeStr) end
+	end
+end
+
+----------------------------------------------------------------
 -- DamageMeter mover anchor
 ----------------------------------------------------------------
 local dmAnchor -- created in init
@@ -87,13 +151,116 @@ local function ApplyDMMoverPosition()
 end
 
 ----------------------------------------------------------------
--- Entry bar skinning
--- Frame structure: entry.StatusBar = StatusBar
---   StatusBar.Background, StatusBar.BackgroundEdge
---   StatusBar.Name (FontString for player name)
---   StatusBar.Value (FontString for damage/healing value)
+-- Window height from bar count
 ----------------------------------------------------------------
-local hookedValueFS = {} -- prevent double-hooking
+local function ApplyWindowHeight(win)
+	if not win then return end
+	local db = GetDB()
+	if not db then return end
+	local n = db.numBarsDisplayed or 0
+	if n <= 0 then return end
+	local bh = db.barHeight and db.barHeight > 0 and db.barHeight or 20
+	pcall(win.SetHeight, win, n * bh + HEADER_H)
+end
+
+----------------------------------------------------------------
+-- Header widgets (title + combat timer FontStrings)
+----------------------------------------------------------------
+local function AddHeaderWidgets(win)
+	if not win or win.vtHeaderWidgets then return end
+	local db = GetDB()
+	if not db or not db.skinHeader then return end
+
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local sz = db.headerFontSize or 11
+
+	-- Title: "Damage Meter" anchored to top-left
+	local titleFS = win:CreateFontString(nil, "OVERLAY")
+	titleFS:SetFont(font, sz, "OUTLINE")
+	titleFS:SetText("Damage Meter")
+	titleFS:SetPoint("LEFT", win, "LEFT", 4, -(HEADER_H / 2))
+	win.vtTitleFS = titleFS
+
+	-- Combat timer: anchored right of the title
+	local timerFS = win:CreateFontString(nil, "OVERLAY")
+	timerFS:SetFont(font, sz, "OUTLINE")
+	timerFS:SetTextColor(0.8, 0.8, 0.8, 1)
+	timerFS:SetPoint("LEFT", titleFS, "RIGHT", 6, 0)
+	win.vtTimerFS = timerFS
+	headerTimers[win] = timerFS
+
+	win.vtHeaderWidgets = true
+end
+
+local function UpdateHeaderWidgets(win)
+	if not win then return end
+	local db = GetDB()
+	if not db then return end
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local sz = db.headerFontSize or 11
+	if win.vtTitleFS then win.vtTitleFS:SetFont(font, sz, "OUTLINE") end
+	if win.vtTimerFS then win.vtTimerFS:SetFont(font, sz, "OUTLINE") end
+end
+
+----------------------------------------------------------------
+-- Entry bar skinning
+----------------------------------------------------------------
+local hookedValueFS = {}
+
+local function AddEntryClassIcon(entry)
+	local db = GetDB()
+	if not db or not db.showClassIcon then return end
+	local sb = entry.StatusBar
+	if not sb then return end
+	if sb.vtClassIcon then
+		-- Just resize if bar height changed
+		local sz = db.barHeight and db.barHeight > 0 and db.barHeight or 16
+		sb.vtClassIcon:SetSize(sz, sz)
+		return
+	end
+
+	local sz = db.barHeight and db.barHeight > 0 and db.barHeight or 16
+	local icon = sb:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(sz, sz)
+	icon:SetPoint("LEFT", sb, "LEFT", 1, 0)
+	icon:SetTexCoord(unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
+	sb.vtClassIcon = icon
+
+	-- Offset name text to the right of the icon
+	if sb.Name then
+		sb.Name:ClearAllPoints()
+		sb.Name:SetPoint("LEFT", icon, "RIGHT", 3, 0)
+		sb.Name:SetJustifyH("LEFT")
+	end
+	-- Value text on the right
+	if sb.Value then
+		sb.Value:ClearAllPoints()
+		sb.Value:SetPoint("RIGHT", sb, "RIGHT", -3, 0)
+		sb.Value:SetJustifyH("RIGHT")
+	end
+end
+
+local function RefreshEntryIcon(entry)
+	local sb = entry.StatusBar
+	if not sb or not sb.vtClassIcon then return end
+
+	-- Try to read the player name from the Name FontString
+	local nameFS = sb.Name
+	if not nameFS then return end
+	local ok, name = pcall(nameFS.GetText, nameFS)
+	if not ok or not name or name == "" then return end
+
+	local icon = sb.vtClassIcon
+	local tex = classIconCache[name]
+	if not tex then return end
+
+	if classIconIsAtlas[name] then
+		pcall(icon.SetAtlas, icon, tex)
+	else
+		pcall(icon.SetTexture, icon, tex)
+		pcall(icon.SetTexCoord, icon, unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
+	end
+end
 
 local function SkinEntry(entry)
 	if not entry then return end
@@ -121,7 +288,6 @@ local function SkinEntry(entry)
 		if valFS and valFS.SetFont then
 			valFS:SetFont(font, db.valFontSize or 11, "OUTLINE")
 
-			-- Hook SetText once per FontString to format numbers
 			if db.formatNumbers and not hookedValueFS[valFS] then
 				hookedValueFS[valFS] = true
 				hooksecurefunc(valFS, "SetText", function(self, text)
@@ -140,15 +306,32 @@ local function SkinEntry(entry)
 	end
 
 	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
+
+	AddEntryClassIcon(entry)
+	RefreshEntryIcon(entry)
 end
 
 ----------------------------------------------------------------
--- ScrollBox skinning
+-- ScrollBox skinning + padding removal
 ----------------------------------------------------------------
 local hookedScrollBoxes = {}
 
+local function RemoveScrollBoxPadding(scrollBox)
+	if not scrollBox then return end
+	-- Try various known APIs for zeroing out layout padding
+	pcall(function()
+		if scrollBox.SetFramePadding then scrollBox:SetFramePadding(0, 0) end
+		if scrollBox.layout then
+			if scrollBox.layout.SetPadding then scrollBox.layout:SetPadding(0, 0, 0, 0) end
+			if scrollBox.layout.SetSpacing then scrollBox.layout:SetSpacing(0) end
+		end
+		if scrollBox.SetScrollAllowedIndicatorInset then scrollBox:SetScrollAllowedIndicatorInset(0, 0) end
+	end)
+end
+
 local function SkinScrollBox(scrollBox)
 	if not scrollBox then return end
+	RemoveScrollBoxPadding(scrollBox)
 	if scrollBox.ForEachFrame then scrollBox:ForEachFrame(SkinEntry) end
 	if not hookedScrollBoxes[scrollBox] then
 		hooksecurefunc(scrollBox, "Update", function(self)
@@ -171,7 +354,7 @@ local function ApplyWindowBackdrop(win)
 end
 
 ----------------------------------------------------------------
--- Skin individual button-style dropdown (TypeDropdown, SessionDropdown)
+-- Dropdown skinning
 ----------------------------------------------------------------
 local function SkinDropdown(btn)
 	if not btn or btn.vtSkinned then return end
@@ -186,14 +369,13 @@ local function SkinDropdown(btn)
 end
 
 ----------------------------------------------------------------
--- Header dropdown layout — stack buttons on the right of the header
+-- Header layout — dropdowns right, title+timer left
 ----------------------------------------------------------------
 local function LayoutHeaderButtons(win)
-	local buttons = { win.SettingsDropdown, win.SessionDropdown, win.DamageMeterTypeDropdown }
-	local headerH = win.Header and type(win.Header.GetHeight) == "function" and win.Header:GetHeight() or 0
-	-- Vertical center offset relative to the top of the window
-	local yOff = headerH > 0 and -(headerH / 2) or -10
+	local db = GetDB()
+	local yOff = -(HEADER_H / 2)
 	local x = -2
+	local buttons = { win.SettingsDropdown, win.SessionDropdown, win.DamageMeterTypeDropdown }
 	for _, btn in ipairs(buttons) do
 		if btn then
 			local bw = btn:GetWidth() or 20
@@ -201,6 +383,11 @@ local function LayoutHeaderButtons(win)
 			btn:SetPoint("RIGHT", win, "RIGHT", x, yOff)
 			x = x - bw - 2
 		end
+	end
+	-- Resize buttons if option set
+	local btnSz = db and db.headerFontSize or 11
+	for _, btn in ipairs(buttons) do
+		if btn then pcall(btn.SetHeight, btn, math.max(16, btnSz + 4)) end
 	end
 end
 
@@ -216,7 +403,6 @@ local function SkinSessionWindow(win)
 
 	local ok, err = pcall(function()
 		if not skinnedWindows[win] then
-			-- Hide default background, apply VT backdrop
 			if win.Background then win.Background:Hide() end
 			ApplyWindowBackdrop(win)
 
@@ -229,32 +415,31 @@ local function SkinSessionWindow(win)
 			skinnedWindows[win] = true
 		end
 
-		-- Header: apply GlobalStyle color
 		if db.skinHeader and win.Header then
 			local r, g, b, a = unpack(E.media.backdropfadecolor)
 			win.Header:SetTexture(E.media.blankTex)
 			win.Header:SetVertexColor(r, g, b, a)
 		end
 
-		-- Skin and reposition the dropdowns
 		if db.skinHeader then
 			SkinDropdown(win.DamageMeterTypeDropdown)
 			SkinDropdown(win.SessionDropdown)
 			SkinDropdown(win.SettingsDropdown)
 			LayoutHeaderButtons(win)
+			AddHeaderWidgets(win)
+			UpdateHeaderWidgets(win)
 		end
 
-		-- Skin bars in main scroll area
 		local mainSB = win.GetScrollBox and win:GetScrollBox()
 		if mainSB then SkinScrollBox(mainSB) end
 
-		-- Skin bars in source window scroll area
 		local sw = win.SourceWindow
 		if sw and sw.GetScrollBox then SkinScrollBox(sw:GetScrollBox()) end
 
 		if win.ForEachEntryFrame then win:ForEachEntryFrame(SkinEntry) end
 
-		-- Hook OnSizeChanged to keep mover anchor in sync
+		ApplyWindowHeight(win)
+
 		if not win.vtSizeHooked then
 			win:HookScript("OnSizeChanged", function() SyncMoverToWindow() end)
 			win.vtSizeHooked = true
@@ -295,9 +480,12 @@ end
 ----------------------------------------------------------------
 local function RefreshAll()
 	if not IsEnabled() then return end
+	RebuildIconCache()
 	SetElvUISkin(false)
 	HookDamageMeter()
 	ApplyWindowWidth()
+	local dm = GetDM()
+	if dm then dm:ForEachSessionWindow(ApplyWindowHeight) end
 	ApplyDMMoverPosition()
 	SyncMoverToWindow()
 end
@@ -305,6 +493,8 @@ end
 local function ResetAndRefresh()
 	skinnedWindows = {}
 	hookedValueFS = {}
+	hookedScrollBoxes = {}
+	wipe(headerTimers)
 	RefreshAll()
 end
 
@@ -313,10 +503,8 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Create VT mover anchor for the damage meter window.
-		-- Size will be synced to the actual window via SyncMoverToWindow.
 		dmAnchor = CreateFrame("Frame", "VT_DamageMeterAnchor", E.UIParent)
-		dmAnchor:SetSize(320, 220) -- default before first sync
+		dmAnchor:SetSize(320, 220)
 		dmAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 200, 0)
 		E:CreateMover(dmAnchor, "VTDamageMeterMover", "ValuTools: Damage Meter", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
@@ -329,6 +517,8 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("ADDON_LOADED")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("PLAYER_REGEN_DISABLED")
+		ef:RegisterEvent("PLAYER_REGEN_ENABLED")
+		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:SetScript("OnEvent", function(_, event, addonName)
 			if event == "ADDON_LOADED" and addonName == DMG_ADDON then
 				if IsEnabled() then
@@ -343,6 +533,9 @@ VT:RegisterSubModule({
 					end
 				end)
 			elseif event == "PLAYER_REGEN_DISABLED" then
+				combatStart = GetTime()
+				if combatTimerTicker then combatTimerTicker:Cancel() end
+				combatTimerTicker = C_Timer.NewTicker(1, UpdateAllTimers)
 				if IsEnabled() then
 					C_Timer.After(0.2, function()
 						local dm = GetDM()
@@ -351,6 +544,15 @@ VT:RegisterSubModule({
 						if win1 and not win1:IsShown() then pcall(win1.Show, win1) end
 					end)
 				end
+			elseif event == "PLAYER_REGEN_ENABLED" then
+				combatStart = 0
+				if combatTimerTicker then
+					combatTimerTicker:Cancel()
+					combatTimerTicker = nil
+				end
+				UpdateAllTimers()
+			elseif event == "GROUP_ROSTER_UPDATE" then
+				RebuildIconCache()
 			end
 		end)
 	end,
@@ -368,7 +570,7 @@ VT:RegisterSubModule({
 					order = 1,
 					type = "description",
 					name = "Skin Blizzard's built-in damage meter with the ValuTools style.\n"
-						.. "Enabling this will disable ElvUI's own damage meter skin and show the meter.\n"
+						.. "Enabling this will disable ElvUI's own damage meter skin.\n"
 						.. "Position the window with /moveui → ValuTools: Damage Meter.\n",
 				},
 				enable = {
@@ -392,7 +594,6 @@ VT:RegisterSubModule({
 					order = 10,
 					type = "toggle",
 					name = "Skin Header & Dropdowns",
-					desc = "Style the header bar and dropdown buttons with the VT theme.",
 					disabled = dis,
 					get = function()
 						local d = GetDB()
@@ -408,7 +609,6 @@ VT:RegisterSubModule({
 					order = 11,
 					type = "toggle",
 					name = "Skin Bars",
-					desc = "Replace bar textures with the ElvUI normal texture.",
 					disabled = dis,
 					get = function()
 						local d = GetDB()
@@ -420,8 +620,24 @@ VT:RegisterSubModule({
 						ResetAndRefresh()
 					end,
 				},
-				formatNumbers = {
+				showClassIcon = {
 					order = 12,
+					type = "toggle",
+					name = "Show Class / Spec Icon",
+					desc = "Add a class or spec icon to the left of each bar entry.",
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.showClassIcon
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.showClassIcon = v end
+						ResetAndRefresh()
+					end,
+				},
+				formatNumbers = {
+					order = 13,
 					type = "toggle",
 					name = "Format Numbers",
 					desc = "Show values as 14k / 1.4M instead of 14,000 / 1,400,000.",
@@ -433,6 +649,22 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetDB()
 						if d then d.formatNumbers = v end
+						ResetAndRefresh()
+					end,
+				},
+				showCombatTimer = {
+					order = 14,
+					type = "toggle",
+					name = "Show Combat Timer",
+					desc = "Show elapsed combat time in the header (left side).",
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.showCombatTimer
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.showCombatTimer = v end
 						ResetAndRefresh()
 					end,
 				},
@@ -457,18 +689,39 @@ VT:RegisterSubModule({
 						SyncMoverToWindow()
 					end,
 				},
-				barHeight = {
+				numBarsDisplayed = {
 					order = 21,
 					type = "range",
-					name = "Bar Height",
-					desc = "Override each player bar height. 0 = Blizzard default.",
+					name = "Bars Displayed",
+					desc = "Number of player bars to display. Sets window height automatically. 0 = Blizzard default.",
 					min = 0,
+					max = 40,
+					step = 1,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.numBarsDisplayed or 0
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.numBarsDisplayed = v end
+						local dm = GetDM()
+						if dm then dm:ForEachSessionWindow(ApplyWindowHeight) end
+						SyncMoverToWindow()
+					end,
+				},
+				barHeight = {
+					order = 22,
+					type = "range",
+					name = "Bar Height",
+					desc = "Override each player bar height.",
+					min = 10,
 					max = 50,
 					step = 1,
 					disabled = dis,
 					get = function()
 						local d = GetDB()
-						return d and d.barHeight or 0
+						return d and d.barHeight or 16
 					end,
 					set = function(_, v)
 						local d = GetDB()
@@ -477,8 +730,29 @@ VT:RegisterSubModule({
 					end,
 				},
 				fontHdr = { order = 29, type = "header", name = "Fonts" },
-				nameFontSize = {
+				headerFontSize = {
 					order = 30,
+					type = "range",
+					name = "Header Font Size",
+					desc = "Font size for the title and timer text in the header.",
+					min = 6,
+					max = 20,
+					step = 0.5,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.headerFontSize or 11
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.headerFontSize = v end
+						local dm = GetDM()
+						if dm then dm:ForEachSessionWindow(UpdateHeaderWidgets) end
+						if dm then dm:ForEachSessionWindow(LayoutHeaderButtons) end
+					end,
+				},
+				nameFontSize = {
+					order = 31,
 					type = "range",
 					name = "Name Font Size",
 					min = 6,
@@ -496,7 +770,7 @@ VT:RegisterSubModule({
 					end,
 				},
 				valFontSize = {
-					order = 31,
+					order = 32,
 					type = "range",
 					name = "Value Font Size",
 					min = 6,

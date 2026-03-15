@@ -890,6 +890,41 @@ local function TryInstallCombatTextHook()
 		end
 		origCombatTextOnEvent = origAddMsg -- non-nil = hook installed
 		if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
+		return
+	end
+
+	-- Method 4: hook OnShow on CombatText child frames directly (WoW 12.x fallback).
+	-- When a stagger tick is detected via CLUE, staggerSuppressUntil is set for 50 ms.
+	-- Any CombatText child that becomes visible within that window is immediately hidden,
+	-- catching the stagger FCT frame before it animates.
+	local ctFrame4 = _G.CombatText -- luacheck: ignore 113
+	if ctFrame4 then
+		local hookedChildren = {}
+		local function HookChild(child)
+			if hookedChildren[child] then return end
+			hookedChildren[child] = true
+			child:HookScript("OnShow", function(self)
+				if GetTime() < staggerSuppressUntil then self:Hide() end
+			end)
+		end
+		-- Hook existing children
+		for _, child in ipairs({ ctFrame4:GetChildren() }) do
+			HookChild(child)
+		end
+		-- Poll for new children (pool may expand during combat)
+		local childPollFrame = CreateFrame("Frame")
+		local lastCount = select("#", ctFrame4:GetChildren())
+		childPollFrame:SetScript("OnUpdate", function()
+			local n = select("#", ctFrame4:GetChildren())
+			if n ~= lastCount then
+				lastCount = n
+				for _, child in ipairs({ ctFrame4:GetChildren() }) do
+					HookChild(child)
+				end
+			end
+		end)
+		origCombatTextOnEvent = true -- non-nil sentinel so SetBlockBattleText knows hook is installed
+		if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
 	end
 end
 
@@ -907,7 +942,10 @@ local function SetBlockBattleText(enable)
 				-- COMBAT_LOG_EVENT_UNFILTERED
 				local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
 				if subEvent == "SPELL_PERIODIC_DAMAGE" and destGUID == UnitGUID("player") and STAGGER_SPELLS[spellID] then
-					staggerSuppressUntil = GetTime() + 1.5
+					-- Tight window: Method 4 (OnShow hook) needs to catch the FCT frame within
+					-- 1-2 frames (~16-33 ms). Methods 1-3 intercept upstream so timing is less
+					-- critical; 100 ms is sufficient for all methods.
+					staggerSuppressUntil = GetTime() + 0.1
 				end
 			end)
 		end
