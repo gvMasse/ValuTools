@@ -399,7 +399,15 @@ local function CheckBuff(def)
 		local _, cls = UnitClass(unit)
 		local isDead = UnitIsDeadOrGhost(unit)
 
-		if cls == def.class then providerInGroup = true end
+		if cls == def.class then
+			if unit == "player" then
+				-- Talent gate: player only counts as provider if they know the spell
+				local castID = def.castID or def.spellID[1]
+				if IsSpellKnown(castID) then providerInGroup = true end
+			else
+				providerInGroup = true
+			end
+		end
 
 		if not isDead and HasBuff(unit, def) then
 			anyHas = true
@@ -607,11 +615,15 @@ local function UpdateAllIcons()
 				if inGroup and missing then
 					local castID = def.castID or def.spellID[1]
 					local tex = C_Spell.GetSpellTexture(castID)
-					slot.frame.tex:SetTexture(tex)
-					slot.frame.cooldown:SetCooldown(0, 0)
-					slot.frame.stackText:Hide()
-					slot.frame:SetSize(sz, sz)
-					slot.frame:Show()
+					if tex then
+						slot.frame.tex:SetTexture(tex)
+						slot.frame.cooldown:SetCooldown(0, 0)
+						slot.frame.stackText:Hide()
+						slot.frame:SetSize(sz, sz)
+						slot.frame:Show()
+					else
+						slot.frame:Hide()
+					end
 				else
 					slot.frame:Hide()
 				end
@@ -716,6 +728,7 @@ VT:RegisterSubModule({
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 		ef:RegisterEvent("SPELLS_CHANGED")
 		ef:SetScript("OnEvent", function(_, event)
