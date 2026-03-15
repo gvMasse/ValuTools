@@ -89,6 +89,8 @@ read_globals = {
     "GetShapeshiftForm",
     "GetSpecialization",
     "GetSpecializationInfo",
+    "GetSpecializationInfoByID",
+    "GetInspectSpecialization",
     "GetWeaponEnchantInfo",
     "GetInstanceInfo",
     "IsInInstance",
