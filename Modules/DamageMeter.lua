@@ -32,6 +32,8 @@ local function SetElvUISkin(on)
 	if E.private and E.private.skins and E.private.skins.blizzard then E.private.skins.blizzard.damageMeter = on end
 end
 
+local function SetBlizzardDMEnabled(on) pcall(C_CVar.SetCVar, "damageMeterEnabled", on and "1" or "0") end
+
 -- Load and show the damage meter (loads Blizzard_DamageMeter lazily if needed)
 local function ShowDamageMeter()
 	local isLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
@@ -253,7 +255,10 @@ VT:RegisterSubModule({
 		dmAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 200, 0)
 		E:CreateMover(dmAnchor, "VTDamageMeterMover", "ValuTools: Damage Meter", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
-		if IsEnabled() then SetElvUISkin(false) end
+		if IsEnabled() then
+			SetElvUISkin(false)
+			SetBlizzardDMEnabled(true)
+		end
 
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("ADDON_LOADED")
@@ -311,6 +316,7 @@ VT:RegisterSubModule({
 						local db = GetDB()
 						if db then db.enable = v end
 						SetElvUISkin(not v)
+						SetBlizzardDMEnabled(v)
 						if v then
 							ShowDamageMeter()
 							C_Timer.After(0, ResetAndRefresh)
