@@ -214,8 +214,40 @@ local BUFF_DEFS = {
 		castID = 108503,
 		class = "WARLOCK",
 		checkSelf = true,
-		requireSpec = { 265 }, -- Demonology
 		defaultEnabled = false,
+		section = "personal",
+	},
+	-- ── Pet presence ───────────────────────────────────────────────
+	-- checkPet = true: show reminder when player has no pet (UnitExists("pet") == false).
+	-- excludeIfBuff: skip if player has any of these buffs (e.g. sacrifice = no demon needed).
+	{
+		key = "hunterPet",
+		name = "Hunter Pet",
+		spellID = {},
+		castID = 883, -- Call Pet 1
+		class = "HUNTER",
+		checkPet = true,
+		requireSpec = { 253, 255 }, -- BM, Survival (not MM)
+		section = "personal",
+	},
+	{
+		key = "unholyGhoul",
+		name = "Unholy Ghoul",
+		spellID = {},
+		castID = 46584, -- Raise Dead
+		class = "DEATHKNIGHT",
+		checkPet = true,
+		requireSpec = { 252 }, -- Unholy only
+		section = "personal",
+	},
+	{
+		key = "warlockDemon",
+		name = "Warlock Demon",
+		spellID = {},
+		castID = 691, -- Summon Imp
+		class = "WARLOCK",
+		checkPet = true,
+		excludeIfBuff = { 196099 }, -- Grimoire of Sacrifice active = no demon needed
 		section = "personal",
 	},
 	{
@@ -291,6 +323,9 @@ P.ValuTools.buffReminders = {
 		shadowform = true,
 		arcaneFamiliar = false,
 		grimoireOfSacrifice = false,
+		hunterPet = true,
+		unholyGhoul = true,
+		warlockDemon = true,
 		beaconOfFaith = true,
 		riteOfAdjuration = true,
 		riteOfSanctification = true,
@@ -387,6 +422,21 @@ local function CheckBuff(def)
 		local castID = def.castID or def.spellID[1]
 		if not IsSpellKnown(castID) then return false, false end
 		local missing = not UnitIsDeadOrGhost("player") and not HasBuff("player", def)
+		return true, missing
+	end
+
+	-- checkPet: show when the player (of the correct class/spec) has no pet.
+	-- requireSpec gate is already handled above. excludeIfBuff lets the entry opt out
+	-- when a "no pet needed" buff is active (e.g. Grimoire of Sacrifice for Warlocks).
+	if def.checkPet then
+		if playerClass ~= def.class then return false, false end
+		if def.excludeIfBuff then
+			for _, buffID in ipairs(def.excludeIfBuff) do
+				local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", buffID, "HELPFUL")
+				if ok and data then return true, false end -- buff present → no pet needed
+			end
+		end
+		local missing = not UnitIsDeadOrGhost("player") and not UnitExists("pet")
 		return true, missing
 	end
 

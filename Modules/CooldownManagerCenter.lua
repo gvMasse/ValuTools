@@ -47,22 +47,18 @@ P.ValuTools.cooldownCenter = {
 	utility = CopyTable(ICON_DEFAULTS),
 	buffIcon = CopyTable(ICON_DEFAULTS),
 	trackedBars = CopyTable(BAR_DEFAULTS),
-	external = CopyTable(ICON_DEFAULTS), -- External Defensives (icon viewer)
 }
 
 ----------------------------------------------------------------
 -- Viewer definitions
--- ExternalCooldownViewer confirmed non-existent via /vtcooldown scan (2026-03-13).
--- "external" DB key is kept in defaults for when the correct frame name is found.
+-- Note: External Defensives appear inside BuffBarCooldownViewer (the bar viewer),
+-- not in a separate frame. There is no ExternalCooldownViewer global in 12.x.
 ----------------------------------------------------------------
 local VIEWER_DEFS = {
 	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns", dbKey = "essential", isBar = false },
 	{ name = "UtilityCooldownViewer", label = "Utility Cooldowns", dbKey = "utility", isBar = false },
 	{ name = "BuffIconCooldownViewer", label = "Tracked Buffs", dbKey = "buffIcon", isBar = false },
-	{ name = "BuffBarCooldownViewer", label = "Tracked Bars", dbKey = "trackedBars", isBar = true },
-	-- External Defensives: frame only exists when externals are active in an encounter.
-	-- Run /vtcooldown during a fight to confirm the exact frame name if this doesn't work.
-	{ name = "ExternalCooldownViewer", label = "External Defensives", dbKey = "external", isBar = false },
+	{ name = "BuffBarCooldownViewer", label = "Tracked Bars & External Defensives", dbKey = "trackedBars", isBar = true },
 }
 
 local ANCHORS9 = {
@@ -1063,11 +1059,11 @@ VT:RegisterSubModule({
 					end,
 				},
 				-- ── Per-viewer groups ───────────────────────────────────
+				-- External Defensives appear in the Tracked Bars viewer (BuffBarCooldownViewer).
 				grpEssential = MakeIconViewerGroup(VIEWER_DEFS[1], 10),
 				grpUtility = MakeIconViewerGroup(VIEWER_DEFS[2], 20),
 				grpBuffIcon = MakeIconViewerGroup(VIEWER_DEFS[3], 30),
 				grpBars = MakeBarViewerGroup(40),
-				grpExternal = MakeIconViewerGroup(VIEWER_DEFS[5], 50),
 			},
 		}
 	end,
