@@ -336,9 +336,7 @@ local function HasBuff(unit, def)
 	-- Weapon enchant fallback (player only — GetWeaponEnchantInfo only works for self)
 	if unit == "player" and def.enchantID then
 		local mhHas, _, _, mhID, ohHas, _, _, ohID = GetWeaponEnchantInfo()
-		if (mhHas and mhID == def.enchantID) or (ohHas and ohID == def.enchantID) then
-			return true
-		end
+		if (mhHas and mhID == def.enchantID) or (ohHas and ohID == def.enchantID) then return true end
 	end
 	return false
 end
@@ -370,7 +368,10 @@ local function CheckBuff(def)
 		local specID = GetPlayerSpecID()
 		local valid = false
 		for _, s in ipairs(def.requireSpec) do
-			if s == specID then valid = true; break end
+			if s == specID then
+				valid = true
+				break
+			end
 		end
 		if not valid then return false, false end
 	end
@@ -398,9 +399,7 @@ local function CheckBuff(def)
 		local _, cls = UnitClass(unit)
 		local isDead = UnitIsDeadOrGhost(unit)
 
-		if cls == def.class then
-			providerInGroup = true
-		end
+		if cls == def.class then providerInGroup = true end
 
 		if not isDead and HasBuff(unit, def) then
 			anyHas = true
@@ -732,12 +731,10 @@ VT:RegisterSubModule({
 		auraFrame:RegisterEvent("UNIT_AURA")
 		local auraTimer
 		auraFrame:SetScript("OnEvent", function()
-			if not auraTimer then
-				auraTimer = C_Timer.After(0.5, function()
-					auraTimer = nil
-					UpdateAllIcons()
-				end)
-			end
+			if not auraTimer then auraTimer = C_Timer.After(0.5, function()
+				auraTimer = nil
+				UpdateAllIcons()
+			end) end
 		end)
 
 		C_Timer.After(1, RefreshAll)
