@@ -182,7 +182,7 @@ local function RefreshOverlay(unit)
 end
 
 local function GetSpellIconTex(spellID)
-	if not spellID or spellID == 0 then return nil end
+	if not spellID then return nil end
 	local ok, tex = pcall(C_Spell.GetSpellTexture, spellID)
 	if ok and tex then return tex end
 	local ok2, tex2 = pcall(GetSpellTexture, spellID)
