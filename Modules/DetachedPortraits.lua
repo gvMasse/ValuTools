@@ -1,6 +1,5 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local UF = E:GetModule("UnitFrames")
 
 local UnitExists = UnitExists
 
@@ -39,13 +38,8 @@ P.ValuTools.detachedPortraits = {
 -- Locals
 ----------------------------------------------------------------
 local anchors = {} -- [unit] = anchor frame
+local portraits = {} -- [unit] = portrait Texture (standalone, updated via SetPortraitTexture)
 local overlays = {} -- [unit] = overlay Texture
-local applying = {} -- recursion guard per unit
-
-local UnitFrameNames = {
-	player = "ElvUF_Player",
-	target = "ElvUF_Target",
-}
 
 local MoverInfo = {
 	player = { key = "VTPlayerPortraitMover", label = "ValuTools: Player Portrait" },
@@ -55,29 +49,15 @@ local MoverInfo = {
 ----------------------------------------------------------------
 -- Helpers
 ----------------------------------------------------------------
-local function GetUnitFrame(unit) return _G[UnitFrameNames[unit]] end
-
-local function GetPortrait(frame)
-	if not frame or not frame.db then return end
-	local style = frame.db.portrait and frame.db.portrait.style
-	if style == "3D" then
-		return frame.Portrait3D
-	else
-		return frame.Portrait2D
-	end
-end
-
 local function GetDB(unit)
 	local db = E.db.ValuTools and E.db.ValuTools.detachedPortraits and E.db.ValuTools.detachedPortraits[unit]
 	if not db then return nil end
-	-- Runtime defaults for fields added in later versions
 	if db.showCastIcon == nil then db.showCastIcon = true end
 	if db.useClassIcon == nil then db.useClassIcon = (unit == "target") end
 	if db.showStanceIcon == nil then db.showStanceIcon = (unit == "player") end
 	return db
 end
 
--- Returns the current shapeshift form icon (or nil)
 local function GetFormIcon()
 	local form = GetShapeshiftForm()
 	if not form or form == 0 then return nil end
@@ -85,11 +65,22 @@ local function GetFormIcon()
 	return icon
 end
 
--- Returns class atlas name for a unit ("classicon-WARRIOR", etc.)
 local function GetClassAtlas(unit)
 	local _, classFile = UnitClass(unit)
 	if not classFile then return nil end
 	return "classicon-" .. classFile
+end
+
+----------------------------------------------------------------
+-- Portrait update — standalone texture, never touches ElvUF
+----------------------------------------------------------------
+local function UpdatePortraitTexture(unit)
+	local tex = portraits[unit]
+	if not tex then return end
+	local db = GetDB(unit)
+	if not db or not db.enable then return end
+	if unit == "target" and not UnitExists("target") then return end
+	SetPortraitTexture(tex, unit)
 end
 
 ----------------------------------------------------------------
@@ -112,7 +103,6 @@ local function HideOverlay(unit)
 	if ov then ov:Hide() end
 end
 
--- Determine and apply the correct overlay for a unit (non-cast state)
 local function RefreshOverlay(unit)
 	local db = GetDB(unit)
 	if not db or not db.enable then
@@ -121,7 +111,6 @@ local function RefreshOverlay(unit)
 	end
 
 	if unit == "player" then
-		-- Stance/form icon takes priority over class icon
 		if db.showStanceIcon then
 			local icon = GetFormIcon()
 			if icon then
@@ -149,71 +138,19 @@ local function RefreshOverlay(unit)
 	end
 end
 
--- Called when a cast begins on a unit
 local function OnCastStart(unit, spellID)
 	local db = GetDB(unit)
 	if not db or not db.enable or not db.showCastIcon then return end
-	if not anchors[unit] or not anchors[unit]:IsShown() then return end
+	local anchor = anchors[unit]
+	if not anchor or not anchor:IsShown() then return end
 	local tex = spellID and C_Spell.GetSpellTexture(spellID)
 	if tex then ShowOverlay(unit, tex, false) end
 end
 
--- Called when a cast ends on a unit
 local function OnCastEnd(unit) RefreshOverlay(unit) end
 
 ----------------------------------------------------------------
--- Apply / restore portrait position
-----------------------------------------------------------------
-local function ApplyDetach(unit)
-	if applying[unit] then return end
-	local db = GetDB(unit)
-	if not db or not db.enable then return end
-
-	local frame = GetUnitFrame(unit)
-	local portrait = GetPortrait(frame)
-	local anchor = anchors[unit]
-	if not portrait or not anchor then return end
-
-	applying[unit] = true
-
-	anchor:SetSize(db.width, db.height)
-	anchor:SetFrameStrata(db.strata)
-
-	if anchor.bg then anchor.bg:SetColorTexture(db.bgR or 0, db.bgG or 0, db.bgB or 0, db.bgAlpha or 0.8) end
-
-	local backdrop = portrait.backdrop or (frame.Portrait and frame.Portrait.backdrop)
-	if backdrop then
-		backdrop:ClearAllPoints()
-		backdrop:SetAllPoints(anchor)
-		backdrop:SetFrameStrata(db.strata)
-		backdrop:Show()
-	end
-
-	portrait:ClearAllPoints()
-	if backdrop then
-		portrait:SetInside(backdrop, UF.BORDER, UF.BORDER)
-	else
-		portrait:SetAllPoints(anchor)
-	end
-
-	if portrait.SetFrameStrata then portrait:SetFrameStrata(db.strata) end
-
-	applying[unit] = false
-end
-
-local function RestoreAttach(unit)
-	local frame = GetUnitFrame(unit)
-	if not frame then return end
-
-	if UF.Configure_Portrait then
-		applying[unit] = true
-		UF:Configure_Portrait(frame)
-		applying[unit] = false
-	end
-end
-
-----------------------------------------------------------------
--- Update
+-- Anchor show / hide
 ----------------------------------------------------------------
 local function Update(unit)
 	local db = GetDB(unit)
@@ -221,23 +158,26 @@ local function Update(unit)
 	if not anchor then return end
 
 	if db and db.enable then
+		anchor:SetSize(db.width, db.height)
+		anchor:SetFrameStrata(db.strata)
+		if anchor.bg then anchor.bg:SetColorTexture(db.bgR or 0, db.bgG or 0, db.bgB or 0, db.bgAlpha or 0.8) end
+
 		if unit == "target" and not UnitExists("target") then
 			anchor:Hide()
 			HideOverlay(unit)
 		else
-			ApplyDetach(unit)
 			anchor:Show()
+			UpdatePortraitTexture(unit)
 			RefreshOverlay(unit)
 		end
 	else
 		anchor:Hide()
 		HideOverlay(unit)
-		RestoreAttach(unit)
 	end
 end
 
 local function UpdateAll()
-	for unit in pairs(UnitFrameNames) do
+	for unit in pairs(MoverInfo) do
 		Update(unit)
 	end
 end
@@ -247,7 +187,6 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Create anchor frames + movers
 		for unit, info in pairs(MoverInfo) do
 			local anchor = CreateFrame("Frame", "VT_Portrait_" .. unit, E.UIParent, "BackdropTemplate")
 			anchor:SetSize(64, 64)
@@ -258,7 +197,12 @@ VT:RegisterSubModule({
 			bg:SetColorTexture(0, 0, 0, 0.8)
 			anchor.bg = bg
 
-			-- Overlay frame at HIGH strata so it renders above the portrait
+			-- Standalone portrait texture — updated via SetPortraitTexture(tex, unit)
+			local portraitTex = anchor:CreateTexture(nil, "ARTWORK")
+			portraitTex:SetAllPoints()
+			portraits[unit] = portraitTex
+
+			-- Overlay frame (HIGH strata) for cast/class/form icons
 			local ovFrame = CreateFrame("Frame", "VT_PortraitOverlay_" .. unit, anchor)
 			ovFrame:SetAllPoints()
 			ovFrame:SetFrameStrata("HIGH")
@@ -271,11 +215,12 @@ VT:RegisterSubModule({
 			anchors[unit] = anchor
 		end
 
-		-- Event handler
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_TARGET_CHANGED")
 		ef:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+		ef:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", "player", "target")
+		ef:RegisterUnitEvent("UNIT_MODEL_CHANGED", "player", "target")
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_START", "player", "target")
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "target")
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player", "target")
@@ -285,30 +230,22 @@ VT:RegisterSubModule({
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "target")
 
 		ef:SetScript("OnEvent", function(_, event, unit, _, spellID)
-			if event == "PLAYER_TARGET_CHANGED" then
-				Update("target")
-			elseif event == "UPDATE_SHAPESHIFT_FORM" then
-				RefreshOverlay("player")
-			elseif event == "PLAYER_ENTERING_WORLD" then
-				UpdateAll()
-			elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
-				OnCastStart(unit, spellID)
-			else
-				-- any cast-end event
-				OnCastEnd(unit)
-			end
-		end)
-
-		-- Hook Configure_Portrait so our detach is re-applied when ElvUI reconfigures
-		hooksecurefunc(UF, "Configure_Portrait", function(_, frame)
-			if not frame then return end
-			for unit, fname in pairs(UnitFrameNames) do
-				if frame == _G[fname] then
-					local db = GetDB(unit)
-					if db and db.enable and not applying[unit] then C_Timer.After(0, function() ApplyDetach(unit) end) end
-					break
+			local ok, err = pcall(function()
+				if event == "PLAYER_TARGET_CHANGED" then
+					Update("target")
+				elseif event == "UPDATE_SHAPESHIFT_FORM" then
+					RefreshOverlay("player")
+				elseif event == "PLAYER_ENTERING_WORLD" then
+					UpdateAll()
+				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
+					UpdatePortraitTexture(unit)
+				elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+					OnCastStart(unit, spellID)
+				else
+					OnCastEnd(unit)
 				end
-			end
+			end)
+			if not ok then E:Print("|cffff0000VT DetachedPortraits:|r " .. tostring(err)) end
 		end)
 	end,
 
@@ -324,8 +261,8 @@ VT:RegisterSubModule({
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Detach the portrait from player/target frames and position it anywhere with /moveui.\n"
-						.. "Optionally overlay the cast icon when casting, or show class/spec icons.\n",
+					name = "Show a standalone portrait for player and/or target anywhere on screen.\n"
+						.. "Position each portrait with /moveui → ValuTools: Player/Target Portrait.\n",
 				},
 			},
 		}
@@ -349,7 +286,7 @@ VT:RegisterSubModule({
 					enable = {
 						order = 1,
 						type = "toggle",
-						name = "Detach",
+						name = "Enable",
 						get = function()
 							local d = udb()
 							return d and d.enable
@@ -375,7 +312,7 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = udb()
 							if d then d.width = v end
-							ApplyDetach(u)
+							Update(u)
 						end,
 					},
 					height = {
@@ -393,7 +330,7 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = udb()
 							if d then d.height = v end
-							ApplyDetach(u)
+							Update(u)
 						end,
 					},
 					strata = {
@@ -409,7 +346,7 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = udb()
 							if d then d.strata = v end
-							ApplyDetach(u)
+							Update(u)
 						end,
 					},
 					bgColor = {
@@ -428,7 +365,7 @@ VT:RegisterSubModule({
 							if d then
 								d.bgR, d.bgG, d.bgB, d.bgAlpha = r, g, b, a
 							end
-							ApplyDetach(u)
+							Update(u)
 						end,
 					},
 					iconHeader = { order = 10, type = "header", name = "Icon Overlays" },
@@ -467,7 +404,6 @@ VT:RegisterSubModule({
 				},
 			}
 
-			-- Stance icon is player-only
 			if u == "player" then
 				grp.args.showStanceIcon = {
 					order = 13,

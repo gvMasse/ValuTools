@@ -59,6 +59,9 @@ read_globals = {
     -- Lua math aliases available as globals in WoW
     "floor",
 
+    -- Portrait
+    "SetPortraitTexture",
+
     -- Unit query
     "UnitExists",
     "UnitName",
