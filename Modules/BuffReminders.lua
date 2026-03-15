@@ -687,22 +687,23 @@ VT:RegisterSubModule({
 			iconSlots[#iconSlots + 1] = slot
 		end
 
-		-- BR tracking frame — registered here at init time (safe, outside combat).
-		-- We do NOT defer this to C_Timer.After, which could fire during combat lockdown
-		-- and cause ADDON_ACTION_FORBIDDEN on Frame:RegisterEvent().
+		-- BR tracking frame. ENCOUNTER_START/END are registered at init (safe).
+		-- COMBAT_LOG_EVENT_UNFILTERED is registered dynamically inside encounters to
+		-- avoid ADDON_ACTION_FORBIDDEN when the addon initialises during combat lockdown.
 		local brLogFrame = CreateFrame("Frame")
 		brLogFrame:RegisterEvent("ENCOUNTER_START")
 		brLogFrame:RegisterEvent("ENCOUNTER_END")
-		brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 		brLogFrame:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
 				if event == "ENCOUNTER_START" then
 					InitBRCharges()
+					brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 				elseif event == "ENCOUNTER_END" then
+					brLogFrame:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 					brCharges = 0
 					brMaxCharges = 0
 					brNextTime = 0
-				else
+				else -- COMBAT_LOG_EVENT_UNFILTERED
 					local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
 					if sub == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
 						if brCharges > 0 then brCharges = brCharges - 1 end
@@ -728,7 +729,6 @@ VT:RegisterSubModule({
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
-		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 		ef:RegisterEvent("SPELLS_CHANGED")
 		ef:SetScript("OnEvent", function(_, event)

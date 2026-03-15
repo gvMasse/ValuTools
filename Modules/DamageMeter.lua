@@ -14,6 +14,7 @@ P.ValuTools.damageMeter = {
 	windowWidth = 0, -- 0 = Blizzard default
 	nameFontSize = 11,
 	valFontSize = 11,
+	formatNumbers = true, -- format 14,000 as 14k
 }
 
 ----------------------------------------------------------------
@@ -43,15 +44,38 @@ local function ShowDamageMeter()
 	end
 	local dm = GetDM()
 	if dm then pcall(dm.Show, dm) end
-	-- Also show the first session window directly (it may be hidden separately)
 	local win1 = _G.DamageMeterSessionWindow1
 	if win1 then pcall(win1.Show, win1) end
+end
+
+----------------------------------------------------------------
+-- Number formatting
+----------------------------------------------------------------
+local function FormatDMNumber(s)
+	if type(s) ~= "string" then return s end
+	local clean = s:gsub(",", ""):gsub("%s+", "")
+	local n = tonumber(clean)
+	if not n then return s end
+	if n >= 1e6 then
+		return string.format("%.1fM", n / 1e6)
+	elseif n >= 1e3 then
+		return string.format("%.0fk", n / 1e3)
+	end
+	return tostring(math.floor(n))
 end
 
 ----------------------------------------------------------------
 -- DamageMeter mover anchor
 ----------------------------------------------------------------
 local dmAnchor -- created in init
+
+local function SyncMoverToWindow()
+	local win = _G.DamageMeterSessionWindow1
+	if not win or not dmAnchor then return end
+	local w = win:GetWidth()
+	local h = win:GetHeight()
+	if w and w > 10 and h and h > 10 then dmAnchor:SetSize(w, h) end
+end
 
 local function ApplyDMMoverPosition()
 	local win = _G.DamageMeterSessionWindow1
@@ -69,6 +93,8 @@ end
 --   StatusBar.Name (FontString for player name)
 --   StatusBar.Value (FontString for damage/healing value)
 ----------------------------------------------------------------
+local hookedValueFS = {} -- prevent double-hooking
+
 local function SkinEntry(entry)
 	if not entry then return end
 	local db = GetDB()
@@ -88,11 +114,29 @@ local function SkinEntry(entry)
 		end
 		if sb.BackgroundEdge then sb.BackgroundEdge:Hide() end
 
-		-- Font strings (Blizzard template fields)
 		local nameFS = sb.Name
 		if nameFS and nameFS.SetFont then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
+
 		local valFS = sb.Value
-		if valFS and valFS.SetFont then valFS:SetFont(font, db.valFontSize or 11, "OUTLINE") end
+		if valFS and valFS.SetFont then
+			valFS:SetFont(font, db.valFontSize or 11, "OUTLINE")
+
+			-- Hook SetText once per FontString to format numbers
+			if db.formatNumbers and not hookedValueFS[valFS] then
+				hookedValueFS[valFS] = true
+				hooksecurefunc(valFS, "SetText", function(self, text)
+					if self.vtFormatting or not IsEnabled() then return end
+					local db2 = GetDB()
+					if not db2 or not db2.formatNumbers then return end
+					local formatted = text and FormatDMNumber(text)
+					if formatted and formatted ~= text then
+						self.vtFormatting = true
+						self:SetText(formatted)
+						self.vtFormatting = false
+					end
+				end)
+			end
+		end
 	end
 
 	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
@@ -131,25 +175,37 @@ end
 ----------------------------------------------------------------
 local function SkinDropdown(btn)
 	if not btn or btn.vtSkinned then return end
-	-- Style the button frame itself
 	if btn.Background and btn.Background.Hide then btn.Background:Hide() end
 	if btn.CreateBackdrop then
 		pcall(btn.CreateBackdrop, btn)
 		pcall(VT.ApplySegmentStyle, VT, btn)
 	end
-	-- Remove arrow/icon textures that clash with VT style
 	if btn.Arrow then btn.Arrow:SetAlpha(0) end
 	if btn.Icon then btn.Icon:SetAlpha(0) end
 	btn.vtSkinned = true
 end
 
 ----------------------------------------------------------------
+-- Header dropdown layout — stack buttons on the right of the header
+----------------------------------------------------------------
+local function LayoutHeaderButtons(win)
+	local buttons = { win.SettingsDropdown, win.SessionDropdown, win.DamageMeterTypeDropdown }
+	local headerH = win.Header and type(win.Header.GetHeight) == "function" and win.Header:GetHeight() or 0
+	-- Vertical center offset relative to the top of the window
+	local yOff = headerH > 0 and -(headerH / 2) or -10
+	local x = -2
+	for _, btn in ipairs(buttons) do
+		if btn then
+			local bw = btn:GetWidth() or 20
+			btn:ClearAllPoints()
+			btn:SetPoint("RIGHT", win, "RIGHT", x, yOff)
+			x = x - bw - 2
+		end
+	end
+end
+
+----------------------------------------------------------------
 -- Session window skinning
--- Known fields from ElvUI inspection:
---   win.Background, win.Header
---   win.DamageMeterTypeDropdown, win.SessionDropdown, win.SettingsDropdown
---   win.SourceWindow (inner window for source breakdown)
---   win:GetScrollBox(), win:GetScrollBar()
 ----------------------------------------------------------------
 local skinnedWindows = {}
 
@@ -164,7 +220,6 @@ local function SkinSessionWindow(win)
 			if win.Background then win.Background:Hide() end
 			ApplyWindowBackdrop(win)
 
-			-- Style the source window too
 			local sw = win.SourceWindow
 			if sw then
 				if sw.Background then sw.Background:Hide() end
@@ -174,18 +229,19 @@ local function SkinSessionWindow(win)
 			skinnedWindows[win] = true
 		end
 
-		-- Header: style with VT colors instead of hiding entirely
+		-- Header: apply GlobalStyle color
 		if db.skinHeader and win.Header then
 			local r, g, b, a = unpack(E.media.backdropfadecolor)
 			win.Header:SetTexture(E.media.blankTex)
 			win.Header:SetVertexColor(r, g, b, a)
 		end
 
-		-- Skin the dropdowns
+		-- Skin and reposition the dropdowns
 		if db.skinHeader then
 			SkinDropdown(win.DamageMeterTypeDropdown)
 			SkinDropdown(win.SessionDropdown)
 			SkinDropdown(win.SettingsDropdown)
+			LayoutHeaderButtons(win)
 		end
 
 		-- Skin bars in main scroll area
@@ -197,6 +253,12 @@ local function SkinSessionWindow(win)
 		if sw and sw.GetScrollBox then SkinScrollBox(sw:GetScrollBox()) end
 
 		if win.ForEachEntryFrame then win:ForEachEntryFrame(SkinEntry) end
+
+		-- Hook OnSizeChanged to keep mover anchor in sync
+		if not win.vtSizeHooked then
+			win:HookScript("OnSizeChanged", function() SyncMoverToWindow() end)
+			win.vtSizeHooked = true
+		end
 	end)
 	if not ok then E:Print("|cffff0000VT DamageMeter:|r " .. tostring(err)) end
 end
@@ -237,10 +299,12 @@ local function RefreshAll()
 	HookDamageMeter()
 	ApplyWindowWidth()
 	ApplyDMMoverPosition()
+	SyncMoverToWindow()
 end
 
 local function ResetAndRefresh()
 	skinnedWindows = {}
+	hookedValueFS = {}
 	RefreshAll()
 end
 
@@ -249,9 +313,10 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Create VT mover anchor for the damage meter window
+		-- Create VT mover anchor for the damage meter window.
+		-- Size will be synced to the actual window via SyncMoverToWindow.
 		dmAnchor = CreateFrame("Frame", "VT_DamageMeterAnchor", E.UIParent)
-		dmAnchor:SetSize(320, 220) -- approximate default DM size
+		dmAnchor:SetSize(320, 220) -- default before first sync
 		dmAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 200, 0)
 		E:CreateMover(dmAnchor, "VTDamageMeterMover", "ValuTools: Damage Meter", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
@@ -278,7 +343,6 @@ VT:RegisterSubModule({
 					end
 				end)
 			elseif event == "PLAYER_REGEN_DISABLED" then
-				-- Blizzard may hide the meter when entering combat; re-show it.
 				if IsEnabled() then
 					C_Timer.After(0.2, function()
 						local dm = GetDM()
@@ -356,6 +420,22 @@ VT:RegisterSubModule({
 						ResetAndRefresh()
 					end,
 				},
+				formatNumbers = {
+					order = 12,
+					type = "toggle",
+					name = "Format Numbers",
+					desc = "Show values as 14k / 1.4M instead of 14,000 / 1,400,000.",
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.formatNumbers
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.formatNumbers = v end
+						ResetAndRefresh()
+					end,
+				},
 				szHdr = { order = 19, type = "header", name = "Size" },
 				windowWidth = {
 					order = 20,
@@ -374,6 +454,7 @@ VT:RegisterSubModule({
 						local d = GetDB()
 						if d then d.windowWidth = v end
 						ApplyWindowWidth()
+						SyncMoverToWindow()
 					end,
 				},
 				barHeight = {
