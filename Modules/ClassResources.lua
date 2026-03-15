@@ -399,8 +399,8 @@ end
 -- Container + caches
 ----------------------------------------------------------------
 local container
-local origCombatTextOnEvent    -- saved when battle-text blocking is active
-local combatTextHookedFrame    -- frame whose GetScript was hooked (for restoration)
+local origCombatTextOnEvent -- saved when battle-text blocking is active
+local combatTextHookedFrame -- frame whose GetScript was hooked (for restoration)
 local origCombatTextAddMessage -- saved when Method 3 (CombatText_AddMessage) is used
 
 -- Stagger spell IDs (Light / Moderate / Heavy Stagger periodic bleed)
