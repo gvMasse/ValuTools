@@ -449,14 +449,11 @@ local function CheckBuff(def)
 		local _, cls = UnitClass(unit)
 		local isDead = UnitIsDeadOrGhost(unit)
 
-		if cls == def.class then
-			if unit == "player" then
-				-- Talent gate: player only counts as provider if they know the spell
-				local castID = def.castID or def.spellID[1]
-				if IsSpellKnown(castID) then providerInGroup = true end
-			else
-				providerInGroup = true
-			end
+		-- Only the local player is considered a provider.
+		-- Group members of the right class will see their own reminder via their own addon instance.
+		if cls == def.class and unit == "player" then
+			local castID = def.castID or def.spellID[1]
+			if IsSpellKnown(castID) then providerInGroup = true end
 		end
 
 		if not isDead and HasBuff(unit, def) then
