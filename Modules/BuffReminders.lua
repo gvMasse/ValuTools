@@ -7,17 +7,25 @@ local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local IsInRaid = IsInRaid
 local GetNumGroupMembers = GetNumGroupMembers
 local IsSpellKnown = IsSpellKnown
+local GetSpecialization = GetSpecialization
+local GetSpecializationInfo = GetSpecializationInfo
+local GetWeaponEnchantInfo = GetWeaponEnchantInfo
 
 ----------------------------------------------------------------
 -- Raid buff definitions
--- spellID:   aura ID(s) to check on each group member
--- class:     provider class (uppercase)
--- castID:    spell the player casts (may differ from aura ID)
--- checkSelf: show when provider in group but doesn't have it on themselves
--- checkAny:  show when provider in group but nobody in group has it
+-- spellID:      aura ID(s) to check on each group member
+-- class:        provider class (uppercase)
+-- castID:       spell the player casts (may differ from aura ID)
+-- checkSelf:    show when PLAYER (not others) is the provider class but
+--               doesn't have the buff on themselves
+-- checkAny:     show when provider in group but nobody in group has it
+-- requireInstance: only show inside dungeons/raids
+-- requireSpec:  list of spec IDs — only show when player is one of these specs
+-- enchantID:    weapon enchant ID (fallback for weapon imbues)
+-- section:      "raid" | "group" | "personal" — controls options panel grouping
 ----------------------------------------------------------------
 local BUFF_DEFS = {
-	-- ── Raid buffs ───────────────────────────────────────────────
+	-- ── Raid buffs (whole-group buffs) ────────────────────────────
 	{
 		key = "stamina",
 		name = "Power Word: Fortitude",
@@ -61,8 +69,57 @@ local BUFF_DEFS = {
 		class = "SHAMAN",
 		section = "raid",
 	},
-	-- ── Personal buffs (provider missing their own active buff) ──
-	-- requireInstance: only show inside dungeons/raids (relevant in-combat auras)
+	-- ── Group buffs (targeted — nobody has it at all) ──────────────
+	{
+		key = "soulstone",
+		name = "Soulstone",
+		spellID = { 20707 },
+		class = "WARLOCK",
+		checkAny = true,
+		section = "group",
+	},
+	{
+		key = "earthShieldOthers",
+		name = "Earth Shield (Ally)",
+		spellID = { 974 },
+		class = "SHAMAN",
+		checkAny = true,
+		section = "group",
+	},
+	{
+		key = "sourceOfMagic",
+		name = "Source of Magic",
+		spellID = { 369459 },
+		class = "EVOKER",
+		checkAny = true,
+		section = "group",
+	},
+	{
+		key = "blisteringScales",
+		name = "Blistering Scales",
+		spellID = { 360827 },
+		class = "EVOKER",
+		checkAny = true,
+		section = "group",
+	},
+	{
+		key = "symbioticRelationship",
+		name = "Symbiotic Relationship",
+		spellID = { 474750, 474754 },
+		class = "DRUID",
+		checkAny = true,
+		section = "group",
+	},
+	{
+		key = "beaconOfLight",
+		name = "Beacon of Light",
+		spellID = { 53563 },
+		class = "PALADIN",
+		checkAny = true,
+		section = "group",
+	},
+	-- ── Personal buffs (PLAYER is missing their own buff) ──────────
+	-- requireInstance: only show inside dungeons/raids (combat-active auras)
 	{
 		key = "devotionAura",
 		name = "Devotion Aura",
@@ -84,24 +141,30 @@ local BUFF_DEFS = {
 		key = "windfuryWeapon",
 		name = "Windfury Weapon",
 		spellID = { 33757 },
+		enchantID = 5401,
 		class = "SHAMAN",
 		checkSelf = true,
+		requireSpec = { 263 }, -- Enhancement
 		section = "personal",
 	},
 	{
 		key = "flametongueWeapon",
 		name = "Flametongue Weapon",
 		spellID = { 318038 },
+		enchantID = 5400,
 		class = "SHAMAN",
 		checkSelf = true,
+		requireSpec = { 262, 263 }, -- Elemental, Enhancement
 		section = "personal",
 	},
 	{
 		key = "earthlivingWeapon",
 		name = "Earthliving Weapon",
 		spellID = { 382021 },
+		enchantID = 6498,
 		class = "SHAMAN",
 		checkSelf = true,
+		requireSpec = { 264 }, -- Restoration
 		section = "personal",
 	},
 	-- Shaman: need a shield (Earth/Lightning/Water — any one qualifies)
@@ -119,6 +182,7 @@ local BUFF_DEFS = {
 		spellID = { 232698, 194249 },
 		class = "PRIEST",
 		checkSelf = true,
+		requireSpec = { 258 }, -- Shadow
 		section = "personal",
 	},
 	{
@@ -128,6 +192,7 @@ local BUFF_DEFS = {
 		castID = 205022,
 		class = "MAGE",
 		checkSelf = true,
+		requireSpec = { 62 }, -- Arcane
 		defaultEnabled = false,
 		section = "personal",
 	},
@@ -138,57 +203,9 @@ local BUFF_DEFS = {
 		castID = 108503,
 		class = "WARLOCK",
 		checkSelf = true,
+		requireSpec = { 265 }, -- Demonology
 		defaultEnabled = false,
 		section = "personal",
-	},
-	-- ── Group buffs (show if nobody in group has it) ─────────────
-	{
-		key = "soulstone",
-		name = "Soulstone",
-		spellID = { 20707 },
-		class = "WARLOCK",
-		checkAny = true,
-		section = "raid",
-	},
-	{
-		key = "earthShieldOthers",
-		name = "Earth Shield (Ally)",
-		spellID = { 974 },
-		class = "SHAMAN",
-		checkAny = true,
-		section = "raid",
-	},
-	{
-		key = "sourceOfMagic",
-		name = "Source of Magic",
-		spellID = { 369459 },
-		class = "EVOKER",
-		checkAny = true,
-		section = "raid",
-	},
-	{
-		key = "blisteringScales",
-		name = "Blistering Scales",
-		spellID = { 360827 },
-		class = "EVOKER",
-		checkAny = true,
-		section = "raid",
-	},
-	{
-		key = "symbioticRelationship",
-		name = "Symbiotic Relationship",
-		spellID = { 474750, 474754 },
-		class = "DRUID",
-		checkAny = true,
-		section = "raid",
-	},
-	{
-		key = "beaconOfLight",
-		name = "Beacon of Light",
-		spellID = { 53563 },
-		class = "PALADIN",
-		checkAny = true,
-		section = "raid",
 	},
 }
 
@@ -228,6 +245,12 @@ P.ValuTools.buffReminders = {
 		versatility = true,
 		bronze = true,
 		skyfury = true,
+		soulstone = true,
+		earthShieldOthers = true,
+		sourceOfMagic = true,
+		blisteringScales = true,
+		symbioticRelationship = true,
+		beaconOfLight = true,
 		devotionAura = true,
 		atrophicNumbingPoison = true,
 		windfuryWeapon = true,
@@ -237,12 +260,6 @@ P.ValuTools.buffReminders = {
 		shadowform = true,
 		arcaneFamiliar = false,
 		grimoireOfSacrifice = false,
-		soulstone = true,
-		earthShieldOthers = true,
-		sourceOfMagic = true,
-		blisteringScales = true,
-		symbioticRelationship = true,
-		beaconOfLight = true,
 	},
 	battleRes = {
 		enable = true,
@@ -261,17 +278,32 @@ local function GetBRDB()
 	return db and db.battleRes
 end
 
+-- Returns current player spec ID, or 0 if unknown.
+local function GetPlayerSpecID()
+	if not GetSpecialization then return 0 end
+	local idx = GetSpecialization()
+	if not idx or idx == 0 then return 0 end
+	return select(1, GetSpecializationInfo(idx)) or 0
+end
+
 -- Check if a buff aura is on a unit.
--- Also checks IsSpellActive() for toggle-type spells (paladin auras, stances)
--- that may not appear in the standard aura list.
-local function HasBuff(unit, spellIDs)
+-- Checks HELPFUL auras, IsSpellActive (for toggle-type spells like paladin auras),
+-- and weapon enchants (for shaman imbues, player only).
+local function HasBuff(unit, def)
 	if not C_UnitAuras then return false end
-	for _, id in ipairs(spellIDs) do
+	for _, id in ipairs(def.spellID) do
 		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id, "HELPFUL")
 		if ok and data then return true end
 		if unit == "player" then
 			local ok2, active = pcall(_G.IsSpellActive, id) -- luacheck: ignore 113
 			if ok2 and active then return true end
+		end
+	end
+	-- Weapon enchant fallback (player only — GetWeaponEnchantInfo only works for self)
+	if unit == "player" and def.enchantID then
+		local mhHas, _, _, mhID, ohHas, _, _, ohID = GetWeaponEnchantInfo()
+		if (mhHas and mhID == def.enchantID) or (ohHas and ohID == def.enchantID) then
+			return true
 		end
 	end
 	return false
@@ -290,24 +322,45 @@ local function IterateGroup(fn)
 	end
 end
 
--- Returns: providerInGroup, buffMissing, isPlayerProvider
+-- Returns: providerInGroup, buffMissing
+-- providerInGroup: a provider class member (or the player) is relevant
+-- buffMissing:     the reminder should be shown
 local function CheckBuff(def)
-	-- requireInstance: only relevant inside dungeons/raids (not open world)
 	if def.requireInstance then
 		local _, instanceType = IsInInstance()
-		if instanceType == "none" then return false, false, false end
+		if instanceType == "none" then return false, false end
 	end
-
-	local providerInGroup = false
-	local buffMissing = false
-	local anyHas = false
-	local isPlayerProvider = false
 
 	local _, playerClass = UnitClass("player")
-	if playerClass == def.class then
+
+	-- checkSelf: ONLY the player is checked.
+	-- We do NOT scan other group members — this prevents showing shadowform reminders
+	-- for other priests, devout aura reminders for other paladins, etc.
+	if def.checkSelf then
+		if playerClass ~= def.class then return false, false end
+		-- Spec gate: only show if the player is in the right spec
+		if def.requireSpec then
+			local specID = GetPlayerSpecID()
+			local valid = false
+			for _, s in ipairs(def.requireSpec) do
+				if s == specID then
+					valid = true
+					break
+				end
+			end
+			if not valid then return false, false end
+		end
+		-- Spell gate: player must know the cast spell
 		local castID = def.castID or def.spellID[1]
-		if IsSpellKnown(castID) then isPlayerProvider = true end
+		if not IsSpellKnown(castID) then return false, false end
+		local missing = not UnitIsDeadOrGhost("player") and not HasBuff("player", def)
+		return true, missing
 	end
+
+	-- checkAny / default raid buff: scan the whole group
+	local providerInGroup = false
+	local anyHas = false
+	local anyMissing = false
 
 	IterateGroup(function(unit)
 		local _, cls = UnitClass(unit)
@@ -315,22 +368,22 @@ local function CheckBuff(def)
 
 		if cls == def.class then
 			providerInGroup = true
-			-- checkSelf: show when provider is missing their own buff
-			if def.checkSelf and not isDead and not HasBuff(unit, def.spellID) then buffMissing = true end
 		end
 
-		if not isDead and HasBuff(unit, def.spellID) then anyHas = true end
-
-		-- Default raid: any alive member missing the buff
-		if not def.checkSelf and not def.checkAny then
-			if not isDead and not HasBuff(unit, def.spellID) then buffMissing = true end
+		if not isDead and HasBuff(unit, def) then
+			anyHas = true
+		elseif not isDead then
+			anyMissing = true
 		end
 	end)
 
-	-- checkAny: show if provider in group but nobody has the buff
-	if def.checkAny and providerInGroup then buffMissing = not anyHas end
-
-	return providerInGroup, buffMissing, isPlayerProvider
+	if def.checkAny then
+		-- Show if provider is in group but nobody has the buff
+		return providerInGroup, providerInGroup and not anyHas
+	else
+		-- Default raid buff: provider in group AND any alive member missing it
+		return providerInGroup, providerInGroup and anyMissing
+	end
 end
 
 -- Returns the spell ID of the player's known BR spell, or nil
@@ -468,6 +521,7 @@ local function UpdateAllIcons()
 		if anchorFrame then anchorFrame:Hide() end
 		return
 	end
+	-- Show anchor initially; will hide below if nothing is visible.
 	anchorFrame:Show()
 
 	local buffDB = db.buffs or {}
@@ -518,7 +572,7 @@ local function UpdateAllIcons()
 			if not def or not buffDB[slot.key] then
 				slot.frame:Hide()
 			else
-				local inGroup, missing, _ = CheckBuff(def)
+				local inGroup, missing = CheckBuff(def)
 				if inGroup and missing then
 					local castID = def.castID or def.spellID[1]
 					local tex = C_Spell.GetSpellTexture(castID)
@@ -535,10 +589,20 @@ local function UpdateAllIcons()
 	end
 
 	LayoutVisible(iconSlots)
+
+	-- Hide anchor if no icons are actually visible (prevents empty square)
+	local anyVisible = false
+	for _, slot in ipairs(iconSlots) do
+		if slot.frame:IsShown() then
+			anyVisible = true
+			break
+		end
+	end
+	if not anyVisible then anchorFrame:Hide() end
 end
 
 ----------------------------------------------------------------
--- BR tracking
+-- BR tracking helpers
 ----------------------------------------------------------------
 local function InitBRCharges()
 	local _, _, diff = GetInstanceInfo()
@@ -549,56 +613,6 @@ local function InitBRCharges()
 	end
 	brCharges = brMaxCharges
 	brNextTime = 0
-end
-
--- RegisterEvent itself is protected during combat lockdown; we cannot create a
--- new frame and register PLAYER_REGEN_ENABLED while in combat.  Instead, a
--- persistent regen frame is registered once at module load (outside combat),
--- and a flag tells it to retry SetupBRTracking when combat ends.
-local brNeedsSetup = false
-local brLogFrame
-local brRegenWatcher -- set in init, after frames can be created safely
-local SetupBRTracking -- forward declaration; assigned below
-
-SetupBRTracking = function()
-	if brLogFrame then return end
-	if InCombatLockdown() then
-		brNeedsSetup = true
-		return
-	end
-	brLogFrame = CreateFrame("Frame")
-	brLogFrame:RegisterEvent("ENCOUNTER_START")
-	brLogFrame:RegisterEvent("ENCOUNTER_END")
-	brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-	brLogFrame:SetScript("OnEvent", function(_, event)
-		local ok, err = pcall(function()
-			if event == "ENCOUNTER_START" then
-				InitBRCharges()
-			elseif event == "ENCOUNTER_END" then
-				brCharges = 0
-				brMaxCharges = 0
-				brNextTime = 0
-			else
-				local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-				if sub == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
-					if brCharges > 0 then brCharges = brCharges - 1 end
-					if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
-				end
-			end
-			UpdateAllIcons()
-		end)
-		if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
-	end)
-
-	C_Timer.NewTicker(1, function()
-		local db = GetDB()
-		if not db or not db.enable then return end
-		if brNextTime > 0 and GetTime() >= brNextTime then
-			if brCharges < brMaxCharges then brCharges = brCharges + 1 end
-			brNextTime = (brCharges < brMaxCharges) and (GetTime() + BR_REGEN_TIME) or 0
-			UpdateAllIcons()
-		end
-	end)
 end
 
 ----------------------------------------------------------------
@@ -630,19 +644,42 @@ VT:RegisterSubModule({
 			iconSlots[#iconSlots + 1] = slot
 		end
 
-		-- Regen watcher: registered once here (safe, outside combat).
-		-- Used to retry SetupBRTracking if the first attempt hits combat lockdown.
-		brRegenWatcher = CreateFrame("Frame")
-		brRegenWatcher:RegisterEvent("PLAYER_REGEN_ENABLED")
-		brRegenWatcher:SetScript("OnEvent", function()
-			if brNeedsSetup then
-				brNeedsSetup = false
-				SetupBRTracking()
-			end
+		-- BR tracking frame — registered here at init time (safe, outside combat).
+		-- We do NOT defer this to C_Timer.After, which could fire during combat lockdown
+		-- and cause ADDON_ACTION_FORBIDDEN on Frame:RegisterEvent().
+		local brLogFrame = CreateFrame("Frame")
+		brLogFrame:RegisterEvent("ENCOUNTER_START")
+		brLogFrame:RegisterEvent("ENCOUNTER_END")
+		brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+		brLogFrame:SetScript("OnEvent", function(_, event)
+			local ok, err = pcall(function()
+				if event == "ENCOUNTER_START" then
+					InitBRCharges()
+				elseif event == "ENCOUNTER_END" then
+					brCharges = 0
+					brMaxCharges = 0
+					brNextTime = 0
+				else
+					local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+					if sub == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
+						if brCharges > 0 then brCharges = brCharges - 1 end
+						if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
+					end
+				end
+				UpdateAllIcons()
+			end)
+			if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 		end)
 
-		-- Defer BR tracking setup out of ElvUI's protected init context
-		C_Timer.After(0, SetupBRTracking)
+		C_Timer.NewTicker(1, function()
+			local db = GetDB()
+			if not db or not db.enable then return end
+			if brNextTime > 0 and GetTime() >= brNextTime then
+				if brCharges < brMaxCharges then brCharges = brCharges + 1 end
+				brNextTime = (brCharges < brMaxCharges) and (GetTime() + BR_REGEN_TIME) or 0
+				UpdateAllIcons()
+			end
+		end)
 
 		-- Event handler
 		local ef = CreateFrame("Frame")
@@ -663,10 +700,12 @@ VT:RegisterSubModule({
 		auraFrame:RegisterEvent("UNIT_AURA")
 		local auraTimer
 		auraFrame:SetScript("OnEvent", function()
-			if not auraTimer then auraTimer = C_Timer.After(0.5, function()
-				auraTimer = nil
-				UpdateAllIcons()
-			end) end
+			if not auraTimer then
+				auraTimer = C_Timer.After(0.5, function()
+					auraTimer = nil
+					UpdateAllIcons()
+				end)
+			end
 		end)
 
 		C_Timer.After(1, RefreshAll)
@@ -917,35 +956,49 @@ VT:RegisterSubModule({
 				raidDesc = {
 					order = 31,
 					type = "description",
-					name = "Icons appear when the provider class is in your group and the buff is missing from any member.\n"
-						.. "Group buffs (marked 'group') show if nobody in the group has the buff.\n",
+					name = "Icons appear when the provider class is in your group and the buff is missing from any alive member.\n",
+				},
+				-- ── Group / Targeted Buffs ────────────────────────────
+				groupHeader = {
+					order = 50,
+					type = "header",
+					name = "Group / Targeted Buffs",
+				},
+				groupDesc = {
+					order = 51,
+					type = "description",
+					name = "Icons appear when the provider class is in your group but nobody in the group currently has the buff.\n",
 				},
 				-- ── Personal Buffs ────────────────────────────────────
 				personalHeader = {
-					order = 50,
+					order = 70,
 					type = "header",
 					name = "Personal Buffs",
 				},
 				personalDesc = {
-					order = 51,
+					order = 71,
 					type = "description",
-					name = "Icons appear when the provider class is in your group but does not have their own buff active.\n",
+					name = "Icons appear only when YOU are the provider class (and spec) and are missing your own buff.\n"
+						.. "Other players of the same class are ignored.\n",
 				},
 			},
 		}
 
 		-- Build buff toggle args organized by section
 		local raidOrder = 32
-		local personalOrder = 52
+		local groupOrder = 52
+		local personalOrder = 72
 		for _, def in ipairs(BUFF_DEFS) do
 			local k = def.key
 			local cls = def.class:sub(1, 1) .. def.class:sub(2):lower()
-			local suffix = def.checkSelf and " (personal)" or def.checkAny and " (group)" or ""
 			local sect = def.section or "raid"
 			local ord
 			if sect == "personal" then
 				ord = personalOrder
 				personalOrder = personalOrder + 1
+			elseif sect == "group" then
+				ord = groupOrder
+				groupOrder = groupOrder + 1
 			else
 				ord = raidOrder
 				raidOrder = raidOrder + 1
@@ -953,7 +1006,7 @@ VT:RegisterSubModule({
 			args.buffReminders.args[k] = {
 				order = ord,
 				type = "toggle",
-				name = def.name .. " (" .. cls .. suffix .. ")",
+				name = def.name .. " (" .. cls .. ")",
 				disabled = isOff,
 				get = buffGet(k),
 				set = buffSet(k),

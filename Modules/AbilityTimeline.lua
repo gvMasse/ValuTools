@@ -257,6 +257,7 @@ local function UpdateSupportIcons(f)
 
 	local roles = f.roleTextures -- roles[1]=tank, roles[2]=healer, roles[3]=dps
 	local iconSz = db.iconSize or 40
+	local roleGap = math.max(0, supGap - 1) -- tighter spacing between role icons
 	-- Dispel center: vertically midpoint between danger-bottom and roles-top.
 	-- danger occupies [0, -supSz]; roles align with icon bottom [-iconSz, -(iconSz-supSz)].
 	-- Center of the gap = -supSz - (iconSz - 2*supSz)/2 = -(iconSz/2).
@@ -275,8 +276,8 @@ local function UpdateSupportIcons(f)
 				t:SetPoint("BOTTOMLEFT", f, "TOPLEFT", dispelOffH, supGap)
 			end
 			roles[1]:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", 0, supGap)
-			roles[2]:SetPoint("BOTTOMLEFT", roles[1], "BOTTOMRIGHT", supGap, 0)
-			roles[3]:SetPoint("BOTTOMLEFT", roles[2], "BOTTOMRIGHT", supGap, 0)
+			roles[2]:SetPoint("BOTTOMLEFT", roles[1], "BOTTOMRIGHT", roleGap, 0)
+			roles[3]:SetPoint("BOTTOMLEFT", roles[2], "BOTTOMRIGHT", roleGap, 0)
 		else
 			-- side == "TOP": text is ABOVE → support icons go BELOW.
 			dt:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, -supGap)
@@ -284,8 +285,8 @@ local function UpdateSupportIcons(f)
 				t:SetPoint("TOPLEFT", f, "BOTTOMLEFT", dispelOffH, -supGap)
 			end
 			roles[1]:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", 0, -supGap)
-			roles[2]:SetPoint("TOPLEFT", roles[1], "TOPRIGHT", supGap, 0)
-			roles[3]:SetPoint("TOPLEFT", roles[2], "TOPRIGHT", supGap, 0)
+			roles[2]:SetPoint("TOPLEFT", roles[1], "TOPRIGHT", roleGap, 0)
+			roles[3]:SetPoint("TOPLEFT", roles[2], "TOPRIGHT", roleGap, 0)
 		end
 	else
 		local side = db.textSide or "RIGHT"
@@ -297,8 +298,8 @@ local function UpdateSupportIcons(f)
 				t:SetPoint("TOPRIGHT", f, "TOPLEFT", -supGap, dispelOffV)
 			end
 			roles[1]:SetPoint("BOTTOMRIGHT", f, "BOTTOMLEFT", -supGap, 0)
-			roles[2]:SetPoint("TOPRIGHT", roles[1], "TOPLEFT", -supGap, 0)
-			roles[3]:SetPoint("TOPRIGHT", roles[2], "TOPLEFT", -supGap, 0)
+			roles[2]:SetPoint("TOPRIGHT", roles[1], "TOPLEFT", -roleGap, 0)
+			roles[3]:SetPoint("TOPRIGHT", roles[2], "TOPLEFT", -roleGap, 0)
 		else
 			-- side == "LEFT": text is LEFT → support icons go RIGHT.
 			dt:SetPoint("TOPLEFT", f, "TOPRIGHT", supGap, 0)
@@ -306,8 +307,8 @@ local function UpdateSupportIcons(f)
 				t:SetPoint("TOPLEFT", f, "TOPRIGHT", supGap, dispelOffV)
 			end
 			roles[1]:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", supGap, 0)
-			roles[2]:SetPoint("TOPLEFT", roles[1], "TOPRIGHT", supGap, 0)
-			roles[3]:SetPoint("TOPLEFT", roles[2], "TOPRIGHT", supGap, 0)
+			roles[2]:SetPoint("TOPLEFT", roles[1], "TOPRIGHT", roleGap, 0)
+			roles[3]:SetPoint("TOPLEFT", roles[2], "TOPRIGHT", roleGap, 0)
 		end
 	end
 

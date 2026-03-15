@@ -134,15 +134,6 @@ local function SetSlotBordersVisible(f, show)
 	end
 end
 
-local function ShowActiveBorders()
-	local db = GetDB()
-	if not db or not db.enable then return end
-	local maxShow = math.min(db.maxIcons or 5, MAX_SLOTS)
-	for i = 1, MAX_SLOTS do
-		if slots[i] then SetSlotBordersVisible(slots[i], i <= maxShow) end
-	end
-end
-
 local function HideAllBorders()
 	for i = 1, MAX_SLOTS do
 		if slots[i] then SetSlotBordersVisible(slots[i], false) end
@@ -190,8 +181,9 @@ local function RefreshPlayerBorderColors()
 	for _, s in ipairs(slots) do
 		SetSlotBorderColor(s, c.r, c.g, c.b, c.a or 1)
 	end
-	-- Show borders only during encounters
-	if encounterActive then ShowActiveBorders() end
+	-- Custom slot borders are intentionally never shown — we cannot detect which
+	-- slots actually have an active private aura from addon code, so showing
+	-- borders would produce empty red squares on inactive slots.
 end
 
 local function RefreshTankBorderColors()
@@ -487,7 +479,9 @@ VT:RegisterSubModule({
 			if not ok then E:Print("|cffff0000VT PrivateAuras:|r " .. tostring(err)) end
 		end)
 
-		-- ENCOUNTER_START/END: show borders only while an encounter is active.
+		-- ENCOUNTER_START/END: update encounter state and trigger dispel-color refresh.
+		-- We no longer show custom borders on slot frames (can't detect active slots),
+		-- but we still track encounterActive for TriggerPrivateAuraShowDispelType.
 		local encFrame = CreateFrame("Frame")
 		encFrame:RegisterEvent("ENCOUNTER_START")
 		encFrame:RegisterEvent("ENCOUNTER_END")
