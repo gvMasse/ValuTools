@@ -174,11 +174,11 @@ local function AddHeaderWidgets(win)
 	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
 	local sz = db.headerFontSize or 11
 
-	-- Title: "Damage Meter" anchored to top-left
+	-- Title: "Damage Meter" anchored to top-left of window, vertically centred in header
 	local titleFS = win:CreateFontString(nil, "OVERLAY")
 	titleFS:SetFont(font, sz, "OUTLINE")
 	titleFS:SetText("Damage Meter")
-	titleFS:SetPoint("LEFT", win, "LEFT", 4, -(HEADER_H / 2))
+	titleFS:SetPoint("LEFT", win, "TOPLEFT", 4, -(HEADER_H / 2))
 	win.vtTitleFS = titleFS
 
 	-- Combat timer: anchored right of the title
@@ -271,6 +271,10 @@ local function SkinEntry(entry)
 	local sb = entry.StatusBar
 
 	if sb then
+		-- Force bar to fill the full entry width
+		sb:ClearAllPoints()
+		sb:SetAllPoints(entry)
+
 		local stex = sb.GetStatusBarTexture and sb:GetStatusBarTexture()
 		if stex and E.media.normTex then stex:SetTexture(E.media.normTex) end
 
@@ -346,11 +350,15 @@ end
 ----------------------------------------------------------------
 local function ApplyWindowBackdrop(win)
 	if not win then return end
-	if win.CreateBackdrop and not win.vtDMBackdrop then
-		pcall(win.CreateBackdrop, win)
-		win.vtDMBackdrop = true
+	-- Create our own background texture so ApplySegmentStyle's vtBg path works
+	-- (Blizzard frames don't have ElvUI's CreateBackdrop injected)
+	if not win.vtBg then
+		local bg = win:CreateTexture(nil, "BACKGROUND", nil, 0)
+		bg:SetAllPoints()
+		bg:SetTexture(E.media.blankTex or "Interface\\Buttons\\WHITE8X8")
+		win.vtBg = bg
 	end
-	pcall(VT.ApplySegmentStyle, VT, win)
+	VT:ApplySegmentStyle(win)
 end
 
 ----------------------------------------------------------------

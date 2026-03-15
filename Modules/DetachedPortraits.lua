@@ -38,8 +38,9 @@ P.ValuTools.detachedPortraits = {
 -- Locals
 ----------------------------------------------------------------
 local anchors = {} -- [unit] = anchor frame
-local portraits = {} -- [unit] = portrait Texture (standalone, updated via SetPortraitTexture)
-local overlays = {} -- [unit] = overlay Texture
+local portraits = {} -- [unit] = PlayerModel frame (3D animated)
+local overlays = {} -- [unit] = overlay icon Texture (inside ovFrames)
+local ovFrames = {} -- [unit] = overlay container Frame (shown/hidden as a unit)
 
 local MoverInfo = {
 	player = { key = "VTPlayerPortraitMover", label = "ValuTools: Player Portrait" },
@@ -89,15 +90,15 @@ local function GetClassAtlas(unit)
 end
 
 ----------------------------------------------------------------
--- Portrait update — standalone texture, never touches ElvUF
+-- Portrait update — 3D PlayerModel, never touches ElvUF
 ----------------------------------------------------------------
-local function UpdatePortraitTexture(unit)
-	local tex = portraits[unit]
-	if not tex then return end
+local function UpdatePortraitModel(unit)
+	local model = portraits[unit]
+	if not model then return end
 	local db = GetDB(unit)
 	if not db or not db.enable then return end
 	if unit == "target" and not UnitExists("target") then return end
-	SetPortraitTexture(tex, unit)
+	pcall(model.SetUnit, model, unit)
 end
 
 ----------------------------------------------------------------
@@ -105,19 +106,20 @@ end
 ----------------------------------------------------------------
 local function ShowOverlay(unit, texture, useAtlas)
 	local ov = overlays[unit]
-	if not ov then return end
+	local ovf = ovFrames[unit]
+	if not ov or not ovf then return end
 	if useAtlas then
 		ov:SetAtlas(texture)
 	else
 		ov:SetTexture(texture)
-		ov:SetTexCoord(0, 1, 0, 1)
+		ov:SetTexCoord(unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
 	end
-	ov:Show()
+	ovf:Show()
 end
 
 local function HideOverlay(unit)
-	local ov = overlays[unit]
-	if ov then ov:Hide() end
+	local ovf = ovFrames[unit]
+	if ovf then ovf:Hide() end
 end
 
 local function RefreshOverlay(unit)
@@ -178,7 +180,7 @@ local function OnCastStart(unit, spellID)
 	if not db or not db.enable or not db.showCastIcon then return end
 	local anchor = anchors[unit]
 	if not anchor or not anchor:IsShown() then return end
-	local tex = spellID and C_Spell.GetSpellTexture(spellID)
+	local tex = spellID and (C_Spell.GetSpellTexture(spellID) or GetSpellTexture(spellID))
 	if tex then ShowOverlay(unit, tex, false) end
 end
 
@@ -202,7 +204,7 @@ local function Update(unit)
 			HideOverlay(unit)
 		else
 			anchor:Show()
-			UpdatePortraitTexture(unit)
+			UpdatePortraitModel(unit)
 			RefreshOverlay(unit)
 		end
 	else
@@ -232,19 +234,26 @@ VT:RegisterSubModule({
 			bg:SetColorTexture(0, 0, 0, 0.8)
 			anchor.bg = bg
 
-			-- Standalone portrait texture — updated via SetPortraitTexture(tex, unit)
-			local portraitTex = anchor:CreateTexture(nil, "ARTWORK")
-			portraitTex:SetAllPoints()
-			portraits[unit] = portraitTex
+			-- 3D animated portrait model
+			local model = CreateFrame("PlayerModel", "VT_PortraitModel_" .. unit, anchor)
+			model:SetAllPoints()
+			portraits[unit] = model
 
 			-- Overlay frame (HIGH strata) for cast/class/form icons
+			-- Shows a dark border (background) with the icon inset inside it
 			local ovFrame = CreateFrame("Frame", "VT_PortraitOverlay_" .. unit, anchor)
 			ovFrame:SetAllPoints()
 			ovFrame:SetFrameStrata("HIGH")
-			local ov = ovFrame:CreateTexture(nil, "OVERLAY")
-			ov:SetAllPoints()
-			ov:Hide()
+			ovFrame:Hide()
+			local ovBg = ovFrame:CreateTexture(nil, "BACKGROUND")
+			ovBg:SetAllPoints()
+			ovBg:SetColorTexture(0.05, 0.05, 0.05, 1)
+			local ICON_BORDER = 2
+			local ov = ovFrame:CreateTexture(nil, "ARTWORK")
+			ov:SetPoint("TOPLEFT", ovFrame, "TOPLEFT", ICON_BORDER, -ICON_BORDER)
+			ov:SetPoint("BOTTOMRIGHT", ovFrame, "BOTTOMRIGHT", -ICON_BORDER, ICON_BORDER)
 			overlays[unit] = ov
+			ovFrames[unit] = ovFrame
 
 			E:CreateMover(anchor, info.key, info.label, nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 			anchors[unit] = anchor
@@ -279,7 +288,7 @@ VT:RegisterSubModule({
 				elseif event == "PLAYER_ENTERING_WORLD" then
 					UpdateAll()
 				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
-					UpdatePortraitTexture(unit)
+					UpdatePortraitModel(unit)
 				elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
 					OnCastStart(unit, spellID)
 				else
