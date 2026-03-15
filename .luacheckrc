@@ -244,6 +244,7 @@ globals = {
     "SLASH_VTTIMELINE1",
     "SLASH_VTWQ1",
     "SLASH_VTDMG1",
+    "SLASH_VTLOOT1",
 }
 
 -- ── Exclude paths ─────────────────────────────────────────────────────────────

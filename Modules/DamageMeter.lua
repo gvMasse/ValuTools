@@ -41,10 +41,31 @@ local function ShowDamageMeter()
 	end
 	local dm = GetDM()
 	if dm then pcall(dm.Show, dm) end
+	-- Also show the first session window directly (it may be hidden separately)
+	local win1 = _G.DamageMeterSessionWindow1
+	if win1 then pcall(win1.Show, win1) end
+end
+
+----------------------------------------------------------------
+-- DamageMeter mover anchor
+----------------------------------------------------------------
+local dmAnchor -- created in init
+
+local function ApplyDMMoverPosition()
+	local win = _G.DamageMeterSessionWindow1
+	if not win or not dmAnchor then return end
+	pcall(function()
+		win:ClearAllPoints()
+		win:SetPoint("TOPLEFT", dmAnchor, "TOPLEFT", 0, 0)
+	end)
 end
 
 ----------------------------------------------------------------
 -- Entry bar skinning
+-- Frame structure: entry.StatusBar = StatusBar
+--   StatusBar.Background, StatusBar.BackgroundEdge
+--   StatusBar.Name (FontString for player name)
+--   StatusBar.Value (FontString for damage/healing value)
 ----------------------------------------------------------------
 local function SkinEntry(entry)
 	if not entry then return end
@@ -52,28 +73,27 @@ local function SkinEntry(entry)
 	if not db or not db.skinBars then return end
 
 	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local sb = entry.StatusBar
 
-	-- The entry may be the StatusBar itself, or it may have a .StatusBar child.
-	-- Try both patterns (ElvUI uses .StatusBar child; WindTools treats entry as the bar).
-	local sb = entry.StatusBar or (entry.GetStatusBarTexture and entry)
 	if sb then
 		local stex = sb.GetStatusBarTexture and sb:GetStatusBarTexture()
 		if stex and E.media.normTex then stex:SetTexture(E.media.normTex) end
+
 		if sb.Background then
 			local r, g, b, a = unpack(E.media.backdropfadecolor)
 			sb.Background:SetTexture(E.media.blankTex)
 			sb.Background:SetVertexColor(r, g, b, a)
 		end
 		if sb.BackgroundEdge then sb.BackgroundEdge:Hide() end
+
+		-- Font strings (Blizzard template fields)
+		local nameFS = sb.Name
+		if nameFS and nameFS.SetFont then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
+		local valFS = sb.Value
+		if valFS and valFS.SetFont then valFS:SetFont(font, db.valFontSize or 11, "OUTLINE") end
 	end
 
 	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
-
-	-- Blizzard entries expose GetName()/GetValue() as custom methods returning FontStrings.
-	local nameFS = entry.GetName and entry:GetName()
-	if nameFS and type(nameFS) ~= "string" then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
-	local valFS = entry.GetValue and entry:GetValue()
-	if valFS and type(valFS) ~= "string" then valFS:SetFont(font, db.valFontSize or 11, "OUTLINE") end
 end
 
 ----------------------------------------------------------------
@@ -94,23 +114,40 @@ end
 
 ----------------------------------------------------------------
 -- Session window backdrop
--- DamageMeter session windows may not have SetBackdrop (removed in 12.x for
--- non-BackdropTemplate frames).  Use ElvUI's CreateBackdrop() which works on
--- any frame, then apply VT colours.
 ----------------------------------------------------------------
 local function ApplyWindowBackdrop(win)
 	if not win then return end
-	-- ElvUI adds CreateBackdrop to all frames via its metatable; if missing fall back.
 	if win.CreateBackdrop and not win.vtDMBackdrop then
 		pcall(win.CreateBackdrop, win)
 		win.vtDMBackdrop = true
 	end
-	-- Style via VT:ApplySegmentStyle which handles both backdrop and vtBg paths.
 	pcall(VT.ApplySegmentStyle, VT, win)
 end
 
 ----------------------------------------------------------------
+-- Skin individual button-style dropdown (TypeDropdown, SessionDropdown)
+----------------------------------------------------------------
+local function SkinDropdown(btn)
+	if not btn or btn.vtSkinned then return end
+	-- Style the button frame itself
+	if btn.Background and btn.Background.Hide then btn.Background:Hide() end
+	if btn.CreateBackdrop then
+		pcall(btn.CreateBackdrop, btn)
+		pcall(VT.ApplySegmentStyle, VT, btn)
+	end
+	-- Remove arrow/icon textures that clash with VT style
+	if btn.Arrow then btn.Arrow:SetAlpha(0) end
+	if btn.Icon then btn.Icon:SetAlpha(0) end
+	btn.vtSkinned = true
+end
+
+----------------------------------------------------------------
 -- Session window skinning
+-- Known fields from ElvUI inspection:
+--   win.Background, win.Header
+--   win.DamageMeterTypeDropdown, win.SessionDropdown, win.SettingsDropdown
+--   win.SourceWindow (inner window for source breakdown)
+--   win:GetScrollBox(), win:GetScrollBar()
 ----------------------------------------------------------------
 local skinnedWindows = {}
 
@@ -121,9 +158,11 @@ local function SkinSessionWindow(win)
 
 	local ok, err = pcall(function()
 		if not skinnedWindows[win] then
+			-- Hide default background, apply VT backdrop
 			if win.Background then win.Background:Hide() end
 			ApplyWindowBackdrop(win)
 
+			-- Style the source window too
 			local sw = win.SourceWindow
 			if sw then
 				if sw.Background then sw.Background:Hide() end
@@ -133,14 +172,25 @@ local function SkinSessionWindow(win)
 			skinnedWindows[win] = true
 		end
 
+		-- Header: style with VT colors instead of hiding entirely
 		if db.skinHeader and win.Header then
-			win.Header:SetTexture(nil)
-			win.Header:SetAlpha(0)
+			local r, g, b, a = unpack(E.media.backdropfadecolor)
+			win.Header:SetTexture(E.media.blankTex)
+			win.Header:SetVertexColor(r, g, b, a)
 		end
 
+		-- Skin the dropdowns
+		if db.skinHeader then
+			SkinDropdown(win.DamageMeterTypeDropdown)
+			SkinDropdown(win.SessionDropdown)
+			SkinDropdown(win.SettingsDropdown)
+		end
+
+		-- Skin bars in main scroll area
 		local mainSB = win.GetScrollBox and win:GetScrollBox()
 		if mainSB then SkinScrollBox(mainSB) end
 
+		-- Skin bars in source window scroll area
 		local sw = win.SourceWindow
 		if sw and sw.GetScrollBox then SkinScrollBox(sw:GetScrollBox()) end
 
@@ -184,6 +234,7 @@ local function RefreshAll()
 	SetElvUISkin(false)
 	HookDamageMeter()
 	ApplyWindowWidth()
+	ApplyDMMoverPosition()
 end
 
 local function ResetAndRefresh()
@@ -196,24 +247,41 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
+		-- Create VT mover anchor for the damage meter window
+		dmAnchor = CreateFrame("Frame", "VT_DamageMeterAnchor", E.UIParent)
+		dmAnchor:SetSize(320, 220) -- approximate default DM size
+		dmAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 200, 0)
+		E:CreateMover(dmAnchor, "VTDamageMeterMover", "ValuTools: Damage Meter", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+
 		if IsEnabled() then SetElvUISkin(false) end
 
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("ADDON_LOADED")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+		ef:RegisterEvent("PLAYER_REGEN_DISABLED")
 		ef:SetScript("OnEvent", function(_, event, addonName)
-			if not IsEnabled() then return end
-			SetElvUISkin(false)
 			if event == "ADDON_LOADED" and addonName == DMG_ADDON then
-				C_Timer.After(0, RefreshAll)
+				if IsEnabled() then
+					SetElvUISkin(false)
+					C_Timer.After(0, RefreshAll)
+				end
 			elseif event == "PLAYER_ENTERING_WORLD" then
-				-- Restore meter visibility on reload
 				C_Timer.After(1, function()
 					if IsEnabled() then
 						ShowDamageMeter()
 						RefreshAll()
 					end
 				end)
+			elseif event == "PLAYER_REGEN_DISABLED" then
+				-- Blizzard may hide the meter when entering combat; re-show it.
+				if IsEnabled() then
+					C_Timer.After(0.2, function()
+						local dm = GetDM()
+						if dm and not dm:IsShown() then pcall(dm.Show, dm) end
+						local win1 = _G.DamageMeterSessionWindow1
+						if win1 and not win1:IsShown() then pcall(win1.Show, win1) end
+					end)
+				end
 			end
 		end)
 	end,
@@ -231,7 +299,8 @@ VT:RegisterSubModule({
 					order = 1,
 					type = "description",
 					name = "Skin Blizzard's built-in damage meter with the ValuTools style.\n"
-						.. "Enabling this will disable ElvUI's own damage meter skin and show the meter.\n",
+						.. "Enabling this will disable ElvUI's own damage meter skin and show the meter.\n"
+						.. "Position the window with /moveui → ValuTools: Damage Meter.\n",
 				},
 				enable = {
 					order = 2,
@@ -244,7 +313,7 @@ VT:RegisterSubModule({
 						SetElvUISkin(not v)
 						if v then
 							ShowDamageMeter()
-							C_Timer.After(0, RefreshAll)
+							C_Timer.After(0, ResetAndRefresh)
 						end
 					end,
 				},
@@ -252,8 +321,8 @@ VT:RegisterSubModule({
 				skinHeader = {
 					order = 10,
 					type = "toggle",
-					name = "Skin Header",
-					desc = "Hide the default header texture.",
+					name = "Skin Header & Dropdowns",
+					desc = "Style the header bar and dropdown buttons with the VT theme.",
 					disabled = dis,
 					get = function()
 						local d = GetDB()

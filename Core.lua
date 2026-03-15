@@ -763,6 +763,22 @@ SlashCmdList["VTDMG"] = function()
 	print("  ElvUI DM skin enabled=" .. tostring(E.private and E.private.skins and E.private.skins.blizzard and E.private.skins.blizzard.damageMeter))
 end
 
+SLASH_VTLOOT1 = "/vtloot"
+SlashCmdList["VTLOOT"] = function()
+	print("=== VT Loot Roll History ===")
+	local names = { "LootHistoryFrame", "GroupLootHistoryFrame", "LootRollHistoryFrame" }
+	local shown = false
+	for _, name in ipairs(names) do
+		local f = _G[name]
+		if f then
+			print("  " .. name .. ": exists shown=" .. tostring(f:IsShown()))
+			if not f:IsShown() then pcall(f.Show, f) end
+			shown = true
+		end
+	end
+	if not shown then print("  No loot history frame found") end
+end
+
 ----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------
