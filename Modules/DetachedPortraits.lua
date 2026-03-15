@@ -17,8 +17,8 @@ P.ValuTools.detachedPortraits = {
 		bgB = 0,
 		bgAlpha = 0.8,
 		showCastIcon = true, -- overlay spell icon while casting
-		useClassIcon = false, -- show class/spec icon when not casting
-		showStanceIcon = true, -- show form/stance icon (player only)
+		useClassIcon = true, -- show spec icon when not casting (stance takes priority)
+		showStanceIcon = true, -- show form/stance icon when active (overrides spec)
 	},
 	target = {
 		enable = false,
@@ -63,6 +63,23 @@ local function GetFormIcon()
 	if not form or form == 0 then return nil end
 	local icon = select(1, GetShapeshiftFormInfo(form))
 	return icon
+end
+
+local function GetPlayerSpecIcon()
+	local specIndex = GetSpecialization()
+	if not specIndex then return nil end
+	local _, _, _, icon = GetSpecializationInfo(specIndex)
+	return icon -- numeric fileID
+end
+
+local function GetTargetSpecIcon()
+	if not UnitIsPlayer("target") then return nil end
+	local ok, specID = pcall(GetInspectSpecialization, "target")
+	if ok and specID and specID > 0 then
+		local ok2, _, _, _, icon = pcall(GetSpecializationInfoByID, specID)
+		if ok2 and icon then return icon end
+	end
+	return nil
 end
 
 local function GetClassAtlas(unit)
@@ -111,6 +128,7 @@ local function RefreshOverlay(unit)
 	end
 
 	if unit == "player" then
+		-- Priority 1: stance / form icon
 		if db.showStanceIcon then
 			local icon = GetFormIcon()
 			if icon then
@@ -118,7 +136,13 @@ local function RefreshOverlay(unit)
 				return
 			end
 		end
+		-- Priority 2: spec icon (fallback: class atlas)
 		if db.useClassIcon then
+			local specIcon = GetPlayerSpecIcon()
+			if specIcon then
+				ShowOverlay(unit, specIcon, false)
+				return
+			end
 			local atlas = GetClassAtlas("player")
 			if atlas then
 				ShowOverlay(unit, atlas, true)
@@ -127,13 +151,24 @@ local function RefreshOverlay(unit)
 		end
 		HideOverlay(unit)
 	elseif unit == "target" then
+		if not UnitExists("target") then
+			HideOverlay(unit)
+			return
+		end
 		if db.useClassIcon and UnitIsPlayer("target") then
+			-- Try spec icon first (requires prior inspection), fallback class atlas
+			local specIcon = GetTargetSpecIcon()
+			if specIcon then
+				ShowOverlay(unit, specIcon, false)
+				return
+			end
 			local atlas = GetClassAtlas("target")
 			if atlas then
 				ShowOverlay(unit, atlas, true)
 				return
 			end
 		end
+		-- NPC or useClassIcon off: hide overlay so portrait shows through
 		HideOverlay(unit)
 	end
 end
@@ -218,6 +253,8 @@ VT:RegisterSubModule({
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_TARGET_CHANGED")
 		ef:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+		ef:RegisterEvent("INSPECT_READY")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", "player", "target")
 		ef:RegisterUnitEvent("UNIT_MODEL_CHANGED", "player", "target")
@@ -235,6 +272,10 @@ VT:RegisterSubModule({
 					Update("target")
 				elseif event == "UPDATE_SHAPESHIFT_FORM" then
 					RefreshOverlay("player")
+				elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
+					RefreshOverlay("player")
+				elseif event == "INSPECT_READY" then
+					RefreshOverlay("target")
 				elseif event == "PLAYER_ENTERING_WORLD" then
 					UpdateAll()
 				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
