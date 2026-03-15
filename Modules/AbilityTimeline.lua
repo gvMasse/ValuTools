@@ -257,7 +257,7 @@ local function UpdateSupportIcons(f)
 
 	local roles = f.roleTextures -- roles[1]=tank, roles[2]=healer, roles[3]=dps
 	local iconSz = db.iconSize or 40
-	local roleGap = math.max(0, supGap - 1) -- tighter spacing between role icons
+	local roleGap = 0 -- no gap between role icons (tank/healer/dps packed together)
 	-- Dispel center: vertically midpoint between danger-bottom and roles-top.
 	-- danger occupies [0, -supSz]; roles align with icon bottom [-iconSz, -(iconSz-supSz)].
 	-- Center of the gap = -supSz - (iconSz - 2*supSz)/2 = -(iconSz/2).
