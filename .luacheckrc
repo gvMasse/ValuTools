@@ -219,6 +219,8 @@ read_globals = {
     -- Unit query (extended)
     "UnitLevel",
     "UnitCreatureFamily",
+    "UnitCastingInfo",
+    "UnitChannelInfo",
 
     -- Spells (extended)
     "IsPlayerSpell",

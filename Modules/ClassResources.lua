@@ -399,9 +399,10 @@ end
 -- Container + caches
 ----------------------------------------------------------------
 local container
-local origCombatTextOnEvent -- saved when battle-text blocking is active
+local origCombatTextOnEvent -- saved original function when hook is installed
 local combatTextHookedFrame -- frame whose GetScript was hooked (for restoration)
 local origCombatTextAddMessage -- saved when Method 3 (CombatText_AddMessage) is used
+local combatTextHookDone = false -- true only when a real hook is installed (NOT the sentinel)
 
 -- Stagger spell IDs (Light / Moderate / Heavy Stagger periodic bleed)
 local STAGGER_SPELLS = { [124273] = true, [124274] = true, [124275] = true }
@@ -853,13 +854,14 @@ local function MakeStaggerWrapper(origFn)
 end
 
 local function TryInstallCombatTextHook()
-	if origCombatTextOnEvent then return end
+	if combatTextHookDone then return end
 
 	-- Method 1: _G.CombatText_OnEvent global (older WoW)
 	local fnGlobal = _G.CombatText_OnEvent -- luacheck: ignore 113
 	if fnGlobal then
 		origCombatTextOnEvent = fnGlobal
 		_G.CombatText_OnEvent = MakeStaggerWrapper(fnGlobal) -- luacheck: ignore 111 122
+		combatTextHookDone = true
 		if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
 		return
 	end
@@ -874,6 +876,7 @@ local function TryInstallCombatTextHook()
 			if setOk then
 				origCombatTextOnEvent = origScript
 				combatTextHookedFrame = ctFrame
+				combatTextHookDone = true
 				if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
 				return
 			end
@@ -888,30 +891,41 @@ local function TryInstallCombatTextHook()
 			if GetTime() < staggerSuppressUntil then return end
 			return origAddMsg(text, scrollFn, r, g, b, ...)
 		end
-		origCombatTextOnEvent = origAddMsg -- non-nil = hook installed
+		origCombatTextOnEvent = origAddMsg
+		combatTextHookDone = true
 		if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
 		return
 	end
 
-	-- Methods 1-3 unavailable in this WoW version.
-	-- Retroactive hiding is handled directly in the CLUE handler: after setting
-	-- staggerSuppressUntil we immediately hide any shown CombatText children.
-	-- WoW renders after all event handlers complete, so the FCT never appears.
-	origCombatTextOnEvent = true -- sentinel: don't retry
-	if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
+	-- All methods unavailable — Blizzard_CombatText not loaded yet.
+	-- Keep ADDON_LOADED registered so we retry when it loads.
+	-- Fallback suppression: staggerSuppressUntil + COMBAT_TEXT_UPDATE hide (see below).
 end
 
 -- Deferred enable: RegisterEvent is protected in combat; set this flag and
 -- re-enable when PLAYER_REGEN_ENABLED fires.
 local blockBattleTextPending = false
 
+local fctSuppressFrame -- COMBAT_TEXT_UPDATE frame for fallback FCT hiding
+
+local function HideCombatTextChildren()
+	for _, name in ipairs({ "CombatText", "CombatTextFrame" }) do -- luacheck: ignore 113
+		local ct = _G[name]
+		if ct then
+			for _, child in ipairs({ ct:GetChildren() }) do
+				if child:IsShown() then pcall(child.Hide, child) end
+			end
+		end
+	end
+end
+
 local function SetBlockBattleText(enable)
-	if enable and not origCombatTextOnEvent then
+	if enable and not combatTextHookDone then
 		-- CLUE listener: fires on COMBAT_LOG to detect stagger ticks, and on
 		-- ADDON_LOADED to retry the CombatText hook if the addon wasn't loaded yet.
 		if not clueFrame then
 			clueFrame = CreateFrame("Frame")
-			clueFrame:SetScript("OnEvent", function(_, event, addon)
+			clueFrame:SetScript("OnEvent", function(_, event)
 				if event == "ADDON_LOADED" then
 					TryInstallCombatTextHook()
 					return
@@ -928,22 +942,21 @@ local function SetBlockBattleText(enable)
 				-- COMBAT_LOG_EVENT_UNFILTERED
 				local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
 				if subEvent == "SPELL_PERIODIC_DAMAGE" and destGUID == UnitGUID("player") and STAGGER_SPELLS[spellID] then
-					staggerSuppressUntil = GetTime() + 0.1
-					-- Retroactively hide FCT children that Blizzard showed this event cycle.
-					-- WoW renders after all event handlers complete, so hiding here prevents
-					-- the stagger FCT from ever appearing on screen.
-					-- Try multiple frame names used across WoW versions.
-					for _, name in ipairs({ "CombatText", "CombatTextFrame" }) do -- luacheck: ignore 113
-						local ct = _G[name]
-						if ct then
-							for _, child in ipairs({ ct:GetChildren() }) do
-								if child:IsShown() then pcall(child.Hide, child) end
-							end
-						end
-					end
+					staggerSuppressUntil = GetTime() + 0.3
 				end
 			end)
 		end
+
+		-- COMBAT_TEXT_UPDATE fallback: fires AFTER CombatText processes the event.
+		-- We hide children here so the FCT is suppressed even if the hook methods fail.
+		if not fctSuppressFrame then
+			fctSuppressFrame = CreateFrame("Frame")
+			fctSuppressFrame:RegisterEvent("COMBAT_TEXT_UPDATE")
+			fctSuppressFrame:SetScript("OnEvent", function(_, _, eventType)
+				if eventType == "PERIODIC_DAMAGE" and GetTime() < staggerSuppressUntil then HideCombatTextChildren() end
+			end)
+		end
+
 		-- RegisterEvent is a protected call — cannot be called during combat lockdown.
 		if InCombatLockdown() then
 			-- Defer: register after combat ends via PLAYER_REGEN_ENABLED.
@@ -954,11 +967,12 @@ local function SetBlockBattleText(enable)
 			clueFrame:RegisterEvent("ADDON_LOADED")
 		end
 		TryInstallCombatTextHook()
-		-- Retry in 1 s and 5 s in case CombatText loads after our init
+		-- Retry in 1s and 5s in case Blizzard_CombatText loads after our init
 		C_Timer.After(1, TryInstallCombatTextHook)
 		C_Timer.After(5, TryInstallCombatTextHook)
-	elseif not enable and origCombatTextOnEvent then
+	elseif not enable and combatTextHookDone then
 		if clueFrame then clueFrame:UnregisterAllEvents() end
+		if fctSuppressFrame then fctSuppressFrame:UnregisterAllEvents() end
 		if combatTextHookedFrame then
 			-- Restore frame script hook (Method 2)
 			pcall(combatTextHookedFrame.SetScript, combatTextHookedFrame, "OnEvent", origCombatTextOnEvent)
@@ -972,6 +986,7 @@ local function SetBlockBattleText(enable)
 			_G.CombatText_OnEvent = origCombatTextOnEvent -- luacheck: ignore 111 122
 		end
 		origCombatTextOnEvent = nil
+		combatTextHookDone = false
 		staggerSuppressUntil = 0
 	end
 end
