@@ -53,7 +53,11 @@ end
 -- Main slash command: /vt  →  open ValuTools config tab
 ----------------------------------------------------------------
 SLASH_VT1 = "/vt" -- luacheck: ignore 111
-SlashCmdList["VT"] = function() E:ToggleConfig() end
+SlashCmdList["VT"] = function()
+	if InCombatLockdown() then return end
+	E:ToggleOptions()
+	E.Libs["AceConfigDialog"]:SelectGroup("ElvUI", "ValuTools")
+end
 
 ----------------------------------------------------------------
 -- Debug slash commands

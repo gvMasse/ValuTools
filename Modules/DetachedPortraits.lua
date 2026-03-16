@@ -207,7 +207,23 @@ local function OnCastStart(unit, spellID)
 	if not db or not db.enable or not db.showCastIcon then return end
 	local anchor = anchors[unit]
 	if not anchor or not anchor:IsShown() then return end
+
+	-- Try the event-provided spellID first.
 	local tex = GetSpellIconTex(spellID)
+
+	-- Fallback: query UnitCastingInfo / UnitChannelInfo when spellID is 0 or the
+	-- icon lookup fails (can happen for some channeled spells in 12.x).
+	if tex == nil then
+		local castSpellID
+		local ok1, _, _, _, _, _, _, _, _, sid1 = pcall(UnitCastingInfo, unit)
+		if ok1 and sid1 then castSpellID = sid1 end
+		if not castSpellID then
+			local ok2, _, _, _, _, _, _, sid2 = pcall(UnitChannelInfo, unit)
+			if ok2 and sid2 then castSpellID = sid2 end
+		end
+		if castSpellID then tex = GetSpellIconTex(castSpellID) end
+	end
+
 	if tex ~= nil then ShowOverlay(unit, tex, false) end
 end
 
@@ -325,12 +341,15 @@ VT:RegisterSubModule({
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "target")
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player", "target")
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player", "target")
-		-- Channel events registered separately (multi-unit may silently fail in 12.x)
-		-- CHANNEL_UPDATE is a fallback in case CHANNEL_START doesn't fire for some spells
+		-- Channel and empower events registered separately (multi-unit may silently fail in 12.x)
 		for _, u in ipairs({ "player", "target" }) do
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", u)
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", u)
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", u)
+			-- Evoker empowered spells
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_START", u)
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_UPDATE", u)
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_STOP", u)
 		end
 
 		ef:SetScript("OnEvent", function(_, event, unit, _, spellID)
@@ -347,7 +366,13 @@ VT:RegisterSubModule({
 					UpdateAll()
 				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
 					UpdatePortraitModel(unit)
-				elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" or event == "UNIT_SPELLCAST_CHANNEL_UPDATE" then
+				elseif
+					event == "UNIT_SPELLCAST_START"
+					or event == "UNIT_SPELLCAST_CHANNEL_START"
+					or event == "UNIT_SPELLCAST_CHANNEL_UPDATE"
+					or event == "UNIT_SPELLCAST_EMPOWER_START"
+					or event == "UNIT_SPELLCAST_EMPOWER_UPDATE"
+				then
 					OnCastStart(unit, spellID)
 				else
 					OnCastEnd(unit)
