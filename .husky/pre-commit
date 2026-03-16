@@ -1,12 +1,6 @@
 #!/bin/sh
-# Pre-commit hook: lint staged Lua files with luacheck.
-# Install luacheck: brew install luacheck
-
-if ! command -v luacheck >/dev/null 2>&1; then
-  echo "⚠️  luacheck not found — skipping Lua lint."
-  echo "   Install with: brew install luacheck"
-  exit 0
-fi
+# Pre-commit hook: lint and format staged Lua files.
+# Install deps: brew install luacheck stylua
 
 # Collect staged .lua files (excluding deletions)
 STAGED=$(git diff --cached --name-only --diff-filter=ACM | grep '\.lua$' || true)
@@ -15,14 +9,34 @@ if [ -z "$STAGED" ]; then
   exit 0
 fi
 
-echo "Running luacheck on staged Lua files..."
-echo "$STAGED" | xargs luacheck --config .luacheckrc
+FAILED=0
 
-if [ $? -ne 0 ]; then
-  echo ""
-  echo "❌ luacheck found errors. Fix them before committing."
-  echo "   Run: luacheck . to see all issues."
-  exit 1
+# ── luacheck ────────────────────────────────────────────────────
+if ! command -v luacheck >/dev/null 2>&1; then
+  echo "⚠️  luacheck not found — skipping. Install: brew install luacheck"
+else
+  echo "Running luacheck on staged Lua files..."
+  echo "$STAGED" | xargs luacheck --config .luacheckrc
+  if [ $? -ne 0 ]; then
+    echo "❌ luacheck failed."
+    FAILED=1
+  else
+    echo "✅ luacheck passed."
+  fi
 fi
 
-echo "✅ luacheck passed."
+# ── stylua ──────────────────────────────────────────────────────
+if ! command -v stylua >/dev/null 2>&1; then
+  echo "⚠️  stylua not found — skipping. Install: brew install stylua"
+else
+  echo "Running stylua --check on staged Lua files..."
+  echo "$STAGED" | xargs stylua --check
+  if [ $? -ne 0 ]; then
+    echo "❌ stylua formatting check failed. Run: stylua . to auto-fix."
+    FAILED=1
+  else
+    echo "✅ stylua passed."
+  fi
+fi
+
+exit $FAILED

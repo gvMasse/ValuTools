@@ -63,9 +63,12 @@ local function ParseDMValue(s)
 	local base = tonumber(num)
 	if not base then return nil end
 	local up = suffix and suffix:upper() or ""
-	if up == "K" then return base * 1e3
-	elseif up == "M" then return base * 1e6
-	elseif up == "B" then return base * 1e9
+	if up == "K" then
+		return base * 1e3
+	elseif up == "M" then
+		return base * 1e6
+	elseif up == "B" then
+		return base * 1e9
 	end
 	return base
 end
@@ -91,9 +94,7 @@ local function FormatDMNumber(s)
 	if mainPart and parenPart then
 		local mainVal = ParseDMValue(mainPart)
 		local parenVal = ParseDMValue(parenPart)
-		if mainVal and parenVal then
-			return FormatSingleNum(mainVal) .. " [" .. FormatSingleNum(parenVal) .. "]"
-		end
+		if mainVal and parenVal then return FormatSingleNum(mainVal) .. " [" .. FormatSingleNum(parenVal) .. "]" end
 	end
 	-- Single value fallback
 	local n = ParseDMValue(s)
@@ -438,20 +439,25 @@ local function ApplyWindowBackdrop(win)
 			t:SetColorTexture(0, 0, 0, 1)
 			return t
 		end
-		local top = MakeLine(); top:SetHeight(1)
+		local top = MakeLine()
+		top:SetHeight(1)
 		top:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0)
 		top:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, 0)
-		local bot = MakeLine(); bot:SetHeight(1)
+		local bot = MakeLine()
+		bot:SetHeight(1)
 		bot:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", 0, 0)
 		bot:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0)
-		local lft = MakeLine(); lft:SetWidth(1)
+		local lft = MakeLine()
+		lft:SetWidth(1)
 		lft:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0)
 		lft:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", 0, 0)
-		local rgt = MakeLine(); rgt:SetWidth(1)
+		local rgt = MakeLine()
+		rgt:SetWidth(1)
 		rgt:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, 0)
 		rgt:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0)
 		-- Header / body divider line
-		local div = MakeLine(); div:SetHeight(1)
+		local div = MakeLine()
+		div:SetHeight(1)
 		div:SetPoint("TOPLEFT", win, "TOPLEFT", 0, -HEADER_H)
 		div:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, -HEADER_H)
 		win.vtBorders = { top = top, bot = bot, lft = lft, rgt = rgt, div = div }
