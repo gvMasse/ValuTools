@@ -766,46 +766,59 @@ SlashCmdList["VTDMG"] = function()
 	-- Iterate session windows and dump scrollbox info
 	pcall(function()
 		dm:ForEachSessionWindow(function(win)
-			local w, h = win:GetSize()
-			print(string.format("  SessionWindow: size=%.0fx%.0f", w or 0, h or 0))
+			pcall(function()
+				local w, h = win:GetSize()
+				print(string.format("  SessionWindow: size=%.0fx%.0f", w or 0, h or 0))
+			end)
 			-- Check scrollbox
 			local sb = win.GetScrollBox and win:GetScrollBox()
 			if sb then
-				local sw, sh = sb:GetSize()
-				local sx, sy = sb:GetLeft() or 0, sb:GetBottom() or 0
-				print(string.format("    ScrollBox: size=%.0fx%.0f pos=(%.0f,%.0f)", sw or 0, sh or 0, sx, sy))
+				pcall(function()
+					local sw, sh = sb:GetSize()
+					print(string.format("    ScrollBox: size=%.0fx%.0f", sw or 0, sh or 0))
+				end)
 				-- View/layout info
-				local view = sb.GetView and sb:GetView()
-				if view then
-					print("    view: exists, type=" .. tostring(view.GetObjectType and view:GetObjectType()))
-					local pad = view.padding
-					if type(pad) == "table" then
-						print(
-							string.format(
-								"    view.padding: t=%s b=%s l=%s r=%s",
-								tostring(pad.top),
-								tostring(pad.bottom),
-								tostring(pad.left),
-								tostring(pad.right)
+				pcall(function()
+					local view = sb.GetView and sb:GetView()
+					if view then
+						print("    view: exists")
+						local pad = view.padding
+						if type(pad) == "table" then
+							print(
+								string.format(
+									"    view.padding: t=%s b=%s l=%s r=%s",
+									tostring(pad.top),
+									tostring(pad.bottom),
+									tostring(pad.left),
+									tostring(pad.right)
+								)
 							)
-						)
+						else
+							print("    view.padding: " .. tostring(pad))
+						end
+						print("    view.spacing=" .. tostring(view.spacing))
+					else
+						print("    view: nil")
 					end
-					print("    view.spacing=" .. tostring(view.spacing))
-				end
+				end)
 				-- ScrollTarget
-				local tgt = sb.scrollTarget or sb.ScrollTarget
-				if tgt then
-					local tw, th = tgt:GetSize()
-					print(string.format("    scrollTarget: size=%.0fx%.0f", tw or 0, th or 0))
-				end
+				pcall(function()
+					local tgt = sb.scrollTarget or sb.ScrollTarget
+					if tgt then
+						local tw, th = tgt:GetSize()
+						print(string.format("    scrollTarget: size=%.0fx%.0f", tw or 0, th or 0))
+					end
+				end)
 			end
 			-- Check header buttons
 			for _, field in ipairs({ "DamageMeterTypeDropdown", "SessionDropdown", "SettingsDropdown" }) do
-				local btn = win[field]
-				if btn then
-					local bw, bh = btn:GetSize()
-					print(string.format("    %s: size=%.0fx%.0f vtSymbolFS=%s", field, bw or 0, bh or 0, tostring(btn.vtSymbolFS ~= nil)))
-				end
+				pcall(function()
+					local btn = win[field]
+					if btn then
+						local bw, bh = btn:GetSize()
+						print(string.format("    %s: size=%.0fx%.0f vtSymbolFS=%s", field, bw or 0, bh or 0, tostring(btn.vtSymbolFS ~= nil)))
+					end
+				end)
 			end
 		end)
 	end)
