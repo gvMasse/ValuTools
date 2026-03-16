@@ -733,7 +733,7 @@ VT:RegisterSubModule({
 					desc = "Override the damage meter window width. 0 = Blizzard default.",
 					min = 0,
 					max = 600,
-					step = 5,
+					step = 0.1,
 					disabled = dis,
 					get = function()
 						local d = GetDB()
