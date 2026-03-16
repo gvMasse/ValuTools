@@ -122,6 +122,16 @@ local function ApplyViewerAnchoring()
 			viewer:SetPoint("CENTER", anchor, "CENTER", 0, 0)
 		end
 	end
+	-- Anchor External Defensives sub-section separately if detected and given its own mover
+	local extAnchor = viewerAnchors["ExternalDef"]
+	if externalDefSection and extAnchor then
+		local db = GetViewerDB("externalBars")
+		local bw = (db and db.barWidth and db.barWidth > 0 and db.barWidth) or 200
+		local bh = (db and db.barHeight and db.barHeight > 0 and db.barHeight) or 20
+		extAnchor:SetSize(bw, bh)
+		externalDefSection:ClearAllPoints()
+		externalDefSection:SetPoint("CENTER", extAnchor, "CENTER", 0, 0)
+	end
 end
 
 ----------------------------------------------------------------
@@ -284,6 +294,46 @@ local function StyleBarTexts(childFrame, db)
 	if bar.Duration then bar.Duration:SetFont(font, db.barTimerFontSize or 11, "OUTLINE") end
 end
 
+-- Lazily detect the External Defensives sub-container and create its mover.
+-- Called from SkinBarViewer every time so it retries until frames exist.
+local function TryDetectExternalDef(viewer)
+	if externalDefSection then return end
+	for _, child in ipairs({ viewer:GetChildren() }) do
+		if child and not child.Icon and not child.Bar then
+			-- Confirm it contains bar-style children or a pool
+			local hasBarChildren = child.itemFramePool ~= nil
+			if not hasBarChildren then
+				for _, gc in ipairs({ child:GetChildren() }) do
+					if gc and gc.Bar then
+						hasBarChildren = true
+						break
+					end
+				end
+			end
+			if hasBarChildren then
+				externalDefSection = child
+				-- Create a mover for the External Defensives section if not yet done
+				if not viewerAnchors["ExternalDef"] then
+					local db = GetViewerDB("externalBars")
+					local bw = (db and db.barWidth and db.barWidth > 0 and db.barWidth) or 200
+					local bh = (db and db.barHeight and db.barHeight > 0 and db.barHeight) or 20
+					local anchor = CreateFrame("Frame", "VT_CDV_ExternalDef_Anchor", E.UIParent)
+					anchor:SetSize(bw, bh)
+					local px, py = child:GetCenter()
+					if px and py then
+						anchor:SetPoint("CENTER", E.UIParent, "BOTTOMLEFT", px, py)
+					else
+						anchor:SetPoint("CENTER", E.UIParent, "CENTER", 100, 100)
+					end
+					E:CreateMover(anchor, "VTCdvExternalBarsMover", "ValuTools CDM: External Defensives", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+					viewerAnchors["ExternalDef"] = anchor
+				end
+				break
+			end
+		end
+	end
+end
+
 local function SkinBarViewer()
 	local db = GetViewerDB("trackedBars")
 	local dbExt = GetViewerDB("externalBars")
@@ -298,28 +348,30 @@ local function SkinBarViewer()
 		end
 	end
 
-	-- Detect and skin External Defensives sub-section (child with no Icon/Bar)
-	if not externalDefSection then
-		for _, child in ipairs({ viewer:GetChildren() }) do
-			if child and not child.Icon and not child.Bar then
-				externalDefSection = child
-				break
-			end
+	-- Also skin any direct bar children of the viewer
+	for _, child in ipairs({ viewer:GetChildren() }) do
+		if child and child.Bar then
+			SkinBarFrame(child, db)
+			if db then StyleBarTexts(child, db) end
 		end
 	end
+
+	-- Detect External Defensives sub-section (retry until frames exist)
+	TryDetectExternalDef(viewer)
+
 	if externalDefSection then
-		-- Iterate direct children (External Defensives bars)
-		for _, child in ipairs({ externalDefSection:GetChildren() }) do
-			if child and child.Bar then
-				SkinBarFrame(child, dbExt)
-				if dbExt then StyleBarTexts(child, dbExt) end
-			end
-		end
-		-- Also check for a pool on the sub-section
+		-- Skin via pool if available
 		if externalDefSection.itemFramePool then
 			for frame in externalDefSection.itemFramePool:EnumerateActive() do
 				SkinBarFrame(frame, dbExt)
 				if dbExt then StyleBarTexts(frame, dbExt) end
+			end
+		end
+		-- Also scan direct children
+		for _, child in ipairs({ externalDefSection:GetChildren() }) do
+			if child and child.Bar then
+				SkinBarFrame(child, dbExt)
+				if dbExt then StyleBarTexts(child, dbExt) end
 			end
 		end
 	end
@@ -339,13 +391,21 @@ local function StyleIconTexts(childFrame, db)
 	local ctY = db.ctOffsetY or 1
 
 	if childFrame.Cooldown then
+		local cdStyled = false
 		for _, region in ipairs({ childFrame.Cooldown:GetRegions() }) do
 			if region:GetObjectType() == "FontString" then
 				region:SetFont(font, db.cdFontSize or 11, "OUTLINE")
 				region:ClearAllPoints()
 				region:SetPoint(cdAnchor, childFrame.Cooldown, cdAnchor, cdX, cdY)
+				cdStyled = true
 				break
 			end
+		end
+		-- WoW creates the timer FontString lazily; try the named field too
+		if not cdStyled and childFrame.Cooldown.timer then
+			childFrame.Cooldown.timer:SetFont(font, db.cdFontSize or 11, "OUTLINE")
+			childFrame.Cooldown.timer:ClearAllPoints()
+			childFrame.Cooldown.timer:SetPoint(cdAnchor, childFrame.Cooldown, cdAnchor, cdX, cdY)
 		end
 	end
 
@@ -499,14 +559,10 @@ local function RefreshAll()
 			if not hookedViewers[def.name] then
 				local v = _G[def.name]
 				if v and v.RefreshLayout then
-					local capDef = def
 					hooksecurefunc(v, "RefreshLayout", function()
 						if not IsEnabled() then return end
 						C_Timer.After(0, function()
-							SkinViewer(capDef)
-							StyleAllTexts()
-							CenterWrappedRows(capDef)
-							ApplyViewerAnchoring()
+							if IsEnabled() then RefreshAll() end
 						end)
 					end)
 					hookedViewers[def.name] = true
@@ -575,7 +631,7 @@ local function MakeIconViewerGroup(def, order)
 					if d then d.iconSize = v end
 					if IsEnabled() then
 						SkinViewer(def)
-						StyleAllTexts()
+						if IsEnabled() then RefreshAll() end
 						CenterWrappedRows(def)
 						ApplyViewerAnchoring()
 					end
@@ -1162,7 +1218,7 @@ VT:RegisterSubModule({
 							if not IsEnabled() then return end
 							C_Timer.After(0, function()
 								SkinViewer(capDef)
-								StyleAllTexts()
+								if IsEnabled() then RefreshAll() end
 								CenterWrappedRows(capDef)
 								ApplyViewerAnchoring()
 							end)
@@ -1174,42 +1230,22 @@ VT:RegisterSubModule({
 			-- Bar viewer: hook OnAcquireItemFrame for newly created bar frames
 			local bv = _G["BuffBarCooldownViewer"]
 			if bv and bv.OnAcquireItemFrame then
-				hooksecurefunc(bv, "OnAcquireItemFrame", function(_, frame)
+				hooksecurefunc(bv, "OnAcquireItemFrame", function(self, frame)
 					if not IsEnabled() then return end
 					local db = GetViewerDB("trackedBars")
 					SkinBarFrame(frame, db)
 					if db then StyleBarTexts(frame, db) end
+					-- Also retry external def detection each time a frame appears
+					TryDetectExternalDef(self)
+					if externalDefSection and externalDefSection.itemFramePool then
+						local dbExt = GetViewerDB("externalBars")
+						for f in externalDefSection.itemFramePool:EnumerateActive() do
+							SkinBarFrame(f, dbExt)
+							if dbExt then StyleBarTexts(f, dbExt) end
+						end
+					end
 				end)
 			end
-
-			-- Detect External Defensives sub-section and create a mover for it
-			C_Timer.After(1, function()
-				if viewerAnchors["ExternalDef"] then return end
-				local viewer = _G["BuffBarCooldownViewer"]
-				if not viewer then return end
-				for _, child in ipairs({ viewer:GetChildren() }) do
-					if child and not child.Icon and not child.Bar then
-						externalDefSection = child
-						local anchorName = "VT_CDV_ExternalDef_Anchor"
-						local anchor = CreateFrame("Frame", anchorName, E.UIParent)
-						local db = GetViewerDB("externalBars")
-						local bw = (db and db.barWidth and db.barWidth > 0 and db.barWidth) or 200
-						local bh = (db and db.barHeight and db.barHeight > 0 and db.barHeight) or 20
-						anchor:SetSize(bw, bh)
-						local px, py = child:GetCenter()
-						if px and py then
-							anchor:SetPoint("CENTER", E.UIParent, "BOTTOMLEFT", px, py)
-						else
-							anchor:SetPoint("CENTER", E.UIParent, "CENTER", 100, 100)
-						end
-						E:CreateMover(anchor, "VTCdvExternalBarsMover", "ValuTools CDM: External Defensives", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
-						viewerAnchors["ExternalDef"] = anchor
-						-- Apply current ExternalDef position from anchor
-						SkinBarViewer()
-						break
-					end
-				end
-			end)
 
 			-- Hook the top-level settings refresh
 			if CooldownViewerSettings and CooldownViewerSettings.RefreshLayout then

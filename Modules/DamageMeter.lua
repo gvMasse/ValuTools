@@ -458,6 +458,124 @@ local function SkinDropdown(btn, symbol)
 end
 
 ----------------------------------------------------------------
+-- Dropdown menu skinning (radio/check buttons in opened menus)
+----------------------------------------------------------------
+local hookedMenuFrames = {}
+
+local function SkinContextMenuItem(item)
+	if not item or item.vtMenuItemSkinned then return end
+	item.vtMenuItemSkinned = true
+	pcall(function()
+		-- Replace Blizzard check/radio textures with a plain ElvUI square
+		local function SkinCheckTex(f)
+			if not f then return end
+			if f.IsObjectType and f:IsObjectType("Texture") then
+				f:SetTexture(E.media.normTex or "Interface\\Buttons\\WHITE8X8")
+				f:SetVertexColor(0.4, 0.8, 1, 1)
+			else
+				local t = f.GetNormalTexture and f:GetNormalTexture()
+				if t then
+					t:SetTexture(E.media.normTex or "Interface\\Buttons\\WHITE8X8")
+					t:SetVertexColor(0.4, 0.8, 1, 1)
+				end
+				local t2 = f.GetCheckedTexture and f:GetCheckedTexture()
+				if t2 then
+					t2:SetTexture(E.media.normTex or "Interface\\Buttons\\WHITE8X8")
+					t2:SetVertexColor(0.4, 0.8, 1, 1)
+				end
+			end
+		end
+		SkinCheckTex(item.CheckMark)
+		SkinCheckTex(item.Checkmark)
+		SkinCheckTex(item.RadioButton)
+		SkinCheckTex(item.LeftCheck)
+		SkinCheckTex(item.check)
+		-- Hide default highlight and add custom one
+		if item.SelectionHighlight then item.SelectionHighlight:SetAlpha(0) end
+		if item.HighlightTexture then item.HighlightTexture:SetAlpha(0) end
+		if not item.vtHover then
+			local hl = item:CreateTexture(nil, "HIGHLIGHT")
+			hl:SetAllPoints()
+			hl:SetTexture(E.media.blankTex or "Interface\\Buttons\\WHITE8X8")
+			hl:SetVertexColor(1, 1, 1, 0.1)
+			item.vtHover = hl
+		end
+	end)
+end
+
+local function SkinContextMenu(menuFrame)
+	if not menuFrame or not menuFrame.IsObjectType then return end
+	if not pcall(function() return menuFrame:IsObjectType("Frame") end) then return end
+	if hookedMenuFrames[menuFrame] then
+		-- Re-skin children in case new items appeared
+		pcall(function()
+			for _, child in ipairs({ menuFrame:GetChildren() }) do
+				SkinContextMenuItem(child)
+			end
+		end)
+		return
+	end
+	hookedMenuFrames[menuFrame] = true
+	pcall(function()
+		-- Dark background
+		if not menuFrame.vtBg then
+			local bg = menuFrame:CreateTexture(nil, "BACKGROUND")
+			bg:SetAllPoints()
+			bg:SetTexture(E.media.blankTex or "Interface\\Buttons\\WHITE8X8")
+			if E.media.backdropfadecolor then bg:SetVertexColor(unpack(E.media.backdropfadecolor)) end
+			menuFrame.vtBg = bg
+		end
+		-- Hide Blizzard border/backdrop
+		if menuFrame.NineSlice then menuFrame.NineSlice:Hide() end
+		if menuFrame.Border then menuFrame.Border:Hide() end
+		for _, region in ipairs({ menuFrame:GetRegions() }) do
+			if region:IsObjectType("Texture") then
+				local hasAtlas = region.GetAtlas and region:GetAtlas()
+				if hasAtlas then region:SetAlpha(0) end
+			end
+		end
+		-- Skin existing items
+		for _, child in ipairs({ menuFrame:GetChildren() }) do
+			SkinContextMenuItem(child)
+		end
+	end)
+	-- Re-skin on each Show (menu is reused/repopulated)
+	pcall(hooksecurefunc, menuFrame, "Show", function(self)
+		if not IsEnabled() then return end
+		pcall(function()
+			for _, child in ipairs({ self:GetChildren() }) do
+				SkinContextMenuItem(child)
+			end
+		end)
+	end)
+end
+
+local function TrySkinOpenedMenu(btn)
+	pcall(function()
+		local menu = nil
+		if btn.GetOpenedMenu then menu = btn:GetOpenedMenu() end
+		if not menu and btn.openedMenu then menu = btn.openedMenu end
+		if not menu and btn.menu then menu = btn.menu end
+		if not menu and btn.button then
+			if btn.button.menu then menu = btn.button.menu end
+		end
+		if menu then SkinContextMenu(menu) end
+	end)
+end
+
+local function HookDropdownMenuOpens(btn)
+	if not btn or btn.vtMenuOpenHooked then return end
+	btn.vtMenuOpenHooked = true
+	pcall(function()
+		btn:HookScript("OnMouseDown", function(self)
+			C_Timer.After(0.05, function()
+				if IsEnabled() then TrySkinOpenedMenu(self) end
+			end)
+		end)
+	end)
+end
+
+----------------------------------------------------------------
 -- Header layout — dropdowns right, title+timer left
 ----------------------------------------------------------------
 local function LayoutHeaderButtons(win)
@@ -512,6 +630,9 @@ local function SkinSessionWindow(win)
 			SkinDropdown(win.DamageMeterTypeDropdown, "≡")
 			SkinDropdown(win.SessionDropdown, "◉")
 			SkinDropdown(win.SettingsDropdown, "⚙")
+			HookDropdownMenuOpens(win.DamageMeterTypeDropdown)
+			HookDropdownMenuOpens(win.SessionDropdown)
+			HookDropdownMenuOpens(win.SettingsDropdown)
 			LayoutHeaderButtons(win)
 			AddHeaderWidgets(win)
 			UpdateHeaderWidgets(win)
@@ -580,6 +701,7 @@ local function ResetAndRefresh()
 	skinnedWindows = {}
 	hookedValueFS = {}
 	hookedScrollBoxes = {}
+	hookedMenuFrames = {}
 	wipe(headerTimers)
 	RefreshAll()
 end
