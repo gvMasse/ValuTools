@@ -356,7 +356,6 @@ local hookedScrollBoxes = {}
 
 local function RemoveScrollBoxPadding(scrollBox)
 	if not scrollBox then return end
-	-- Try various known APIs for zeroing out layout padding
 	pcall(function()
 		if scrollBox.SetFramePadding then scrollBox:SetFramePadding(0, 0) end
 		if scrollBox.layout then
@@ -364,11 +363,30 @@ local function RemoveScrollBoxPadding(scrollBox)
 			if scrollBox.layout.SetSpacing then scrollBox.layout:SetSpacing(0) end
 		end
 		if scrollBox.SetScrollAllowedIndicatorInset then scrollBox:SetScrollAllowedIndicatorInset(0, 0) end
-		-- Try view-level padding (ScrollBox:GetView() in newer WoW builds)
+		-- Try view-level padding (GetView() in newer WoW builds)
 		local view = scrollBox.GetView and scrollBox:GetView()
 		if view then
 			if view.SetPadding then pcall(view.SetPadding, view, 0, 0, 0, 0) end
 			if view.SetSpacing then pcall(view.SetSpacing, view, 0) end
+			-- Also zero out the raw padding table (layout stores it as a Lua table)
+			if type(view.padding) == "table" then
+				view.padding.top = 0
+				view.padding.bottom = 0
+				view.padding.left = 0
+				view.padding.right = 0
+			end
+			if view.spacing ~= nil then view.spacing = 0 end
+		end
+		-- ScrollTarget is the inner frame that holds entries — zero its insets too
+		local target = scrollBox.scrollTarget or scrollBox.ScrollTarget
+		if target then
+			pcall(function()
+				if target.SetPoint then
+					target:ClearAllPoints()
+					target:SetPoint("TOPLEFT", scrollBox, "TOPLEFT", 0, 0)
+					target:SetPoint("TOPRIGHT", scrollBox, "TOPRIGHT", 0, 0)
+				end
+			end)
 		end
 	end)
 end
@@ -701,7 +719,15 @@ local function SkinSessionWindow(win)
 		end
 
 		local mainSB = win.GetScrollBox and win:GetScrollBox()
-		if mainSB then SkinScrollBox(mainSB) end
+		if mainSB then
+			SkinScrollBox(mainSB)
+			-- Force scrollbox to fill the body area exactly (zero out any window insets)
+			pcall(function()
+				mainSB:ClearAllPoints()
+				mainSB:SetPoint("TOPLEFT", win, "TOPLEFT", 0, -HEADER_H)
+				mainSB:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0)
+			end)
+		end
 
 		local sw = win.SourceWindow
 		if sw and sw.GetScrollBox then SkinScrollBox(sw:GetScrollBox()) end
