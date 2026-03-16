@@ -55,17 +55,50 @@ end
 ----------------------------------------------------------------
 -- Number formatting
 ----------------------------------------------------------------
-local function FormatDMNumber(s)
-	if type(s) ~= "string" then return s end
-	local clean = s:gsub(",", ""):gsub("%s+", "")
-	local n = tonumber(clean)
-	if not n then return s end
+-- Parse a single value that may have K/M/B suffix and commas: "400 K", "1.2M", "4,624"
+local function ParseDMValue(s)
+	s = tostring(s):gsub(",", ""):gsub("%s+", "")
+	local num, suffix = s:match("^([%d%.]+)([KMBkmb]?)$")
+	if not num then return nil end
+	local base = tonumber(num)
+	if not base then return nil end
+	local up = suffix and suffix:upper() or ""
+	if up == "K" then return base * 1e3
+	elseif up == "M" then return base * 1e6
+	elseif up == "B" then return base * 1e9
+	end
+	return base
+end
+
+local function FormatSingleNum(n)
 	if n >= 1e6 then
-		return string.format("%.1fM", n / 1e6)
+		local v = n / 1e6
+		return (v == math.floor(v)) and string.format("%.0fM", v) or string.format("%.1fM", v)
 	elseif n >= 1e3 then
-		return string.format("%.0fk", n / 1e3)
+		local v = n / 1e3
+		return (v == math.floor(v)) and string.format("%.0fk", v) or string.format("%.1fk", v)
 	end
 	return tostring(math.floor(n))
+end
+
+-- Format Blizzard DM value strings:
+--   "400 K (4,624)"  →  "400k [4.6k]"
+--   "14,523"         →  "14.5k"
+local function FormatDMNumber(s)
+	if type(s) ~= "string" then return s end
+	-- Try compound: "mainPart (parenPart)"
+	local mainPart, parenPart = s:match("^(.-)%s*%(([^)]+)%)%s*$")
+	if mainPart and parenPart then
+		local mainVal = ParseDMValue(mainPart)
+		local parenVal = ParseDMValue(parenPart)
+		if mainVal and parenVal then
+			return FormatSingleNum(mainVal) .. " [" .. FormatSingleNum(parenVal) .. "]"
+		end
+	end
+	-- Single value fallback
+	local n = ParseDMValue(s)
+	if n then return FormatSingleNum(n) end
+	return s
 end
 
 ----------------------------------------------------------------
@@ -244,17 +277,19 @@ local function RefreshEntryIcon(entry)
 	local sb = entry.StatusBar
 	if not sb or not sb.vtClassIcon then return end
 
-	-- Try to read the player name from the Name FontString
 	local nameFS = sb.Name
 	if not nameFS then return end
 	local ok, name = pcall(nameFS.GetText, nameFS)
-	if not ok or not name or name == "" then return end
+	if not ok or name == nil then return end
 
+	-- Strip server name ("Name-Server" → "Name") and look up cache
+	local shortName = type(name) == "string" and name:match("^([^%-]+)") or name
 	local icon = sb.vtClassIcon
-	local tex = classIconCache[name]
+	local tex = classIconCache[shortName] or classIconCache[name]
+	local isAtlas = classIconIsAtlas[shortName] or classIconIsAtlas[name]
 	if not tex then return end
 
-	if classIconIsAtlas[name] then
+	if isAtlas then
 		pcall(icon.SetAtlas, icon, tex)
 	else
 		pcall(icon.SetTexture, icon, tex)
@@ -285,6 +320,10 @@ local function SkinEntry(entry)
 		end
 		if sb.BackgroundEdge then sb.BackgroundEdge:Hide() end
 
+		-- Hide any countdown / duration timer text on the bar
+		if sb.Duration then sb.Duration:SetAlpha(0) end
+		if sb.Countdown then sb.Countdown:SetAlpha(0) end
+
 		local nameFS = sb.Name
 		if nameFS and nameFS.SetFont then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
 
@@ -307,6 +346,35 @@ local function SkinEntry(entry)
 				end)
 			end
 		end
+	end
+
+	-- Hide ranking/position number (usually a small FontString on the entry itself)
+	if not entry.vtRankHidden then
+		for _, region in ipairs({ entry:GetRegions() }) do
+			if region:IsObjectType("FontString") then
+				local ok, txt = pcall(region.GetText, region)
+				if ok and txt ~= nil then
+					local n = tonumber(txt)
+					if n and n >= 1 and n <= 40 then
+						region:SetAlpha(0)
+						entry.vtRankHidden = true
+					end
+				end
+			end
+		end
+		-- Also check named fields
+		if entry.Position then entry.Position:SetAlpha(0) end
+		if entry.Rank then entry.Rank:SetAlpha(0) end
+	end
+
+	-- Add 1px bottom border on each bar for separation
+	if sb and not entry.vtBarSep then
+		local sep = sb:CreateTexture(nil, "OVERLAY", nil, 7)
+		sep:SetColorTexture(0, 0, 0, 0.8)
+		sep:SetHeight(1)
+		sep:SetPoint("BOTTOMLEFT", sb, "BOTTOMLEFT", 0, 0)
+		sep:SetPoint("BOTTOMRIGHT", sb, "BOTTOMRIGHT", 0, 0)
+		entry.vtBarSep = sep
 	end
 
 	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
@@ -350,8 +418,11 @@ end
 ----------------------------------------------------------------
 local function ApplyWindowBackdrop(win)
 	if not win then return end
-	-- Create our own background texture so ApplySegmentStyle's vtBg path works
-	-- (Blizzard frames don't have ElvUI's CreateBackdrop injected)
+
+	-- Hide any ElvUI backdrop wrapper
+	if win.backdropFrame then win.backdropFrame:Hide() end
+	if win.NineSlice then win.NineSlice:Hide() end
+
 	if not win.vtBg then
 		local bg = win:CreateTexture(nil, "BACKGROUND", nil, 0)
 		bg:SetAllPoints()
@@ -359,6 +430,32 @@ local function ApplyWindowBackdrop(win)
 		win.vtBg = bg
 	end
 	VT:ApplySegmentStyle(win)
+
+	-- 1px border lines around the window
+	if not win.vtBorders then
+		local function MakeLine()
+			local t = win:CreateTexture(nil, "OVERLAY", nil, 7)
+			t:SetColorTexture(0, 0, 0, 1)
+			return t
+		end
+		local top = MakeLine(); top:SetHeight(1)
+		top:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0)
+		top:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, 0)
+		local bot = MakeLine(); bot:SetHeight(1)
+		bot:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", 0, 0)
+		bot:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0)
+		local lft = MakeLine(); lft:SetWidth(1)
+		lft:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0)
+		lft:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", 0, 0)
+		local rgt = MakeLine(); rgt:SetWidth(1)
+		rgt:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, 0)
+		rgt:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0)
+		-- Header / body divider line
+		local div = MakeLine(); div:SetHeight(1)
+		div:SetPoint("TOPLEFT", win, "TOPLEFT", 0, -HEADER_H)
+		div:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, -HEADER_H)
+		win.vtBorders = { top = top, bot = bot, lft = lft, rgt = rgt, div = div }
+	end
 end
 
 ----------------------------------------------------------------
@@ -366,13 +463,15 @@ end
 ----------------------------------------------------------------
 local function SkinDropdown(btn)
 	if not btn or btn.vtSkinned then return end
-	if btn.Background and btn.Background.Hide then btn.Background:Hide() end
-	if btn.CreateBackdrop then
-		pcall(btn.CreateBackdrop, btn)
-		pcall(VT.ApplySegmentStyle, VT, btn)
+	-- Hide all Blizzard textures and backdrop — show only the symbol text/icon
+	for _, region in ipairs({ btn:GetRegions() }) do
+		if region:IsObjectType("Texture") then region:SetAlpha(0) end
 	end
+	if btn.Background then btn.Background:SetAlpha(0) end
+	if btn.backdropFrame then btn.backdropFrame:SetAlpha(0) end
 	if btn.Arrow then btn.Arrow:SetAlpha(0) end
 	if btn.Icon then btn.Icon:SetAlpha(0) end
+	-- Keep any FontString (the dropdown symbol) visible
 	btn.vtSkinned = true
 end
 
@@ -388,11 +487,12 @@ local function LayoutHeaderButtons(win)
 		if btn then
 			local bw = btn:GetWidth() or 20
 			btn:ClearAllPoints()
-			btn:SetPoint("RIGHT", win, "RIGHT", x, yOff)
+			-- Anchor to TOPRIGHT so buttons sit in the header row, not the middle of the whole frame
+			btn:SetPoint("RIGHT", win, "TOPRIGHT", x, yOff)
 			x = x - bw - 2
 		end
 	end
-	-- Resize buttons if option set
+	-- Resize buttons to header height
 	local btnSz = db and db.headerFontSize or 11
 	for _, btn in ipairs(buttons) do
 		if btn then pcall(btn.SetHeight, btn, math.max(16, btnSz + 4)) end

@@ -4,7 +4,6 @@ Quality-of-life tools for [ElvUI](https://github.com/tukui-org/ElvUI) by Valu.
 Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 
 ---
-REDACTED
 
 ## Features
 

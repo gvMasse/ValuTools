@@ -901,6 +901,10 @@ local function TryInstallCombatTextHook()
 	if clueFrame then clueFrame:UnregisterEvent("ADDON_LOADED") end
 end
 
+-- Deferred enable: RegisterEvent is protected in combat; set this flag and
+-- re-enable when PLAYER_REGEN_ENABLED fires.
+local blockBattleTextPending = false
+
 local function SetBlockBattleText(enable)
 	if enable and not origCombatTextOnEvent then
 		-- CLUE listener: fires on COMBAT_LOG to detect stagger ticks, and on
@@ -912,6 +916,15 @@ local function SetBlockBattleText(enable)
 					TryInstallCombatTextHook()
 					return
 				end
+				if event == "PLAYER_REGEN_ENABLED" then
+					-- We were in combat when enable was requested; register now.
+					if blockBattleTextPending then
+						blockBattleTextPending = false
+						clueFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+						clueFrame:RegisterEvent("ADDON_LOADED")
+					end
+					return
+				end
 				-- COMBAT_LOG_EVENT_UNFILTERED
 				local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
 				if subEvent == "SPELL_PERIODIC_DAMAGE" and destGUID == UnitGUID("player") and STAGGER_SPELLS[spellID] then
@@ -919,17 +932,27 @@ local function SetBlockBattleText(enable)
 					-- Retroactively hide FCT children that Blizzard showed this event cycle.
 					-- WoW renders after all event handlers complete, so hiding here prevents
 					-- the stagger FCT from ever appearing on screen.
-					local ct = _G.CombatText -- luacheck: ignore 113
-					if ct then
-						for _, child in ipairs({ ct:GetChildren() }) do
-							if child:IsShown() then pcall(child.Hide, child) end
+					-- Try multiple frame names used across WoW versions.
+					for _, name in ipairs({ "CombatText", "CombatTextFrame" }) do -- luacheck: ignore 113
+						local ct = _G[name]
+						if ct then
+							for _, child in ipairs({ ct:GetChildren() }) do
+								if child:IsShown() then pcall(child.Hide, child) end
+							end
 						end
 					end
 				end
 			end)
 		end
-		clueFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-		clueFrame:RegisterEvent("ADDON_LOADED")
+		-- RegisterEvent is a protected call — cannot be called during combat lockdown.
+		if InCombatLockdown() then
+			-- Defer: register after combat ends via PLAYER_REGEN_ENABLED.
+			blockBattleTextPending = true
+			clueFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+		else
+			clueFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+			clueFrame:RegisterEvent("ADDON_LOADED")
+		end
 		TryInstallCombatTextHook()
 		-- Retry in 1 s and 5 s in case CombatText loads after our init
 		C_Timer.After(1, TryInstallCombatTextHook)
@@ -1027,6 +1050,8 @@ local eventFrame
 
 local function RegisterEvents()
 	if not eventFrame then return end
+	-- RegisterEvent is protected during combat lockdown in WoW 12.x.
+	if InCombatLockdown() then return end
 	eventFrame:UnregisterAllEvents()
 	eventFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 	eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")

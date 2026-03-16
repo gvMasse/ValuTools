@@ -39,8 +39,8 @@ P.ValuTools.privateAuras = {
 	spacing = 4,
 	showCountdown = true,
 	showCountdownNum = true,
-	borderScale = 2.5,
-	borderColor = { r = 1, g = 0, b = 0, a = 1 },
+	borderScale = 0, -- 0 hides the Blizzard engine border; use custom 1px border instead
+	borderColor = { r = 0.3, g = 0.3, b = 0.3, a = 0.9 },
 	autoColorBorder = false,
 	tanks = {
 		enable = false,
@@ -51,8 +51,8 @@ P.ValuTools.privateAuras = {
 		rowDir = "DOWN",
 		showCountdown = true,
 		showCountdownNum = true,
-		borderScale = 1,
-		borderColor = { r = 1, g = 0.5, b = 0, a = 1 },
+		borderScale = 0,
+		borderColor = { r = 0.3, g = 0.3, b = 0.3, a = 0.9 },
 		onlyWhenTank = true,
 	},
 }
@@ -177,23 +177,25 @@ local function RefreshPlayerBorderColors()
 	local db = GetDB()
 	if not db then return end
 	if C_UnitAuras.TriggerPrivateAuraShowDispelType then pcall(C_UnitAuras.TriggerPrivateAuraShowDispelType, db.autoColorBorder == true) end
-	local c = (db.autoColorBorder and GetDispelColor()) or db.borderColor or { r = 1, g = 0, b = 0, a = 1 }
-	for _, s in ipairs(slots) do
+	local c = (db.autoColorBorder and GetDispelColor()) or db.borderColor or { r = 0.3, g = 0.3, b = 0.3, a = 0.9 }
+	local max = math.min(db.maxIcons or 5, MAX_SLOTS)
+	for i, s in ipairs(slots) do
 		SetSlotBorderColor(s, c.r, c.g, c.b, c.a or 1)
+		-- Show the 1px border for active (visible) slot positions; hide for hidden slots.
+		SetSlotBordersVisible(s, i <= max and s:IsShown())
 	end
-	-- Custom slot borders are intentionally never shown — we cannot detect which
-	-- slots actually have an active private aura from addon code, so showing
-	-- borders would produce empty red squares on inactive slots.
 end
 
 local function RefreshTankBorderColors()
 	local db = GetTanksDB()
 	if not db then return end
-	local c = db.borderColor or { r = 1, g = 0.5, b = 0, a = 1 }
+	local c = db.borderColor or { r = 0.3, g = 0.3, b = 0.3, a = 0.9 }
+	local max = math.min(db.maxIcons or 5, MAX_SLOTS)
 	for t = 1, MAX_TANKS do
 		if tankSlots[t] then
-			for _, s in ipairs(tankSlots[t]) do
+			for i, s in ipairs(tankSlots[t]) do
 				SetSlotBorderColor(s, c.r, c.g, c.b, c.a or 1)
+				SetSlotBordersVisible(s, i <= max and s:IsShown())
 			end
 		end
 	end
@@ -310,7 +312,7 @@ local function AddAnchors()
 					},
 					iconWidth = sz,
 					iconHeight = sz,
-					borderScale = db.borderScale or 2.5,
+					borderScale = db.borderScale or 0,
 				},
 			})
 			if ok then slotIDs[i] = id end
@@ -383,7 +385,7 @@ local function AddTankAnchors()
 							},
 							iconWidth = sz,
 							iconHeight = sz,
-							borderScale = db.borderScale or 1,
+							borderScale = db.borderScale or 0,
 						},
 					})
 					if ok then tankSlotIDs[t][i] = id end
@@ -661,14 +663,14 @@ VT:RegisterSubModule({
 					order = 23,
 					type = "range",
 					name = "Blizzard Border Scale",
-					desc = "Scale of the engine-rendered border around the icon. Set to 0 to disable it.",
+					desc = "Scale of the Blizzard engine border around the icon. 0 = hidden (default — use the 1px custom border below instead).",
 					min = 0,
 					max = 5,
 					step = 0.1,
 					disabled = isOff,
 					get = function()
 						local d = GetDB()
-						return d and d.borderScale or 2.5
+						return d and d.borderScale or 0
 					end,
 					set = function(_, v)
 						local d = GetDB()
