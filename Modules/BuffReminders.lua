@@ -445,7 +445,6 @@ local function CheckBuff(def)
 	-- checkAny / default raid buff: scan the whole group
 	local providerInGroup = false
 	local anyHas = false
-	local anyMissing = false
 
 	IterateGroup(function(unit)
 		local _, cls = UnitClass(unit)
@@ -458,20 +457,13 @@ local function CheckBuff(def)
 			if IsSpellKnown(castID) then providerInGroup = true end
 		end
 
-		if not isDead and HasBuff(unit, def) then
-			anyHas = true
-		elseif not isDead then
-			anyMissing = true
-		end
+		if not isDead and HasBuff(unit, def) then anyHas = true end
 	end)
 
-	if def.checkAny then
-		-- Show if provider is in group but nobody has the buff
-		return providerInGroup, providerInGroup and not anyHas
-	else
-		-- Default raid buff: provider in group AND any alive member missing it
-		return providerInGroup, providerInGroup and anyMissing
-	end
+	-- Show reminder if provider is in group and nobody in the group has the buff yet.
+	-- Using "not anyHas" (not "anyMissing") avoids false positives when the API fails
+	-- to return aura data for other players' units (common in 12.x for non-player units).
+	return providerInGroup, providerInGroup and not anyHas
 end
 
 -- Returns the spell ID of the player's known BR spell, or nil
