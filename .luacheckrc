@@ -204,6 +204,7 @@ read_globals = {
     -- Blizzard utility tables
     "TableUtil",
     "EventRegistry",
+    "RAID_CLASS_COLORS",
 
     -- Blizzard secure frame templates
     "SecureHandlerStateTemplate",
