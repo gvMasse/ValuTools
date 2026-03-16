@@ -218,7 +218,7 @@ local function OnCastStart(unit, spellID)
 		local ok1, _, _, _, _, _, _, _, _, sid1 = pcall(UnitCastingInfo, unit)
 		if ok1 and sid1 then castSpellID = sid1 end
 		if not castSpellID then
-			local ok2, _, _, _, _, _, _, sid2 = pcall(UnitChannelInfo, unit)
+			local ok2, _, _, _, _, _, _, _, _, sid2 = pcall(UnitChannelInfo, unit)
 			if ok2 and sid2 then castSpellID = sid2 end
 		end
 		if castSpellID then tex = GetSpellIconTex(castSpellID) end

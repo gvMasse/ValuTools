@@ -610,7 +610,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.skinIcons = v end
-					if IsEnabled() then SkinViewer(def) end
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			iconSize = {
@@ -654,7 +654,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.cdFontSize = v end
-					StyleAllTexts()
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			ctFontSize = {
@@ -672,7 +672,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.ctFontSize = v end
-					StyleAllTexts()
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			-- ── Cooldown text position ──────────────────────────────────
@@ -690,7 +690,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.cdAnchor = v end
-					StyleAllTexts()
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			cdOffsetX = {
@@ -708,7 +708,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.cdOffsetX = v end
-					StyleAllTexts()
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			cdOffsetY = {
@@ -726,7 +726,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.cdOffsetY = v end
-					StyleAllTexts()
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			-- ── Count / stack text position ─────────────────────────────
@@ -744,7 +744,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.ctAnchor = v end
-					StyleAllTexts()
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			ctOffsetX = {
@@ -762,7 +762,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.ctOffsetX = v end
-					StyleAllTexts()
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			ctOffsetY = {
@@ -780,7 +780,7 @@ local function MakeIconViewerGroup(def, order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.ctOffsetY = v end
-					StyleAllTexts()
+					if IsEnabled() then RefreshAll() end
 				end,
 			},
 			-- ── Icon spacing ────────────────────────────────────────────
