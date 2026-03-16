@@ -20,6 +20,8 @@ P.ValuTools.damageMeter = {
 	formatNumbers = true,
 	showClassIcon = true,
 	showCombatTimer = true,
+	headerTitleColor = { r = 1, g = 1, b = 1, a = 1 },
+	buttonSize = 20,
 }
 
 ----------------------------------------------------------------
@@ -176,6 +178,8 @@ local function AddHeaderWidgets(win)
 	titleFS:SetFont(font, sz, "OUTLINE")
 	titleFS:SetText("Damage Meter")
 	titleFS:SetPoint("LEFT", win, "TOPLEFT", 4, -(HEADER_H / 2))
+	local tc = db.headerTitleColor or { r = 1, g = 1, b = 1, a = 1 }
+	titleFS:SetTextColor(tc.r, tc.g, tc.b, tc.a or 1)
 	win.vtTitleFS = titleFS
 
 	-- Combat timer: anchored right of the title
@@ -195,7 +199,11 @@ local function UpdateHeaderWidgets(win)
 	if not db then return end
 	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
 	local sz = db.headerFontSize or 11
-	if win.vtTitleFS then win.vtTitleFS:SetFont(font, sz, "OUTLINE") end
+	if win.vtTitleFS then
+		win.vtTitleFS:SetFont(font, sz, "OUTLINE")
+		local tc = db.headerTitleColor or { r = 1, g = 1, b = 1, a = 1 }
+		win.vtTitleFS:SetTextColor(tc.r, tc.g, tc.b, tc.a or 1)
+	end
 	if win.vtTimerFS then win.vtTimerFS:SetFont(font, sz, "OUTLINE") end
 end
 
@@ -245,6 +253,7 @@ local function ApplyEntryIcon(entry)
 		pcall(icon.SetAtlas, icon, "classicon-" .. entry.classFilename:lower())
 		pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)
 	end
+	pcall(icon.Show, icon)
 end
 
 local function SkinEntry(entry)
@@ -273,6 +282,8 @@ local function SkinEntry(entry)
 		-- Hide any countdown / duration timer text on the bar
 		if sb.Duration then sb.Duration:SetAlpha(0) end
 		if sb.Countdown then sb.Countdown:SetAlpha(0) end
+		if sb.Label then sb.Label:SetAlpha(0) end
+		if sb.Time then sb.Time:SetAlpha(0) end
 
 		local nameFS = sb.Name
 		if nameFS and nameFS.SetFont then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
@@ -299,24 +310,18 @@ local function SkinEntry(entry)
 		end
 	end
 
-	-- Hide ranking/position number (usually a small FontString on the entry itself)
-	if not entry.vtRankHidden then
-		for _, region in ipairs({ entry:GetRegions() }) do
-			if region:IsObjectType("FontString") then
-				local ok, txt = pcall(region.GetText, region)
-				if ok and txt ~= nil then
-					local n = tonumber(txt)
-					if n and n >= 1 and n <= 40 then
-						region:SetAlpha(0)
-						entry.vtRankHidden = true
-					end
-				end
+	-- Hide ranking/position number (scan every call since entries may be recycled)
+	for _, region in ipairs({ entry:GetRegions() }) do
+		if region:IsObjectType("FontString") then
+			local ok, txt = pcall(region.GetText, region)
+			if ok and txt ~= nil then
+				local n = tonumber(txt)
+				if n and n >= 1 and n <= 40 then region:SetAlpha(0) end
 			end
 		end
-		-- Also check named fields
-		if entry.Position then entry.Position:SetAlpha(0) end
-		if entry.Rank then entry.Rank:SetAlpha(0) end
 	end
+	if entry.Position then entry.Position:SetAlpha(0) end
+	if entry.Rank then entry.Rank:SetAlpha(0) end
 
 	-- Add 1px bottom border on each bar for separation
 	if sb and not entry.vtBarSep then
@@ -348,6 +353,12 @@ local function RemoveScrollBoxPadding(scrollBox)
 			if scrollBox.layout.SetSpacing then scrollBox.layout:SetSpacing(0) end
 		end
 		if scrollBox.SetScrollAllowedIndicatorInset then scrollBox:SetScrollAllowedIndicatorInset(0, 0) end
+		-- Try view-level padding (ScrollBox:GetView() in newer WoW builds)
+		local view = scrollBox.GetView and scrollBox:GetView()
+		if view then
+			if view.SetPadding then pcall(view.SetPadding, view, 0, 0, 0, 0) end
+			if view.SetSpacing then pcall(view.SetSpacing, view, 0) end
+		end
 	end)
 end
 
@@ -417,18 +428,33 @@ end
 ----------------------------------------------------------------
 -- Dropdown skinning
 ----------------------------------------------------------------
-local function SkinDropdown(btn)
-	if not btn or btn.vtSkinned then return end
-	-- Hide all Blizzard textures and backdrop — show only the symbol text/icon
-	for _, region in ipairs({ btn:GetRegions() }) do
-		if region:IsObjectType("Texture") then region:SetAlpha(0) end
+local function SkinDropdown(btn, symbol)
+	if not btn then return end
+	if not btn.vtSkinned then
+		-- Hide all Blizzard textures and backdrop
+		for _, region in ipairs({ btn:GetRegions() }) do
+			if region:IsObjectType("Texture") then region:SetAlpha(0) end
+		end
+		if btn.Background then btn.Background:SetAlpha(0) end
+		if btn.backdropFrame then btn.backdropFrame:SetAlpha(0) end
+		if btn.Arrow then btn.Arrow:SetAlpha(0) end
+		if btn.Icon then btn.Icon:SetAlpha(0) end
+		btn.vtSkinned = true
 	end
-	if btn.Background then btn.Background:SetAlpha(0) end
-	if btn.backdropFrame then btn.backdropFrame:SetAlpha(0) end
-	if btn.Arrow then btn.Arrow:SetAlpha(0) end
-	if btn.Icon then btn.Icon:SetAlpha(0) end
-	-- Keep any FontString (the dropdown symbol) visible
-	btn.vtSkinned = true
+	if symbol then
+		local db = GetDB()
+		local sz = math.max(10, (db and db.buttonSize) or 20)
+		local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+		if not btn.vtSymbolFS then
+			local fs = btn:CreateFontString(nil, "OVERLAY")
+			fs:SetFont(font, sz, "OUTLINE")
+			fs:SetText(symbol)
+			fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
+			btn.vtSymbolFS = fs
+		else
+			btn.vtSymbolFS:SetFont(font, sz, "OUTLINE")
+		end
+	end
 end
 
 ----------------------------------------------------------------
@@ -448,8 +474,8 @@ local function LayoutHeaderButtons(win)
 			x = x - bw - 2
 		end
 	end
-	-- Resize buttons to header height
-	local btnSz = db and db.headerFontSize or 11
+	-- Resize buttons to match symbol size
+	local btnSz = (db and (db.buttonSize or db.headerFontSize)) or 20
 	for _, btn in ipairs(buttons) do
 		if btn then pcall(btn.SetHeight, btn, math.max(16, btnSz + 4)) end
 	end
@@ -483,9 +509,9 @@ local function SkinSessionWindow(win)
 		if db.skinHeader and win.Header then win.Header:SetAlpha(0) end
 
 		if db.skinHeader then
-			SkinDropdown(win.DamageMeterTypeDropdown)
-			SkinDropdown(win.SessionDropdown)
-			SkinDropdown(win.SettingsDropdown)
+			SkinDropdown(win.DamageMeterTypeDropdown, "≡")
+			SkinDropdown(win.SessionDropdown, "◉")
+			SkinDropdown(win.SettingsDropdown, "⚙")
 			LayoutHeaderButtons(win)
 			AddHeaderWidgets(win)
 			UpdateHeaderWidgets(win)
@@ -786,6 +812,33 @@ VT:RegisterSubModule({
 						ResetAndRefresh()
 					end,
 				},
+				buttonSize = {
+					order = 23,
+					type = "range",
+					name = "Button Symbol Size",
+					desc = "Font size of the ⚙ ◉ ≡ symbols on the header dropdown buttons.",
+					min = 8,
+					max = 30,
+					step = 1,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.buttonSize or 20
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.buttonSize = v end
+						local dm = GetDM()
+						if dm then
+							dm:ForEachSessionWindow(function(win)
+								SkinDropdown(win.DamageMeterTypeDropdown, "≡")
+								SkinDropdown(win.SessionDropdown, "◉")
+								SkinDropdown(win.SettingsDropdown, "⚙")
+								LayoutHeaderButtons(win)
+							end)
+						end
+					end,
+				},
 				fontHdr = { order = 29, type = "header", name = "Fonts" },
 				headerFontSize = {
 					order = 30,
@@ -806,6 +859,27 @@ VT:RegisterSubModule({
 						local dm = GetDM()
 						if dm then dm:ForEachSessionWindow(UpdateHeaderWidgets) end
 						if dm then dm:ForEachSessionWindow(LayoutHeaderButtons) end
+					end,
+				},
+				headerTitleColor = {
+					order = 33,
+					type = "color",
+					name = "Header Title Color",
+					desc = "Color of the Damage Meter title text in the header.",
+					hasAlpha = false,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						local c = d and d.headerTitleColor or { r = 1, g = 1, b = 1 }
+						return c.r, c.g, c.b
+					end,
+					set = function(_, r, g, b)
+						local d = GetDB()
+						if not d then return end
+						d.headerTitleColor = d.headerTitleColor or {}
+						d.headerTitleColor.r, d.headerTitleColor.g, d.headerTitleColor.b = r, g, b
+						local dm = GetDM()
+						if dm then dm:ForEachSessionWindow(UpdateHeaderWidgets) end
 					end,
 				},
 				nameFontSize = {
