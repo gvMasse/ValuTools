@@ -943,17 +943,23 @@ local function SetBlockBattleText(enable)
 				local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
 				if subEvent == "SPELL_PERIODIC_DAMAGE" and destGUID == UnitGUID("player") and STAGGER_SPELLS[spellID] then
 					staggerSuppressUntil = GetTime() + 0.3
+					if fctSuppressFrame then fctSuppressFrame:Show() end
 				end
 			end)
 		end
 
-		-- COMBAT_TEXT_UPDATE fallback: fires AFTER CombatText processes the event.
-		-- We hide children here so the FCT is suppressed even if the hook methods fail.
+		-- OnUpdate fallback: actively hides FCT children every frame during the suppress window.
+		-- More reliable than COMBAT_TEXT_UPDATE because it doesn't depend on event ordering
+		-- or specific eventType values which vary across WoW versions.
 		if not fctSuppressFrame then
 			fctSuppressFrame = CreateFrame("Frame")
-			fctSuppressFrame:RegisterEvent("COMBAT_TEXT_UPDATE")
-			fctSuppressFrame:SetScript("OnEvent", function(_, _, eventType)
-				if eventType == "PERIODIC_DAMAGE" and GetTime() < staggerSuppressUntil then HideCombatTextChildren() end
+			fctSuppressFrame:Hide()
+			fctSuppressFrame:SetScript("OnUpdate", function()
+				if GetTime() >= staggerSuppressUntil then
+					fctSuppressFrame:Hide()
+				else
+					HideCombatTextChildren()
+				end
 			end)
 		end
 
@@ -972,7 +978,7 @@ local function SetBlockBattleText(enable)
 		C_Timer.After(5, TryInstallCombatTextHook)
 	elseif not enable and combatTextHookDone then
 		if clueFrame then clueFrame:UnregisterAllEvents() end
-		if fctSuppressFrame then fctSuppressFrame:UnregisterAllEvents() end
+		if fctSuppressFrame then fctSuppressFrame:Hide() end
 		if combatTextHookedFrame then
 			-- Restore frame script hook (Method 2)
 			pcall(combatTextHookedFrame.SetScript, combatTextHookedFrame, "OnEvent", origCombatTextOnEvent)

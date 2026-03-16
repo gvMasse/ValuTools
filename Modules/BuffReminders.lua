@@ -618,14 +618,6 @@ end
 -- inReadyCheck: set on READY_CHECK, cleared on READY_CHECK_FINISHED
 local inReadyCheck = false
 
--- groupAuraSeen[spellID] = count of active applications on non-player group members.
--- Built from COMBAT_LOG_EVENT_UNFILTERED SPELL_AURA_* events because
--- C_UnitAuras.GetAuraDataBySpellID is unreliable for non-player units in 12.x.
-local groupAuraSeen = {}
-
--- Set of spellIDs we care about tracking (populated in init from BUFF_DEFS).
-local trackSpellIDs = {}
-
 ----------------------------------------------------------------
 -- HasBuff — checks if a unit has the buff defined by def
 -- Supports: buffIdOverride, requiresBuffWithEnchant, enchantID
@@ -641,11 +633,12 @@ local function HasBuff(unit, def)
 		buffIDs = def.spellID
 	end
 
-	-- Non-player units: GetAuraDataBySpellID is unreliable in 12.x.
-	-- Use the CLEU-based combat log cache instead.
+	-- Non-player units: use GetUnitAuraBySpellID directly (no filter).
+	-- This is the same approach as the reference BuffReminders addon.
 	if unit ~= "player" then
 		for _, id in ipairs(buffIDs) do
-			if groupAuraSeen[id] and groupAuraSeen[id] > 0 then return true end
+			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
+			if ok and data ~= nil then return true end
 		end
 		return false
 	end
@@ -1170,19 +1163,7 @@ VT:RegisterSubModule({
 			iconSlots[#iconSlots + 1] = slot
 		end
 
-		-- Build the set of spellIDs to track via CLEU for non-player group auras.
-		-- Only raid/group-buff defs (not checkSelf, not checkPet, not consumable).
-		for _, def in ipairs(BUFF_DEFS) do
-			if not def.checkSelf and not def.checkPet and def.section ~= "consumable" then
-				local ids = def.buffIdOverride and (type(def.buffIdOverride) == "table" and def.buffIdOverride or { def.buffIdOverride }) or def.spellID
-				for _, id in ipairs(ids) do
-					trackSpellIDs[id] = true
-				end
-			end
-		end
-
-		-- CLEU frame: tracks group aura APPLIED/REMOVED for non-player units (12.x API workaround)
-		-- and BR charge consumption.
+		-- CLEU frame: tracks BR charge consumption only.
 		local brLogFrame = CreateFrame("Frame")
 		brLogFrame:RegisterEvent("ENCOUNTER_START")
 		brLogFrame:RegisterEvent("ENCOUNTER_END")
@@ -1218,25 +1199,6 @@ VT:RegisterSubModule({
 			end
 		end)
 
-		-- Persistent CLEU frame: track group buff auras on non-player units.
-		-- C_UnitAuras.GetAuraDataBySpellID is unreliable for non-player units in 12.x.
-		-- We maintain groupAuraSeen[spellID] = count via SPELL_AURA_APPLIED/REMOVED.
-		local auraCleuFrame = CreateFrame("Frame")
-		auraCleuFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-		auraCleuFrame:SetScript("OnEvent", function()
-			local ok, err = pcall(function()
-				local _, sub, _, _, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-				if not trackSpellIDs[spellID] then return end
-				if destGUID == UnitGUID("player") then return end -- player handled by direct aura check
-				if sub == "SPELL_AURA_APPLIED" or sub == "SPELL_AURA_APPLIED_DOSE" then
-					groupAuraSeen[spellID] = (groupAuraSeen[spellID] or 0) + 1
-				elseif sub == "SPELL_AURA_REMOVED" or sub == "SPELL_AURA_REMOVED_DOSE" then
-					groupAuraSeen[spellID] = math.max(0, (groupAuraSeen[spellID] or 0) - 1)
-				end
-			end)
-			if not ok then E:Print("|cffff0000VT BuffReminders (CLEU):|r " .. tostring(err)) end
-		end)
-
 		-- Main event frame
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
@@ -1248,7 +1210,6 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("READY_CHECK_CONFIRM")
 		ef:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
-				if event == "PLAYER_ENTERING_WORLD" then wipe(groupAuraSeen) end
 				if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "SPELLS_CHANGED" then brSpellID = nil end
 				if event == "READY_CHECK" then
 					inReadyCheck = true

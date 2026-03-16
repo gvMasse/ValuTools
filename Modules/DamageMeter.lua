@@ -224,14 +224,21 @@ local function ApplyEntryIcon(entry)
 	local sz = db.barHeight and db.barHeight > 0 and db.barHeight or 16
 
 	if not sb.vtClassIcon then
+		-- 1px border frame around the icon
+		local border = sb:CreateTexture(nil, "BACKGROUND", nil, 1)
+		border:SetSize(sz + 2, sz + 2)
+		border:SetPoint("LEFT", sb, "LEFT", 0, 0)
+		border:SetColorTexture(0, 0, 0, 1)
+		sb.vtIconBorder = border
+
 		local icon = sb:CreateTexture(nil, "ARTWORK")
 		icon:SetSize(sz, sz)
-		icon:SetPoint("LEFT", sb, "LEFT", 1, 0)
+		icon:SetPoint("CENTER", border, "CENTER", 0, 0)
 		sb.vtClassIcon = icon
-		-- Offset name and value text
+		-- Offset name and value text beyond the border
 		if sb.Name then
 			sb.Name:ClearAllPoints()
-			sb.Name:SetPoint("LEFT", icon, "RIGHT", 3, 0)
+			sb.Name:SetPoint("LEFT", border, "RIGHT", 3, 0)
 			sb.Name:SetJustifyH("LEFT")
 		end
 		if sb.Value then
@@ -241,6 +248,7 @@ local function ApplyEntryIcon(entry)
 		end
 	else
 		sb.vtClassIcon:SetSize(sz, sz)
+		if sb.vtIconBorder then sb.vtIconBorder:SetSize(sz + 2, sz + 2) end
 	end
 
 	-- Prefer specIconID (plain number), fall back to classFilename atlas
@@ -341,7 +349,6 @@ end
 ----------------------------------------------------------------
 -- ScrollBox skinning + padding removal
 ----------------------------------------------------------------
-local hookedScrollBoxes = {}
 
 local function RemoveScrollBoxPadding(scrollBox)
 	if not scrollBox then return end
@@ -366,12 +373,6 @@ local function SkinScrollBox(scrollBox)
 	if not scrollBox then return end
 	RemoveScrollBoxPadding(scrollBox)
 	if scrollBox.ForEachFrame then scrollBox:ForEachFrame(SkinEntry) end
-	if not hookedScrollBoxes[scrollBox] then
-		hooksecurefunc(scrollBox, "Update", function(self)
-			if IsEnabled() then self:ForEachFrame(SkinEntry) end
-		end)
-		hookedScrollBoxes[scrollBox] = true
-	end
 end
 
 ----------------------------------------------------------------
@@ -466,30 +467,60 @@ local function SkinContextMenuItem(item)
 	if not item or item.vtMenuItemSkinned then return end
 	item.vtMenuItemSkinned = true
 	pcall(function()
-		-- Replace Blizzard check/radio textures with a plain ElvUI square
-		local function SkinCheckTex(f)
+		-- Hide Blizzard check/radio textures and replace with FontString symbols
+		local function HideCheckTex(f)
 			if not f then return end
 			if f.IsObjectType and f:IsObjectType("Texture") then
-				f:SetTexture(E.media.normTex or "Interface\\Buttons\\WHITE8X8")
-				f:SetVertexColor(0.4, 0.8, 1, 1)
+				f:SetAlpha(0)
 			else
 				local t = f.GetNormalTexture and f:GetNormalTexture()
-				if t then
-					t:SetTexture(E.media.normTex or "Interface\\Buttons\\WHITE8X8")
-					t:SetVertexColor(0.4, 0.8, 1, 1)
-				end
+				if t then t:SetAlpha(0) end
 				local t2 = f.GetCheckedTexture and f:GetCheckedTexture()
-				if t2 then
-					t2:SetTexture(E.media.normTex or "Interface\\Buttons\\WHITE8X8")
-					t2:SetVertexColor(0.4, 0.8, 1, 1)
-				end
+				if t2 then t2:SetAlpha(0) end
 			end
 		end
-		SkinCheckTex(item.CheckMark)
-		SkinCheckTex(item.Checkmark)
-		SkinCheckTex(item.RadioButton)
-		SkinCheckTex(item.LeftCheck)
-		SkinCheckTex(item.check)
+		HideCheckTex(item.CheckMark)
+		HideCheckTex(item.Checkmark)
+		HideCheckTex(item.RadioButton)
+		HideCheckTex(item.LeftCheck)
+		HideCheckTex(item.check)
+		-- Add FontString symbol overlay for check marks; sync visibility with Blizzard's mark
+		if not item.vtCheckFS then
+			local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+			local fs = item:CreateFontString(nil, "OVERLAY")
+			fs:SetFont(font, 10, "OUTLINE")
+			fs:SetTextColor(0.4, 0.8, 1, 1)
+			fs:SetText("■")
+			fs:SetPoint("LEFT", item, "LEFT", 4, 0)
+			item.vtCheckFS = fs
+			fs:Hide()
+			-- Mirror Blizzard check/radio visibility
+			local function SyncCheck()
+				local visible = false
+				for _, field in ipairs({ "CheckMark", "Checkmark", "RadioButton", "LeftCheck", "check" }) do
+					local f = item[field]
+					if f and f.IsShown and f:IsShown() then
+						visible = true
+						break
+					end
+				end
+				if visible then
+					fs:Show()
+				else
+					fs:Hide()
+				end
+			end
+			local function HookVis(f)
+				if not f then return end
+				pcall(f.HookScript, f, "OnShow", SyncCheck)
+				pcall(f.HookScript, f, "OnHide", SyncCheck)
+			end
+			HookVis(item.CheckMark)
+			HookVis(item.Checkmark)
+			HookVis(item.RadioButton)
+			HookVis(item.LeftCheck)
+			HookVis(item.check)
+		end
 		-- Hide default highlight and add custom one
 		if item.SelectionHighlight then item.SelectionHighlight:SetAlpha(0) end
 		if item.HighlightTexture then item.HighlightTexture:SetAlpha(0) end
@@ -589,7 +620,7 @@ local function LayoutHeaderButtons(win)
 			btn:ClearAllPoints()
 			-- Anchor to TOPRIGHT so buttons sit in the header row, not the middle of the whole frame
 			btn:SetPoint("RIGHT", win, "TOPRIGHT", x, yOff)
-			x = x - bw - 2
+			x = x - bw
 		end
 	end
 	-- Resize buttons to match symbol size
@@ -652,6 +683,18 @@ local function SkinSessionWindow(win)
 			win:HookScript("OnSizeChanged", function() SyncMoverToWindow() end)
 			win.vtSizeHooked = true
 		end
+
+		-- Re-skin entries after Refresh (deferred via C_Timer.After to stay outside taint chain)
+		if not win.vtRefreshHooked then
+			win.vtRefreshHooked = true
+			hooksecurefunc(win, "Refresh", function(self)
+				if IsEnabled() then
+					C_Timer.After(0, function()
+						if IsEnabled() and self.ForEachEntryFrame then pcall(function() self:ForEachEntryFrame(SkinEntry) end) end
+					end)
+				end
+			end)
+		end
 	end)
 	if not ok then E:Print("|cffff0000VT DamageMeter:|r " .. tostring(err)) end
 end
@@ -700,7 +743,6 @@ end
 local function ResetAndRefresh()
 	skinnedWindows = {}
 	hookedValueFS = {}
-	hookedScrollBoxes = {}
 	hookedMenuFrames = {}
 	wipe(headerTimers)
 	RefreshAll()
