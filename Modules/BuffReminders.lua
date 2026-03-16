@@ -618,6 +618,107 @@ end
 -- inReadyCheck: set on READY_CHECK, cleared on READY_CHECK_FINISHED
 local inReadyCheck = false
 
+-- inCombat: set on ENCOUNTER_START or PLAYER_REGEN_DISABLED.
+-- C_UnitAuras returns nil for non-whitelisted spell IDs during combat/encounters,
+-- indistinguishable from "buff missing". We gate aura checks on this flag.
+local inCombat = false
+
+-- Spell IDs Blizzard whitelists for C_UnitAuras during combat/encounter lockdown.
+-- Source: confirmed via in-game testing (mirrors reference BuffReminders addon).
+local COMBAT_SAFE_SPELLS = {
+	-- Raid buffs
+	[1126] = true,
+	[1459] = true,
+	[6673] = true,
+	[21562] = true,
+	[369459] = true,
+	[462854] = true,
+	[474754] = true,
+	-- Blessing of the Bronze (per-class variants)
+	[381732] = true,
+	[381741] = true,
+	[381746] = true,
+	[381748] = true,
+	[381749] = true,
+	[381750] = true,
+	[381751] = true,
+	[381752] = true,
+	[381753] = true,
+	[381754] = true,
+	[381756] = true,
+	[381757] = true,
+	[381758] = true,
+	-- Preservation/Aug Evoker
+	[355941] = true,
+	[363502] = true,
+	[364343] = true,
+	[366155] = true,
+	[367364] = true,
+	[373267] = true,
+	[376788] = true,
+	[360827] = true,
+	[395152] = true,
+	[410089] = true,
+	[410263] = true,
+	[410686] = true,
+	[413984] = true,
+	-- Resto Druid
+	[774] = true,
+	[8936] = true,
+	[33763] = true,
+	[48438] = true,
+	[155777] = true,
+	-- Disc Priest
+	[17] = true,
+	[194384] = true,
+	[1253593] = true,
+	-- Holy Priest
+	[139] = true,
+	[41635] = true,
+	[77489] = true,
+	-- Mistweaver Monk
+	[115175] = true,
+	[119611] = true,
+	[124682] = true,
+	[450769] = true,
+	-- Resto Shaman
+	[974] = true,
+	[383648] = true,
+	[61295] = true,
+	-- Holy Paladin beacons
+	[53563] = true,
+	[156322] = true,
+	[156910] = true,
+	[1244893] = true,
+	-- Paladin Rites (whitelisted spellIDs; buffIdOverride 433584/433550 are NOT)
+	[433568] = true,
+	[433583] = true,
+	-- Rogue poisons
+	[2823] = true,
+	[3408] = true,
+	[5761] = true,
+	[8679] = true,
+	[315584] = true,
+	[381637] = true,
+	[381664] = true,
+	-- Shaman imbues
+	[319773] = true,
+	[319778] = true,
+	[382021] = true,
+	[382022] = true,
+	[457481] = true,
+	[457496] = true,
+	[462742] = true,
+	[462757] = true,
+}
+
+local function IsIDsCombatSafe(ids)
+	for _, id in ipairs(ids) do
+		if COMBAT_SAFE_SPELLS[id] then return true end
+	end
+	return false
+end
+
 ----------------------------------------------------------------
 -- HasBuff — checks if a unit has the buff defined by def
 -- Supports: buffIdOverride, requiresBuffWithEnchant, enchantID
@@ -632,6 +733,10 @@ local function HasBuff(unit, def)
 	else
 		buffIDs = def.spellID
 	end
+
+	-- During combat/encounters, non-whitelisted spell IDs return nil (indistinguishable
+	-- from "buff missing"). Skip the check and treat as present to avoid false reminders.
+	if inCombat and not IsIDsCombatSafe(buffIDs) then return true end
 
 	-- Non-player units: use GetUnitAuraBySpellID directly (no filter).
 	-- This is the same approach as the reference BuffReminders addon.
@@ -691,7 +796,8 @@ local function HasConsumable(def)
 	end
 
 	-- Buff aura (flask, rune, etc.)
-	if def.spellID and #def.spellID > 0 then
+	-- In combat, non-whitelisted IDs return nil — skip to avoid false "missing" reminders.
+	if def.spellID and #def.spellID > 0 and not (inCombat and not IsIDsCombatSafe(def.spellID)) then
 		for _, id in ipairs(def.spellID) do
 			local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", id, "HELPFUL")
 			if ok and data ~= nil then return true end
@@ -1163,9 +1269,11 @@ VT:RegisterSubModule({
 			iconSlots[#iconSlots + 1] = slot
 		end
 
-		-- CLEU frame: tracks BR charge consumption only.
+		-- CLEU frame: tracks BR charge consumption + combat state for aura API gating.
 		-- Pre-register CLUE at init (never re-register in combat) and filter via inEncounter flag.
 		-- Registering events inside ENCOUNTER_START causes ADDON_ACTION_FORBIDDEN in 12.x.
+		-- Also sets inCombat on ENCOUNTER_START (encounter restricts aura API BEFORE
+		-- InCombatLockdown / PLAYER_REGEN_DISABLED fire).
 		local brInEncounter = false
 		local brLogFrame = CreateFrame("Frame")
 		brLogFrame:RegisterEvent("ENCOUNTER_START")
@@ -1175,9 +1283,11 @@ VT:RegisterSubModule({
 			local ok, err = pcall(function()
 				if event == "ENCOUNTER_START" then
 					brInEncounter = true
+					inCombat = true -- encounter restricts aura API before PLAYER_REGEN_DISABLED
 					InitBRCharges()
 				elseif event == "ENCOUNTER_END" then
 					brInEncounter = false
+					inCombat = false
 					brCharges = 0
 					brMaxCharges = 0
 					brNextTime = 0
@@ -1212,10 +1322,16 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("READY_CHECK")
 		ef:RegisterEvent("READY_CHECK_FINISHED")
 		ef:RegisterEvent("READY_CHECK_CONFIRM")
+		ef:RegisterEvent("PLAYER_REGEN_DISABLED") -- combat start (after ENCOUNTER_START)
+		ef:RegisterEvent("PLAYER_REGEN_ENABLED") -- combat end
 		ef:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
 				if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "SPELLS_CHANGED" then brSpellID = nil end
-				if event == "READY_CHECK" then
+				if event == "PLAYER_REGEN_DISABLED" then
+					inCombat = true
+				elseif event == "PLAYER_REGEN_ENABLED" then
+					inCombat = false
+				elseif event == "READY_CHECK" then
 					inReadyCheck = true
 				elseif event == "READY_CHECK_FINISHED" or event == "READY_CHECK_CONFIRM" then
 					inReadyCheck = false

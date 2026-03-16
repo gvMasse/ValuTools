@@ -287,11 +287,23 @@ local function SkinEntry(entry)
 		end
 		if sb.BackgroundEdge then sb.BackgroundEdge:Hide() end
 
-		-- Hide any countdown / duration timer text on the bar
-		if sb.Duration then sb.Duration:SetAlpha(0) end
-		if sb.Countdown then sb.Countdown:SetAlpha(0) end
-		if sb.Label then sb.Label:SetAlpha(0) end
-		if sb.Time then sb.Time:SetAlpha(0) end
+		-- Hide Blizzard's countdown/duration text via both Hide() and SetAlpha(0).
+		-- Hide() prevents the brief flash before our deferred SkinEntry runs;
+		-- SetAlpha(0) acts as a persistent guard in case Blizzard re-shows the frame.
+		-- HookScript OnShow suppresses any Blizzard attempt to re-show these frames.
+		local function HideFrame(f)
+			if not f then return end
+			f:Hide()
+			f:SetAlpha(0)
+			if not f.vtHideHooked then
+				f.vtHideHooked = true
+				f:HookScript("OnShow", function(self) self:Hide() end)
+			end
+		end
+		HideFrame(sb.Duration)
+		HideFrame(sb.Countdown)
+		HideFrame(sb.Label)
+		HideFrame(sb.Time)
 
 		local nameFS = sb.Name
 		if nameFS and nameFS.SetFont then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
@@ -436,10 +448,20 @@ end
 local function SkinDropdown(btn, symbol)
 	if not btn then return end
 	if not btn.vtSkinned then
-		-- Hide all Blizzard textures and backdrop
+		-- Hide all Blizzard textures
 		for _, region in ipairs({ btn:GetRegions() }) do
-			if region:IsObjectType("Texture") then region:SetAlpha(0) end
+			pcall(function()
+				if region:IsObjectType("Texture") then region:SetAlpha(0) end
+			end)
 		end
+		-- Hide Blizzard label text (FontString regions + known child fields)
+		for _, region in ipairs({ btn:GetRegions() }) do
+			pcall(function()
+				if region:IsObjectType("FontString") then region:SetAlpha(0) end
+			end)
+		end
+		if btn.Text then pcall(btn.Text.SetAlpha, btn.Text, 0) end
+		if btn.ButtonText then pcall(btn.ButtonText.SetAlpha, btn.ButtonText, 0) end
 		if btn.Background then btn.Background:SetAlpha(0) end
 		if btn.backdropFrame then btn.backdropFrame:SetAlpha(0) end
 		if btn.Arrow then btn.Arrow:SetAlpha(0) end
@@ -448,16 +470,17 @@ local function SkinDropdown(btn, symbol)
 	end
 	if symbol then
 		local db = GetDB()
-		local sz = math.max(10, (db and db.buttonSize) or 20)
+		local btnSz = math.max(16, (db and db.buttonSize) or 20)
+		local fontSz = math.max(10, btnSz - 2) -- slightly smaller than button to avoid clipping
 		local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
 		if not btn.vtSymbolFS then
-			local fs = btn:CreateFontString(nil, "OVERLAY")
-			fs:SetFont(font, sz, "OUTLINE")
+			local fs = btn:CreateFontString(nil, "OVERLAY", nil, 7)
+			fs:SetFont(font, fontSz, "OUTLINE")
 			fs:SetText(symbol)
 			fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
 			btn.vtSymbolFS = fs
 		else
-			btn.vtSymbolFS:SetFont(font, sz, "OUTLINE")
+			btn.vtSymbolFS:SetFont(font, fontSz, "OUTLINE")
 		end
 	end
 end
@@ -615,22 +638,23 @@ end
 ----------------------------------------------------------------
 local function LayoutHeaderButtons(win)
 	local db = GetDB()
+	local btnSz = math.max(16, (db and (db.buttonSize or db.headerFontSize)) or 20)
+	local buttons = { win.SettingsDropdown, win.SessionDropdown, win.DamageMeterTypeDropdown }
+
+	-- Size each button to btnSz × btnSz so symbols fit and buttons stack tightly
+	for _, btn in ipairs(buttons) do
+		if btn then pcall(btn.SetSize, btn, btnSz, btnSz) end
+	end
+
+	-- Position: stack from TOPRIGHT, no gap between buttons
 	local yOff = -(HEADER_H / 2)
 	local x = -2
-	local buttons = { win.SettingsDropdown, win.SessionDropdown, win.DamageMeterTypeDropdown }
 	for _, btn in ipairs(buttons) do
 		if btn then
-			local bw = btn:GetWidth() or 20
 			btn:ClearAllPoints()
-			-- Anchor to TOPRIGHT so buttons sit in the header row, not the middle of the whole frame
 			btn:SetPoint("RIGHT", win, "TOPRIGHT", x, yOff)
-			x = x - bw
+			x = x - btnSz
 		end
-	end
-	-- Resize buttons to match symbol size
-	local btnSz = (db and (db.buttonSize or db.headerFontSize)) or 20
-	for _, btn in ipairs(buttons) do
-		if btn then pcall(btn.SetHeight, btn, math.max(16, btnSz + 4)) end
 	end
 end
 
@@ -670,6 +694,9 @@ local function SkinSessionWindow(win)
 			HookDropdownMenuOpens(win.SettingsDropdown)
 			LayoutHeaderButtons(win)
 			AddHeaderWidgets(win)
+			-- Re-register timer FS after every skin pass (ResetAndRefresh wipes headerTimers
+			-- but AddHeaderWidgets is guarded by vtHeaderWidgets so it won't re-add)
+			if win.vtTimerFS then headerTimers[win] = win.vtTimerFS end
 			UpdateHeaderWidgets(win)
 		end
 
