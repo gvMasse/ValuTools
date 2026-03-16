@@ -7,30 +7,108 @@ local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local IsInRaid = IsInRaid
 local GetNumGroupMembers = GetNumGroupMembers
 local IsSpellKnown = IsSpellKnown
+local IsPlayerSpell = IsPlayerSpell
 local GetSpecialization = GetSpecialization
 local GetSpecializationInfo = GetSpecializationInfo
 local GetWeaponEnchantInfo = GetWeaponEnchantInfo
+local GetItemCount = GetItemCount
+local UnitLevel = UnitLevel
 
 ----------------------------------------------------------------
--- Raid buff definitions
--- spellID:      aura ID(s) to check on each group member
--- class:        provider class (uppercase)
--- castID:       spell the player casts (may differ from aura ID)
--- checkSelf:    show when PLAYER (not others) is the provider class but
---               doesn't have the buff on themselves
--- checkAny:     show when provider in group but nobody in group has it
--- requireInstance: only show inside dungeons/raids
--- requireSpec:  list of spec IDs — only show when player is one of these specs
--- enchantID:    weapon enchant ID (fallback for weapon imbues)
--- section:      "raid" | "group" | "personal" — controls options panel grouping
+-- Pre-BUFF_DEFS helpers (referenced in customCheck closures)
+----------------------------------------------------------------
+
+local function HasOffHandWeapon()
+	local itemID = GetInventoryItemID("player", 17) -- INVSLOT_OFFHAND
+	if not itemID then return false end
+	local ok, _, _, _, _, itemClass = pcall(GetItemInfo, itemID)
+	return ok and itemClass == "Weapon"
+end
+
+-- Rogue poison helpers —————————————————————————————————————
+local poisonNonLethal = { 381637, 5761, 3408 } -- Atrophic, Numbing, Crippling
+local poisonLethal = { 381664, 2823, 315584, 8679 } -- Amplifying, Deadly, Instant, Wound
+
+local function CountPoisonsByType(poisons)
+	local known, active, firstMissing = 0, 0, nil
+	for _, id in ipairs(poisons) do
+		if IsPlayerSpell(id) then
+			known = known + 1
+			local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", id)
+			if ok and data ~= nil then
+				active = active + 1
+			elseif not firstMissing then
+				firstMissing = id
+			end
+		end
+	end
+	return known, active, firstMissing
+end
+
+local function CheckRoguePoisonsMissing()
+	local knownNL, activeNL = CountPoisonsByType(poisonNonLethal)
+	local knownL, activeL = CountPoisonsByType(poisonLethal)
+	if knownNL == 0 and knownL == 0 then return nil end -- no poisons learned
+	local hasDTB = IsPlayerSpell(381801) -- Dragon-Tempered Blades
+	local reqL = math.min(knownL, hasDTB and 2 or 1)
+	local reqNL = math.min(knownNL, hasDTB and 2 or 1)
+	return (activeL < reqL or activeNL < reqNL)
+end
+
+-- Pet helpers ———————————————————————————————————————————————
+local function IsPetOnPassive()
+	if not UnitExists("pet") then return nil end
+	local numSlots = NUM_PET_ACTION_SLOTS or 10
+	for i = 1, numSlots do
+		local ok, name, _, _, isActive = pcall(GetPetActionInfo, i)
+		if ok and name == "PET_MODE_PASSIVE" and isActive then return true end
+	end
+	return nil
+end
+
+----------------------------------------------------------------
+-- Buff definitions
+-- Fields:
+--   key           unique string
+--   name          display name (options label)
+--   spellID       table of aura IDs to check (or empty table)
+--   buffIdOverride  use THESE IDs for aura check instead of spellID
+--   castID        spell ID for click icon lookup (defaults to spellID[1])
+--   castSpellID   alias for castID used by some entries
+--   displayIcon   fileDataID (number) or table of IDs; bypasses spell icon lookup
+--   class         required player class (nil = any)
+--   section       "raid"|"group"|"personal"|"pet"|"consumable"
+--   checkSelf     only player is checked; show if player missing own buff
+--   checkAny      show if provider in group but nobody in group has it
+--   checkPet      show if player (of correct class) has no pet
+--   customCheck   function() → true=show / false=hide / nil=N/A; replaces HasBuff for checkSelf/checkPet
+--   requireInstance  only show inside dungeons/raids
+--   requireSpec   table of spec IDs — only show for these specs
+--   requiresSpellID  only show if player knows this spell
+--   excludeSpellID   hide if player knows any of these spells
+--   levelRequired  minimum player level
+--   enchantID     weapon enchant ID for shaman imbues / paladin rites
+--   requiresBuffWithEnchant  need BOTH enchant AND buff aura (Paladin Rites)
+--   casterBuffId  for checkAny: also check this buff on caster (player) as fallback
+--   excludeIfBuff  table of buff IDs — hide if player has any (used for pet check)
+--   readyCheckOnly  only visible while a ready check is active
+--   checkWeaponEnchant   check if MH has any weapon enchant (consumable)
+--   checkWeaponEnchantOH check if OH has any weapon enchant (consumable)
+--   buffIconID    check any HELPFUL aura with this icon ID (food)
+--   itemID        check if player has this item in bags (healthstone)
+--   casterClass   require this class in group to show reminder to everyone (healthstone)
+--   excludeIfSpellKnown  hide consumable if player knows any of these spells
+--   visibilityCondition  function() → bool; hide entirely when false
+--   defaultEnabled  false = disabled by default in options
 ----------------------------------------------------------------
 local BUFF_DEFS = {
-	-- ── Raid buffs (whole-group buffs) ────────────────────────────
+	-- ── Raid buffs ────────────────────────────────────────────────────
 	{
 		key = "stamina",
 		name = "Power Word: Fortitude",
 		spellID = { 21562 },
 		class = "PRIEST",
+		levelRequired = 10,
 		section = "raid",
 	},
 	{
@@ -38,6 +116,7 @@ local BUFF_DEFS = {
 		name = "Battle Shout",
 		spellID = { 6673 },
 		class = "WARRIOR",
+		levelRequired = 10,
 		section = "raid",
 	},
 	{
@@ -45,6 +124,7 @@ local BUFF_DEFS = {
 		name = "Arcane Intellect",
 		spellID = { 1459, 432778 },
 		class = "MAGE",
+		levelRequired = 8,
 		section = "raid",
 	},
 	{
@@ -52,6 +132,7 @@ local BUFF_DEFS = {
 		name = "Mark of the Wild",
 		spellID = { 1126, 432661 },
 		class = "DRUID",
+		levelRequired = 10,
 		section = "raid",
 	},
 	{
@@ -60,6 +141,7 @@ local BUFF_DEFS = {
 		spellID = { 381732, 381741, 381746, 381748, 381749, 381750, 381751, 381752, 381753, 381754, 381756, 381757, 381758 },
 		castID = 364342,
 		class = "EVOKER",
+		levelRequired = 30,
 		section = "raid",
 	},
 	{
@@ -67,15 +149,18 @@ local BUFF_DEFS = {
 		name = "Skyfury",
 		spellID = { 462854 },
 		class = "SHAMAN",
+		levelRequired = 16,
 		section = "raid",
 	},
-	-- ── Group buffs (targeted — nobody has it at all) ──────────────
+	-- ── Group / targeted buffs ────────────────────────────────────────
 	{
 		key = "soulstone",
 		name = "Soulstone",
 		spellID = { 20707 },
 		class = "WARLOCK",
+		levelRequired = 13,
 		checkAny = true,
+		readyCheckOnly = true,
 		section = "group",
 	},
 	{
@@ -100,13 +185,14 @@ local BUFF_DEFS = {
 		spellID = { 360827 },
 		class = "EVOKER",
 		checkAny = true,
-		requireSpec = { 1473 }, -- Augmentation only
+		requireSpec = { 1473 }, -- Augmentation
 		section = "group",
 	},
 	{
 		key = "symbioticRelationship",
 		name = "Symbiotic Relationship",
-		spellID = { 474750, 474754 },
+		spellID = { 474750 },
+		casterBuffId = 474754, -- combat-accessible buff on caster
 		class = "DRUID",
 		checkAny = true,
 		section = "group",
@@ -117,7 +203,8 @@ local BUFF_DEFS = {
 		spellID = { 53563 },
 		class = "PALADIN",
 		checkAny = true,
-		requireSpec = { 65 }, -- Holy Paladin only
+		requireSpec = { 65 }, -- Holy
+		excludeSpellID = { 200025 }, -- Hide when Beacon of Virtue is talented
 		section = "group",
 	},
 	{
@@ -126,11 +213,10 @@ local BUFF_DEFS = {
 		spellID = { 156910 },
 		class = "PALADIN",
 		checkAny = true,
-		requireSpec = { 65 }, -- Holy Paladin only
+		requireSpec = { 65 }, -- Holy
 		section = "group",
 	},
-	-- ── Personal buffs (PLAYER is missing their own buff) ──────────
-	-- requireInstance: only show inside dungeons/raids (combat-active auras)
+	-- ── Personal buffs ────────────────────────────────────────────────
 	{
 		key = "devotionAura",
 		name = "Devotion Aura",
@@ -140,14 +226,92 @@ local BUFF_DEFS = {
 		requireInstance = true,
 		section = "personal",
 	},
+	-- Rogue poisons: lethal (Amplifying, Deadly, Instant, Wound) + non-lethal (Atrophic, Numbing, Crippling)
+	-- With Dragon-Tempered Blades (381801): need 2 of each; without: 1 of each
 	{
-		key = "atrophicNumbingPoison",
-		name = "Atrophic/Numbing Poison",
-		spellID = { 381637, 5761 },
+		key = "roguePoisons",
+		name = "Rogue Poisons",
+		spellID = {},
+		castID = 315584, -- Instant Poison icon fallback
+		displayIcon = 136242, -- Deadly Poison icon
 		class = "ROGUE",
 		checkSelf = true,
 		section = "personal",
+		customCheck = CheckRoguePoisonsMissing,
 	},
+	-- Shadowform: buffIdOverride also accepts Voidform (194249) as "active"
+	{
+		key = "shadowform",
+		name = "Shadowform",
+		spellID = { 232698 },
+		buffIdOverride = { 232698, 194249 },
+		class = "PRIEST",
+		checkSelf = true,
+		requireSpec = { 258 }, -- Shadow
+		section = "personal",
+	},
+	{
+		key = "arcaneFamiliar",
+		name = "Arcane Familiar",
+		spellID = { 205022 },
+		buffIdOverride = { 210126 },
+		class = "MAGE",
+		checkSelf = true,
+		requireSpec = { 62 }, -- Arcane
+		defaultEnabled = false,
+		section = "personal",
+	},
+	{
+		key = "grimoireOfSacrifice",
+		name = "Grimoire of Sacrifice",
+		spellID = { 108503 },
+		buffIdOverride = { 196099 },
+		class = "WARLOCK",
+		checkSelf = true,
+		defaultEnabled = false,
+		section = "personal",
+	},
+	-- Soulwell: show inside instances when spell is off cooldown
+	{
+		key = "soulwell",
+		name = "Create Soulwell",
+		spellID = { 29893 },
+		class = "WARLOCK",
+		checkSelf = true,
+		requireInstance = true,
+		section = "personal",
+		customCheck = function()
+			if not IsSpellKnown(29893) then return nil end
+			local ok, info = pcall(C_Spell.GetSpellCooldown, 29893)
+			return ok and info and info.duration == 0
+		end,
+	},
+	-- Paladin Rites: need BOTH the weapon enchant AND the buff aura
+	{
+		key = "riteOfAdjuration",
+		name = "Rite of Adjuration",
+		spellID = { 433583 },
+		buffIdOverride = { 433584 },
+		castID = 433583,
+		enchantID = 7144,
+		requiresBuffWithEnchant = true,
+		class = "PALADIN",
+		checkSelf = true,
+		section = "personal",
+	},
+	{
+		key = "riteOfSanctification",
+		name = "Rite of Sanctification",
+		spellID = { 433568 },
+		buffIdOverride = { 433550 },
+		castID = 433568,
+		enchantID = 7143,
+		requiresBuffWithEnchant = true,
+		class = "PALADIN",
+		checkSelf = true,
+		section = "personal",
+	},
+	-- Shaman imbues
 	{
 		key = "windfuryWeapon",
 		name = "Windfury Weapon",
@@ -178,48 +342,48 @@ local BUFF_DEFS = {
 		requireSpec = { 264 }, -- Restoration
 		section = "personal",
 	},
-	-- Shaman: need a shield (Earth/Lightning/Water — any one qualifies)
+	-- Shaman shields — split by Elemental Orbit talent (383010)
+	-- With EO: need both Earth Shield (passive 383648) AND Lightning/Water Shield
 	{
-		key = "shamanShield",
+		key = "earthShieldSelfEO",
+		name = "Earth Shield (Self)",
+		spellID = { 974 },
+		buffIdOverride = { 383648 }, -- Passive self-buff from EO Earth Shield
+		class = "SHAMAN",
+		checkSelf = true,
+		requiresSpellID = 383010, -- Only if EO is talented
+		section = "personal",
+	},
+	{
+		key = "waterLightningShieldEO",
+		name = "Water/Lightning Shield",
+		spellID = { 192106, 52127 },
+		class = "SHAMAN",
+		checkSelf = true,
+		requiresSpellID = 383010,
+		section = "personal",
+	},
+	-- Without EO: any shield (Earth, Lightning, or Water) is fine
+	{
+		key = "shamanShieldBasic",
 		name = "Shaman Shield",
 		spellID = { 974, 192106, 52127 },
 		class = "SHAMAN",
 		checkSelf = true,
+		excludeSpellID = { 383010 }, -- Hide when EO is talented (use EO variants above)
 		section = "personal",
 	},
+	-- ── Pet reminders ─────────────────────────────────────────────────
+	-- No class gate — shows for any class whose pet is on passive
 	{
-		key = "shadowform",
-		name = "Shadowform",
-		spellID = { 232698, 194249 },
-		class = "PRIEST",
+		key = "petPassive",
+		name = "Pet Passive",
+		spellID = {},
+		displayIcon = 132311, -- Passive stance icon
 		checkSelf = true,
-		requireSpec = { 258 }, -- Shadow
-		section = "personal",
+		section = "pet",
+		customCheck = IsPetOnPassive,
 	},
-	{
-		key = "arcaneFamiliar",
-		name = "Arcane Familiar",
-		spellID = { 210126 },
-		castID = 205022,
-		class = "MAGE",
-		checkSelf = true,
-		requireSpec = { 62 }, -- Arcane
-		defaultEnabled = false,
-		section = "personal",
-	},
-	{
-		key = "grimoireOfSacrifice",
-		name = "Grimoire of Sacrifice",
-		spellID = { 196099 },
-		castID = 108503,
-		class = "WARLOCK",
-		checkSelf = true,
-		defaultEnabled = false,
-		section = "personal",
-	},
-	-- ── Pet presence ───────────────────────────────────────────────
-	-- checkPet = true: show reminder when player has no pet (UnitExists("pet") == false).
-	-- excludeIfBuff: skip if player has any of these buffs (e.g. sacrifice = no demon needed).
 	{
 		key = "hunterPet",
 		name = "Hunter Pet",
@@ -227,8 +391,19 @@ local BUFF_DEFS = {
 		castID = 883, -- Call Pet 1
 		class = "HUNTER",
 		checkPet = true,
-		requireSpec = { 253, 255 }, -- BM, Survival (not MM)
-		section = "personal",
+		requireSpec = { 253, 255 }, -- BM, Survival (MM without Unbreakable Bond needs no pet)
+		section = "pet",
+	},
+	{
+		key = "frostMagePet",
+		name = "Water Elemental",
+		spellID = { 31687 },
+		class = "MAGE",
+		requireSpec = { 64 }, -- Frost
+		requiresSpellID = 31687,
+		checkSelf = true,
+		section = "pet",
+		customCheck = function() return not UnitExists("pet") or nil end,
 	},
 	{
 		key = "unholyGhoul",
@@ -237,8 +412,8 @@ local BUFF_DEFS = {
 		castID = 46584, -- Raise Dead
 		class = "DEATHKNIGHT",
 		checkPet = true,
-		requireSpec = { 252 }, -- Unholy only
-		section = "personal",
+		requireSpec = { 252 }, -- Unholy
+		section = "pet",
 	},
 	{
 		key = "warlockDemon",
@@ -248,31 +423,101 @@ local BUFF_DEFS = {
 		class = "WARLOCK",
 		checkPet = true,
 		excludeIfBuff = { 196099 }, -- Grimoire of Sacrifice active = no demon needed
-		section = "personal",
+		section = "pet",
+	},
+	-- Demonology: shows when pet exists but is the wrong demon (not Felguard)
+	{
+		key = "warlockWrongPet",
+		name = "Wrong Demon",
+		spellID = { 30146 }, -- Summon Felguard (icon)
+		class = "WARLOCK",
+		requireSpec = { 266 }, -- Demonology
+		checkSelf = true,
+		section = "pet",
+		customCheck = function()
+			if not UnitExists("pet") then return nil end -- nil = no pet, let warlockDemon handle it
+			local ok, name = pcall(UnitCreatureFamily, "pet")
+			if not ok or name == nil then return nil end
+			return name ~= "Felguard"
+		end,
+	},
+	-- ── Consumables ───────────────────────────────────────────────────
+	{
+		key = "rune",
+		name = "Augment Rune",
+		spellID = {
+			1264426, -- Void-Touched Augment Rune (Midnight)
+			1234969, -- Ethereal Augment Rune (TWW permanent)
+			1242347, -- Soulgorged Augment Rune (TWW raid drop)
+			453250, -- Crystallized Augment Rune (TWW)
+			393438, -- Draconic Augment Rune (Dragonflight)
+			347901, -- Veiled Augment Rune (Shadowlands)
+		},
+		section = "consumable",
 	},
 	{
-		key = "riteOfAdjuration",
-		name = "Rite of Adjuration",
-		spellID = { 433584 },
-		castID = 433583,
-		enchantID = 7144,
-		class = "PALADIN",
-		checkSelf = true,
-		section = "personal",
+		key = "flask",
+		name = "Flask",
+		spellID = {
+			-- TWW
+			432021,
+			431971,
+			431972,
+			431973,
+			431974,
+			432473,
+			-- Midnight
+			1235057,
+			1235108,
+			1235110,
+			1235111,
+			1239355,
+		},
+		section = "consumable",
 	},
 	{
-		key = "riteOfSanctification",
-		name = "Rite of Sanctification",
-		spellID = { 433550 },
-		castID = 433568,
-		enchantID = 7143,
-		class = "PALADIN",
-		checkSelf = true,
-		section = "personal",
+		key = "food",
+		name = "Food / Well Fed",
+		spellID = {},
+		buffIconID = 136000, -- All Well Fed buffs share this icon
+		displayIcon = 136000,
+		section = "consumable",
+	},
+	-- Weapon buff (oils, stones) — hidden for classes with their own imbues/rites
+	{
+		key = "weaponBuff",
+		name = "Weapon Buff (MH)",
+		spellID = {},
+		checkWeaponEnchant = true,
+		displayIcon = 7548987, -- Thalassian Phoenix Oil
+		excludeIfSpellKnown = { 382021, 318038, 33757, 433583, 433568 }, -- shaman imbues + paladin rites
+		section = "consumable",
+	},
+	{
+		key = "weaponBuffOH",
+		name = "Weapon Buff (OH)",
+		spellID = {},
+		checkWeaponEnchantOH = true,
+		displayIcon = 7548987,
+		excludeIfSpellKnown = { 382021, 318038, 33757, 433583, 433568 },
+		visibilityCondition = HasOffHandWeapon,
+		section = "consumable",
+	},
+	-- Healthstone: shown during ready check if Warlock is in group
+	{
+		key = "healthstone",
+		name = "Healthstone",
+		spellID = {},
+		castID = 5512, -- Healthstone item for icon fallback
+		displayIcon = 538745, -- Healthstone texture
+		itemID = { 5512, 224464 }, -- Healthstone, Demonic Healthstone
+		casterClass = "WARLOCK",
+		readyCheckOnly = true,
+		section = "consumable",
 	},
 }
 
--- Build a lookup table by key for fast access
+-- Build lookup by key
 local DefByKey = {}
 for _, def in ipairs(BUFF_DEFS) do
 	DefByKey[def.key] = def
@@ -283,7 +528,7 @@ end
 ----------------------------------------------------------------
 local BR_SPELLS = {
 	[20484] = true, -- Rebirth (Druid)
-	[61999] = true, -- Raise Ally (Death Knight)
+	[61999] = true, -- Raise Ally (DK)
 	[20707] = true, -- Soulstone (Warlock)
 	[351338] = true, -- Return (Evoker)
 }
@@ -302,33 +547,50 @@ P.ValuTools.buffReminders = {
 	stackOffsetX = -1,
 	stackOffsetY = 1,
 	buffs = {
+		-- Raid
 		stamina = true,
 		attackPower = true,
 		intellect = true,
 		versatility = true,
 		bronze = true,
 		skyfury = true,
+		-- Group / targeted
 		soulstone = true,
 		earthShieldOthers = true,
 		sourceOfMagic = true,
 		blisteringScales = true,
 		symbioticRelationship = true,
 		beaconOfLight = true,
+		beaconOfFaith = true,
+		-- Personal
 		devotionAura = true,
-		atrophicNumbingPoison = true,
-		windfuryWeapon = true,
-		flametongueWeapon = true,
-		earthlivingWeapon = true,
-		shamanShield = true,
+		roguePoisons = true,
 		shadowform = true,
 		arcaneFamiliar = false,
 		grimoireOfSacrifice = false,
-		hunterPet = true,
-		unholyGhoul = true,
-		warlockDemon = true,
-		beaconOfFaith = true,
+		soulwell = true,
 		riteOfAdjuration = true,
 		riteOfSanctification = true,
+		windfuryWeapon = true,
+		flametongueWeapon = true,
+		earthlivingWeapon = true,
+		earthShieldSelfEO = true,
+		waterLightningShieldEO = true,
+		shamanShieldBasic = true,
+		-- Pet
+		petPassive = true,
+		hunterPet = true,
+		frostMagePet = true,
+		unholyGhoul = true,
+		warlockDemon = true,
+		warlockWrongPet = true,
+		-- Consumable
+		rune = true,
+		flask = true,
+		food = true,
+		weaponBuff = true,
+		weaponBuffOH = false, -- off by default (many don't dual-wield)
+		healthstone = true,
 	},
 	battleRes = {
 		enable = true,
@@ -341,13 +603,11 @@ P.ValuTools.buffReminders = {
 -- Helpers
 ----------------------------------------------------------------
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.buffReminders end
-
 local function GetBRDB()
 	local db = GetDB()
 	return db and db.battleRes
 end
 
--- Returns current player spec ID, or 0 if unknown.
 local function GetPlayerSpecID()
 	if not GetSpecialization then return 0 end
 	local idx = GetSpecialization()
@@ -355,14 +615,38 @@ local function GetPlayerSpecID()
 	return select(1, GetSpecializationInfo(idx)) or 0
 end
 
--- Check if a buff aura is on a unit.
--- Checks HELPFUL auras, IsSpellActive (for toggle-type spells like paladin auras),
--- and weapon enchants (for shaman imbues, player only).
+-- inReadyCheck: set on READY_CHECK, cleared on READY_CHECK_FINISHED
+local inReadyCheck = false
+
+----------------------------------------------------------------
+-- HasBuff — checks if a unit has the buff defined by def
+-- Supports: buffIdOverride, requiresBuffWithEnchant, enchantID
+----------------------------------------------------------------
 local function HasBuff(unit, def)
 	if not C_UnitAuras then return false end
-	for _, id in ipairs(def.spellID) do
-		-- Call without filter: GetAuraDataBySpellID(unit, spellID) — 2-arg form
-		-- is universally supported and avoids potential errors from extra args in 12.x.
+
+	-- Determine which IDs to check for the aura
+	local buffIDs
+	if def.buffIdOverride then
+		buffIDs = type(def.buffIdOverride) == "table" and def.buffIdOverride or { def.buffIdOverride }
+	else
+		buffIDs = def.spellID
+	end
+
+	-- requiresBuffWithEnchant: need BOTH the weapon enchant AND the buff aura
+	if def.requiresBuffWithEnchant and def.enchantID and unit == "player" then
+		local mhHas, _, _, mhID, ohHas, _, _, ohID = GetWeaponEnchantInfo()
+		local hasEnchant = (mhHas and mhID == def.enchantID) or (ohHas and ohID == def.enchantID)
+		if not hasEnchant then return false end
+		for _, id in ipairs(buffIDs) do
+			local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id)
+			if ok and data ~= nil then return true end
+		end
+		return false
+	end
+
+	-- Standard aura check
+	for _, id in ipairs(buffIDs) do
 		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id)
 		if ok and data ~= nil then return true end
 		if unit == "player" then
@@ -370,15 +654,71 @@ local function HasBuff(unit, def)
 			if ok2 and active ~= nil and active then return true end
 		end
 	end
-	-- Weapon enchant fallback (player only — GetWeaponEnchantInfo only works for self)
-	if unit == "player" and def.enchantID then
+
+	-- Weapon enchant fallback (player only, standard enchant-OR-buff logic)
+	if unit == "player" and def.enchantID and not def.requiresBuffWithEnchant then
 		local mhHas, _, _, mhID, ohHas, _, _, ohID = GetWeaponEnchantInfo()
 		if (mhHas and mhID == def.enchantID) or (ohHas and ohID == def.enchantID) then return true end
 	end
+
 	return false
 end
 
--- Iterate all group members including player
+----------------------------------------------------------------
+-- HasConsumable — checks if player has the consumable buff
+----------------------------------------------------------------
+local function HasConsumable(def)
+	-- Food: detect by icon ID on any HELPFUL aura
+	if def.buffIconID then
+		local found = false
+		local i = 1
+		while true do
+			local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+			if not ok or not aura then break end
+			if aura.icon == def.buffIconID then
+				found = true
+				break
+			end
+			i = i + 1
+		end
+		if found then return true end
+	end
+
+	-- Buff aura (flask, rune, etc.)
+	if def.spellID and #def.spellID > 0 then
+		for _, id in ipairs(def.spellID) do
+			local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", id)
+			if ok and data ~= nil then return true end
+		end
+	end
+
+	-- Main-hand weapon enchant (any enchant)
+	if def.checkWeaponEnchant then
+		local mhHas = select(1, GetWeaponEnchantInfo())
+		if mhHas then return true end
+	end
+
+	-- Off-hand weapon enchant (any enchant)
+	if def.checkWeaponEnchantOH then
+		local _, _, _, _, ohHas = GetWeaponEnchantInfo()
+		if ohHas then return true end
+	end
+
+	-- Inventory check
+	if def.itemID then
+		local ids = type(def.itemID) == "table" and def.itemID or { def.itemID }
+		for _, iid in ipairs(ids) do
+			local ok, count = pcall(GetItemCount, iid)
+			if ok and count and count > 0 then return true end
+		end
+	end
+
+	return false
+end
+
+----------------------------------------------------------------
+-- IterateGroup — calls fn("player") + all party/raid members
+----------------------------------------------------------------
 local function IterateGroup(fn)
 	fn("player")
 	local n = GetNumGroupMembers()
@@ -391,16 +731,17 @@ local function IterateGroup(fn)
 	end
 end
 
--- Returns: providerInGroup, buffMissing
--- providerInGroup: a provider class member (or the player) is relevant
--- buffMissing:     the reminder should be shown
+----------------------------------------------------------------
+-- CheckBuff — compute (providerInGroup, buffMissing) for a def
+----------------------------------------------------------------
 local function CheckBuff(def)
+	-- Instance gate
 	if def.requireInstance then
 		local _, instanceType = IsInInstance()
 		if instanceType == "none" then return false, false end
 	end
 
-	-- Spec gate: applies to all check types
+	-- Spec gate
 	if def.requireSpec then
 		local specID = GetPlayerSpecID()
 		local valid = false
@@ -413,28 +754,55 @@ local function CheckBuff(def)
 		if not valid then return false, false end
 	end
 
+	-- Level gate
+	if def.levelRequired and UnitLevel("player") < def.levelRequired then return false, false end
+
+	-- excludeSpellID: hide if player knows any of these
+	if def.excludeSpellID then
+		local ids = type(def.excludeSpellID) == "table" and def.excludeSpellID or { def.excludeSpellID }
+		for _, sid in ipairs(ids) do
+			if IsSpellKnown(sid) then return false, false end
+		end
+	end
+
+	-- requiresSpellID: only show if player knows this spell
+	if def.requiresSpellID and not IsSpellKnown(def.requiresSpellID) then return false, false end
+
+	-- readyCheckOnly
+	if def.readyCheckOnly and not inReadyCheck then return false, false end
+
 	local _, playerClass = UnitClass("player")
 
-	-- checkSelf: ONLY the player is checked.
-	-- We do NOT scan other group members — this prevents showing shadowform reminders
-	-- for other priests, devout aura reminders for other paladins, etc.
+	-- checkSelf: only check the local player
 	if def.checkSelf then
-		if playerClass ~= def.class then return false, false end
-		-- Spell gate: player must know the cast spell
-		local castID = def.castID or def.spellID[1]
-		if not IsSpellKnown(castID) then return false, false end
+		if def.class and playerClass ~= def.class then return false, false end
+
+		-- customCheck replaces HasBuff entirely
+		if def.customCheck then
+			local result = def.customCheck()
+			if result == nil then return false, false end
+			return true, result == true
+		end
+
+		local castID = def.castID or (def.spellID and def.spellID[1])
+		if castID and not IsSpellKnown(castID) then return false, false end
 		local missing = not UnitIsDeadOrGhost("player") and not HasBuff("player", def)
 		return true, missing
 	end
 
-	-- checkPet: show when the player (of the correct class/spec) has no pet.
-	-- requireSpec gate is already handled above. excludeIfBuff lets the entry opt out
-	-- when a "no pet needed" buff is active (e.g. Grimoire of Sacrifice for Warlocks).
+	-- checkPet: show when player has no pet
 	if def.checkPet then
-		if playerClass ~= def.class then return false, false end
+		if def.class and playerClass ~= def.class then return false, false end
+
+		if def.customCheck then
+			local result = def.customCheck()
+			if result == nil then return false, false end
+			return true, result == true
+		end
+
 		if def.excludeIfBuff then
 			for _, buffID in ipairs(def.excludeIfBuff) do
-				local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", buffID, "HELPFUL")
+				local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", buffID)
 				if ok and data then return true, false end -- buff present → no pet needed
 			end
 		end
@@ -450,23 +818,67 @@ local function CheckBuff(def)
 		local _, cls = UnitClass(unit)
 		local isDead = UnitIsDeadOrGhost(unit)
 
-		-- Only the local player is considered a provider.
-		-- Group members of the right class will see their own reminder via their own addon instance.
 		if cls == def.class and unit == "player" then
-			local castID = def.castID or def.spellID[1]
-			if IsSpellKnown(castID) then providerInGroup = true end
+			local castID = def.castID or (def.spellID and def.spellID[1])
+			if castID and IsSpellKnown(castID) then providerInGroup = true end
 		end
 
 		if not isDead and HasBuff(unit, def) then anyHas = true end
 	end)
 
-	-- Show reminder if provider is in group and nobody in the group has the buff yet.
-	-- Using "not anyHas" (not "anyMissing") avoids false positives when the API fails
-	-- to return aura data for other players' units (common in 12.x for non-player units).
+	-- casterBuffId: check this combat-accessible buff on the player as a fallback
+	if def.casterBuffId and not anyHas then
+		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", def.casterBuffId)
+		if ok and data ~= nil then anyHas = true end
+	end
+
+	-- Show if provider in group and nobody has the buff yet
 	return providerInGroup, providerInGroup and not anyHas
 end
 
--- Returns the spell ID of the player's known BR spell, or nil
+----------------------------------------------------------------
+-- CheckConsumable — compute (show, missing) for a consumable def
+----------------------------------------------------------------
+local function CheckConsumable(def)
+	if def.readyCheckOnly and not inReadyCheck then return false, false end
+	if def.visibilityCondition and not def.visibilityCondition() then return false, false end
+	if def.levelRequired and UnitLevel("player") < def.levelRequired then return false, false end
+
+	if def.excludeIfSpellKnown then
+		for _, sid in ipairs(def.excludeIfSpellKnown) do
+			if IsSpellKnown(sid) then return false, false end
+		end
+	end
+
+	-- casterClass: require this class in group (e.g. healthstone needs Warlock)
+	if def.casterClass then
+		local found = false
+		IterateGroup(function(unit)
+			local _, cls = UnitClass(unit)
+			if cls == def.casterClass then found = true end
+		end)
+		if not found then return false, false end
+	end
+
+	return true, not HasConsumable(def)
+end
+
+----------------------------------------------------------------
+-- GetRemindIcon — resolve the texture/coords for a reminder icon
+----------------------------------------------------------------
+local function GetRemindIcon(def)
+	if def.displayIcon then
+		local t = type(def.displayIcon) == "table" and def.displayIcon[1] or def.displayIcon
+		return t, true -- true = use raw coords (0,1,0,1)
+	end
+	local castID = def.castSpellID or def.castID or (def.spellID and def.spellID[1])
+	if castID then return C_Spell.GetSpellTexture(castID), false end
+	return nil, false
+end
+
+----------------------------------------------------------------
+-- Battle Resurrection helpers
+----------------------------------------------------------------
 local function GetPlayerBRSpell()
 	for _, sid in ipairs(BR_SPELL_LIST) do
 		if IsSpellKnown(sid) then return sid end
@@ -475,7 +887,7 @@ local function GetPlayerBRSpell()
 end
 
 ----------------------------------------------------------------
--- Grow offset
+-- Grow offsets
 ----------------------------------------------------------------
 local GROW_OFFSETS = {
 	UP = function(sz, sp, i) return 0, (i - 1) * (sz + sp) end,
@@ -488,9 +900,8 @@ local GROW_OFFSETS = {
 -- Module state
 ----------------------------------------------------------------
 local anchorFrame
-local iconSlots = {} -- {frame, key} per slot
+local iconSlots = {}
 
--- BR state
 local brSpellID = nil
 local brCharges = 0
 local brMaxCharges = 0
@@ -511,22 +922,22 @@ local function SkinIcon(frame)
 			t:SetColorTexture(0, 0, 0, 1)
 			return t
 		end
-		local t = MakeLine(frame)
-		t:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-		t:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-		t:SetHeight(1)
-		local b = MakeLine(frame)
-		b:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-		b:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-		b:SetHeight(1)
-		local l = MakeLine(frame)
-		l:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-		l:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-		l:SetWidth(1)
-		local r = MakeLine(frame)
-		r:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-		r:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-		r:SetWidth(1)
+		local bTop = MakeLine(frame)
+		bTop:SetHeight(1)
+		bTop:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+		bTop:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+		local bBot = MakeLine(frame)
+		bBot:SetHeight(1)
+		bBot:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+		bBot:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+		local bL = MakeLine(frame)
+		bL:SetWidth(1)
+		bL:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+		bL:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+		local bR = MakeLine(frame)
+		bR:SetWidth(1)
+		bR:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+		bR:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
 		frame._vtBorderDone = true
 	end
 	VT:ApplySegmentStyle(frame)
@@ -562,7 +973,6 @@ local function CreateIconFrame(parent)
 
 	local st = f:CreateFontString(nil, "OVERLAY")
 	st:SetFont(E.media.normFont or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
-	-- Initial position; will be overridden by ApplyStackTextPos on RefreshAll
 	st:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
 	f.stackText = st
 
@@ -593,7 +1003,7 @@ local function LayoutVisible(slots)
 end
 
 ----------------------------------------------------------------
--- Update
+-- UpdateAllIcons
 ----------------------------------------------------------------
 local function UpdateAllIcons()
 	local db = GetDB()
@@ -601,18 +1011,17 @@ local function UpdateAllIcons()
 		if anchorFrame then anchorFrame:Hide() end
 		return
 	end
-	-- Show anchor initially; will hide below if nothing is visible.
 	anchorFrame:Show()
 
 	local buffDB = db.buffs or {}
 	local brdb = db.battleRes
 	local sz = db.iconSize or 36
+	local tc = E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }
 
 	for _, slot in ipairs(iconSlots) do
 		ApplyStackTextPos(slot.frame)
 
 		if slot.isBR then
-			-- BR icon (always first slot) — only shown inside instances
 			local _, instanceType = IsInInstance()
 			local inInstance = instanceType ~= "none"
 			if not brdb or not brdb.enable or not inInstance then
@@ -624,6 +1033,7 @@ local function UpdateAllIcons()
 				else
 					local tex = C_Spell.GetSpellTexture(brSpellID) or [[Interface\Icons\Spell_Holy_BlessingOfProtection]]
 					slot.frame.tex:SetTexture(tex)
+					slot.frame.tex:SetTexCoord(unpack(tc))
 					slot.frame:SetSize(sz, sz)
 					slot.frame:Show()
 
@@ -647,17 +1057,26 @@ local function UpdateAllIcons()
 				end
 			end
 		else
-			-- Regular buff icons
 			local def = DefByKey[slot.key]
 			if not def or not buffDB[slot.key] then
 				slot.frame:Hide()
 			else
-				local inGroup, missing = CheckBuff(def)
-				if inGroup and missing then
-					local castID = def.castID or def.spellID[1]
-					local tex = C_Spell.GetSpellTexture(castID)
+				local visible, missing
+				if def.section == "consumable" then
+					visible, missing = CheckConsumable(def)
+				else
+					visible, missing = CheckBuff(def)
+				end
+
+				if visible and missing then
+					local tex, rawCoords = GetRemindIcon(def)
 					if tex then
 						slot.frame.tex:SetTexture(tex)
+						if rawCoords then
+							slot.frame.tex:SetTexCoord(0, 1, 0, 1)
+						else
+							slot.frame.tex:SetTexCoord(unpack(tc))
+						end
 						slot.frame.cooldown:SetCooldown(0, 0)
 						slot.frame.stackText:Hide()
 						slot.frame:SetSize(sz, sz)
@@ -674,7 +1093,6 @@ local function UpdateAllIcons()
 
 	LayoutVisible(iconSlots)
 
-	-- Hide anchor if no icons are actually visible (prevents empty square)
 	local anyVisible = false
 	for _, slot in ipairs(iconSlots) do
 		if slot.frame:IsShown() then
@@ -690,17 +1108,13 @@ end
 ----------------------------------------------------------------
 local function InitBRCharges()
 	local _, _, diff = GetInstanceInfo()
-	if diff == 16 or diff == 17 then
-		brMaxCharges = 1
-	else
-		brMaxCharges = 3
-	end
+	brMaxCharges = (diff == 16 or diff == 17) and 1 or 3
 	brCharges = brMaxCharges
 	brNextTime = 0
 end
 
 ----------------------------------------------------------------
--- Full refresh (called on option changes + events)
+-- Full refresh
 ----------------------------------------------------------------
 local function RefreshAll() UpdateAllIcons() end
 
@@ -709,7 +1123,6 @@ local function RefreshAll() UpdateAllIcons() end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Anchor + mover
 		anchorFrame = CreateFrame("Frame", "VT_BuffRemindersAnchor", E.UIParent)
 		anchorFrame:SetSize(36, 36)
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
@@ -721,16 +1134,14 @@ VT:RegisterSubModule({
 		brSlot.frame:Hide()
 		iconSlots[#iconSlots + 1] = brSlot
 
-		-- Create one icon slot per buff def (after BR)
+		-- One slot per buff def
 		for _, def in ipairs(BUFF_DEFS) do
 			local slot = { key = def.key, frame = CreateIconFrame(anchorFrame) }
 			slot.frame:Hide()
 			iconSlots[#iconSlots + 1] = slot
 		end
 
-		-- BR tracking frame. ENCOUNTER_START/END are registered at init (safe).
-		-- COMBAT_LOG_EVENT_UNFILTERED is registered dynamically inside encounters to
-		-- avoid ADDON_ACTION_FORBIDDEN when the addon initialises during combat lockdown.
+		-- BR tracking frame
 		local brLogFrame = CreateFrame("Frame")
 		brLogFrame:RegisterEvent("ENCOUNTER_START")
 		brLogFrame:RegisterEvent("ENCOUNTER_END")
@@ -766,23 +1177,32 @@ VT:RegisterSubModule({
 			end
 		end)
 
-		-- Event handler
+		-- Main event frame
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 		ef:RegisterEvent("SPELLS_CHANGED")
+		ef:RegisterEvent("READY_CHECK")
+		ef:RegisterEvent("READY_CHECK_FINISHED")
+		ef:RegisterEvent("READY_CHECK_CONFIRM")
 		ef:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
 				if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "SPELLS_CHANGED" then brSpellID = nil end
+				if event == "READY_CHECK" then
+					inReadyCheck = true
+				elseif event == "READY_CHECK_FINISHED" or event == "READY_CHECK_CONFIRM" then
+					inReadyCheck = false
+				end
 				UpdateAllIcons()
 			end)
 			if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 		end)
 
-		-- Unit aura updates → throttled refresh
+		-- Aura updates → throttled refresh
 		local auraFrame = CreateFrame("Frame")
 		auraFrame:RegisterEvent("UNIT_AURA")
+		auraFrame:RegisterEvent("BAG_UPDATE") -- for healthstone inventory check
 		local auraTimer
 		auraFrame:SetScript("OnEvent", function()
 			if not auraTimer then auraTimer = C_Timer.After(0.5, function()
@@ -811,7 +1231,6 @@ VT:RegisterSubModule({
 			BOTTOMRIGHT = "Bottom Right",
 		}
 
-		-- Buff option helpers
 		local function buffGet(key)
 			return function()
 				local db = GetDB()
@@ -846,8 +1265,7 @@ VT:RegisterSubModule({
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Show reminder icons for missing raid buffs and tracked cooldowns.\n"
-						.. "Position the anchor with /moveui → ValuTools: Buff Reminders.\n",
+					name = "Show reminder icons for missing buffs and consumables.\n" .. "Position the anchor with /moveui → ValuTools: Buff Reminders.\n",
 				},
 				enable = {
 					order = 2,
@@ -915,11 +1333,7 @@ VT:RegisterSubModule({
 						RefreshAll()
 					end,
 				},
-				stackHeader = {
-					order = 9,
-					type = "header",
-					name = "Stack Count Text",
-				},
+				stackHeader = { order = 9, type = "header", name = "Stack Count Text" },
 				stackAnchor = {
 					order = 10,
 					type = "select",
@@ -972,18 +1386,13 @@ VT:RegisterSubModule({
 						RefreshAll()
 					end,
 				},
-				-- ── Battle Resurrection ───────────────────────────────
-				brHeader = {
-					order = 20,
-					type = "header",
-					name = "Battle Resurrection",
-				},
+				-- ── Battle Resurrection ─────────────────────────────────
+				brHeader = { order = 20, type = "header", name = "Battle Resurrection" },
 				brDesc = {
 					order = 21,
 					type = "description",
 					name = "Tracks raid battle resurrection charges. Stack count = charges remaining this encounter.\n"
-						.. "Cooldown overlay = your personal BR spell cooldown.\n"
-						.. "The BR icon is always displayed first in the row.\n",
+						.. "Cooldown overlay = your personal BR spell cooldown.\n",
 				},
 				brEnable = {
 					order = 22,
@@ -1030,66 +1439,62 @@ VT:RegisterSubModule({
 						UpdateAllIcons()
 					end,
 				},
-				-- ── Raid Buffs ────────────────────────────────────────
-				raidHeader = {
-					order = 30,
-					type = "header",
-					name = "Raid Buffs",
-				},
+				-- ── Raid Buffs ──────────────────────────────────────────
+				raidHeader = { order = 30, type = "header", name = "Raid Buffs" },
 				raidDesc = {
 					order = 31,
 					type = "description",
-					name = "Icons appear when the provider class is in your group and the buff is missing from any alive member.\n",
+					name = "Show when the provider class is in your group and the buff is missing.\n",
 				},
-				-- ── Group / Targeted Buffs ────────────────────────────
-				groupHeader = {
-					order = 50,
-					type = "header",
-					name = "Group / Targeted Buffs",
-				},
+				-- ── Group / Targeted Buffs ──────────────────────────────
+				groupHeader = { order = 50, type = "header", name = "Group / Targeted Buffs" },
 				groupDesc = {
 					order = 51,
 					type = "description",
-					name = "Icons appear when the provider class is in your group but nobody in the group currently has the buff.\n",
+					name = "Show when the provider is in your group but nobody in the group has the buff.\n"
+						.. "Soulstone and Healthstone only appear during a ready check.\n",
 				},
-				-- ── Personal Buffs ────────────────────────────────────
-				personalHeader = {
-					order = 70,
-					type = "header",
-					name = "Personal Buffs",
-				},
+				-- ── Personal Buffs ──────────────────────────────────────
+				personalHeader = { order = 70, type = "header", name = "Personal Buffs" },
 				personalDesc = {
 					order = 71,
 					type = "description",
-					name = "Icons appear only when YOU are the provider class (and spec) and are missing your own buff.\n"
-						.. "Other players of the same class are ignored.\n",
+					name = "Show when YOU are the provider class (and spec) and are missing your own buff.\n",
+				},
+				-- ── Pet Reminders ───────────────────────────────────────
+				petHeader = { order = 90, type = "header", name = "Pet Reminders" },
+				petDesc = {
+					order = 91,
+					type = "description",
+					name = "Show when your pet is missing, dead, or wrong type.\n" .. "Pet Passive shows for any class with a pet on passive stance.\n",
+				},
+				-- ── Consumables ─────────────────────────────────────────
+				consumableHeader = { order = 110, type = "header", name = "Consumables" },
+				consumableDesc = {
+					order = 111,
+					type = "description",
+					name = "Show when you are missing flasks, food, runes, or weapon buffs.\n"
+						.. "Weapon Buff hides for classes with their own imbues/rites.\n"
+						.. "Healthstone only appears during a ready check when a Warlock is in group.\n",
 				},
 			},
 		}
 
-		-- Build buff toggle args organized by section
-		local raidOrder = 32
-		local groupOrder = 52
-		local personalOrder = 72
+		-- Build per-section toggle args
+		local orders = { raid = 32, group = 52, personal = 72, pet = 92, consumable = 112 }
 		for _, def in ipairs(BUFF_DEFS) do
 			local k = def.key
-			local cls = def.class:sub(1, 1) .. def.class:sub(2):lower()
 			local sect = def.section or "raid"
-			local ord
-			if sect == "personal" then
-				ord = personalOrder
-				personalOrder = personalOrder + 1
-			elseif sect == "group" then
-				ord = groupOrder
-				groupOrder = groupOrder + 1
-			else
-				ord = raidOrder
-				raidOrder = raidOrder + 1
-			end
+			local ord = orders[sect] or 200
+			orders[sect] = ord + 1
+
+			local cls = def.class and (def.class:sub(1, 1) .. def.class:sub(2):lower()) or nil
+			local label = def.name .. (cls and (" (" .. cls .. ")") or "")
+
 			args.buffReminders.args[k] = {
 				order = ord,
 				type = "toggle",
-				name = def.name .. " (" .. cls .. ")",
+				name = label,
 				disabled = isOff,
 				get = buffGet(k),
 				set = buffSet(k),
