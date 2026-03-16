@@ -1164,20 +1164,24 @@ VT:RegisterSubModule({
 		end
 
 		-- CLEU frame: tracks BR charge consumption only.
+		-- Pre-register CLUE at init (never re-register in combat) and filter via inEncounter flag.
+		-- Registering events inside ENCOUNTER_START causes ADDON_ACTION_FORBIDDEN in 12.x.
+		local brInEncounter = false
 		local brLogFrame = CreateFrame("Frame")
 		brLogFrame:RegisterEvent("ENCOUNTER_START")
 		brLogFrame:RegisterEvent("ENCOUNTER_END")
+		brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 		brLogFrame:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
 				if event == "ENCOUNTER_START" then
+					brInEncounter = true
 					InitBRCharges()
-					brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 				elseif event == "ENCOUNTER_END" then
-					brLogFrame:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+					brInEncounter = false
 					brCharges = 0
 					brMaxCharges = 0
 					brNextTime = 0
-				else -- COMBAT_LOG_EVENT_UNFILTERED
+				elseif brInEncounter then -- COMBAT_LOG_EVENT_UNFILTERED (only care during encounters)
 					local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
 					if sub == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
 						if brCharges > 0 then brCharges = brCharges - 1 end

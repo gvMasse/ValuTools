@@ -318,16 +318,7 @@ local function SkinEntry(entry)
 		end
 	end
 
-	-- Hide ranking/position number (scan every call since entries may be recycled)
-	for _, region in ipairs({ entry:GetRegions() }) do
-		if region:IsObjectType("FontString") then
-			local ok, txt = pcall(region.GetText, region)
-			if ok and txt ~= nil then
-				local n = tonumber(txt)
-				if n and n >= 1 and n <= 40 then region:SetAlpha(0) end
-			end
-		end
-	end
+	-- Hide ranking/position number via known fields (avoids secret-string taint from GetText/tonumber)
 	if entry.Position then entry.Position:SetAlpha(0) end
 	if entry.Rank then entry.Rank:SetAlpha(0) end
 
@@ -349,6 +340,7 @@ end
 ----------------------------------------------------------------
 -- ScrollBox skinning + padding removal
 ----------------------------------------------------------------
+local hookedScrollBoxes = {}
 
 local function RemoveScrollBoxPadding(scrollBox)
 	if not scrollBox then return end
@@ -373,6 +365,18 @@ local function SkinScrollBox(scrollBox)
 	if not scrollBox then return end
 	RemoveScrollBoxPadding(scrollBox)
 	if scrollBox.ForEachFrame then scrollBox:ForEachFrame(SkinEntry) end
+	-- Hook Update with C_Timer.After(0) to break Masque taint chain:
+	-- our SkinEntry runs in a fresh execution context, not inside Blizzard's Update call.
+	if not hookedScrollBoxes[scrollBox] then
+		hookedScrollBoxes[scrollBox] = true
+		hooksecurefunc(scrollBox, "Update", function(self)
+			if IsEnabled() then
+				C_Timer.After(0, function()
+					if IsEnabled() and self.ForEachFrame then pcall(self.ForEachFrame, self, SkinEntry) end
+				end)
+			end
+		end)
+	end
 end
 
 ----------------------------------------------------------------
@@ -684,13 +688,15 @@ local function SkinSessionWindow(win)
 			win.vtSizeHooked = true
 		end
 
-		-- Re-skin entries after Refresh (deferred via C_Timer.After to stay outside taint chain)
+		-- Re-skin entries after Refresh via the scrollBox (deferred to break taint chain)
 		if not win.vtRefreshHooked then
 			win.vtRefreshHooked = true
 			hooksecurefunc(win, "Refresh", function(self)
 				if IsEnabled() then
 					C_Timer.After(0, function()
-						if IsEnabled() and self.ForEachEntryFrame then pcall(function() self:ForEachEntryFrame(SkinEntry) end) end
+						if not IsEnabled() then return end
+						local sb = self.GetScrollBox and self:GetScrollBox()
+						if sb and sb.ForEachFrame then pcall(sb.ForEachFrame, sb, SkinEntry) end
 					end)
 				end
 			end)
@@ -743,6 +749,7 @@ end
 local function ResetAndRefresh()
 	skinnedWindows = {}
 	hookedValueFS = {}
+	hookedScrollBoxes = {}
 	hookedMenuFrames = {}
 	wipe(headerTimers)
 	RefreshAll()
