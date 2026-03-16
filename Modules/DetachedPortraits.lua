@@ -59,11 +59,28 @@ local function GetDB(unit)
 	return db
 end
 
+local function GetSpellIconTexByID(spellID)
+	if not spellID then return nil end
+	-- Use ~= nil instead of truthiness check: spell textures are often secret
+	-- numeric fileDataIDs, and `if secretNum then` throws in WoW 12.x.
+	local ok, tex = pcall(C_Spell.GetSpellTexture, spellID)
+	if ok and tex ~= nil then return tex end
+	local ok2, tex2 = pcall(GetSpellTexture, spellID)
+	if ok2 and tex2 ~= nil then return tex2 end
+	-- Last resort: GetSpellInfo icon (3rd return)
+	local ok3, _, _, tex3 = pcall(GetSpellInfo, spellID)
+	if ok3 and tex3 ~= nil then return tex3 end
+	return nil
+end
+
 local function GetFormIcon()
 	local form = GetShapeshiftForm()
-	if not form or form == 0 then return nil end
-	local icon = select(1, GetShapeshiftFormInfo(form))
-	return icon
+	if not form then return nil end
+	-- Get the spellID for the active form; use the spell's own texture for accuracy.
+	-- (The raw icon return from GetShapeshiftFormInfo can be a generic/wrong texture.)
+	local _, _, _, spellID = GetShapeshiftFormInfo(form)
+	if not spellID then return nil end
+	return GetSpellIconTexByID(spellID)
 end
 
 local function GetPlayerSpecIcon()
@@ -181,17 +198,9 @@ local function RefreshOverlay(unit)
 	end
 end
 
-local function GetSpellIconTex(spellID)
-	if not spellID then return nil end
-	local ok, tex = pcall(C_Spell.GetSpellTexture, spellID)
-	if ok and tex then return tex end
-	local ok2, tex2 = pcall(GetSpellTexture, spellID)
-	if ok2 and tex2 then return tex2 end
-	-- Last resort: GetSpellInfo icon (3rd return)
-	local ok3, _, _, tex3 = pcall(GetSpellInfo, spellID)
-	if ok3 and tex3 then return tex3 end
-	return nil
-end
+-- Alias: GetSpellIconTexByID is defined earlier (before GetFormIcon) so it can be
+-- used as a forward reference.  All callers below use this alias.
+local GetSpellIconTex = GetSpellIconTexByID
 
 local function OnCastStart(unit, spellID)
 	local db = GetDB(unit)
@@ -199,7 +208,7 @@ local function OnCastStart(unit, spellID)
 	local anchor = anchors[unit]
 	if not anchor or not anchor:IsShown() then return end
 	local tex = GetSpellIconTex(spellID)
-	if tex then ShowOverlay(unit, tex, false) end
+	if tex ~= nil then ShowOverlay(unit, tex, false) end
 end
 
 local function OnCastEnd(unit) RefreshOverlay(unit) end

@@ -47,6 +47,7 @@ P.ValuTools.cooldownCenter = {
 	utility = CopyTable(ICON_DEFAULTS),
 	buffIcon = CopyTable(ICON_DEFAULTS),
 	trackedBars = CopyTable(BAR_DEFAULTS),
+	externalBars = CopyTable(BAR_DEFAULTS),
 }
 
 ----------------------------------------------------------------
@@ -86,7 +87,7 @@ local function GetViewerDB(dbKey)
 	if not db then return nil end
 	if not db[dbKey] then
 		-- Lazy-init missing viewer sub-table
-		local isBar = (dbKey == "trackedBars")
+		local isBar = (dbKey == "trackedBars" or dbKey == "externalBars")
 		db[dbKey] = CopyTable(isBar and BAR_DEFAULTS or ICON_DEFAULTS)
 	end
 	return db[dbKey]
@@ -96,6 +97,7 @@ end
 -- Viewer anchor frames (ElvUI movers)
 ----------------------------------------------------------------
 local viewerAnchors = {} -- [defName] = anchor frame
+local externalDefSection = nil -- detected External Defensives sub-container within BuffBarCooldownViewer
 
 local function GetAnchorSize(def)
 	local db = GetViewerDB(def.dbKey)
@@ -284,11 +286,42 @@ end
 
 local function SkinBarViewer()
 	local db = GetViewerDB("trackedBars")
+	local dbExt = GetViewerDB("externalBars")
 	local viewer = _G["BuffBarCooldownViewer"]
-	if not viewer or not viewer.itemFramePool then return end
-	for frame in viewer.itemFramePool:EnumerateActive() do
-		SkinBarFrame(frame, db)
-		if db then StyleBarTexts(frame, db) end
+	if not viewer then return end
+
+	-- Skin bars in main itemFramePool (Tracked Bars section)
+	if viewer.itemFramePool then
+		for frame in viewer.itemFramePool:EnumerateActive() do
+			SkinBarFrame(frame, db)
+			if db then StyleBarTexts(frame, db) end
+		end
+	end
+
+	-- Detect and skin External Defensives sub-section (child with no Icon/Bar)
+	if not externalDefSection then
+		for _, child in ipairs({ viewer:GetChildren() }) do
+			if child and not child.Icon and not child.Bar then
+				externalDefSection = child
+				break
+			end
+		end
+	end
+	if externalDefSection then
+		-- Iterate direct children (External Defensives bars)
+		for _, child in ipairs({ externalDefSection:GetChildren() }) do
+			if child and child.Bar then
+				SkinBarFrame(child, dbExt)
+				if dbExt then StyleBarTexts(child, dbExt) end
+			end
+		end
+		-- Also check for a pool on the sub-section
+		if externalDefSection.itemFramePool then
+			for frame in externalDefSection.itemFramePool:EnumerateActive() do
+				SkinBarFrame(frame, dbExt)
+				if dbExt then StyleBarTexts(frame, dbExt) end
+			end
+		end
 	end
 end
 
@@ -946,6 +979,149 @@ local function MakeBarViewerGroup(order)
 	}
 end
 
+local function MakeExternalBarsGroup(order)
+	local function vdb() return GetViewerDB("externalBars") end
+	local function isDisabled()
+		local db = E.db.ValuTools and E.db.ValuTools.cooldownCenter
+		return not (db and db.enable)
+	end
+
+	return {
+		order = order,
+		type = "group",
+		name = "External Defensives",
+		inline = true,
+		args = {
+			barHeader = { order = 1, type = "header", name = "External Defensives Bars" },
+			skinBars = {
+				order = 2,
+				type = "toggle",
+				name = "Skin Bars",
+				desc = "Strip Blizzard overlay textures, replace fill with ElvUI style, and add border.",
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and d.skinBars
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.skinBars = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
+			skinIcons = {
+				order = 3,
+				type = "toggle",
+				name = "Skin Bar Icons",
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and d.skinIcons
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.skinIcons = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
+			iconSize = {
+				order = 4,
+				type = "range",
+				name = "Icon Size",
+				desc = "Override the icon size. 0 = Blizzard default.",
+				min = 0,
+				max = 64,
+				step = 0.1,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.iconSize or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.iconSize = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
+			barHeight = {
+				order = 5,
+				type = "range",
+				name = "Bar Height",
+				desc = "Override the height of each bar frame. 0 = Blizzard default.",
+				min = 0,
+				max = 60,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.barHeight or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.barHeight = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
+			barWidth = {
+				order = 6,
+				type = "range",
+				name = "Bar Width",
+				desc = "Override the width of each bar frame. 0 = Blizzard default.",
+				min = 0,
+				max = 400,
+				step = 1,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.barWidth or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.barWidth = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
+			fontHeader = { order = 10, type = "header", name = "Font Sizes" },
+			barNameFontSize = {
+				order = 11,
+				type = "range",
+				name = "Name Text Size",
+				min = 6,
+				max = 24,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.barNameFontSize or 11)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.barNameFontSize = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
+			barTimerFontSize = {
+				order = 12,
+				type = "range",
+				name = "Timer Text Size",
+				min = 6,
+				max = 24,
+				step = 0.5,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.barTimerFontSize or 11)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.barTimerFontSize = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
+		},
+	}
+end
+
 ----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
@@ -1006,6 +1182,35 @@ VT:RegisterSubModule({
 				end)
 			end
 
+			-- Detect External Defensives sub-section and create a mover for it
+			C_Timer.After(1, function()
+				if viewerAnchors["ExternalDef"] then return end
+				local viewer = _G["BuffBarCooldownViewer"]
+				if not viewer then return end
+				for _, child in ipairs({ viewer:GetChildren() }) do
+					if child and not child.Icon and not child.Bar then
+						externalDefSection = child
+						local anchorName = "VT_CDV_ExternalDef_Anchor"
+						local anchor = CreateFrame("Frame", anchorName, E.UIParent)
+						local db = GetViewerDB("externalBars")
+						local bw = (db and db.barWidth and db.barWidth > 0 and db.barWidth) or 200
+						local bh = (db and db.barHeight and db.barHeight > 0 and db.barHeight) or 20
+						anchor:SetSize(bw, bh)
+						local px, py = child:GetCenter()
+						if px and py then
+							anchor:SetPoint("CENTER", E.UIParent, "BOTTOMLEFT", px, py)
+						else
+							anchor:SetPoint("CENTER", E.UIParent, "CENTER", 100, 100)
+						end
+						E:CreateMover(anchor, "VTCdvExternalBarsMover", "ValuTools CDM: External Defensives", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+						viewerAnchors["ExternalDef"] = anchor
+						-- Apply current ExternalDef position from anchor
+						SkinBarViewer()
+						break
+					end
+				end
+			end)
+
 			-- Hook the top-level settings refresh
 			if CooldownViewerSettings and CooldownViewerSettings.RefreshLayout then
 				hooksecurefunc(CooldownViewerSettings, "RefreshLayout", function()
@@ -1059,11 +1264,11 @@ VT:RegisterSubModule({
 					end,
 				},
 				-- ── Per-viewer groups ───────────────────────────────────
-				-- External Defensives appear in the Tracked Bars viewer (BuffBarCooldownViewer).
 				grpEssential = MakeIconViewerGroup(VIEWER_DEFS[1], 10),
 				grpUtility = MakeIconViewerGroup(VIEWER_DEFS[2], 20),
 				grpBuffIcon = MakeIconViewerGroup(VIEWER_DEFS[3], 30),
 				grpBars = MakeBarViewerGroup(40),
+				grpExternalBars = MakeExternalBarsGroup(50),
 			},
 		}
 	end,

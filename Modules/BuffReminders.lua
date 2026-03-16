@@ -361,11 +361,13 @@ end
 local function HasBuff(unit, def)
 	if not C_UnitAuras then return false end
 	for _, id in ipairs(def.spellID) do
-		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id, "HELPFUL")
-		if ok and data then return true end
+		-- Call without filter: GetAuraDataBySpellID(unit, spellID) — 2-arg form
+		-- is universally supported and avoids potential errors from extra args in 12.x.
+		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id)
+		if ok and data ~= nil then return true end
 		if unit == "player" then
 			local ok2, active = pcall(_G.IsSpellActive, id) -- luacheck: ignore 113
-			if ok2 and active then return true end
+			if ok2 and active ~= nil and active then return true end
 		end
 	end
 	-- Weapon enchant fallback (player only — GetWeaponEnchantInfo only works for self)

@@ -50,6 +50,19 @@ function VT:Initialize()
 end
 
 ----------------------------------------------------------------
+-- Main slash command: /vt  →  open ValuTools config tab
+----------------------------------------------------------------
+SLASH_VT1 = "/vt" -- luacheck: ignore 111
+SlashCmdList["VT"] = function()
+	local ACD = LibStub and LibStub("AceConfigDialog-3.0", true)
+	if ACD then
+		ACD:Open("ElvUI", "ValuTools")
+	elseif E.ToggleConfig then
+		E:ToggleConfig()
+	end
+end
+
+----------------------------------------------------------------
 -- Debug slash commands
 ----------------------------------------------------------------
 SLASH_VTVENDOR1 = "/vtvendor"
