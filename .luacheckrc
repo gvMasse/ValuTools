@@ -212,6 +212,19 @@ read_globals = {
     -- Bag / inventory
     "GetContainerNumSlots",
     "GetContainerItemInfo",
+    "GetInventoryItemID",
+    "GetItemCount",
+
+    -- Unit query (extended)
+    "UnitLevel",
+    "UnitCreatureFamily",
+
+    -- Spells (extended)
+    "IsPlayerSpell",
+
+    -- Pet actions
+    "GetPetActionInfo",
+    "NUM_PET_ACTION_SLOTS",
 
     -- Misc Blizzard
     "EvalBool",
