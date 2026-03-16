@@ -251,17 +251,32 @@ local function ApplyEntryIcon(entry)
 		if sb.vtIconBorder then sb.vtIconBorder:SetSize(sz + 2, sz + 2) end
 	end
 
-	-- Prefer specIconID (plain number), fall back to classFilename atlas
+	-- Prefer specIconID (plain number), fall back to classFilename atlas.
+	-- Only show the icon (and its border) if we actually have a texture to display.
 	local icon = sb.vtClassIcon
+	local texSet = false
 	local specID = entry.specIconID
 	if specID and specID > 0 then
-		pcall(icon.SetTexture, icon, specID)
-		pcall(icon.SetTexCoord, icon, unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
-	elseif entry.classFilename then
-		pcall(icon.SetAtlas, icon, "classicon-" .. entry.classFilename:lower())
-		pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)
+		local ok = pcall(icon.SetTexture, icon, specID)
+		if ok then
+			pcall(icon.SetTexCoord, icon, unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
+			texSet = true
+		end
 	end
-	pcall(icon.Show, icon)
+	if not texSet and entry.classFilename then
+		local ok = pcall(icon.SetAtlas, icon, "classicon-" .. entry.classFilename:lower())
+		if ok then
+			pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)
+			texSet = true
+		end
+	end
+	if texSet then
+		pcall(icon.Show, icon)
+		if sb.vtIconBorder then pcall(sb.vtIconBorder.Show, sb.vtIconBorder) end
+	else
+		pcall(icon.Hide, icon)
+		if sb.vtIconBorder then pcall(sb.vtIconBorder.Hide, sb.vtIconBorder) end
+	end
 end
 
 local function SkinEntry(entry)
