@@ -876,6 +876,22 @@ local function GetRemindIcon(def)
 	return nil, false
 end
 
+-- MakeToggleLabel — options toggle label with icon + class-colored class name
+local function MakeToggleLabel(def)
+	local tex = GetRemindIcon(def)
+	local iconStr = tex and ("|T" .. tostring(tex) .. ":16:16:0:0|t ") or ""
+
+	local cls = def.class and (def.class:sub(1, 1) .. def.class:sub(2):lower()) or nil
+	local clsStr = ""
+	if cls then
+		local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[def.class]
+		local hex = c and string.format("%02x%02x%02x", c.r * 255, c.g * 255, c.b * 255) or "ffffff"
+		clsStr = " |cff" .. hex .. "(" .. cls .. ")|r"
+	end
+
+	return iconStr .. def.name .. clsStr
+end
+
 ----------------------------------------------------------------
 -- Battle Resurrection helpers
 ----------------------------------------------------------------
@@ -1488,13 +1504,10 @@ VT:RegisterSubModule({
 			local ord = orders[sect] or 200
 			orders[sect] = ord + 1
 
-			local cls = def.class and (def.class:sub(1, 1) .. def.class:sub(2):lower()) or nil
-			local label = def.name .. (cls and (" (" .. cls .. ")") or "")
-
 			args.buffReminders.args[k] = {
 				order = ord,
 				type = "toggle",
-				name = label,
+				name = function() return MakeToggleLabel(def) end,
 				disabled = isOff,
 				get = buffGet(k),
 				set = buffSet(k),
