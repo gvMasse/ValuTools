@@ -753,24 +753,62 @@ end
 SLASH_VTDMG1 = "/vtdmg"
 SlashCmdList["VTDMG"] = function()
 	print("=== VT Damage Meter Debug ===")
-	-- Primary frame (confirmed from ElvUI skin source)
-	local dm = _G.DamageMeter
-	if dm then
-		local ok, shown = pcall(function() return dm:IsShown() end)
-		print("  _G.DamageMeter: EXISTS shown=" .. tostring(ok and shown))
-		local ok2, n = pcall(function()
-			local count = 0
-			dm:ForEachSessionWindow(function() count = count + 1 end)
-			return count
-		end)
-		print("  sessionWindows=" .. tostring(ok2 and n))
-	else
-		print("  _G.DamageMeter: nil (Blizzard_DamageMeter not yet loaded)")
-	end
-	-- Addon load state
 	local isLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
 	print("  Blizzard_DamageMeter loaded=" .. tostring(isLoaded and isLoaded("Blizzard_DamageMeter")))
 	print("  ElvUI DM skin enabled=" .. tostring(E.private and E.private.skins and E.private.skins.blizzard and E.private.skins.blizzard.damageMeter))
+	local dm = _G.DamageMeter
+	if not dm then
+		print("  _G.DamageMeter: nil")
+		return
+	end
+	local ok, shown = pcall(function() return dm:IsShown() end)
+	print("  _G.DamageMeter: EXISTS shown=" .. tostring(ok and shown))
+	-- Iterate session windows and dump scrollbox info
+	pcall(function()
+		dm:ForEachSessionWindow(function(win)
+			local w, h = win:GetSize()
+			print(string.format("  SessionWindow: size=%.0fx%.0f", w or 0, h or 0))
+			-- Check scrollbox
+			local sb = win.GetScrollBox and win:GetScrollBox()
+			if sb then
+				local sw, sh = sb:GetSize()
+				local sx, sy = sb:GetLeft() or 0, sb:GetBottom() or 0
+				print(string.format("    ScrollBox: size=%.0fx%.0f pos=(%.0f,%.0f)", sw or 0, sh or 0, sx, sy))
+				-- View/layout info
+				local view = sb.GetView and sb:GetView()
+				if view then
+					print("    view: exists, type=" .. tostring(view.GetObjectType and view:GetObjectType()))
+					local pad = view.padding
+					if type(pad) == "table" then
+						print(
+							string.format(
+								"    view.padding: t=%s b=%s l=%s r=%s",
+								tostring(pad.top),
+								tostring(pad.bottom),
+								tostring(pad.left),
+								tostring(pad.right)
+							)
+						)
+					end
+					print("    view.spacing=" .. tostring(view.spacing))
+				end
+				-- ScrollTarget
+				local tgt = sb.scrollTarget or sb.ScrollTarget
+				if tgt then
+					local tw, th = tgt:GetSize()
+					print(string.format("    scrollTarget: size=%.0fx%.0f", tw or 0, th or 0))
+				end
+			end
+			-- Check header buttons
+			for _, field in ipairs({ "DamageMeterTypeDropdown", "SessionDropdown", "SettingsDropdown" }) do
+				local btn = win[field]
+				if btn then
+					local bw, bh = btn:GetSize()
+					print(string.format("    %s: size=%.0fx%.0f vtSymbolFS=%s", field, bw or 0, bh or 0, tostring(btn.vtSymbolFS ~= nil)))
+				end
+			end
+		end)
+	end)
 end
 
 SLASH_VTLOOT1 = "/vtloot"
