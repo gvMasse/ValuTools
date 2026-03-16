@@ -75,11 +75,11 @@ end
 
 local function GetFormIcon()
 	local form = GetShapeshiftForm()
-	if not form then return nil end
-	-- Get the spellID for the active form; use the spell's own texture for accuracy.
-	-- (The raw icon return from GetShapeshiftFormInfo can be a generic/wrong texture.)
-	local _, _, _, spellID = GetShapeshiftFormInfo(form)
-	if not spellID then return nil end
+	-- form returns 0 when no form is active; GetShapeshiftFormInfo(0) throws.
+	if not form or form == 0 then return nil end
+	-- pcall guards against any invalid form index
+	local ok, _, _, _, spellID = pcall(GetShapeshiftFormInfo, form)
+	if not ok or not spellID then return nil end
 	return GetSpellIconTexByID(spellID)
 end
 
@@ -156,7 +156,7 @@ local function RefreshOverlay(unit)
 		-- Priority 1: stance / form icon
 		if db.showStanceIcon then
 			local icon = GetFormIcon()
-			if icon then
+			if icon ~= nil then
 				ShowOverlay(unit, icon, false)
 				return
 			end
@@ -164,12 +164,12 @@ local function RefreshOverlay(unit)
 		-- Priority 2: spec icon (fallback: class atlas)
 		if db.useClassIcon then
 			local specIcon = GetPlayerSpecIcon()
-			if specIcon then
+			if specIcon ~= nil then
 				ShowOverlay(unit, specIcon, false)
 				return
 			end
 			local atlas = GetClassAtlas("player")
-			if atlas then
+			if atlas ~= nil then
 				ShowOverlay(unit, atlas, true)
 				return
 			end
@@ -183,12 +183,12 @@ local function RefreshOverlay(unit)
 		if db.useClassIcon and UnitIsPlayer("target") then
 			-- Try spec icon first (requires prior inspection), fallback class atlas
 			local specIcon = GetTargetSpecIcon()
-			if specIcon then
+			if specIcon ~= nil then
 				ShowOverlay(unit, specIcon, false)
 				return
 			end
 			local atlas = GetClassAtlas("target")
-			if atlas then
+			if atlas ~= nil then
 				ShowOverlay(unit, atlas, true)
 				return
 			end
@@ -261,9 +261,35 @@ VT:RegisterSubModule({
 			bg:SetColorTexture(0, 0, 0, 0.8)
 			anchor.bg = bg
 
-			-- 3D animated portrait model
+			-- 1px border lines around the portrait
+			local function MakeBorderLine()
+				local t = anchor:CreateTexture(nil, "OVERLAY", nil, 7)
+				t:SetColorTexture(0, 0, 0, 1)
+				return t
+			end
+			local bTop = MakeBorderLine()
+			bTop:SetHeight(1)
+			bTop:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+			bTop:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
+			local bBot = MakeBorderLine()
+			bBot:SetHeight(1)
+			bBot:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
+			bBot:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
+			local bL = MakeBorderLine()
+			bL:SetWidth(1)
+			bL:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+			bL:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
+			local bR = MakeBorderLine()
+			bR:SetWidth(1)
+			bR:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
+			bR:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
+
+			-- 3D animated portrait model (1px inset from border)
 			local model = CreateFrame("PlayerModel", "VT_PortraitModel_" .. unit, anchor)
-			model:SetAllPoints()
+			model:SetPoint("TOPLEFT", anchor, "TOPLEFT", 1, -1)
+			model:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", -1, 1)
+			-- Match ElvUI's 3D portrait zoom level
+			model:SetPortraitZoom(1)
 			portraits[unit] = model
 
 			-- Overlay frame (HIGH strata) for cast/class/form icons

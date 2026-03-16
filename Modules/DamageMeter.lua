@@ -99,48 +99,11 @@ local function FormatDMNumber(s)
 	-- Single value fallback
 	local n = ParseDMValue(s)
 	if n then return FormatSingleNum(n) end
-	return s
+	return nil -- signal caller to keep original
 end
 
-----------------------------------------------------------------
--- Class/spec icon cache  [playerName] = textureID
-----------------------------------------------------------------
-local classIconCache = {} -- [playerName] = icon (texture path or atlas)
-local classIconIsAtlas = {} -- [playerName] = true when value is atlas name
-
-local function RebuildIconCache()
-	wipe(classIconCache)
-	wipe(classIconIsAtlas)
-
-	-- Local player: prefer spec icon
-	local specIdx = GetSpecialization and GetSpecialization()
-	local pName = UnitName("player")
-	if specIdx and specIdx > 0 then
-		local _, _, _, specIcon = GetSpecializationInfo(specIdx)
-		if specIcon and pName then classIconCache[pName] = specIcon end
-	elseif pName then
-		local _, classFile = UnitClass("player")
-		if classFile then
-			classIconCache[pName] = "classicon-" .. classFile:lower()
-			classIconIsAtlas[pName] = true
-		end
-	end
-
-	-- Group members: class icon atlas
-	local n = GetNumGroupMembers()
-	local prefix = IsInRaid() and "raid" or "party"
-	for i = 1, n do
-		local unit = prefix .. i
-		local name = UnitName(unit)
-		if name then
-			local _, classFile = UnitClass(unit)
-			if classFile then
-				classIconCache[name] = "classicon-" .. classFile:lower()
-				classIconIsAtlas[name] = true
-			end
-		end
-	end
-end
+-- Note: spec/class icons are read directly from entry.specIconID and entry.classFilename
+-- (plain values on the entry frame) — no name-based cache needed.
 
 ----------------------------------------------------------------
 -- Combat timer state
@@ -241,60 +204,46 @@ end
 ----------------------------------------------------------------
 local hookedValueFS = {}
 
-local function AddEntryClassIcon(entry)
+-- Apply spec/class icon using plain fields on the entry frame:
+--   entry.specIconID    = numeric fileDataID (plain, confirmed in debug dump)
+--   entry.classFilename = class string like "PALADIN" (plain)
+-- This avoids reading the secret Name FontString entirely.
+local function ApplyEntryIcon(entry)
 	local db = GetDB()
 	if not db or not db.showClassIcon then return end
 	local sb = entry.StatusBar
 	if not sb then return end
-	if sb.vtClassIcon then
-		-- Just resize if bar height changed
-		local sz = db.barHeight and db.barHeight > 0 and db.barHeight or 16
-		sb.vtClassIcon:SetSize(sz, sz)
-		return
-	end
-
 	local sz = db.barHeight and db.barHeight > 0 and db.barHeight or 16
-	local icon = sb:CreateTexture(nil, "ARTWORK")
-	icon:SetSize(sz, sz)
-	icon:SetPoint("LEFT", sb, "LEFT", 1, 0)
-	icon:SetTexCoord(unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
-	sb.vtClassIcon = icon
 
-	-- Offset name text to the right of the icon
-	if sb.Name then
-		sb.Name:ClearAllPoints()
-		sb.Name:SetPoint("LEFT", icon, "RIGHT", 3, 0)
-		sb.Name:SetJustifyH("LEFT")
-	end
-	-- Value text on the right
-	if sb.Value then
-		sb.Value:ClearAllPoints()
-		sb.Value:SetPoint("RIGHT", sb, "RIGHT", -3, 0)
-		sb.Value:SetJustifyH("RIGHT")
-	end
-end
-
-local function RefreshEntryIcon(entry)
-	local sb = entry.StatusBar
-	if not sb or not sb.vtClassIcon then return end
-
-	local nameFS = sb.Name
-	if not nameFS then return end
-	local ok, name = pcall(nameFS.GetText, nameFS)
-	if not ok or name == nil then return end
-
-	-- Strip server name ("Name-Server" → "Name") and look up cache
-	local shortName = type(name) == "string" and name:match("^([^%-]+)") or name
-	local icon = sb.vtClassIcon
-	local tex = classIconCache[shortName] or classIconCache[name]
-	local isAtlas = classIconIsAtlas[shortName] or classIconIsAtlas[name]
-	if not tex then return end
-
-	if isAtlas then
-		pcall(icon.SetAtlas, icon, tex)
+	if not sb.vtClassIcon then
+		local icon = sb:CreateTexture(nil, "ARTWORK")
+		icon:SetSize(sz, sz)
+		icon:SetPoint("LEFT", sb, "LEFT", 1, 0)
+		sb.vtClassIcon = icon
+		-- Offset name and value text
+		if sb.Name then
+			sb.Name:ClearAllPoints()
+			sb.Name:SetPoint("LEFT", icon, "RIGHT", 3, 0)
+			sb.Name:SetJustifyH("LEFT")
+		end
+		if sb.Value then
+			sb.Value:ClearAllPoints()
+			sb.Value:SetPoint("RIGHT", sb, "RIGHT", -3, 0)
+			sb.Value:SetJustifyH("RIGHT")
+		end
 	else
-		pcall(icon.SetTexture, icon, tex)
+		sb.vtClassIcon:SetSize(sz, sz)
+	end
+
+	-- Prefer specIconID (plain number), fall back to classFilename atlas
+	local icon = sb.vtClassIcon
+	local specID = entry.specIconID
+	if specID and specID > 0 then
+		pcall(icon.SetTexture, icon, specID)
 		pcall(icon.SetTexCoord, icon, unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
+	elseif entry.classFilename then
+		pcall(icon.SetAtlas, icon, "classicon-" .. entry.classFilename:lower())
+		pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)
 	end
 end
 
@@ -338,8 +287,9 @@ local function SkinEntry(entry)
 					if self.vtFormatting or not IsEnabled() then return end
 					local db2 = GetDB()
 					if not db2 or not db2.formatNumbers then return end
-					local formatted = text and FormatDMNumber(text)
-					if formatted and formatted ~= text then
+					-- text is a secret string from Blizzard secure code; pcall all string ops
+					local ok, formatted = pcall(FormatDMNumber, text)
+					if ok and formatted ~= nil then
 						self.vtFormatting = true
 						self:SetText(formatted)
 						self.vtFormatting = false
@@ -380,8 +330,7 @@ local function SkinEntry(entry)
 
 	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
 
-	AddEntryClassIcon(entry)
-	RefreshEntryIcon(entry)
+	ApplyEntryIcon(entry)
 end
 
 ----------------------------------------------------------------
@@ -430,7 +379,8 @@ local function ApplyWindowBackdrop(win)
 		bg:SetTexture(E.media.blankTex or "Interface\\Buttons\\WHITE8X8")
 		win.vtBg = bg
 	end
-	VT:ApplySegmentStyle(win)
+	-- Color vtBg with standard ElvUI backdrop — avoid double-darkening from ApplySegmentStyle
+	if win.vtBg and E.media.backdropfadecolor then win.vtBg:SetVertexColor(unpack(E.media.backdropfadecolor)) end
 
 	-- 1px border lines around the window
 	if not win.vtBorders then
@@ -529,11 +479,8 @@ local function SkinSessionWindow(win)
 			skinnedWindows[win] = true
 		end
 
-		if db.skinHeader and win.Header then
-			local r, g, b, a = unpack(E.media.backdropfadecolor)
-			win.Header:SetTexture(E.media.blankTex)
-			win.Header:SetVertexColor(r, g, b, a)
-		end
+		-- Hide Blizzard's header texture so our vtBg shows uniformly
+		if db.skinHeader and win.Header then win.Header:SetAlpha(0) end
 
 		if db.skinHeader then
 			SkinDropdown(win.DamageMeterTypeDropdown)
@@ -594,7 +541,6 @@ end
 ----------------------------------------------------------------
 local function RefreshAll()
 	if not IsEnabled() then return end
-	RebuildIconCache()
 	SetElvUISkin(false)
 	HookDamageMeter()
 	ApplyWindowWidth()
@@ -632,7 +578,6 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("PLAYER_REGEN_DISABLED")
 		ef:RegisterEvent("PLAYER_REGEN_ENABLED")
-		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:SetScript("OnEvent", function(_, event, addonName)
 			if event == "ADDON_LOADED" and addonName == DMG_ADDON then
 				if IsEnabled() then
@@ -665,8 +610,6 @@ VT:RegisterSubModule({
 					combatTimerTicker = nil
 				end
 				UpdateAllTimers()
-			elseif event == "GROUP_ROSTER_UPDATE" then
-				RebuildIconCache()
 			end
 		end)
 	end,
