@@ -53,14 +53,7 @@ end
 -- Main slash command: /vt  →  open ValuTools config tab
 ----------------------------------------------------------------
 SLASH_VT1 = "/vt" -- luacheck: ignore 111
-SlashCmdList["VT"] = function()
-	local ACD = LibStub and LibStub("AceConfigDialog-3.0", true)
-	if ACD then
-		ACD:Open("ElvUI", "ValuTools")
-	elseif E.ToggleConfig then
-		E:ToggleConfig()
-	end
-end
+SlashCmdList["VT"] = function() E:ToggleConfig() end
 
 ----------------------------------------------------------------
 -- Debug slash commands
@@ -790,6 +783,78 @@ SlashCmdList["VTLOOT"] = function()
 		end
 	end
 	if not shown then print("  No loot history frame found") end
+end
+
+SLASH_VTBUFF1 = "/vtbuff" -- luacheck: ignore 111
+SlashCmdList["VTBUFF"] = function()
+	print("=== VT BuffReminders Aura Scan (player) ===")
+	-- Scan all buffs on player and print spellID + name
+	local i = 1
+	while true do
+		local aura = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
+		if not aura then break end
+		print(string.format("  [%d] spellID=%s name=%s", i, tostring(aura.spellId), tostring(aura.name)))
+		i = i + 1
+	end
+	if i == 1 then print("  (no player buffs found)") end
+	-- Also show current BuffReminders DB state
+	local db = E.db.ValuTools and E.db.ValuTools.buffReminders
+	if db then print("  buffReminders.enabled=" .. tostring(db.enabled)) end
+end
+
+SLASH_VTCDM21 = "/vtcdm2" -- luacheck: ignore 111
+SlashCmdList["VTCDM2"] = function()
+	print("=== VT CDM2 Frame Research ===")
+	-- Enumerate known CDM global candidates
+	local candidates = {
+		"BuffBarCooldownViewer",
+		"CooldownManagerFrame",
+		"CooldownViewerFrame",
+		"ExternalCooldownViewer",
+		"CooldownTrackedBarsViewer",
+	}
+	for _, name in ipairs(candidates) do
+		local f = _G[name]
+		if f then
+			local ok, t = pcall(function() return f:GetObjectType() end)
+			print(string.format("  %s: EXISTS type=%s", name, tostring(ok and t)))
+			-- Print children
+			local ok2, nc = pcall(function() return select("#", f:GetChildren()) end)
+			if ok2 then
+				print(string.format("    children=%d", nc))
+				local idx = 1
+				for child in select(1, f:EnumerateFramesByType("Frame")) do
+					if idx > 10 then break end
+					local cn = child:GetName() or "(unnamed)"
+					print(string.format("    [%d] %s", idx, cn))
+					idx = idx + 1
+				end
+			end
+		else
+			print("  " .. name .. ": nil")
+		end
+	end
+	-- Also check children of the Cooldown Manager root frame
+	local cmf = _G.CooldownManager
+	if cmf then
+		print("  CooldownManager: EXISTS")
+		local ok, nc = pcall(function() return select("#", cmf:GetChildren()) end)
+		if ok then
+			print("    children=" .. nc)
+			local function PrintChildren(f2, depth)
+				if depth > 3 then return end
+				for _, child in next, { f2:GetChildren() } do
+					local n = child:GetName() or "(unnamed)"
+					local ot = pcall(function() return child:GetObjectType() end) and child:GetObjectType() or "?"
+					print(string.rep("  ", depth + 2) .. n .. " [" .. ot .. "]")
+					if select("#", child:GetChildren()) > 0 then PrintChildren(child, depth + 1) end
+				end
+			end
+			pcall(PrintChildren, cmf, 0)
+		end
+	else
+		print("  _G.CooldownManager: nil")
+	end
 end
 
 ----------------------------------------------------------------
