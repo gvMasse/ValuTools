@@ -777,6 +777,7 @@ VT:RegisterSubModule({
 			elseif event == "PLAYER_ENTERING_WORLD" then
 				C_Timer.After(1, function()
 					if IsEnabled() then
+						SetBlizzardDMEnabled(true)
 						ShowDamageMeter()
 						RefreshAll()
 					end
