@@ -47,13 +47,18 @@ P.ValuTools.cooldownCenter = {
 	utility = CopyTable(ICON_DEFAULTS),
 	buffIcon = CopyTable(ICON_DEFAULTS),
 	trackedBars = CopyTable(BAR_DEFAULTS),
-	externalBars = CopyTable(BAR_DEFAULTS),
+	externalBars = { -- External Defensives (Blizzard ExternalDefensivesFrame) — icon buttons
+		skinIcons = true,
+		iconSize = 0,
+		timerFontSize = 11,
+	},
 }
 
 ----------------------------------------------------------------
 -- Viewer definitions
--- Note: External Defensives appear inside BuffBarCooldownViewer (the bar viewer),
--- not in a separate frame. There is no ExternalCooldownViewer global in 12.x.
+-- ExternalDefensivesFrame is a Blizzard frame separate from the CDM viewers;
+-- it shows buffs cast ON the player by others (Pain Suppression, Rallying Cry, etc).
+-- It is skinned independently via SkinExternalDef / ExtDefSetup below.
 ----------------------------------------------------------------
 local VIEWER_DEFS = {
 	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns", dbKey = "essential", isBar = false },
@@ -87,8 +92,13 @@ local function GetViewerDB(dbKey)
 	if not db then return nil end
 	if not db[dbKey] then
 		-- Lazy-init missing viewer sub-table
-		local isBar = (dbKey == "trackedBars" or dbKey == "externalBars")
-		db[dbKey] = CopyTable(isBar and BAR_DEFAULTS or ICON_DEFAULTS)
+		if dbKey == "trackedBars" then
+			db[dbKey] = CopyTable(BAR_DEFAULTS)
+		elseif dbKey == "externalBars" then
+			db[dbKey] = { skinIcons = true, iconSize = 0, timerFontSize = 11 }
+		else
+			db[dbKey] = CopyTable(ICON_DEFAULTS)
+		end
 	end
 	return db[dbKey]
 end
@@ -97,7 +107,8 @@ end
 -- Viewer anchor frames (ElvUI movers)
 ----------------------------------------------------------------
 local viewerAnchors = {} -- [defName] = anchor frame
-local externalDefSection = nil -- detected External Defensives sub-container within BuffBarCooldownViewer
+local extDefAnchor = nil -- mover anchor for ExternalDefensivesFrame
+local extDefHooked = false -- whether we've already hooked ExternalDefensivesFrame
 
 local function GetAnchorSize(def)
 	local db = GetViewerDB(def.dbKey)
@@ -122,15 +133,16 @@ local function ApplyViewerAnchoring()
 			viewer:SetPoint("CENTER", anchor, "CENTER", 0, 0)
 		end
 	end
-	-- Anchor External Defensives sub-section separately if detected and given its own mover
-	local extAnchor = viewerAnchors["ExternalDef"]
-	if externalDefSection and extAnchor then
-		local db = GetViewerDB("externalBars")
-		local bw = (db and db.barWidth and db.barWidth > 0 and db.barWidth) or 200
-		local bh = (db and db.barHeight and db.barHeight > 0 and db.barHeight) or 20
-		extAnchor:SetSize(bw, bh)
-		externalDefSection:ClearAllPoints()
-		externalDefSection:SetPoint("CENTER", extAnchor, "CENTER", 0, 0)
+	-- Anchor ExternalDefensivesFrame to its own mover anchor
+	if extDefAnchor then
+		local extDef = _G.ExternalDefensivesFrame
+		if extDef then
+			local db = GetViewerDB("externalBars")
+			local sz = (db and db.iconSize and db.iconSize > 0 and db.iconSize) or 30
+			extDefAnchor:SetSize(sz, sz)
+			extDef:ClearAllPoints()
+			extDef:SetPoint("CENTER", extDefAnchor, "CENTER", 0, 0)
+		end
 	end
 end
 
@@ -294,58 +306,84 @@ local function StyleBarTexts(childFrame, db)
 	if bar.Duration then bar.Duration:SetFont(font, db.barTimerFontSize or 11, "OUTLINE") end
 end
 
--- Lazily detect the External Defensives sub-container and create its mover.
--- Called from SkinBarViewer every time so it retries until frames exist.
-local function TryDetectExternalDef(viewer)
-	if externalDefSection then return end
-	for _, child in ipairs({ viewer:GetChildren() }) do
-		if child and not child.Icon and not child.Bar then
-			-- Confirm it contains bar-style children or a pool
-			local hasBarChildren = child.itemFramePool ~= nil
-			if not hasBarChildren then
-				for _, gc in ipairs({ child:GetChildren() }) do
-					if gc and gc.Bar then
-						hasBarChildren = true
-						break
-					end
-				end
-			end
-			if hasBarChildren then
-				externalDefSection = child
-				-- Create a mover for the External Defensives section if not yet done
-				if not viewerAnchors["ExternalDef"] then
-					local db = GetViewerDB("externalBars")
-					local bw = (db and db.barWidth and db.barWidth > 0 and db.barWidth) or 200
-					local bh = (db and db.barHeight and db.barHeight > 0 and db.barHeight) or 20
-					local anchor = CreateFrame("Frame", "VT_CDV_ExternalDef_Anchor", E.UIParent)
-					anchor:SetSize(bw, bh)
-					local px, py = child:GetCenter()
-					if px and py then
-						anchor:SetPoint("CENTER", E.UIParent, "BOTTOMLEFT", px, py)
-					else
-						anchor:SetPoint("CENTER", E.UIParent, "CENTER", 100, 100)
-					end
-					E:CreateMover(anchor, "VTCdvExternalBarsMover", "ValuTools CDM: External Defensives", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
-					viewerAnchors["ExternalDef"] = anchor
-				end
-				-- Hook the section's own frame pool so new external def bars get skinned
-				if child.OnAcquireItemFrame then
-					hooksecurefunc(child, "OnAcquireItemFrame", function(_, frame)
-						if not IsEnabled() then return end
-						local dbExt = GetViewerDB("externalBars")
-						SkinBarFrame(frame, dbExt)
-						if dbExt then StyleBarTexts(frame, dbExt) end
-					end)
-				end
-				break
+----------------------------------------------------------------
+-- External Defensives (Blizzard ExternalDefensivesFrame)
+----------------------------------------------------------------
+local function SkinExternalDef()
+	local extDef = _G.ExternalDefensivesFrame
+	if not extDef then return end
+	local db = GetViewerDB("externalBars")
+	if not db then return end
+
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local sz = db.iconSize and db.iconSize > 0 and db.iconSize
+	local timerSz = db.timerFontSize or 11
+
+	local auraFrames = extDef.auraFrames
+	if not auraFrames then
+		-- Fallback: scan AuraContainer children
+		local container = extDef.AuraContainer
+		if container then
+			auraFrames = {}
+			for _, child in ipairs({ container:GetChildren() }) do
+				if child.Icon then auraFrames[#auraFrames + 1] = child end
 			end
 		end
+	end
+	if not auraFrames then return end
+
+	for _, button in ipairs(auraFrames) do
+		if not button.isAuraAnchor and button.Icon then
+			if db.skinIcons then SkinIcon(button) end
+			if sz then button:SetSize(sz, sz) end
+			if button.Duration then button.Duration:SetFont(font, timerSz, "OUTLINE") end
+		end
+	end
+end
+
+-- Lazily create the mover anchor for ExternalDefensivesFrame and hook it.
+local function ExtDefSetup()
+	local extDef = _G.ExternalDefensivesFrame
+	if not extDef then return end
+
+	if not extDefAnchor then
+		local db = GetViewerDB("externalBars")
+		local sz = (db and db.iconSize and db.iconSize > 0 and db.iconSize) or 30
+		extDefAnchor = CreateFrame("Frame", "VT_CDV_ExternalDef_Anchor", E.UIParent)
+		extDefAnchor:SetSize(sz, sz)
+		local px, py = extDef:GetCenter()
+		if px and py then
+			extDefAnchor:SetPoint("CENTER", E.UIParent, "BOTTOMLEFT", px, py)
+		else
+			extDefAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 300, 0)
+		end
+		E:CreateMover(extDefAnchor, "VTCdvExternalDefsMover", "ValuTools CDM: External Defensives", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+	end
+
+	if not extDefHooked then
+		extDef:HookScript("OnShow", function()
+			if not IsEnabled() then return end
+			C_Timer.After(0, function()
+				if IsEnabled() then
+					SkinExternalDef()
+					ApplyViewerAnchoring()
+				end
+			end)
+		end)
+		if extDef.UpdateGridLayout then
+			hooksecurefunc(extDef, "UpdateGridLayout", function()
+				if not IsEnabled() then return end
+				C_Timer.After(0, function()
+					if IsEnabled() then SkinExternalDef() end
+				end)
+			end)
+		end
+		extDefHooked = true
 	end
 end
 
 local function SkinBarViewer()
 	local db = GetViewerDB("trackedBars")
-	local dbExt = GetViewerDB("externalBars")
 	local viewer = _G["BuffBarCooldownViewer"]
 	if not viewer then return end
 
@@ -362,26 +400,6 @@ local function SkinBarViewer()
 		if child and child.Bar then
 			SkinBarFrame(child, db)
 			if db then StyleBarTexts(child, db) end
-		end
-	end
-
-	-- Detect External Defensives sub-section (retry until frames exist)
-	TryDetectExternalDef(viewer)
-
-	if externalDefSection then
-		-- Skin via pool if available
-		if externalDefSection.itemFramePool then
-			for frame in externalDefSection.itemFramePool:EnumerateActive() do
-				SkinBarFrame(frame, dbExt)
-				if dbExt then StyleBarTexts(frame, dbExt) end
-			end
-		end
-		-- Also scan direct children
-		for _, child in ipairs({ externalDefSection:GetChildren() }) do
-			if child and child.Bar then
-				SkinBarFrame(child, dbExt)
-				if dbExt then StyleBarTexts(child, dbExt) end
-			end
 		end
 	end
 end
@@ -564,7 +582,7 @@ local function RefreshAll()
 	if not IsEnabled() then return end
 	for _, def in ipairs(VIEWER_DEFS) do
 		if not def.isBar then
-			-- Lazily hook viewers that appear after initial load (e.g. ExternalCooldownViewer)
+			-- Lazily hook viewers that appear after initial load
 			if not hookedViewers[def.name] then
 				local v = _G[def.name]
 				if v and v.RefreshLayout then
@@ -583,6 +601,8 @@ local function RefreshAll()
 		end
 	end
 	SkinBarViewer()
+	ExtDefSetup() -- lazy mover creation + hook for ExternalDefensivesFrame
+	SkinExternalDef() -- skin ExternalDefensivesFrame icon buttons
 	ApplyViewerAnchoring()
 end
 
@@ -1057,27 +1077,12 @@ local function MakeExternalBarsGroup(order)
 		name = "External Defensives",
 		inline = true,
 		args = {
-			barHeader = { order = 1, type = "header", name = "External Defensives Bars" },
-			skinBars = {
+			barHeader = { order = 1, type = "header", name = "External Defensives (Blizzard ExternalDefensivesFrame)" },
+			skinIcons = {
 				order = 2,
 				type = "toggle",
-				name = "Skin Bars",
-				desc = "Strip Blizzard overlay textures, replace fill with ElvUI style, and add border.",
-				disabled = isDisabled,
-				get = function()
-					local d = vdb()
-					return d and d.skinBars
-				end,
-				set = function(_, v)
-					local d = vdb()
-					if d then d.skinBars = v end
-					if IsEnabled() then SkinBarViewer() end
-				end,
-			},
-			skinIcons = {
-				order = 3,
-				type = "toggle",
-				name = "Skin Bar Icons",
+				name = "Skin Icons",
+				desc = "Strip Blizzard overlay textures and apply 1px border to external defensive icons.",
 				disabled = isDisabled,
 				get = function()
 					local d = vdb()
@@ -1086,14 +1091,14 @@ local function MakeExternalBarsGroup(order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.skinIcons = v end
-					if IsEnabled() then SkinBarViewer() end
+					if IsEnabled() then SkinExternalDef() end
 				end,
 			},
 			iconSize = {
-				order = 4,
+				order = 3,
 				type = "range",
 				name = "Icon Size",
-				desc = "Override the icon size. 0 = Blizzard default.",
+				desc = "Override icon size in pixels. 0 = Blizzard default.",
 				min = 0,
 				max = 64,
 				step = 0.1,
@@ -1105,82 +1110,30 @@ local function MakeExternalBarsGroup(order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.iconSize = v end
-					if IsEnabled() then SkinBarViewer() end
-				end,
-			},
-			barHeight = {
-				order = 5,
-				type = "range",
-				name = "Bar Height",
-				desc = "Override the height of each bar frame. 0 = Blizzard default.",
-				min = 0,
-				max = 60,
-				step = 0.5,
-				disabled = isDisabled,
-				get = function()
-					local d = vdb()
-					return d and (d.barHeight or 0)
-				end,
-				set = function(_, v)
-					local d = vdb()
-					if d then d.barHeight = v end
-					if IsEnabled() then SkinBarViewer() end
-				end,
-			},
-			barWidth = {
-				order = 6,
-				type = "range",
-				name = "Bar Width",
-				desc = "Override the width of each bar frame. 0 = Blizzard default.",
-				min = 0,
-				max = 400,
-				step = 1,
-				disabled = isDisabled,
-				get = function()
-					local d = vdb()
-					return d and (d.barWidth or 0)
-				end,
-				set = function(_, v)
-					local d = vdb()
-					if d then d.barWidth = v end
-					if IsEnabled() then SkinBarViewer() end
+					if IsEnabled() then
+						SkinExternalDef()
+						ApplyViewerAnchoring()
+					end
 				end,
 			},
 			fontHeader = { order = 10, type = "header", name = "Font Sizes" },
-			barNameFontSize = {
+			timerFontSize = {
 				order = 11,
 				type = "range",
-				name = "Name Text Size",
-				min = 6,
-				max = 24,
-				step = 0.5,
-				disabled = isDisabled,
-				get = function()
-					local d = vdb()
-					return d and (d.barNameFontSize or 11)
-				end,
-				set = function(_, v)
-					local d = vdb()
-					if d then d.barNameFontSize = v end
-					if IsEnabled() then SkinBarViewer() end
-				end,
-			},
-			barTimerFontSize = {
-				order = 12,
-				type = "range",
 				name = "Timer Text Size",
+				desc = "Font size for the duration timer on external defensive icons.",
 				min = 6,
 				max = 24,
 				step = 0.5,
 				disabled = isDisabled,
 				get = function()
 					local d = vdb()
-					return d and (d.barTimerFontSize or 11)
+					return d and (d.timerFontSize or 11)
 				end,
 				set = function(_, v)
 					local d = vdb()
-					if d then d.barTimerFontSize = v end
-					if IsEnabled() then SkinBarViewer() end
+					if d then d.timerFontSize = v end
+					if IsEnabled() then SkinExternalDef() end
 				end,
 			},
 		},
@@ -1239,22 +1192,16 @@ VT:RegisterSubModule({
 			-- Bar viewer: hook OnAcquireItemFrame for newly created bar frames
 			local bv = _G["BuffBarCooldownViewer"]
 			if bv and bv.OnAcquireItemFrame then
-				hooksecurefunc(bv, "OnAcquireItemFrame", function(self, frame)
+				hooksecurefunc(bv, "OnAcquireItemFrame", function(_, frame)
 					if not IsEnabled() then return end
 					local db = GetViewerDB("trackedBars")
 					SkinBarFrame(frame, db)
 					if db then StyleBarTexts(frame, db) end
-					-- Also retry external def detection each time a frame appears
-					TryDetectExternalDef(self)
-					if externalDefSection and externalDefSection.itemFramePool then
-						local dbExt = GetViewerDB("externalBars")
-						for f in externalDefSection.itemFramePool:EnumerateActive() do
-							SkinBarFrame(f, dbExt)
-							if dbExt then StyleBarTexts(f, dbExt) end
-						end
-					end
 				end)
 			end
+
+			-- External Defensives: setup mover + hooks if frame already exists at CDV load time
+			ExtDefSetup()
 
 			-- Hook the top-level settings refresh
 			if CooldownViewerSettings and CooldownViewerSettings.RefreshLayout then
