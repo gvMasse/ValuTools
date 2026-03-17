@@ -895,6 +895,16 @@ local function TryInstallCombatTextHook()
 	if origAddMsg then
 		origCombatTextAddMessage = origAddMsg
 		_G.CombatText_AddMessage = function(text, scrollFn, r, g, b, ...) -- luacheck: ignore 111 122
+			-- Inline CLUE check: works regardless of handler registration order.
+			-- When CombatText calls CombatText_AddMessage from within its own CLUE
+			-- handler, CombatLogGetCurrentEventInfo() returns the current event data.
+			-- Table lookup with a potentially-secret spellID key is safe; the stored
+			-- value (plain true) is not tainted.
+			local cok, _, subEvent, _, _, _, _, _, _, _, _, _, spellID = pcall(CombatLogGetCurrentEventInfo)
+			if cok and subEvent == "SPELL_PERIODIC_DAMAGE" and STAGGER_SPELLS[spellID] then
+				return -- suppress stagger FCT
+			end
+			-- Fallback: time window set by our clueFrame handler
 			if GetTime() < staggerSuppressUntil then return end
 			return origAddMsg(text, scrollFn, r, g, b, ...)
 		end

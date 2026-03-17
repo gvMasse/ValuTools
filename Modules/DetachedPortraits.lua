@@ -152,6 +152,26 @@ local function RefreshOverlay(unit)
 		return
 	end
 
+	-- Priority 0: active cast / channel (highest — overrides form/spec icons).
+	-- Checking here ensures that UPDATE_SHAPESHIFT_FORM or similar events fired
+	-- while the unit is channeling do NOT replace the cast overlay.
+	if db.showCastIcon then
+		local castSpellID
+		local ok1, _, _, _, _, _, _, _, _, sid1 = pcall(UnitCastingInfo, unit)
+		if ok1 and sid1 ~= nil then castSpellID = sid1 end
+		if not castSpellID then
+			local ok2, _, _, _, _, _, _, _, sid2 = pcall(UnitChannelInfo, unit)
+			if ok2 and sid2 ~= nil then castSpellID = sid2 end
+		end
+		if castSpellID then
+			local tex = GetSpellIconTexByID(castSpellID)
+			if tex ~= nil then
+				ShowOverlay(unit, tex, false)
+				return
+			end
+		end
+	end
+
 	if unit == "player" then
 		-- Priority 1: stance / form icon
 		if db.showStanceIcon then
