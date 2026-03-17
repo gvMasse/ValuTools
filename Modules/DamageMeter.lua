@@ -264,10 +264,14 @@ local function ApplyEntryIcon(entry)
 		end
 	end
 	if not texSet and entry.classFilename then
-		local ok = pcall(icon.SetAtlas, icon, "classicon-" .. entry.classFilename:lower())
-		if ok then
-			pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)
-			texSet = true
+		-- pcall string.lower separately: classFilename is usually plain but guard for taint
+		local lok, cfLower = pcall(string.lower, entry.classFilename)
+		if lok and cfLower then
+			local ok = pcall(icon.SetAtlas, icon, "classicon-" .. cfLower)
+			if ok then
+				pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)
+				texSet = true
+			end
 		end
 	end
 	if texSet then
@@ -321,7 +325,24 @@ local function SkinEntry(entry)
 		HideFrame(sb.Time)
 
 		local nameFS = sb.Name
-		if nameFS and nameFS.SetFont then nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
+		if nameFS and nameFS.SetFont then
+			nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE")
+			-- Hook SetText to strip the "N. " rank prefix Blizzard prepends to names.
+			-- issecretvalue (WoW 12.x) guards against tainted strings from secure code.
+			if not nameFS.vtRankStripHooked then
+				nameFS.vtRankStripHooked = true
+				hooksecurefunc(nameFS, "SetText", function(self, text)
+					if self.vtStripping then return end
+					if issecretvalue and issecretvalue(text) then return end -- luacheck: ignore 113
+					local rest = string.match(text, "^%d+%.%s+(.+)$")
+					if rest then
+						self.vtStripping = true
+						self:SetText(rest)
+						self.vtStripping = false
+					end
+				end)
+			end
+		end
 
 		local valFS = sb.Value
 		if valFS and valFS.SetFont then
@@ -375,6 +396,31 @@ local function SkinEntry(entry)
 	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
 
 	ApplyEntryIcon(entry)
+
+	-- Tooltip on hover: show player name (rank stripped) and class.
+	if not entry.vtTooltipHooked then
+		entry.vtTooltipHooked = true
+		entry:HookScript("OnEnter", function(self)
+			if not IsEnabled() then return end
+			pcall(function()
+				GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
+				local esb = self.StatusBar
+				if esb and esb.Name then
+					local text = esb.Name:GetText()
+					if text ~= nil and (not issecretvalue or not issecretvalue(text)) then -- luacheck: ignore 113
+						local nameOnly = string.match(text, "^%d+%.%s+(.+)$") or text
+						GameTooltip:AddLine(nameOnly, 1, 1, 1)
+					end
+				end
+				if self.classFilename then
+					local ok, cls = pcall(string.lower, self.classFilename)
+					if ok and cls then GameTooltip:AddLine(cls:sub(1, 1):upper() .. cls:sub(2), 0.6, 0.6, 1) end
+				end
+				GameTooltip:Show()
+			end)
+		end)
+		entry:HookScript("OnLeave", function() pcall(GameTooltip.Hide, GameTooltip) end)
+	end
 end
 
 ----------------------------------------------------------------
@@ -494,18 +540,22 @@ end
 local function SkinDropdown(btn, symbol)
 	if not btn then return end
 	if not btn.vtSkinned then
-		-- Hide all Blizzard textures
+		-- Hide all Blizzard textures and FontStrings via GetRegions()
 		for _, region in ipairs({ btn:GetRegions() }) do
 			pcall(function()
 				if region:IsObjectType("Texture") then region:SetAlpha(0) end
 			end)
 		end
-		-- Hide Blizzard label text (FontString regions + known child fields)
 		for _, region in ipairs({ btn:GetRegions() }) do
 			pcall(function()
 				if region:IsObjectType("FontString") then region:SetAlpha(0) end
 			end)
 		end
+		-- Also clear standard Button textures (not always in GetRegions)
+		pcall(btn.SetNormalTexture, btn, "")
+		pcall(btn.SetHighlightTexture, btn, "")
+		pcall(btn.SetPushedTexture, btn, "")
+		pcall(btn.SetDisabledTexture, btn, "")
 		if btn.Text then pcall(btn.Text.SetAlpha, btn.Text, 0) end
 		if btn.ButtonText then pcall(btn.ButtonText.SetAlpha, btn.ButtonText, 0) end
 		if btn.Background then btn.Background:SetAlpha(0) end
@@ -526,16 +576,20 @@ local function SkinDropdown(btn, symbol)
 		local db = GetDB()
 		local btnSz = math.max(16, (db and db.buttonSize) or 20)
 		local fontSz = math.max(10, btnSz - 2) -- slightly smaller than button to avoid clipping
-		-- Arial Narrow has coverage for Math/Geometric Unicode (≡ ◉ ⚙) unlike FRIZQT__
+		-- Arial Narrow covers Math Operators (≡ U+2261) and basic Geometric Shapes (■ ● ▲).
+		-- Black Diamond (◆ U+25C6) is NOT in WoW's ARIALN subset — shows as a white tofu box.
 		local font = "Fonts\\ARIALN.TTF"
 		if not btn.vtSymbolFS then
 			local fs = btn:CreateFontString(nil, "OVERLAY", nil, 7)
 			fs:SetFont(font, fontSz, "OUTLINE")
 			fs:SetText(symbol)
 			fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
+			fs:SetAlpha(1)
 			btn.vtSymbolFS = fs
 		else
 			btn.vtSymbolFS:SetFont(font, fontSz, "OUTLINE")
+			btn.vtSymbolFS:SetText(symbol)
+			btn.vtSymbolFS:SetAlpha(1)
 		end
 	end
 end
@@ -741,12 +795,11 @@ local function SkinSessionWindow(win)
 		if db.skinHeader and win.Header then win.Header:SetAlpha(0) end
 
 		if db.skinHeader then
-			-- ≡ (U+2261, Math Operators) + ● ◆ (U+25CF/25C6, Geometric Shapes)
-			-- Geometric Shapes render reliably in ARIALN.TTF; Math Circled operators
-			-- (⊙ ⊕ U+2299/2295) appear as white boxes in that font.
+			-- ≡ (U+2261) ● (U+25CF) ■ (U+25A0) — confirmed in WoW's ARIALN.TTF.
+			-- ◆ (U+25C6) is NOT present; replaced with ■ to avoid tofu-box rendering.
 			SkinDropdown(win.DamageMeterTypeDropdown, "≡")
 			SkinDropdown(win.SessionDropdown, "●")
-			SkinDropdown(win.SettingsDropdown, "◆")
+			SkinDropdown(win.SettingsDropdown, "■")
 			HookDropdownMenuOpens(win.DamageMeterTypeDropdown)
 			HookDropdownMenuOpens(win.SessionDropdown)
 			HookDropdownMenuOpens(win.SettingsDropdown)
@@ -1099,7 +1152,7 @@ VT:RegisterSubModule({
 							dm:ForEachSessionWindow(function(win)
 								SkinDropdown(win.DamageMeterTypeDropdown, "≡")
 								SkinDropdown(win.SessionDropdown, "●")
-								SkinDropdown(win.SettingsDropdown, "◆")
+								SkinDropdown(win.SettingsDropdown, "■")
 								LayoutHeaderButtons(win)
 							end)
 						end
