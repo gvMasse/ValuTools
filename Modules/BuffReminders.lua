@@ -34,7 +34,7 @@ local function CountPoisonsByType(poisons)
 	for _, id in ipairs(poisons) do
 		if IsPlayerSpell(id) then
 			known = known + 1
-			local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", id)
+			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", id)
 			if ok and data ~= nil then
 				active = active + 1
 			elseif not firstMissing then
@@ -754,15 +754,16 @@ local function HasBuff(unit, def)
 		local hasEnchant = (mhHas and mhID == def.enchantID) or (ohHas and ohID == def.enchantID)
 		if not hasEnchant then return false end
 		for _, id in ipairs(buffIDs) do
-			local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id, "HELPFUL")
+			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
 			if ok and data ~= nil then return true end
 		end
 		return false
 	end
 
-	-- Player: use GetAuraDataBySpellID with explicit HELPFUL filter
+	-- Player: use GetUnitAuraBySpellID (same as reference BuffReminders; GetAuraDataBySpellID
+	-- may not exist / behaves differently in WoW 12.x)
 	for _, id in ipairs(buffIDs) do
-		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, id, "HELPFUL")
+		local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
 		if ok and data ~= nil then return true end
 	end
 
@@ -799,7 +800,7 @@ local function HasConsumable(def)
 	-- In combat, non-whitelisted IDs return nil — skip to avoid false "missing" reminders.
 	if def.spellID and #def.spellID > 0 and not (inCombat and not IsIDsCombatSafe(def.spellID)) then
 		for _, id in ipairs(def.spellID) do
-			local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", id, "HELPFUL")
+			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", id)
 			if ok and data ~= nil then return true end
 		end
 	end
@@ -914,7 +915,7 @@ local function CheckBuff(def)
 
 		if def.excludeIfBuff then
 			for _, buffID in ipairs(def.excludeIfBuff) do
-				local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", buffID)
+				local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", buffID)
 				if ok and data then return true, false end -- buff present → no pet needed
 			end
 		end
@@ -940,7 +941,7 @@ local function CheckBuff(def)
 
 	-- casterBuffId: check this combat-accessible buff on the player as a fallback
 	if def.casterBuffId and not anyHas then
-		local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellID, "player", def.casterBuffId)
+		local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", def.casterBuffId)
 		if ok and data ~= nil then anyHas = true end
 	end
 
@@ -970,6 +971,22 @@ local function CheckConsumable(def)
 			if cls == def.casterClass then found = true end
 		end)
 		if not found then return false, false end
+	end
+
+	-- During combat/encounters, icon scans (buffIconID) and non-whitelisted aura checks
+	-- are restricted and return nil — indistinguishable from "missing". Don't show these
+	-- consumables during combat to avoid permanent false reminders. (Matches reference approach.)
+	-- Weapon enchant and inventory checks (checkWeaponEnchant/checkWeaponEnchantOH/itemID)
+	-- are always safe and bypass this gate.
+	if inCombat then
+		local safeAlways = def.checkWeaponEnchant or def.checkWeaponEnchantOH or def.itemID
+		if not safeAlways then
+			local hasIconCheck = def.buffIconID ~= nil
+			local hasUnsafeSpell = def.spellID and #def.spellID > 0 and not IsIDsCombatSafe(def.spellID)
+			if hasIconCheck or hasUnsafeSpell then
+				return false, false -- hide during combat; can't safely query
+			end
+		end
 	end
 
 	return true, not HasConsumable(def)

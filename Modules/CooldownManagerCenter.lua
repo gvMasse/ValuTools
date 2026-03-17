@@ -328,6 +328,15 @@ local function TryDetectExternalDef(viewer)
 					E:CreateMover(anchor, "VTCdvExternalBarsMover", "ValuTools CDM: External Defensives", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 					viewerAnchors["ExternalDef"] = anchor
 				end
+				-- Hook the section's own frame pool so new external def bars get skinned
+				if child.OnAcquireItemFrame then
+					hooksecurefunc(child, "OnAcquireItemFrame", function(_, frame)
+						if not IsEnabled() then return end
+						local dbExt = GetViewerDB("externalBars")
+						SkinBarFrame(frame, dbExt)
+						if dbExt then StyleBarTexts(frame, dbExt) end
+					end)
+				end
 				break
 			end
 		end

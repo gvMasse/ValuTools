@@ -848,7 +848,14 @@ end
 
 local function MakeStaggerWrapper(origFn)
 	return function(self, event, ...)
-		if event == "COMBAT_TEXT_UPDATE" and GetTime() < staggerSuppressUntil then return end
+		if event == "COMBAT_LOG_EVENT_UNFILTERED" then
+			local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+			if subEvent == "SPELL_PERIODIC_DAMAGE" and STAGGER_SPELLS[spellID] and destGUID == UnitGUID("player") then
+				return -- block stagger CLUE before Blizzard creates the FCT entry
+			end
+		elseif event == "COMBAT_TEXT_UPDATE" and GetTime() < staggerSuppressUntil then
+			return
+		end
 		return origFn(self, event, ...)
 	end
 end
