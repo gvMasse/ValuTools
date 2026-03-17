@@ -847,14 +847,12 @@ UpdateMonkStagger = function()
 end
 
 local function MakeStaggerWrapper(origFn)
+	-- Our clueFrame fires before CombatText (reordered at hook-install time), so
+	-- staggerSuppressUntil is already set when this wrapper runs for the same event.
+	-- No CombatLogGetCurrentEventInfo() here — avoids tainted-value errors in WoW 12.x.
 	return function(self, event, ...)
-		if event == "COMBAT_LOG_EVENT_UNFILTERED" then
-			local _, subEvent, _, _, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-			if subEvent == "SPELL_PERIODIC_DAMAGE" and STAGGER_SPELLS[spellID] and destGUID == UnitGUID("player") then
-				return -- block stagger CLUE before Blizzard creates the FCT entry
-			end
-		elseif event == "COMBAT_TEXT_UPDATE" and GetTime() < staggerSuppressUntil then
-			return
+		if event == "COMBAT_LOG_EVENT_UNFILTERED" and GetTime() < staggerSuppressUntil then
+			return -- suppress: stagger was detected by our clueFrame handler (fired first)
 		end
 		return origFn(self, event, ...)
 	end
@@ -862,6 +860,17 @@ end
 
 local function TryInstallCombatTextHook()
 	if combatTextHookDone then return end
+
+	-- Reorder CLUE dispatch: unregister CombatText then re-register it so our clueFrame
+	-- fires FIRST for the same CLUE event, ensuring staggerSuppressUntil is set before
+	-- any CombatText_AddMessage wrapper or wrapped OnEvent handler runs.
+	do
+		local ct = _G.CombatText -- luacheck: ignore 113
+		if ct then
+			pcall(ct.UnregisterEvent, ct, "COMBAT_LOG_EVENT_UNFILTERED")
+			pcall(ct.RegisterEvent, ct, "COMBAT_LOG_EVENT_UNFILTERED")
+		end
+	end
 
 	-- Method 1: _G.CombatText_OnEvent global (older WoW)
 	local fnGlobal = _G.CombatText_OnEvent -- luacheck: ignore 113
@@ -895,16 +904,8 @@ local function TryInstallCombatTextHook()
 	if origAddMsg then
 		origCombatTextAddMessage = origAddMsg
 		_G.CombatText_AddMessage = function(text, scrollFn, r, g, b, ...) -- luacheck: ignore 111 122
-			-- Inline CLUE check: works regardless of handler registration order.
-			-- When CombatText calls CombatText_AddMessage from within its own CLUE
-			-- handler, CombatLogGetCurrentEventInfo() returns the current event data.
-			-- Table lookup with a potentially-secret spellID key is safe; the stored
-			-- value (plain true) is not tainted.
-			local cok, _, subEvent, _, _, _, _, _, _, _, _, _, spellID = pcall(CombatLogGetCurrentEventInfo)
-			if cok and subEvent == "SPELL_PERIODIC_DAMAGE" and STAGGER_SPELLS[spellID] then
-				return -- suppress stagger FCT
-			end
-			-- Fallback: time window set by our clueFrame handler
+			-- staggerSuppressUntil is set by our clueFrame CLUE handler which fires
+			-- BEFORE CombatText due to the dispatch reordering done above.
 			if GetTime() < staggerSuppressUntil then return end
 			return origAddMsg(text, scrollFn, r, g, b, ...)
 		end

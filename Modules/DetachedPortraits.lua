@@ -247,7 +247,12 @@ local function OnCastStart(unit, spellID)
 	if tex ~= nil then ShowOverlay(unit, tex, false) end
 end
 
-local function OnCastEnd(unit) RefreshOverlay(unit) end
+local function OnCastEnd(unit)
+	-- Defer by one frame: in WoW 12.x, UNIT_SPELLCAST_STOP can fire before
+	-- UnitCastingInfo/UnitChannelInfo clears its state, causing the overlay to
+	-- remain stuck. By the next OnUpdate tick the cast state is definitively gone.
+	C_Timer.After(0, function() RefreshOverlay(unit) end)
+end
 
 ----------------------------------------------------------------
 -- Anchor show / hide
@@ -361,6 +366,7 @@ VT:RegisterSubModule({
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "target")
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player", "target")
 		ef:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player", "target")
+		ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED_QUIET", "player", "target")
 		-- Channel and empower events registered separately (multi-unit may silently fail in 12.x)
 		for _, u in ipairs({ "player", "target" }) do
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", u)
