@@ -51,6 +51,7 @@ P.ValuTools.cooldownCenter = {
 		skinIcons = true,
 		iconSize = 0,
 		timerFontSize = 11,
+		timerFontColor = { r = 1, g = 1, b = 1 },
 	},
 }
 
@@ -95,7 +96,7 @@ local function GetViewerDB(dbKey)
 		if dbKey == "trackedBars" then
 			db[dbKey] = CopyTable(BAR_DEFAULTS)
 		elseif dbKey == "externalBars" then
-			db[dbKey] = { skinIcons = true, iconSize = 0, timerFontSize = 11 }
+			db[dbKey] = { skinIcons = true, iconSize = 0, timerFontSize = 11, timerFontColor = { r = 1, g = 1, b = 1 } }
 		else
 			db[dbKey] = CopyTable(ICON_DEFAULTS)
 		end
@@ -133,15 +134,16 @@ local function ApplyViewerAnchoring()
 			viewer:SetPoint("CENTER", anchor, "CENTER", 0, 0)
 		end
 	end
-	-- Anchor ExternalDefensivesFrame to its own mover anchor
+	-- Anchor ExternalDefensivesFrame to its own mover anchor.
+	-- Anchor TOPLEFT→TOPLEFT so the mover represents the start of the icon grid.
 	if extDefAnchor then
 		local extDef = _G.ExternalDefensivesFrame
 		if extDef then
 			local db = GetViewerDB("externalBars")
-			local sz = (db and db.iconSize and db.iconSize > 0 and db.iconSize) or 30
+			local sz = (db and db.iconSize and db.iconSize > 0 and db.iconSize) or 32
 			extDefAnchor:SetSize(sz, sz)
 			extDef:ClearAllPoints()
-			extDef:SetPoint("CENTER", extDefAnchor, "CENTER", 0, 0)
+			extDef:SetPoint("TOPLEFT", extDefAnchor, "TOPLEFT", 0, 0)
 		end
 	end
 end
@@ -332,11 +334,20 @@ local function SkinExternalDef()
 	end
 	if not auraFrames then return end
 
+	local timerColor = db.timerFontColor
 	for _, button in ipairs(auraFrames) do
 		if not button.isAuraAnchor and button.Icon then
 			if db.skinIcons then SkinIcon(button) end
-			if sz then button:SetSize(sz, sz) end
-			if button.Duration then button.Duration:SetFont(font, timerSz, "OUTLINE") end
+			if sz then
+				button:SetSize(sz, sz)
+				-- Also resize the Icon texture so it fills the resized button
+				button.Icon:ClearAllPoints()
+				button.Icon:SetAllPoints(button)
+			end
+			if button.Duration then
+				button.Duration:SetFont(font, timerSz, "OUTLINE")
+				if timerColor then button.Duration:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1) end
+			end
 		end
 	end
 end
@@ -1116,11 +1127,11 @@ local function MakeExternalBarsGroup(order)
 					end
 				end,
 			},
-			fontHeader = { order = 10, type = "header", name = "Font Sizes" },
+			fontHeader = { order = 10, type = "header", name = "Timer Text" },
 			timerFontSize = {
 				order = 11,
 				type = "range",
-				name = "Timer Text Size",
+				name = "Timer Size",
 				desc = "Font size for the duration timer on external defensive icons.",
 				min = 6,
 				max = 24,
@@ -1133,6 +1144,25 @@ local function MakeExternalBarsGroup(order)
 				set = function(_, v)
 					local d = vdb()
 					if d then d.timerFontSize = v end
+					if IsEnabled() then SkinExternalDef() end
+				end,
+			},
+			timerFontColor = {
+				order = 12,
+				type = "color",
+				name = "Timer Color",
+				hasAlpha = false,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					local c = d and d.timerFontColor or { r = 1, g = 1, b = 1 }
+					return c.r, c.g, c.b
+				end,
+				set = function(_, r, g, b)
+					local d = vdb()
+					if not d then return end
+					d.timerFontColor = d.timerFontColor or {}
+					d.timerFontColor.r, d.timerFontColor.g, d.timerFontColor.b = r, g, b
 					if IsEnabled() then SkinExternalDef() end
 				end,
 			},
