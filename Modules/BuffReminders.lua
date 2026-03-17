@@ -1295,10 +1295,15 @@ VT:RegisterSubModule({
 		local brLogFrame = CreateFrame("Frame")
 		brLogFrame:RegisterEvent("ENCOUNTER_START")
 		brLogFrame:RegisterEvent("ENCOUNTER_END")
-		-- COMBAT_LOG_EVENT_UNFILTERED registration is deferred by one tick to escape
-		-- any tainted execution context that may exist during ElvUI init. Registering
-		-- synchronously at init can trigger ADDON_ACTION_FORBIDDEN in WoW 12.x.
-		C_Timer.After(0, function() brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") end)
+		-- COMBAT_LOG_EVENT_UNFILTERED registration is deferred until PLAYER_ENTERING_WORLD
+		-- to guarantee a clean (untainted) execution context. C_Timer.After(0) can still
+		-- run tainted during ElvUI init and triggers ADDON_ACTION_FORBIDDEN in WoW 12.x.
+		local brPewFrame = CreateFrame("Frame")
+		brPewFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+		brPewFrame:SetScript("OnEvent", function(self)
+			self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+			brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+		end)
 		brLogFrame:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
 				if event == "ENCOUNTER_START" then
