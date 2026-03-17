@@ -59,8 +59,8 @@ end
 ----------------------------------------------------------------
 -- Parse a single value that may have K/M/B suffix and commas: "400 K", "1.2M", "4,624"
 local function ParseDMValue(s)
-	s = tostring(s):gsub(",", ""):gsub("%s+", "")
-	local num, suffix = s:match("^([%d%.]+)([KMBkmb]?)$")
+	s = string.gsub(string.gsub(tostring(s), ",", ""), "%s+", "")
+	local num, suffix = string.match(s, "^([%d%.]+)([KMBkmb]?)$")
 	if not num then return nil end
 	local base = tonumber(num)
 	if not base then return nil end
@@ -92,7 +92,7 @@ end
 local function FormatDMNumber(s)
 	if type(s) ~= "string" then return s end
 	-- Try compound: "mainPart (parenPart)"
-	local mainPart, parenPart = s:match("^(.-)%s*%(([^)]+)%)%s*$")
+	local mainPart, parenPart = string.match(s, "^(.-)%s*%(([^)]+)%)%s*$")
 	if mainPart and parenPart then
 		local mainVal = ParseDMValue(mainPart)
 		local parenVal = ParseDMValue(parenPart)
@@ -235,10 +235,10 @@ local function ApplyEntryIcon(entry)
 		icon:SetSize(sz, sz)
 		icon:SetPoint("CENTER", border, "CENTER", 0, 0)
 		sb.vtClassIcon = icon
-		-- Offset name and value text beyond the border
+		-- Offset name and value text beyond the border; TOPLEFT so text top-aligns with icon
 		if sb.Name then
 			sb.Name:ClearAllPoints()
-			sb.Name:SetPoint("LEFT", border, "RIGHT", 3, 0)
+			sb.Name:SetPoint("TOPLEFT", border, "TOPRIGHT", 3, 0)
 			sb.Name:SetJustifyH("LEFT")
 		end
 		if sb.Value then
@@ -345,9 +345,22 @@ local function SkinEntry(entry)
 		end
 	end
 
-	-- Hide ranking/position number via known fields (avoids secret-string taint from GetText/tonumber)
-	if entry.Position then entry.Position:SetAlpha(0) end
-	if entry.Rank then entry.Rank:SetAlpha(0) end
+	-- Hide ranking/position number persistently (entries are recycled — must re-hide every call)
+	local function HideRankFrame(f)
+		if not f then return end
+		pcall(f.Hide, f)
+		pcall(f.SetAlpha, f, 0)
+		if not f.vtHideRankHooked then
+			f.vtHideRankHooked = true
+			pcall(f.HookScript, f, "OnShow", function(self)
+				self:Hide()
+				self:SetAlpha(0)
+			end)
+		end
+	end
+	for _, field in ipairs({ "Position", "Rank", "RankText", "PositionText", "RankFrame" }) do
+		HideRankFrame(entry[field])
+	end
 
 	-- Add 1px bottom border on each bar for separation
 	if sb and not entry.vtBarSep then
@@ -505,7 +518,8 @@ local function SkinDropdown(btn, symbol)
 		local db = GetDB()
 		local btnSz = math.max(16, (db and db.buttonSize) or 20)
 		local fontSz = math.max(10, btnSz - 2) -- slightly smaller than button to avoid clipping
-		local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+		-- Arial Narrow has coverage for Math/Geometric Unicode (≡ ◉ ⚙) unlike FRIZQT__
+		local font = "Fonts\\ARIALN.TTF"
 		if not btn.vtSymbolFS then
 			local fs = btn:CreateFontString(nil, "OVERLAY", nil, 7)
 			fs:SetFont(font, fontSz, "OUTLINE")
@@ -719,9 +733,10 @@ local function SkinSessionWindow(win)
 		if db.skinHeader and win.Header then win.Header:SetAlpha(0) end
 
 		if db.skinHeader then
+			-- ≡ ⊙ ⊕ (U+2261/2299/2295) — all in Math Operators, covered by ARIALN.TTF
 			SkinDropdown(win.DamageMeterTypeDropdown, "≡")
-			SkinDropdown(win.SessionDropdown, "◉")
-			SkinDropdown(win.SettingsDropdown, "⚙")
+			SkinDropdown(win.SessionDropdown, "⊙")
+			SkinDropdown(win.SettingsDropdown, "⊕")
 			HookDropdownMenuOpens(win.DamageMeterTypeDropdown)
 			HookDropdownMenuOpens(win.SessionDropdown)
 			HookDropdownMenuOpens(win.SettingsDropdown)
@@ -1056,7 +1071,7 @@ VT:RegisterSubModule({
 					order = 23,
 					type = "range",
 					name = "Button Symbol Size",
-					desc = "Font size of the ⚙ ◉ ≡ symbols on the header dropdown buttons.",
+					desc = "Font size of the ⊕ ⊙ ≡ symbols on the header dropdown buttons.",
 					min = 8,
 					max = 30,
 					step = 1,
@@ -1072,8 +1087,8 @@ VT:RegisterSubModule({
 						if dm then
 							dm:ForEachSessionWindow(function(win)
 								SkinDropdown(win.DamageMeterTypeDropdown, "≡")
-								SkinDropdown(win.SessionDropdown, "◉")
-								SkinDropdown(win.SettingsDropdown, "⚙")
+								SkinDropdown(win.SessionDropdown, "⊙")
+								SkinDropdown(win.SettingsDropdown, "⊕")
 								LayoutHeaderButtons(win)
 							end)
 						end
