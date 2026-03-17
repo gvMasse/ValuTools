@@ -117,7 +117,7 @@ local headerTimers = {} -- [win] = FontString for timer
 local function FormatCombatTime()
 	if combatStart == 0 then return "" end
 	local elapsed = math.floor(GetTime() - combatStart)
-	return string.format("%d:%02d", math.floor(elapsed / 60), elapsed % 60)
+	return string.format("[%d:%02d]", math.floor(elapsed / 60), elapsed % 60)
 end
 
 local function UpdateAllTimers()
@@ -511,7 +511,15 @@ local function SkinDropdown(btn, symbol)
 		if btn.Background then btn.Background:SetAlpha(0) end
 		if btn.backdropFrame then btn.backdropFrame:SetAlpha(0) end
 		if btn.Arrow then btn.Arrow:SetAlpha(0) end
-		if btn.Icon then btn.Icon:SetAlpha(0) end
+		if btn.Icon then
+			btn.Icon:SetAlpha(0)
+			-- Blizzard re-shows the Icon texture when the selected data type changes;
+			-- use a persistent hook to keep it hidden.
+			if not btn.vtIconHideHooked then
+				btn.vtIconHideHooked = true
+				pcall(btn.Icon.HookScript, btn.Icon, "OnShow", function(self) self:SetAlpha(0) end)
+			end
+		end
 		btn.vtSkinned = true
 	end
 	if symbol then
@@ -733,10 +741,12 @@ local function SkinSessionWindow(win)
 		if db.skinHeader and win.Header then win.Header:SetAlpha(0) end
 
 		if db.skinHeader then
-			-- ≡ ⊙ ⊕ (U+2261/2299/2295) — all in Math Operators, covered by ARIALN.TTF
+			-- ≡ (U+2261, Math Operators) + ● ◆ (U+25CF/25C6, Geometric Shapes)
+			-- Geometric Shapes render reliably in ARIALN.TTF; Math Circled operators
+			-- (⊙ ⊕ U+2299/2295) appear as white boxes in that font.
 			SkinDropdown(win.DamageMeterTypeDropdown, "≡")
-			SkinDropdown(win.SessionDropdown, "⊙")
-			SkinDropdown(win.SettingsDropdown, "⊕")
+			SkinDropdown(win.SessionDropdown, "●")
+			SkinDropdown(win.SettingsDropdown, "◆")
 			HookDropdownMenuOpens(win.DamageMeterTypeDropdown)
 			HookDropdownMenuOpens(win.SessionDropdown)
 			HookDropdownMenuOpens(win.SettingsDropdown)
@@ -751,11 +761,12 @@ local function SkinSessionWindow(win)
 		local mainSB = win.GetScrollBox and win:GetScrollBox()
 		if mainSB then
 			SkinScrollBox(mainSB)
-			-- Force scrollbox to fill the body area exactly (zero out any window insets)
+			-- Force scrollbox to fill the body area. Inset 1px from left/right so
+			-- bars don't overlap the 1px border lines on either side.
 			pcall(function()
 				mainSB:ClearAllPoints()
-				mainSB:SetPoint("TOPLEFT", win, "TOPLEFT", 0, -HEADER_H)
-				mainSB:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0)
+				mainSB:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -HEADER_H)
+				mainSB:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -1, 0)
 			end)
 		end
 
@@ -1087,8 +1098,8 @@ VT:RegisterSubModule({
 						if dm then
 							dm:ForEachSessionWindow(function(win)
 								SkinDropdown(win.DamageMeterTypeDropdown, "≡")
-								SkinDropdown(win.SessionDropdown, "⊙")
-								SkinDropdown(win.SettingsDropdown, "⊕")
+								SkinDropdown(win.SessionDropdown, "●")
+								SkinDropdown(win.SettingsDropdown, "◆")
 								LayoutHeaderButtons(win)
 							end)
 						end
