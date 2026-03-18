@@ -23,5 +23,4 @@ Modules/BossBannerHider.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
 Modules/BuffReminders.lua
-Modules/DamageMeter.lua
 
