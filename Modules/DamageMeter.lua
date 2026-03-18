@@ -988,17 +988,7 @@ local function SkinSessionWindow(win)
 		end
 
 		local mainSB = win.GetScrollBox and win:GetScrollBox()
-		if mainSB then
-			SkinScrollBox(mainSB)
-			-- Force scrollbox to fill the body area. Inset 1px from left/right so
-			-- bars don't overlap the 1px border lines on either side.
-			pcall(function()
-				mainSB:ClearAllPoints()
-				-- Start 1px below the divider line so the first bar does not clip it
-				mainSB:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -(HEADER_H + 1))
-				mainSB:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -1, 0)
-			end)
-		end
+		if mainSB then SkinScrollBox(mainSB) end
 
 		if win.ForEachEntryFrame then win:ForEachEntryFrame(SkinEntry) end
 

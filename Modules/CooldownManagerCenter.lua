@@ -50,7 +50,7 @@ P.ValuTools.cooldownCenter = {
 	externalBars = { -- External Defensives (Blizzard ExternalDefensivesFrame) — icon buttons
 		skinIcons = true,
 		iconSize = 0,
-		moverCorner = "TOPLEFT", -- which corner of ExtDef the mover anchor attaches to
+		moverCorner = "BOTTOMLEFT", -- which corner of ExtDef the mover anchor attaches to
 		timerFontSize = 11,
 		timerFontColor = { r = 1, g = 1, b = 1 },
 		timerAnchor = "CENTER",
@@ -100,7 +100,7 @@ local function GetViewerDB(dbKey)
 		if dbKey == "trackedBars" then
 			db[dbKey] = CopyTable(BAR_DEFAULTS)
 		elseif dbKey == "externalBars" then
-			db[dbKey] = { skinIcons = true, iconSize = 0, moverCorner = "TOPLEFT", timerFontSize = 11, timerFontColor = { r = 1, g = 1, b = 1 } }
+			db[dbKey] = { skinIcons = true, iconSize = 0, moverCorner = "BOTTOMLEFT", timerFontSize = 11, timerFontColor = { r = 1, g = 1, b = 1 } }
 		else
 			db[dbKey] = CopyTable(ICON_DEFAULTS)
 		end

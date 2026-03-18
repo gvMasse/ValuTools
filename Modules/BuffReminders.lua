@@ -1312,17 +1312,17 @@ VT:RegisterSubModule({
 		anchorFrame:Hide()
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover", "ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
-		-- BR slot (always first)
-		local brSlot = { isBR = true, frame = CreateIconFrame(anchorFrame) }
-		brSlot.frame:Hide()
-		iconSlots[#iconSlots + 1] = brSlot
-
 		-- One slot per buff def
 		for _, def in ipairs(BUFF_DEFS) do
 			local slot = { key = def.key, frame = CreateIconFrame(anchorFrame) }
 			slot.frame:Hide()
 			iconSlots[#iconSlots + 1] = slot
 		end
+
+		-- BR slot last so it appears at the end of the icon row, not first
+		local brSlot = { isBR = true, frame = CreateIconFrame(anchorFrame) }
+		brSlot.frame:Hide()
+		iconSlots[#iconSlots + 1] = brSlot
 
 		-- brLogFrame is created at module file-load time (above VT:RegisterSubModule)
 		-- to avoid ADDON_ACTION_FORBIDDEN from Masque's tainted init chain.
