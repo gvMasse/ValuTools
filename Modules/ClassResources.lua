@@ -937,7 +937,22 @@ local function HideCombatTextChildren()
 	end
 end
 
+-- Workaround: WorldTextScale_v2 set to 1000 pushes all FCT off-screen when
+-- no CVar exists specifically for stagger in WoW 12.x. Restored to 100 on disable.
+-- (Keep issue open — revisit if Blizzard exposes a stagger-specific CVar.)
+local function ApplyWorldTextScaleWorkaround(enable)
+	local val = enable and "1000" or "100"
+	if C_CVar and C_CVar.SetCVar then
+		pcall(C_CVar.SetCVar, "WorldTextScale_v2", val)
+	elseif _G.SetCVar then -- luacheck: ignore 113
+		pcall(_G.SetCVar, "WorldTextScale_v2", val) -- luacheck: ignore 113
+	end
+end
+
 local function SetBlockBattleText(enable)
+	-- Apply/remove WorldTextScale_v2 workaround regardless of hook state
+	ApplyWorldTextScaleWorkaround(enable)
+
 	if enable and not combatTextHookDone then
 		-- CLUE listener: fires on COMBAT_LOG to detect stagger ticks, and on
 		-- ADDON_LOADED to retry the CombatText hook if the addon wasn't loaded yet.
