@@ -22,6 +22,8 @@ P.ValuTools.damageMeter = {
 	showCombatTimer = true,
 	headerTitleColor = { r = 1, g = 1, b = 1, a = 1 },
 	buttonSize = 20,
+	showTooltip = true,
+	tooltipPosition = "TOPRIGHT",
 }
 
 ----------------------------------------------------------------
@@ -205,6 +207,26 @@ local function UpdateHeaderWidgets(win)
 		win.vtTitleFS:SetTextColor(tc.r, tc.g, tc.b, tc.a or 1)
 	end
 	if win.vtTimerFS then win.vtTimerFS:SetFont(font, sz, "OUTLINE") end
+end
+
+----------------------------------------------------------------
+-- SourceWindow header update (called from entry OnEnter at runtime)
+----------------------------------------------------------------
+local function UpdateSourceWindowHeader(win, name, classFilename)
+	if not win then return end
+	local sw = win.SourceWindow
+	if not sw or not sw.vtNameFS then return end
+	local r, g, b = 1, 1, 1
+	if classFilename then
+		local cc = _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[classFilename]
+		if cc then
+			r, g, b = cc.r, cc.g, cc.b
+		end
+	end
+	pcall(function()
+		sw.vtNameFS:SetText(name or "")
+		sw.vtNameFS:SetTextColor(r, g, b, 1)
+	end)
 end
 
 ----------------------------------------------------------------
@@ -432,52 +454,21 @@ local function SkinEntry(entry)
 		end
 	end
 
-	-- Tooltip on hover: player name (class-coloured), class, total value, DPS/HPS.
-	-- Positioned left or right of screen based on cursor X so it doesn't overlap the frame.
-	if not entry.vtTooltipHooked then
-		entry.vtTooltipHooked = true
+	-- On hover: update SourceWindow header with this player's name (class-coloured).
+	-- Blizzard's SourceWindow already shows the ability breakdown on hover;
+	-- we just refresh our custom header text with the hovered player's info.
+	if not entry.vtHoverHooked then
+		entry.vtHoverHooked = true
 		entry:HookScript("OnEnter", function(self)
 			if not IsEnabled() then return end
+			local win1 = _G.DamageMeterSessionWindow1
+			if not win1 then return end
 			pcall(function()
-				-- Position tooltip on the far side of the screen so it avoids the DM window
-				local cx = GetCursorPosition() / UIParent:GetEffectiveScale() -- luacheck: ignore 113
-				local anchor = cx > (UIParent:GetWidth() / 2) and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
-				GameTooltip:SetOwner(self, anchor)
-
-				-- Name: read sourceName (plain field, confirmed in BugSack locals)
 				local name = self.sourceName
 				if issecretvalue and issecretvalue(name) then name = nil end -- luacheck: ignore 113
-
-				-- Class color
-				local r, g, b = 1, 1, 1
-				if self.classFilename then
-					local ok, cls = pcall(string.lower, self.classFilename)
-					if ok and cls then
-						local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[self.classFilename] -- luacheck: ignore 113
-						if cc then
-							r, g, b = cc.r, cc.g, cc.b
-						end
-					end
-				end
-
-				if name then GameTooltip:AddLine(name, r, g, b, true) end
-
-				-- Value / DPS — plain numeric fields on the entry frame
-				local val = self.value
-				local vps = self.valuePerSecond
-				local okVal = val and not (issecretvalue and issecretvalue(val)) -- luacheck: ignore 113
-				local okVps = vps and not (issecretvalue and issecretvalue(vps)) -- luacheck: ignore 113
-				if okVal then
-					local db2 = GetDB()
-					local label = (db2 and db2.damageMeterType == 1) and "Healing" or "Damage"
-					GameTooltip:AddLine(label .. ": " .. FormatSingleNum(val), 0.8, 0.8, 0.8)
-				end
-				if okVps then GameTooltip:AddLine(string.format("%.1f /s", vps), 0.6, 0.9, 0.6) end
-
-				GameTooltip:Show()
+				UpdateSourceWindowHeader(win1, name, self.classFilename)
 			end)
 		end)
-		entry:HookScript("OnLeave", function() pcall(GameTooltip.Hide, GameTooltip) end)
 	end
 end
 
@@ -824,6 +815,144 @@ end
 -- Session window skinning
 ----------------------------------------------------------------
 local skinnedWindows = {}
+local sourceWindowSetup = {}
+
+----------------------------------------------------------------
+-- SourceWindow tooltip panel
+----------------------------------------------------------------
+
+-- Position the SourceWindow beside the session window based on db.tooltipPosition.
+local function PositionSourceWindow(win)
+	if not win then return end
+	local sw = win.SourceWindow
+	if not sw then return end
+	local db = GetDB()
+	if not db or not db.showTooltip then return end
+	local pos = db.tooltipPosition or "TOPRIGHT"
+	if sw.vtPositioning then return end
+	sw.vtPositioning = true
+	pcall(function()
+		sw:ClearAllPoints()
+		if pos == "TOPRIGHT" then
+			sw:SetPoint("TOPLEFT", win, "TOPRIGHT", 2, 0)
+		elseif pos == "TOPLEFT" then
+			sw:SetPoint("TOPRIGHT", win, "TOPLEFT", -2, 0)
+		elseif pos == "BOTTOMRIGHT" then
+			sw:SetPoint("BOTTOMLEFT", win, "BOTTOMRIGHT", 2, 0)
+		elseif pos == "BOTTOMLEFT" then
+			sw:SetPoint("BOTTOMRIGHT", win, "BOTTOMLEFT", -2, 0)
+		end
+	end)
+	sw.vtPositioning = false
+end
+
+-- Light entry skinning for SourceWindow spell entries.
+-- No class icon or rank stripping — spell entries don't have those fields.
+local function SkinSourceEntry(entry)
+	if not entry then return end
+	local db = GetDB()
+	if not db or not db.skinBars then return end
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local sb = entry.StatusBar
+	if sb then
+		sb:ClearAllPoints()
+		sb:SetAllPoints(entry)
+		local stex = sb.GetStatusBarTexture and sb:GetStatusBarTexture()
+		if stex and E.media.normTex then stex:SetTexture(E.media.normTex) end
+		if sb.Background then
+			sb.Background:SetAlpha(0)
+			if not sb.Background.vtSwHideHooked then
+				sb.Background.vtSwHideHooked = true
+				sb.Background:HookScript("OnShow", function(self) self:SetAlpha(0) end)
+			end
+		end
+		if sb.BackgroundEdge then sb.BackgroundEdge:Hide() end
+		if sb.Name and sb.Name.SetFont then sb.Name:SetFont(font, db.nameFontSize or 11, "OUTLINE") end
+		if sb.Value and sb.Value.SetFont then sb.Value:SetFont(font, db.valFontSize or 11, "OUTLINE") end
+	end
+	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
+	if sb and not entry.vtSwBarSep then
+		local sep = sb:CreateTexture(nil, "OVERLAY", nil, 7)
+		sep:SetColorTexture(0, 0, 0, 0.8)
+		sep:SetHeight(1)
+		sep:SetPoint("BOTTOMLEFT", sb, "BOTTOMLEFT", 0, 0)
+		sep:SetPoint("BOTTOMRIGHT", sb, "BOTTOMRIGHT", 0, 0)
+		entry.vtSwBarSep = sep
+	end
+end
+
+-- One-time setup for the SourceWindow: backdrop, custom header, scrollbox offset, hooks.
+local function SetupSourceWindow(win)
+	if not win then return end
+	local sw = win.SourceWindow
+	if not sw or sourceWindowSetup[sw] then return end
+	sourceWindowSetup[sw] = true
+
+	if sw.Background then sw.Background:Hide() end
+	ApplyWindowBackdrop(sw)
+
+	-- Custom header: player name (class-coloured) above the spell list.
+	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	if not sw.vtHeaderBg then
+		local bg = sw:CreateTexture(nil, "ARTWORK", nil, 2)
+		bg:SetHeight(HEADER_H)
+		bg:SetPoint("TOPLEFT", sw, "TOPLEFT", 0, 0)
+		bg:SetPoint("TOPRIGHT", sw, "TOPRIGHT", 0, 0)
+		bg:SetTexture(E.media.blankTex or "Interface\\Buttons\\WHITE8X8")
+		bg:SetVertexColor(0.05, 0.05, 0.05, 0.85)
+		sw.vtHeaderBg = bg
+
+		local div = sw:CreateTexture(nil, "OVERLAY", nil, 7)
+		div:SetHeight(1)
+		div:SetPoint("TOPLEFT", sw, "TOPLEFT", 0, -HEADER_H)
+		div:SetPoint("TOPRIGHT", sw, "TOPRIGHT", 0, -HEADER_H)
+		div:SetColorTexture(0, 0, 0, 1)
+		sw.vtHeaderDiv = div
+
+		local nameFS = sw:CreateFontString(nil, "OVERLAY")
+		nameFS:SetFont(font, 11, "OUTLINE")
+		nameFS:SetPoint("LEFT", sw, "TOPLEFT", 4, -(HEADER_H / 2))
+		nameFS:SetText("")
+		nameFS:SetTextColor(1, 1, 1, 1)
+		sw.vtNameFS = nameFS
+	end
+
+	-- Push scrollbox below the header so entries don't hide under it.
+	local sb = sw.GetScrollBox and sw:GetScrollBox()
+	if sb then
+		pcall(function()
+			sb:ClearAllPoints()
+			sb:SetPoint("TOPLEFT", sw, "TOPLEFT", 1, -(HEADER_H + 1))
+			sb:SetPoint("BOTTOMRIGHT", sw, "BOTTOMRIGHT", -1, 0)
+		end)
+		if sb.ForEachFrame then sb:ForEachFrame(SkinSourceEntry) end
+		if not hookedScrollBoxes[sb] then
+			hookedScrollBoxes[sb] = true
+			hooksecurefunc(sb, "Update", function(self)
+				if IsEnabled() then
+					C_Timer.After(0, function()
+						if IsEnabled() and self.ForEachFrame then pcall(self.ForEachFrame, self, SkinSourceEntry) end
+					end)
+				end
+			end)
+		end
+	end
+
+	-- Override Blizzard's AnchorToSessionWindow with our position setting.
+	if sw.AnchorToSessionWindow and not sw.vtAnchorHooked then
+		sw.vtAnchorHooked = true
+		hooksecurefunc(sw, "AnchorToSessionWindow", function()
+			if IsEnabled() then PositionSourceWindow(win) end
+		end)
+	end
+	-- Also reposition whenever the SourceWindow is shown (e.g. on first hover).
+	if not sw.vtShowHooked then
+		sw.vtShowHooked = true
+		sw:HookScript("OnShow", function()
+			if IsEnabled() then PositionSourceWindow(win) end
+		end)
+	end
+end
 
 local function SkinSessionWindow(win)
 	if not win then return end
@@ -834,13 +963,7 @@ local function SkinSessionWindow(win)
 		if not skinnedWindows[win] then
 			if win.Background then win.Background:Hide() end
 			ApplyWindowBackdrop(win)
-
-			local sw = win.SourceWindow
-			if sw then
-				if sw.Background then sw.Background:Hide() end
-				ApplyWindowBackdrop(sw)
-			end
-
+			SetupSourceWindow(win)
 			skinnedWindows[win] = true
 		end
 
@@ -876,9 +999,6 @@ local function SkinSessionWindow(win)
 				mainSB:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -1, 0)
 			end)
 		end
-
-		local sw = win.SourceWindow
-		if sw and sw.GetScrollBox then SkinScrollBox(sw:GetScrollBox()) end
 
 		if win.ForEachEntryFrame then win:ForEachEntryFrame(SkinEntry) end
 
@@ -952,6 +1072,7 @@ local function ResetAndRefresh()
 	hookedValueFS = {}
 	hookedScrollBoxes = {}
 	hookedMenuFrames = {}
+	sourceWindowSetup = {}
 	wipe(headerTimers)
 	RefreshAll()
 end
@@ -1289,6 +1410,49 @@ VT:RegisterSubModule({
 						local d = GetDB()
 						if d then d.valFontSize = v end
 						ResetAndRefresh()
+					end,
+				},
+				tooltipHdr = { order = 39, type = "header", name = "Tooltip Panel" },
+				showTooltip = {
+					order = 40,
+					type = "toggle",
+					name = "Custom Tooltip Panel",
+					desc = "Position Blizzard's ability breakdown panel beside the damage meter frame on hover.\nWhen disabled, Blizzard positions it freely.",
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.showTooltip
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.showTooltip = v end
+						ResetAndRefresh()
+					end,
+				},
+				tooltipPosition = {
+					order = 41,
+					type = "select",
+					name = "Tooltip Position",
+					desc = "Which side of the damage meter frame to attach the tooltip panel.",
+					disabled = function()
+						local d = GetDB()
+						return (not IsEnabled()) or not (d and d.showTooltip)
+					end,
+					values = {
+						TOPRIGHT = "Right (top-aligned)",
+						TOPLEFT = "Left (top-aligned)",
+						BOTTOMRIGHT = "Right (bottom-aligned)",
+						BOTTOMLEFT = "Left (bottom-aligned)",
+					},
+					get = function()
+						local d = GetDB()
+						return d and d.tooltipPosition or "TOPRIGHT"
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.tooltipPosition = v end
+						local dm = GetDM()
+						if dm then dm:ForEachSessionWindow(PositionSourceWindow) end
 					end,
 				},
 			},
