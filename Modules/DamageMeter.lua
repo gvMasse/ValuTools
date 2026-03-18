@@ -21,6 +21,8 @@ P.ValuTools.damageMeter = {
 	showClassIcon = true,
 	showCombatTimer = true,
 	headerTitleColor = { r = 1, g = 1, b = 1, a = 1 },
+	headerTimerColor = { r = 0.8, g = 0.8, b = 0.8, a = 1 },
+	nameOffsetX = 3,
 	buttonSize = 20,
 	showTooltip = true,
 	tooltipPosition = "TOPRIGHT",
@@ -187,7 +189,8 @@ local function AddHeaderWidgets(win)
 	-- Combat timer: anchored right of the title
 	local timerFS = win:CreateFontString(nil, "OVERLAY")
 	timerFS:SetFont(font, sz, "OUTLINE")
-	timerFS:SetTextColor(0.8, 0.8, 0.8, 1)
+	local tc2 = db.headerTimerColor or { r = 0.8, g = 0.8, b = 0.8, a = 1 }
+	timerFS:SetTextColor(tc2.r, tc2.g, tc2.b, tc2.a or 1)
 	timerFS:SetPoint("LEFT", titleFS, "RIGHT", 6, 0)
 	win.vtTimerFS = timerFS
 	headerTimers[win] = timerFS
@@ -206,7 +209,11 @@ local function UpdateHeaderWidgets(win)
 		local tc = db.headerTitleColor or { r = 1, g = 1, b = 1, a = 1 }
 		win.vtTitleFS:SetTextColor(tc.r, tc.g, tc.b, tc.a or 1)
 	end
-	if win.vtTimerFS then win.vtTimerFS:SetFont(font, sz, "OUTLINE") end
+	if win.vtTimerFS then
+		win.vtTimerFS:SetFont(font, sz, "OUTLINE")
+		local tc2 = db.headerTimerColor or { r = 0.8, g = 0.8, b = 0.8, a = 1 }
+		win.vtTimerFS:SetTextColor(tc2.r, tc2.g, tc2.b, tc2.a or 1)
+	end
 end
 
 ----------------------------------------------------------------
@@ -260,7 +267,7 @@ local function ApplyEntryIcon(entry)
 		-- Offset name and value text beyond the border; TOPLEFT so text top-aligns with icon
 		if sb.Name then
 			sb.Name:ClearAllPoints()
-			sb.Name:SetPoint("TOPLEFT", border, "TOPRIGHT", 3, 0)
+			sb.Name:SetPoint("TOPLEFT", border, "TOPRIGHT", db.nameOffsetX or 3, 0)
 			sb.Name:SetJustifyH("LEFT")
 		end
 		if sb.Value then
@@ -273,7 +280,8 @@ local function ApplyEntryIcon(entry)
 		if sb.vtIconBorder then sb.vtIconBorder:SetSize(sz + 2, sz + 2) end
 	end
 
-	-- Prefer specIconID (plain number), fall back to classFilename atlas.
+	-- Prefer specIconID (plain number), then iconAtlasElement (already correct format
+	-- like "classicon-ROGUE"), then classFilename as last resort.
 	-- Only show the icon (and its border) if we actually have a texture to display.
 	local icon = sb.vtClassIcon
 	local texSet = false
@@ -283,6 +291,17 @@ local function ApplyEntryIcon(entry)
 		if ok then
 			pcall(icon.SetTexCoord, icon, unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
 			texSet = true
+		end
+	end
+	-- iconAtlasElement is already formatted like "classicon-ROGUE" — use directly
+	if not texSet and entry.iconAtlasElement then
+		local lok, atlas = pcall(tostring, entry.iconAtlasElement)
+		if lok and atlas then
+			local ok = pcall(icon.SetAtlas, icon, atlas)
+			if ok then
+				pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)
+				texSet = true
+			end
 		end
 	end
 	if not texSet and entry.classFilename then
@@ -493,7 +512,7 @@ local function RemoveScrollBoxPadding(scrollBox)
 			if view.SetSpacing then pcall(view.SetSpacing, view, 0) end
 			-- Also zero out the raw padding table (layout stores it as a Lua table)
 			if type(view.padding) == "table" then
-				view.padding.top = 0
+				view.padding.top = 2 -- 2px gap so first bar clears the divider line
 				view.padding.bottom = 0
 				view.padding.left = 0
 				view.padding.right = 0
@@ -764,11 +783,25 @@ end
 local function TrySkinOpenedMenu(btn)
 	pcall(function()
 		local menu = nil
+		-- Old-style paths
 		if btn.GetOpenedMenu then menu = btn:GetOpenedMenu() end
 		if not menu and btn.openedMenu then menu = btn.openedMenu end
 		if not menu and btn.menu then menu = btn.menu end
 		if not menu and btn.button then
 			if btn.button.menu then menu = btn.button.menu end
+		end
+		-- New WoW Menu framework (WoW 10.x+/12.x): Menu.GetManager():GetOpenMenu()
+		if not menu then
+			local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager()
+			if mgr and mgr.GetOpenMenu then
+				local ok, m = pcall(mgr.GetOpenMenu, mgr)
+				if ok and m then menu = m end
+			end
+		end
+		-- Legacy UIDropDownMenu fallback
+		if not menu then
+			local dl = _G.DropDownList1
+			if dl and dl.IsShown and dl:IsShown() then menu = dl end
 		end
 		if menu then SkinContextMenu(menu) end
 	end)
@@ -986,6 +1019,9 @@ local function SkinSessionWindow(win)
 			if win.vtTimerFS then headerTimers[win] = win.vtTimerFS end
 			UpdateHeaderWidgets(win)
 		end
+
+		-- Remove Blizzard's 4px gap between bars (we use 1px bottom border instead)
+		pcall(function() win.barSpacing = 0 end)
 
 		local mainSB = win.GetScrollBox and win:GetScrollBox()
 		if mainSB then SkinScrollBox(mainSB) end
@@ -1364,6 +1400,46 @@ VT:RegisterSubModule({
 						d.headerTitleColor.r, d.headerTitleColor.g, d.headerTitleColor.b = r, g, b
 						local dm = GetDM()
 						if dm then dm:ForEachSessionWindow(UpdateHeaderWidgets) end
+					end,
+				},
+				headerTimerColor = {
+					order = 34,
+					type = "color",
+					name = "Header Timer Color",
+					desc = "Color of the combat timer text in the header.",
+					hasAlpha = false,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						local c = d and d.headerTimerColor or { r = 0.8, g = 0.8, b = 0.8 }
+						return c.r, c.g, c.b
+					end,
+					set = function(_, r, g, b)
+						local d = GetDB()
+						if not d then return end
+						d.headerTimerColor = d.headerTimerColor or {}
+						d.headerTimerColor.r, d.headerTimerColor.g, d.headerTimerColor.b = r, g, b
+						local dm = GetDM()
+						if dm then dm:ForEachSessionWindow(UpdateHeaderWidgets) end
+					end,
+				},
+				nameOffsetX = {
+					order = 35,
+					type = "range",
+					name = "Icon-to-Name Gap",
+					desc = "Horizontal gap in pixels between the class icon and the player name.",
+					min = 0,
+					max = 20,
+					step = 1,
+					disabled = dis,
+					get = function()
+						local d = GetDB()
+						return d and d.nameOffsetX or 3
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.nameOffsetX = v end
+						ResetAndRefresh()
 					end,
 				},
 				nameFontSize = {

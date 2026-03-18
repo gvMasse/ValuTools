@@ -1276,7 +1276,9 @@ local function RefreshAll() UpdateAllIcons() end
 local brLogFrame = CreateFrame("Frame")
 brLogFrame:RegisterEvent("ENCOUNTER_START")
 brLogFrame:RegisterEvent("ENCOUNTER_END")
-brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+-- COMBAT_LOG_EVENT_UNFILTERED deferred 1 frame so this call is never inside
+-- a tainted execution chain (avoids the 1x ADDON_ACTION_FORBIDDEN at startup).
+C_Timer.After(0, function() brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") end)
 brLogFrame:SetScript("OnEvent", function(_, event)
 	local ok, err = pcall(function()
 		if event == "ENCOUNTER_START" then
