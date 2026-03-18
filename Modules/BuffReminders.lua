@@ -1287,23 +1287,14 @@ VT:RegisterSubModule({
 		end
 
 		-- CLEU frame: tracks BR charge consumption + combat state for aura API gating.
-		-- Pre-register CLUE at init (never re-register in combat) and filter via inEncounter flag.
-		-- Registering events inside ENCOUNTER_START causes ADDON_ACTION_FORBIDDEN in 12.x.
-		-- Also sets inCombat on ENCOUNTER_START (encounter restricts aura API BEFORE
-		-- InCombatLockdown / PLAYER_REGEN_DISABLED fire).
+		-- Pre-register CLUE at top-level init (never re-register in combat) and filter
+		-- via brInEncounter flag. Deferring to PLAYER_ENTERING_WORLD also triggers
+		-- ADDON_ACTION_FORBIDDEN in WoW 12.x — register directly here instead.
 		local brInEncounter = false
 		local brLogFrame = CreateFrame("Frame")
 		brLogFrame:RegisterEvent("ENCOUNTER_START")
 		brLogFrame:RegisterEvent("ENCOUNTER_END")
-		-- COMBAT_LOG_EVENT_UNFILTERED registration is deferred until PLAYER_ENTERING_WORLD
-		-- to guarantee a clean (untainted) execution context. C_Timer.After(0) can still
-		-- run tainted during ElvUI init and triggers ADDON_ACTION_FORBIDDEN in WoW 12.x.
-		local brPewFrame = CreateFrame("Frame")
-		brPewFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-		brPewFrame:SetScript("OnEvent", function(self)
-			self:UnregisterEvent("PLAYER_ENTERING_WORLD")
-			brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-		end)
+		brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 		brLogFrame:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
 				if event == "ENCOUNTER_START" then

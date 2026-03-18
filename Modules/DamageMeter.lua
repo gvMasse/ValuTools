@@ -328,11 +328,26 @@ local function SkinEntry(entry)
 		if nameFS and nameFS.SetFont then
 			nameFS:SetFont(font, db.nameFontSize or 11, "OUTLINE")
 			-- Hook SetText to strip the "N. " rank prefix Blizzard prepends to names.
-			-- issecretvalue (WoW 12.x) guards against tainted strings from secure code.
+			-- text is tainted (Masque chain), so we navigate to the entry's sourceName
+			-- field which is a PLAIN string (confirmed in BugSack: sourceName="Valubrew").
+			-- Structure: nameFS → StatusBar (GetParent) → entry Button (GetParent).
 			if not nameFS.vtRankStripHooked then
 				nameFS.vtRankStripHooked = true
 				hooksecurefunc(nameFS, "SetText", function(self, text)
 					if self.vtStripping then return end
+					-- Walk up to entry frame and read its plain sourceName field
+					local ok, src = pcall(function()
+						local statusBar = self:GetParent()
+						local entryFrame = statusBar and statusBar:GetParent()
+						return entryFrame and entryFrame.sourceName
+					end)
+					if ok and src and not (issecretvalue and issecretvalue(src)) then -- luacheck: ignore 113
+						self.vtStripping = true
+						self:SetText(src)
+						self.vtStripping = false
+						return
+					end
+					-- Fallback: strip rank prefix if text is not tainted
 					if issecretvalue and issecretvalue(text) then return end -- luacheck: ignore 113
 					local rest = string.match(text, "^%d+%.%s+(.+)$")
 					if rest then
@@ -397,25 +412,48 @@ local function SkinEntry(entry)
 
 	ApplyEntryIcon(entry)
 
-	-- Tooltip on hover: show player name (rank stripped) and class.
+	-- Tooltip on hover: player name (class-coloured), class, total value, DPS/HPS.
+	-- Positioned left or right of screen based on cursor X so it doesn't overlap the frame.
 	if not entry.vtTooltipHooked then
 		entry.vtTooltipHooked = true
 		entry:HookScript("OnEnter", function(self)
 			if not IsEnabled() then return end
 			pcall(function()
-				GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
-				local esb = self.StatusBar
-				if esb and esb.Name then
-					local text = esb.Name:GetText()
-					if text ~= nil and (not issecretvalue or not issecretvalue(text)) then -- luacheck: ignore 113
-						local nameOnly = string.match(text, "^%d+%.%s+(.+)$") or text
-						GameTooltip:AddLine(nameOnly, 1, 1, 1)
-					end
-				end
+				-- Position tooltip on the far side of the screen so it avoids the DM window
+				local cx = GetCursorPosition() / UIParent:GetEffectiveScale() -- luacheck: ignore 113
+				local anchor = cx > (UIParent:GetWidth() / 2) and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
+				GameTooltip:SetOwner(self, anchor)
+
+				-- Name: read sourceName (plain field, confirmed in BugSack locals)
+				local name = self.sourceName
+				if issecretvalue and issecretvalue(name) then name = nil end -- luacheck: ignore 113
+
+				-- Class color
+				local r, g, b = 1, 1, 1
 				if self.classFilename then
 					local ok, cls = pcall(string.lower, self.classFilename)
-					if ok and cls then GameTooltip:AddLine(cls:sub(1, 1):upper() .. cls:sub(2), 0.6, 0.6, 1) end
+					if ok and cls then
+						local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[self.classFilename] -- luacheck: ignore 113
+						if cc then
+							r, g, b = cc.r, cc.g, cc.b
+						end
+					end
 				end
+
+				if name then GameTooltip:AddLine(name, r, g, b, true) end
+
+				-- Value / DPS — plain numeric fields on the entry frame
+				local val = self.value
+				local vps = self.valuePerSecond
+				local okVal = val and not (issecretvalue and issecretvalue(val)) -- luacheck: ignore 113
+				local okVps = vps and not (issecretvalue and issecretvalue(vps)) -- luacheck: ignore 113
+				if okVal then
+					local db2 = GetDB()
+					local label = (db2 and db2.damageMeterType == 1) and "Healing" or "Damage"
+					GameTooltip:AddLine(label .. ": " .. FormatSingleNum(val), 0.8, 0.8, 0.8)
+				end
+				if okVps then GameTooltip:AddLine(string.format("%.1f /s", vps), 0.6, 0.9, 0.6) end
+
 				GameTooltip:Show()
 			end)
 		end)
@@ -451,17 +489,8 @@ local function RemoveScrollBoxPadding(scrollBox)
 			end
 			if view.spacing ~= nil then view.spacing = 0 end
 		end
-		-- ScrollTarget is the inner frame that holds entries — zero its insets too
-		local target = scrollBox.scrollTarget or scrollBox.ScrollTarget
-		if target then
-			pcall(function()
-				if target.SetPoint then
-					target:ClearAllPoints()
-					target:SetPoint("TOPLEFT", scrollBox, "TOPLEFT", 0, 0)
-					target:SetPoint("TOPRIGHT", scrollBox, "TOPRIGHT", 0, 0)
-				end
-			end)
-		end
+		-- Note: do NOT manipulate the ScrollTarget's anchors — Blizzard's frame pool
+		-- recycling relies on the ScrollTarget having its own layout anchors intact.
 	end)
 end
 
@@ -561,6 +590,8 @@ local function SkinDropdown(btn, symbol)
 		if btn.Background then btn.Background:SetAlpha(0) end
 		if btn.backdropFrame then btn.backdropFrame:SetAlpha(0) end
 		if btn.Arrow then btn.Arrow:SetAlpha(0) end
+		-- Clear any backdrop that may render as a bordered box
+		pcall(btn.SetBackdrop, btn, nil)
 		if btn.Icon then
 			btn.Icon:SetAlpha(0)
 			-- Blizzard re-shows the Icon texture when the selected data type changes;
@@ -578,16 +609,18 @@ local function SkinDropdown(btn, symbol)
 		local fontSz = math.max(10, btnSz - 2) -- slightly smaller than button to avoid clipping
 		-- Arial Narrow covers Math Operators (≡ U+2261) and basic Geometric Shapes (■ ● ▲).
 		-- Black Diamond (◆ U+25C6) is NOT in WoW's ARIALN subset — shows as a white tofu box.
+		-- No OUTLINE flag: OUTLINE on a filled square glyph (■) renders as a visible white
+		-- border making it look like a hollow empty square. Plain rendering looks correct.
 		local font = "Fonts\\ARIALN.TTF"
 		if not btn.vtSymbolFS then
 			local fs = btn:CreateFontString(nil, "OVERLAY", nil, 7)
-			fs:SetFont(font, fontSz, "OUTLINE")
+			fs:SetFont(font, fontSz, "")
 			fs:SetText(symbol)
 			fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
 			fs:SetAlpha(1)
 			btn.vtSymbolFS = fs
 		else
-			btn.vtSymbolFS:SetFont(font, fontSz, "OUTLINE")
+			btn.vtSymbolFS:SetFont(font, fontSz, "")
 			btn.vtSymbolFS:SetText(symbol)
 			btn.vtSymbolFS:SetAlpha(1)
 		end

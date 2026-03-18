@@ -52,6 +52,9 @@ P.ValuTools.cooldownCenter = {
 		iconSize = 0,
 		timerFontSize = 11,
 		timerFontColor = { r = 1, g = 1, b = 1 },
+		timerAnchor = "CENTER",
+		timerOffsetX = 0,
+		timerOffsetY = 0,
 	},
 }
 
@@ -335,6 +338,9 @@ local function SkinExternalDef()
 	if not auraFrames then return end
 
 	local timerColor = db.timerFontColor
+	local timerAnchor = db.timerAnchor or "CENTER"
+	local timerOffX = db.timerOffsetX or 0
+	local timerOffY = db.timerOffsetY or 0
 	for _, button in ipairs(auraFrames) do
 		if not button.isAuraAnchor and button.Icon then
 			if db.skinIcons then SkinIcon(button) end
@@ -347,6 +353,8 @@ local function SkinExternalDef()
 			if button.Duration then
 				button.Duration:SetFont(font, timerSz, "OUTLINE")
 				if timerColor then button.Duration:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1) end
+				button.Duration:ClearAllPoints()
+				button.Duration:SetPoint(timerAnchor, button, timerAnchor, timerOffX, timerOffY)
 			end
 		end
 	end
@@ -362,9 +370,12 @@ local function ExtDefSetup()
 		local sz = (db and db.iconSize and db.iconSize > 0 and db.iconSize) or 30
 		extDefAnchor = CreateFrame("Frame", "VT_CDV_ExternalDef_Anchor", E.UIParent)
 		extDefAnchor:SetSize(sz, sz)
-		local px, py = extDef:GetCenter()
-		if px and py then
-			extDefAnchor:SetPoint("CENTER", E.UIParent, "BOTTOMLEFT", px, py)
+		-- Anchor at the TOPLEFT of ExternalDefensivesFrame so the mover represents
+		-- the top-left corner of the icon grid (the natural start of the layout).
+		local x = extDef:GetLeft()
+		local y = extDef:GetTop() -- Y from bottom of screen
+		if x and y then
+			extDefAnchor:SetPoint("TOPLEFT", E.UIParent, "BOTTOMLEFT", x, y)
 		else
 			extDefAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 300, 0)
 		end
@@ -1163,6 +1174,69 @@ local function MakeExternalBarsGroup(order)
 					if not d then return end
 					d.timerFontColor = d.timerFontColor or {}
 					d.timerFontColor.r, d.timerFontColor.g, d.timerFontColor.b = r, g, b
+					if IsEnabled() then SkinExternalDef() end
+				end,
+			},
+			timerAnchor = {
+				order = 13,
+				type = "select",
+				name = "Timer Position",
+				desc = "Anchor point for the timer text relative to the icon.",
+				disabled = isDisabled,
+				values = {
+					TOPLEFT = "Top Left",
+					TOP = "Top",
+					TOPRIGHT = "Top Right",
+					LEFT = "Left",
+					CENTER = "Center",
+					RIGHT = "Right",
+					BOTTOMLEFT = "Bottom Left",
+					BOTTOM = "Bottom",
+					BOTTOMRIGHT = "Bottom Right",
+				},
+				get = function()
+					local d = vdb()
+					return (d and d.timerAnchor) or "CENTER"
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.timerAnchor = v end
+					if IsEnabled() then SkinExternalDef() end
+				end,
+			},
+			timerOffsetX = {
+				order = 14,
+				type = "range",
+				name = "Timer X Offset",
+				min = -30,
+				max = 30,
+				step = 1,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.timerOffsetX or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.timerOffsetX = v end
+					if IsEnabled() then SkinExternalDef() end
+				end,
+			},
+			timerOffsetY = {
+				order = 15,
+				type = "range",
+				name = "Timer Y Offset",
+				min = -30,
+				max = 30,
+				step = 1,
+				disabled = isDisabled,
+				get = function()
+					local d = vdb()
+					return d and (d.timerOffsetY or 0)
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.timerOffsetY = v end
 					if IsEnabled() then SkinExternalDef() end
 				end,
 			},
