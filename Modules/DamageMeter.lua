@@ -299,10 +299,13 @@ local function SkinEntry(entry)
 		local stex = sb.GetStatusBarTexture and sb:GetStatusBarTexture()
 		if stex and E.media.normTex then stex:SetTexture(E.media.normTex) end
 
+		-- Hide bar background completely: bars show fill colour only, no BG colour.
 		if sb.Background then
-			local r, g, b, a = unpack(E.media.backdropfadecolor)
-			sb.Background:SetTexture(E.media.blankTex)
-			sb.Background:SetVertexColor(r, g, b, a)
+			sb.Background:SetAlpha(0)
+			if not sb.Background.vtHideHooked then
+				sb.Background.vtHideHooked = true
+				sb.Background:HookScript("OnShow", function(self) self:SetAlpha(0) end)
+			end
 		end
 		if sb.BackgroundEdge then sb.BackgroundEdge:Hide() end
 
@@ -356,6 +359,13 @@ local function SkinEntry(entry)
 						self.vtStripping = false
 					end
 				end)
+			end
+			-- Force-apply sourceName immediately (Init sets name before sourceName is
+			-- populated; hook fires on those early tainted calls but finds nil.  By the
+			-- time SkinEntry runs deferred, sourceName is set — apply it now.)
+			local ok, src = pcall(function() return entry.sourceName end)
+			if ok and src and not (issecretvalue and issecretvalue(src)) then -- luacheck: ignore 113
+				nameFS:SetText(src)
 			end
 		end
 
@@ -411,6 +421,16 @@ local function SkinEntry(entry)
 	if db.barHeight and db.barHeight > 0 then entry:SetHeight(db.barHeight) end
 
 	ApplyEntryIcon(entry)
+
+	-- Hide Blizzard's built-in entry.Icon frame; we render vtClassIcon on the
+	-- StatusBar instead.  Without this both icons show simultaneously.
+	if entry.Icon then
+		pcall(entry.Icon.Hide, entry.Icon)
+		if not entry.Icon.vtHideHooked then
+			entry.Icon.vtHideHooked = true
+			pcall(entry.Icon.HookScript, entry.Icon, "OnShow", function(self) self:Hide() end)
+		end
+	end
 
 	-- Tooltip on hover: player name (class-coloured), class, total value, DPS/HPS.
 	-- Positioned left or right of screen based on cursor X so it doesn't overlap the frame.
@@ -851,7 +871,8 @@ local function SkinSessionWindow(win)
 			-- bars don't overlap the 1px border lines on either side.
 			pcall(function()
 				mainSB:ClearAllPoints()
-				mainSB:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -HEADER_H)
+				-- Start 1px below the divider line so the first bar does not clip it
+				mainSB:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -(HEADER_H + 1))
 				mainSB:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -1, 0)
 			end)
 		end

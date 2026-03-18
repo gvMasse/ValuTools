@@ -1051,6 +1051,7 @@ local brSpellID = nil
 local brCharges = 0
 local brMaxCharges = 0
 local brNextTime = 0
+local brInEncounter = false -- module-level so brLogFrame (below) can close over it
 
 ----------------------------------------------------------------
 -- Icon skinning
@@ -1264,6 +1265,43 @@ end
 local function RefreshAll() UpdateAllIcons() end
 
 ----------------------------------------------------------------
+-- CLUE frame — registered at MODULE FILE-LOAD time (clean context).
+-- ElvUI's init chain runs inside Masque's AceAddon.EnableAddon which is
+-- tainted in WoW 12.x; any RegisterEvent called during init triggers
+-- ADDON_ACTION_FORBIDDEN.  File-level Lua runs at addon startup before
+-- any event or init chain, so the call is always in a clean context.
+-- Processing is gated by brInEncounter so CLUE events are silently
+-- skipped until an encounter actually starts.
+----------------------------------------------------------------
+local brLogFrame = CreateFrame("Frame")
+brLogFrame:RegisterEvent("ENCOUNTER_START")
+brLogFrame:RegisterEvent("ENCOUNTER_END")
+brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+brLogFrame:SetScript("OnEvent", function(_, event)
+	local ok, err = pcall(function()
+		if event == "ENCOUNTER_START" then
+			brInEncounter = true
+			inCombat = true -- encounter restricts aura API before PLAYER_REGEN_DISABLED
+			InitBRCharges()
+		elseif event == "ENCOUNTER_END" then
+			brInEncounter = false
+			inCombat = false
+			brCharges = 0
+			brMaxCharges = 0
+			brNextTime = 0
+		elseif brInEncounter then -- COMBAT_LOG_EVENT_UNFILTERED (only care during encounters)
+			local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+			if sub == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
+				if brCharges > 0 then brCharges = brCharges - 1 end
+				if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
+			end
+		end
+		UpdateAllIcons()
+	end)
+	if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+end)
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -1286,38 +1324,8 @@ VT:RegisterSubModule({
 			iconSlots[#iconSlots + 1] = slot
 		end
 
-		-- CLEU frame: tracks BR charge consumption + combat state for aura API gating.
-		-- Pre-register CLUE at top-level init (never re-register in combat) and filter
-		-- via brInEncounter flag. Deferring to PLAYER_ENTERING_WORLD also triggers
-		-- ADDON_ACTION_FORBIDDEN in WoW 12.x — register directly here instead.
-		local brInEncounter = false
-		local brLogFrame = CreateFrame("Frame")
-		brLogFrame:RegisterEvent("ENCOUNTER_START")
-		brLogFrame:RegisterEvent("ENCOUNTER_END")
-		brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-		brLogFrame:SetScript("OnEvent", function(_, event)
-			local ok, err = pcall(function()
-				if event == "ENCOUNTER_START" then
-					brInEncounter = true
-					inCombat = true -- encounter restricts aura API before PLAYER_REGEN_DISABLED
-					InitBRCharges()
-				elseif event == "ENCOUNTER_END" then
-					brInEncounter = false
-					inCombat = false
-					brCharges = 0
-					brMaxCharges = 0
-					brNextTime = 0
-				elseif brInEncounter then -- COMBAT_LOG_EVENT_UNFILTERED (only care during encounters)
-					local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-					if sub == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
-						if brCharges > 0 then brCharges = brCharges - 1 end
-						if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
-					end
-				end
-				UpdateAllIcons()
-			end)
-			if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
-		end)
+		-- brLogFrame is created at module file-load time (above VT:RegisterSubModule)
+		-- to avoid ADDON_ACTION_FORBIDDEN from Masque's tainted init chain.
 
 		C_Timer.NewTicker(1, function()
 			local db = GetDB()

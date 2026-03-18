@@ -50,6 +50,7 @@ P.ValuTools.cooldownCenter = {
 	externalBars = { -- External Defensives (Blizzard ExternalDefensivesFrame) — icon buttons
 		skinIcons = true,
 		iconSize = 0,
+		moverCorner = "TOPLEFT", -- which corner of ExtDef the mover anchor attaches to
 		timerFontSize = 11,
 		timerFontColor = { r = 1, g = 1, b = 1 },
 		timerAnchor = "CENTER",
@@ -99,7 +100,7 @@ local function GetViewerDB(dbKey)
 		if dbKey == "trackedBars" then
 			db[dbKey] = CopyTable(BAR_DEFAULTS)
 		elseif dbKey == "externalBars" then
-			db[dbKey] = { skinIcons = true, iconSize = 0, timerFontSize = 11, timerFontColor = { r = 1, g = 1, b = 1 } }
+			db[dbKey] = { skinIcons = true, iconSize = 0, moverCorner = "TOPLEFT", timerFontSize = 11, timerFontColor = { r = 1, g = 1, b = 1 } }
 		else
 			db[dbKey] = CopyTable(ICON_DEFAULTS)
 		end
@@ -138,15 +139,16 @@ local function ApplyViewerAnchoring()
 		end
 	end
 	-- Anchor ExternalDefensivesFrame to its own mover anchor.
-	-- Anchor TOPLEFT→TOPLEFT so the mover represents the start of the icon grid.
+	-- The corner used matches db.moverCorner so the mover represents the first icon.
 	if extDefAnchor then
 		local extDef = _G.ExternalDefensivesFrame
 		if extDef then
 			local db = GetViewerDB("externalBars")
 			local sz = (db and db.iconSize and db.iconSize > 0 and db.iconSize) or 32
+			local corner = (db and db.moverCorner) or "TOPLEFT"
 			extDefAnchor:SetSize(sz, sz)
 			extDef:ClearAllPoints()
-			extDef:SetPoint("TOPLEFT", extDefAnchor, "TOPLEFT", 0, 0)
+			extDef:SetPoint(corner, extDefAnchor, corner, 0, 0)
 		end
 	end
 end
@@ -370,12 +372,16 @@ local function ExtDefSetup()
 		local sz = (db and db.iconSize and db.iconSize > 0 and db.iconSize) or 30
 		extDefAnchor = CreateFrame("Frame", "VT_CDV_ExternalDef_Anchor", E.UIParent)
 		extDefAnchor:SetSize(sz, sz)
-		-- Anchor at the TOPLEFT of ExternalDefensivesFrame so the mover represents
-		-- the top-left corner of the icon grid (the natural start of the layout).
-		local x = extDef:GetLeft()
-		local y = extDef:GetTop() -- Y from bottom of screen
+		-- Place anchor at the chosen corner of ExternalDefensivesFrame.
+		-- moverCorner controls which corner the anchor attaches to so it represents
+		-- the first icon regardless of grow direction (e.g. BOTTOMLEFT for upward growth).
+		local corner = (db and db.moverCorner) or "TOPLEFT"
+		local isBottom = string.find(corner, "BOTTOM") ~= nil
+		local isRight = string.find(corner, "RIGHT") ~= nil
+		local x = isRight and extDef:GetRight() or extDef:GetLeft()
+		local y = isBottom and extDef:GetBottom() or extDef:GetTop()
 		if x and y then
-			extDefAnchor:SetPoint("TOPLEFT", E.UIParent, "BOTTOMLEFT", x, y)
+			extDefAnchor:SetPoint(corner, E.UIParent, "BOTTOMLEFT", x, y)
 		else
 			extDefAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 300, 0)
 		end
@@ -1116,8 +1122,32 @@ local function MakeExternalBarsGroup(order)
 					if IsEnabled() then SkinExternalDef() end
 				end,
 			},
-			iconSize = {
+			moverCorner = {
 				order = 3,
+				type = "select",
+				name = "Anchor Corner",
+				desc = "Which corner of the External Defensives frame the mover attaches to.\n"
+					.. "BOTTOMLEFT = icons grow upward (first icon at bottom).\n"
+					.. "TOPLEFT = icons grow downward/right (first icon at top-left).",
+				disabled = isDisabled,
+				values = {
+					TOPLEFT = "Top Left",
+					TOPRIGHT = "Top Right",
+					BOTTOMLEFT = "Bottom Left",
+					BOTTOMRIGHT = "Bottom Right",
+				},
+				get = function()
+					local d = vdb()
+					return (d and d.moverCorner) or "TOPLEFT"
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.moverCorner = v end
+					if IsEnabled() then ApplyViewerAnchoring() end
+				end,
+			},
+			iconSize = {
+				order = 4,
 				type = "range",
 				name = "Icon Size",
 				desc = "Override icon size in pixels. 0 = Blizzard default.",
