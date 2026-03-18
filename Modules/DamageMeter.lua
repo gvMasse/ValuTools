@@ -1023,8 +1023,18 @@ local function SkinSessionWindow(win)
 		-- Remove Blizzard's 4px gap between bars (we use 1px bottom border instead)
 		pcall(function() win.barSpacing = 0 end)
 
+		-- Hide Blizzard's native session timer; we show our own vtTimerFS instead.
+		-- SessionTimer is a FontString so we can't HookScript; re-hide on every Refresh.
+		if win.SessionTimer then pcall(win.SessionTimer.SetAlpha, win.SessionTimer, 0) end
+
+		-- Hide Blizzard's "No Data" label (shown when meter is inactive)
+		if win.NotActive then pcall(win.NotActive.SetAlpha, win.NotActive, 0) end
+
 		local mainSB = win.GetScrollBox and win:GetScrollBox()
 		if mainSB then SkinScrollBox(mainSB) end
+
+		-- Skin LocalPlayerEntry — Blizzard keeps this Button outside the scrollbox
+		if win.LocalPlayerEntry then pcall(SkinEntry, win.LocalPlayerEntry) end
 
 		if win.ForEachEntryFrame then win:ForEachEntryFrame(SkinEntry) end
 
@@ -1040,10 +1050,17 @@ local function SkinSessionWindow(win)
 			win.vtRefreshHooked = true
 			hooksecurefunc(win, "Refresh", function(self)
 				if IsEnabled() then
+					-- Re-apply barSpacing before Blizzard layout picks it up on the next pass
+					pcall(function() self.barSpacing = 0 end)
+					-- Re-hide native timer (Blizzard shows it via ShowSessionTimer each refresh)
+					if self.SessionTimer then pcall(self.SessionTimer.SetAlpha, self.SessionTimer, 0) end
+					if self.NotActive then pcall(self.NotActive.SetAlpha, self.NotActive, 0) end
 					C_Timer.After(0, function()
 						if not IsEnabled() then return end
 						local sb = self.GetScrollBox and self:GetScrollBox()
 						if sb and sb.ForEachFrame then pcall(sb.ForEachFrame, sb, SkinEntry) end
+						-- Keep LocalPlayerEntry skinned across refreshes
+						if self.LocalPlayerEntry then pcall(SkinEntry, self.LocalPlayerEntry) end
 					end)
 				end
 			end)
