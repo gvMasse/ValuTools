@@ -941,7 +941,7 @@ end
 -- no CVar exists specifically for stagger in WoW 12.x. Restored to 100 on disable.
 -- (Keep issue open — revisit if Blizzard exposes a stagger-specific CVar.)
 local function ApplyWorldTextScaleWorkaround(enable)
-	local val = enable and "1000" or "100"
+	local val = enable and "1500" or "100"
 	if C_CVar and C_CVar.SetCVar then
 		pcall(C_CVar.SetCVar, "WorldTextScale_v2", val)
 	elseif _G.SetCVar then -- luacheck: ignore 113
