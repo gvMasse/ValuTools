@@ -838,22 +838,37 @@ UpdateMonkStagger = function()
 	end
 end
 
--- Suppress floating combat text (FCT) by zeroing the world-text scale and
--- pushing the Y origin far off-screen.  Scale "0" makes text zero-size
--- (invisible); "100" restores the default.  Affects ALL FCT globally.
+-- Suppress floating combat text (FCT).
+-- Primary: SHOW_COMBAT_TEXT CVar (master toggle for all Blizzard FCT).
+-- Fallback: alpha=0 on CombatText frame children + CombatText_AddMessage hook.
+local _vtOrigAddMsg = nil
 local function ApplyWorldTextScaleWorkaround(enable)
-	local scaleVal = enable and "0" or "100"
-	local yVal = enable and "-1000" or "0"
+	local showCT = enable and "0" or "1"
 	if C_CVar and C_CVar.SetCVar then
-		pcall(C_CVar.SetCVar, "WorldTextScale_v2", scaleVal)
-		pcall(C_CVar.SetCVar, "WorldTextScreenY_v2", yVal)
+		pcall(C_CVar.SetCVar, "SHOW_COMBAT_TEXT", showCT)
 	elseif _G.SetCVar then -- luacheck: ignore 113
-		pcall(_G.SetCVar, "WorldTextScale_v2", scaleVal) -- luacheck: ignore 113
-		pcall(_G.SetCVar, "WorldTextScreenY_v2", yVal) -- luacheck: ignore 113
+		pcall(_G.SetCVar, "SHOW_COMBAT_TEXT", showCT) -- luacheck: ignore 113
 	end
-	-- Fallback: alpha=0 on the CombatText parent frame in case scale=0 is clamped
+	-- Fallback: alpha=0 on CombatText frame and scroll children
+	local alpha = enable and 0 or 1
 	local ct = _G.CombatText -- luacheck: ignore 113
-	if ct then pcall(ct.SetAlpha, ct, enable and 0 or 1) end
+	if ct then pcall(ct.SetAlpha, ct, alpha) end
+	for _, n in ipairs({ "CombatText_SCROLL1", "CombatText_SCROLL2", "CombatText_SCROLL3" }) do
+		local f = _G[n] -- luacheck: ignore 113
+		if f then pcall(f.SetAlpha, f, alpha) end
+	end
+	-- Fallback: suppress CombatText_AddMessage (catches ElvUI FCT override too)
+	if enable then
+		if _G.CombatText_AddMessage and not _vtOrigAddMsg then -- luacheck: ignore 113
+			_vtOrigAddMsg = _G.CombatText_AddMessage -- luacheck: ignore 113
+			_G.CombatText_AddMessage = function() end -- luacheck: ignore 122 113
+		end
+	else
+		if _vtOrigAddMsg then
+			_G.CombatText_AddMessage = _vtOrigAddMsg -- luacheck: ignore 122 113
+			_vtOrigAddMsg = nil
+		end
+	end
 end
 
 local function SetBlockBattleText(enable) ApplyWorldTextScaleWorkaround(enable) end
