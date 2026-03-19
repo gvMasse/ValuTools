@@ -1244,15 +1244,14 @@ end
 local function RefreshAll() UpdateAllIcons() end
 
 ----------------------------------------------------------------
--- Encounter + BR charge event frame — file-load time registration.
--- ENCOUNTER_START/END and COMBAT_RES_CHARGE_COUNT are non-restricted events.
--- BR charge tracking uses the native GetCombatResurrectionCharges() API
--- instead of COMBAT_LOG_EVENT_UNFILTERED (which is restricted in 12.x).
+-- Encounter event frame — file-load time registration.
+-- ENCOUNTER_START/END are non-restricted events.
+-- BR charge display uses GetCombatResurrectionCharges() read on every
+-- UpdateAllIcons() call (already triggered by UNIT_AURA at 0.5s throttle).
 ----------------------------------------------------------------
 local brLogFrame = CreateFrame("Frame")
 brLogFrame:RegisterEvent("ENCOUNTER_START")
 brLogFrame:RegisterEvent("ENCOUNTER_END")
-brLogFrame:RegisterEvent("COMBAT_RES_CHARGE_COUNT")
 brLogFrame:SetScript("OnEvent", function(_, event)
 	local ok, err = pcall(function()
 		if event == "ENCOUNTER_START" then
@@ -1261,8 +1260,6 @@ brLogFrame:SetScript("OnEvent", function(_, event)
 		elseif event == "ENCOUNTER_END" then
 			inCombat = false
 			UpdateAllIcons()
-		elseif event == "COMBAT_RES_CHARGE_COUNT" then
-			C_Timer.After(0, UpdateAllIcons) -- escape event context before UI update
 		end
 	end)
 	if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
