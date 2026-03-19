@@ -3,6 +3,7 @@ local VT = E:GetModule("ValuTools")
 
 local floor = math.floor
 local tostring = tostring
+local pcall = pcall
 local UnitPower = UnitPower
 local UnitPowerMax = UnitPowerMax
 local UnitClass = UnitClass
@@ -14,17 +15,29 @@ if not UnitGetTotalAbsorbs then return end -- luacheck: ignore 113
 local MANA = SPELL_POWER_MANA or 0 -- luacheck: ignore 113
 local RUNIC_POWER = SPELL_POWER_RUNIC_POWER or 6 -- luacheck: ignore 113
 
+-- In WoW 12.x, values from absorb/health APIs can be "secret" (tainted) when our
+-- addon was loaded through a tainted chain (Masque/AceAddon).  Rules that apply:
+--   == 0 / ~= 0  → THROWS  ("attempt to compare secret number")
+--   > 0          → SAFE
+--   arithmetic   → may throw  (division inside E:ShortValue etc.)
+-- We use `not (x > 0)` for zero-checks and pcall E:ShortValue as a safety net.
+
+local function SafeShortValue(n)
+	local ok, result = pcall(E.ShortValue, E, n)
+	-- If arithmetic inside ShortValue threw on a tainted value, fall back to the
+	-- raw number and let FontString:SetText convert it to a plain string.
+	return ok and result or n
+end
+
 ----------------------------------------------------------------
 -- vt:absorbs
 -- Like ElvUI's [absorbs] but hides when the value is 0.
--- UNIT_HEALTH is added as a secondary event so the tag refreshes
--- on shield consumption in instances where UNIT_ABSORB_AMOUNT_CHANGED
--- can sometimes fire late.
+-- UNIT_HEALTH added as fallback event for reliability in instances.
 ----------------------------------------------------------------
 E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED UNIT_HEALTH", function(unit)
-	local absorb = UnitGetTotalAbsorbs(unit) or 0 -- luacheck: ignore 113
-	if absorb == 0 then return end
-	return E:ShortValue(absorb)
+	local absorb = UnitGetTotalAbsorbs(unit) -- luacheck: ignore 113
+	if not (absorb and absorb > 0) then return end
+	return SafeShortValue(absorb)
 end)
 E:AddTagInfo("vt:absorbs", "ValuTools", "Absorb shield amount, abbreviated. Hidden when 0.")
 
@@ -33,9 +46,9 @@ E:AddTagInfo("vt:absorbs", "ValuTools", "Absorb shield amount, abbreviated. Hidd
 -- Like ElvUI's [healabsorbs] but hides when the value is 0.
 ----------------------------------------------------------------
 E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED UNIT_HEALTH", function(unit)
-	local ha = UnitGetTotalHealAbsorbs(unit) or 0 -- luacheck: ignore 113
-	if ha == 0 then return end
-	return E:ShortValue(ha)
+	local ha = UnitGetTotalHealAbsorbs(unit) -- luacheck: ignore 113
+	if not (ha and ha > 0) then return end
+	return SafeShortValue(ha)
 end)
 E:AddTagInfo("vt:healabsorbs", "ValuTools", "Heal absorb amount, abbreviated. Hidden when 0.")
 
@@ -50,8 +63,9 @@ E:AddTag("vt:power-smart", "UNIT_POWER_FREQUENT UNIT_MAXPOWER UNIT_DISPLAYPOWER"
 
 	if role == "HEALER" then
 		local max = UnitPowerMax(unit, MANA)
-		if not max or max == 0 then return end
-		return tostring(floor(UnitPower(unit, MANA) / max * 100))
+		if not (max and max > 0) then return end
+		local ok, result = pcall(function() return tostring(floor(UnitPower(unit, MANA) / max * 100)) end)
+		return ok and result or nil
 	end
 
 	if role == "TANK" then
