@@ -1265,11 +1265,17 @@ end
 local function RefreshAll() UpdateAllIcons() end
 
 ----------------------------------------------------------------
--- CLUE frame — created at file-load time (SetScript/CreateFrame are always safe).
--- RegisterEvent calls are in init() which runs after the VT module system
--- initialises, well outside Masque's tainted AceAddon.EnableAddon chain.
+-- CLUE frame — ALL calls (CreateFrame + RegisterEvent + SetScript) at file-load
+-- time.  File-load runs before Masque's AceAddon.EnableAddon chain; that chain
+-- taints every execution context reachable from init() or C_Timer.After(0).
+-- RegisterEvent for regular frames IS safe at file-load time (confirmed: the
+-- ENCOUNTER_START/ENCOUNTER_END registrations never threw; only C_Timer.After
+-- and init() were problematic because they run inside the tainted chain).
 ----------------------------------------------------------------
 local brLogFrame = CreateFrame("Frame")
+brLogFrame:RegisterEvent("ENCOUNTER_START")
+brLogFrame:RegisterEvent("ENCOUNTER_END")
+brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 brLogFrame:SetScript("OnEvent", function(_, event)
 	local ok, err = pcall(function()
 		if event == "ENCOUNTER_START" then
@@ -1328,12 +1334,7 @@ VT:RegisterSubModule({
 		brSlot.frame:Hide()
 		iconSlots[#iconSlots + 1] = brSlot
 
-		-- Register CLUE events here (not at file-load time) to avoid
-		-- ADDON_ACTION_FORBIDDEN — RegisterEvent is protected inside Masque's
-		-- AceAddon.EnableAddon tainted chain that runs during file load.
-		brLogFrame:RegisterEvent("ENCOUNTER_START")
-		brLogFrame:RegisterEvent("ENCOUNTER_END")
-		brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+		-- brLogFrame events registered at file-load time (see comment above VT:RegisterSubModule)
 
 		C_Timer.NewTicker(1, function()
 			local db = GetDB()

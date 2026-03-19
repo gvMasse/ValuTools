@@ -838,14 +838,11 @@ UpdateMonkStagger = function()
 	end
 end
 
--- Suppress floating combat text (FCT) for stagger ticks by making the text
--- invisible (size ≈ 0.1) and moving the Y origin far off-screen (y = -1000).
--- This is simpler and more reliable than CLUE-based detection (which returns
--- tainted/secret values in WoW 12.x making string/table comparisons unsafe).
--- Trade-off: WorldTextScale_v2 / WorldTextScreenY_v2 affect ALL FCT globally,
--- but for monks who care about stagger display this is generally acceptable.
+-- Suppress floating combat text (FCT) by zeroing the world-text scale and
+-- pushing the Y origin far off-screen.  Scale "0" makes text zero-size
+-- (invisible); "100" restores the default.  Affects ALL FCT globally.
 local function ApplyWorldTextScaleWorkaround(enable)
-	local scaleVal = enable and "0.1" or "100"
+	local scaleVal = enable and "0" or "100"
 	local yVal = enable and "-1000" or "0"
 	if C_CVar and C_CVar.SetCVar then
 		pcall(C_CVar.SetCVar, "WorldTextScale_v2", scaleVal)
