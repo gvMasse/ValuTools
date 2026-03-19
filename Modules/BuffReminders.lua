@@ -1,7 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
-local GetTime = GetTime
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local IsInRaid = IsInRaid
@@ -526,14 +525,7 @@ end
 ----------------------------------------------------------------
 -- Battle Resurrection
 ----------------------------------------------------------------
-local BR_SPELLS = {
-	[20484] = true, -- Rebirth (Druid)
-	[61999] = true, -- Raise Ally (DK)
-	[20707] = true, -- Soulstone (Warlock)
-	[351338] = true, -- Return (Evoker)
-}
 local BR_SPELL_LIST = { 20484, 61999, 20707, 351338 }
-local BR_REGEN_TIME = 90
 
 ----------------------------------------------------------------
 -- Defaults
@@ -1048,10 +1040,6 @@ local anchorFrame
 local iconSlots = {}
 
 local brSpellID = nil
-local brCharges = 0
-local brMaxCharges = 0
-local brNextTime = 0
-local brInEncounter = false -- module-level so brLogFrame (below) can close over it
 
 ----------------------------------------------------------------
 -- Icon skinning
@@ -1164,6 +1152,7 @@ local function UpdateAllIcons()
 	local sz = db.iconSize or 36
 	local tc = E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }
 
+	local anyVisible = false
 	for _, slot in ipairs(iconSlots) do
 		ApplyStackTextPos(slot.frame)
 
@@ -1182,6 +1171,7 @@ local function UpdateAllIcons()
 					slot.frame.tex:SetTexCoord(unpack(tc))
 					slot.frame:SetSize(sz, sz)
 					slot.frame:Show()
+					anyVisible = true
 
 					if brdb.showTimer then
 						local cdInfo = C_Spell.GetSpellCooldown(brSpellID)
@@ -1194,9 +1184,15 @@ local function UpdateAllIcons()
 						slot.frame.cooldown:SetCooldown(0, 0)
 					end
 
-					if brdb.showStacks and brMaxCharges > 0 then
-						slot.frame.stackText:SetText(brCharges)
-						slot.frame.stackText:Show()
+					if brdb.showStacks then
+						local cur = GetCombatResurrectionCharges and GetCombatResurrectionCharges() or 0
+						local mx = GetMaxCombatResurrectionCharges and GetMaxCombatResurrectionCharges() or 0 -- luacheck: ignore 113
+						if mx > 0 then
+							slot.frame.stackText:SetText(cur)
+							slot.frame.stackText:Show()
+						else
+							slot.frame.stackText:Hide()
+						end
 					else
 						slot.frame.stackText:Hide()
 					end
@@ -1227,6 +1223,7 @@ local function UpdateAllIcons()
 						slot.frame.stackText:Hide()
 						slot.frame:SetSize(sz, sz)
 						slot.frame:Show()
+						anyVisible = true
 					else
 						slot.frame:Hide()
 					end
@@ -1238,25 +1235,7 @@ local function UpdateAllIcons()
 	end
 
 	LayoutVisible(iconSlots)
-
-	local anyVisible = false
-	for _, slot in ipairs(iconSlots) do
-		if slot.frame:IsShown() then
-			anyVisible = true
-			break
-		end
-	end
 	if not anyVisible then anchorFrame:Hide() end
-end
-
-----------------------------------------------------------------
--- BR tracking helpers
-----------------------------------------------------------------
-local function InitBRCharges()
-	local _, _, diff = GetInstanceInfo()
-	brMaxCharges = (diff == 16 or diff == 17) and 1 or 3
-	brCharges = brMaxCharges
-	brNextTime = 0
 end
 
 ----------------------------------------------------------------
@@ -1265,47 +1244,25 @@ end
 local function RefreshAll() UpdateAllIcons() end
 
 ----------------------------------------------------------------
--- CLUE frame — ALL calls (CreateFrame + RegisterEvent + SetScript) at file-load
--- time.  File-load runs before Masque's AceAddon.EnableAddon chain; that chain
--- taints every execution context reachable from init() or C_Timer.After(0).
--- RegisterEvent for regular frames IS safe at file-load time (confirmed: the
--- ENCOUNTER_START/ENCOUNTER_END registrations never threw; only C_Timer.After
--- and init() were problematic because they run inside the tainted chain).
+-- Encounter + BR charge event frame — file-load time registration.
+-- ENCOUNTER_START/END and COMBAT_RES_CHARGE_COUNT are non-restricted events.
+-- BR charge tracking uses the native GetCombatResurrectionCharges() API
+-- instead of COMBAT_LOG_EVENT_UNFILTERED (which is restricted in 12.x).
 ----------------------------------------------------------------
 local brLogFrame = CreateFrame("Frame")
 brLogFrame:RegisterEvent("ENCOUNTER_START")
 brLogFrame:RegisterEvent("ENCOUNTER_END")
-brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+brLogFrame:RegisterEvent("COMBAT_RES_CHARGE_COUNT")
 brLogFrame:SetScript("OnEvent", function(_, event)
 	local ok, err = pcall(function()
 		if event == "ENCOUNTER_START" then
-			brInEncounter = true
 			inCombat = true -- encounter restricts aura API before PLAYER_REGEN_DISABLED
-			InitBRCharges()
 			UpdateAllIcons()
 		elseif event == "ENCOUNTER_END" then
-			brInEncounter = false
 			inCombat = false
-			brCharges = 0
-			brMaxCharges = 0
-			brNextTime = 0
 			UpdateAllIcons()
-		elseif brInEncounter then -- COMBAT_LOG_EVENT_UNFILTERED (only care during encounters)
-			local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-			-- In 12.x, CombatLogGetCurrentEventInfo() returns tainted (secret) values during
-			-- combat/encounters. Guard comparisons with issecretvalue to avoid Lua errors.
-			if
-				not (issecretvalue and issecretvalue(sub))
-				and sub == "SPELL_CAST_SUCCESS"
-				and not (issecretvalue and issecretvalue(spellID))
-				and BR_SPELLS[spellID]
-			then
-				if brCharges > 0 then brCharges = brCharges - 1 end
-				if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
-				-- Escape tainted CLUE context before updating UI
-				C_Timer.After(0, UpdateAllIcons)
-			end
-			-- No UpdateAllIcons() here — CLUE fires hundreds of times per second
+		elseif event == "COMBAT_RES_CHARGE_COUNT" then
+			C_Timer.After(0, UpdateAllIcons) -- escape event context before UI update
 		end
 	end)
 	if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
@@ -1334,17 +1291,7 @@ VT:RegisterSubModule({
 		brSlot.frame:Hide()
 		iconSlots[#iconSlots + 1] = brSlot
 
-		-- brLogFrame events registered at file-load time (see comment above VT:RegisterSubModule)
-
-		C_Timer.NewTicker(1, function()
-			local db = GetDB()
-			if not db or not db.enable then return end
-			if brNextTime > 0 and GetTime() >= brNextTime then
-				if brCharges < brMaxCharges then brCharges = brCharges + 1 end
-				brNextTime = (brCharges < brMaxCharges) and (GetTime() + BR_REGEN_TIME) or 0
-				UpdateAllIcons()
-			end
-		end)
+		-- brLogFrame events registered at file-load time (see comment above)
 
 		-- Main event frame
 		local ef = CreateFrame("Frame")
