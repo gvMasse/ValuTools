@@ -752,18 +752,11 @@ end
 
 SLASH_VTLOOT1 = "/vtloot"
 SlashCmdList["VTLOOT"] = function()
-	print("=== VT Loot Roll History ===")
 	local names = { "LootHistoryFrame", "GroupLootHistoryFrame", "LootRollHistoryFrame" }
-	local shown = false
 	for _, name in ipairs(names) do
 		local f = _G[name]
-		if f then
-			print("  " .. name .. ": exists shown=" .. tostring(f:IsShown()))
-			if not f:IsShown() then pcall(f.Show, f) end
-			shown = true
-		end
+		if f and not f:IsShown() then pcall(f.Show, f) end
 	end
-	if not shown then print("  No loot history frame found") end
 end
 
 SLASH_VTBUFF1 = "/vtbuff" -- luacheck: ignore 111
