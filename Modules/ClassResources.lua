@@ -851,6 +851,9 @@ local function ApplyWorldTextScaleWorkaround(enable)
 		pcall(_G.SetCVar, "WorldTextScale_v2", scaleVal) -- luacheck: ignore 113
 		pcall(_G.SetCVar, "WorldTextScreenY_v2", yVal) -- luacheck: ignore 113
 	end
+	-- Fallback: alpha=0 on the CombatText parent frame in case scale=0 is clamped
+	local ct = _G.CombatText -- luacheck: ignore 113
+	if ct then pcall(ct.SetAlpha, ct, enable and 0 or 1) end
 end
 
 local function SetBlockBattleText(enable) ApplyWorldTextScaleWorkaround(enable) end
