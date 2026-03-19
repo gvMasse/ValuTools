@@ -31,6 +31,7 @@ local BAR_DEFAULTS = {
 	barTimerFontSize = 11,
 	useCustomSpacing = false,
 	iconSpacing = 2,
+	moverCorner = "BOTTOMLEFT", -- which corner the mover anchor attaches to (BOTTOM = growing up, TOP = growing down)
 }
 
 local function CopyTable(t)
@@ -135,7 +136,16 @@ local function ApplyViewerAnchoring()
 			local w, h = GetAnchorSize(def)
 			anchor:SetSize(w, h)
 			viewer:ClearAllPoints()
-			viewer:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+			if def.isBar then
+				-- For bar viewers the anchor corner determines which edge of the viewer
+				-- the mover represents. BOTTOMLEFT = bars grow upward (first bar at bottom).
+				-- TOPLEFT = bars grow downward (first bar at top).
+				local bdb = GetViewerDB(def.dbKey)
+				local corner = (bdb and bdb.moverCorner) or "BOTTOMLEFT"
+				viewer:SetPoint(corner, anchor, corner, 0, 0)
+			else
+				viewer:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+			end
 		end
 	end
 	-- Anchor ExternalDefensivesFrame to its own mover anchor.
@@ -1048,6 +1058,32 @@ local function MakeBarViewerGroup(order)
 					local d = vdb()
 					if d then d.cdFontSize = v end
 					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
+			-- ── Mover anchor corner ─────────────────────────────────────
+			anchorHeader = { order = 15, type = "header", name = "Mover Anchor" },
+			moverCorner = {
+				order = 16,
+				type = "select",
+				name = "Anchor Corner",
+				desc = "Which corner of the Tracked Bars viewer the mover attaches to.\n"
+					.. "BOTTOMLEFT/BOTTOMRIGHT = bars grow upward (first bar at bottom).\n"
+					.. "TOPLEFT/TOPRIGHT = bars grow downward (first bar at top).",
+				disabled = isDisabled,
+				values = {
+					TOPLEFT = "Top Left",
+					TOPRIGHT = "Top Right",
+					BOTTOMLEFT = "Bottom Left",
+					BOTTOMRIGHT = "Bottom Right",
+				},
+				get = function()
+					local d = vdb()
+					return (d and d.moverCorner) or "BOTTOMLEFT"
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.moverCorner = v end
+					if IsEnabled() then ApplyViewerAnchoring() end
 				end,
 			},
 			-- ── Icon spacing ────────────────────────────────────────────

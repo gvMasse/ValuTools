@@ -10,6 +10,16 @@ local HAS_API = C_EncounterTimeline ~= nil
 ----------------------------------------------------------------
 P.ValuTools.abilityTimeline = {
 	enable = false,
+	-- Pull countdown (RAID_WARNING number detection)
+	countdown = {
+		enable = false,
+		fontSize = 60,
+		colorR = 1,
+		colorG = 1,
+		colorB = 1,
+		displayDuration = 1.1, -- seconds each number is shown before auto-hiding
+		suppressBlizzard = false, -- hide Blizzard RaidWarningFrame for countdown messages
+	},
 	-- Track geometry
 	travelSize = 400, -- length along the travel axis (px)
 	otherSize = 60, -- size on the perpendicular axis (px)
@@ -69,7 +79,15 @@ VT._debugTimelineIcons = activeIcons -- exposed for /vttimeline diagnostics
 local eventListenerFrame
 local UpdateTrackVisibility -- forward declaration; assigned below ReleaseAll
 
+-- Pull countdown frame (separate VT Mover frame)
+local countdownFrame
+local countdownHideTimer = nil
+
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.abilityTimeline end
+local function GetCountdownDB()
+	local db = GetDB()
+	return db and db.countdown
+end
 
 ----------------------------------------------------------------
 -- Icon creation
@@ -672,9 +690,16 @@ VT:RegisterSubModule({
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_ADDED")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_REMOVED")
 			eventListenerFrame:RegisterEvent("ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED")
+			eventListenerFrame:RegisterEvent("ENCOUNTER_END")
 			eventListenerFrame:SetScript("OnEvent", function(_, event, ...)
 				local db = GetDB()
 				if not db or not db.enable then return end
+
+				-- Clear all active icons when the encounter ends (win or wipe)
+				if event == "ENCOUNTER_END" then
+					ReleaseAll()
+					return
+				end
 
 				if event == "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" then
 					-- eventID, newState (Finished=2, Canceled=3 — remove icon)
@@ -723,6 +748,63 @@ VT:RegisterSubModule({
 			hooksecurefunc(E, "UpdateMedia", function()
 				local db = GetDB()
 				if db and db.enable then RefreshAllIconStyles() end
+			end)
+		end
+
+		-- Pull countdown frame
+		do
+			countdownFrame = CreateFrame("Frame", "VT_CountdownFrame", E.UIParent)
+			countdownFrame:SetSize(120, 80)
+			countdownFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 100)
+			countdownFrame:SetFrameStrata("HIGH")
+			local cfs = countdownFrame:CreateFontString(nil, "OVERLAY")
+			cfs:SetFont(E.media.normFont, 60, "OUTLINE")
+			cfs:SetPoint("CENTER", countdownFrame, "CENTER", 0, 0)
+			countdownFrame.fs = cfs
+			countdownFrame:Hide()
+			E:CreateMover(countdownFrame, "VTCountdownMover", "ValuTools: Countdown", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+
+			-- RAID_WARNING listener for countdown number detection
+			local cdFrame = CreateFrame("Frame")
+			cdFrame:RegisterEvent("RAID_WARNING")
+			cdFrame:SetScript("OnEvent", function(_, _, text)
+				local cdb = GetCountdownDB()
+				if not cdb or not cdb.enable then return end
+				if not text then return end
+
+				-- Detect standalone numbers 1-30 (raid countdown pattern)
+				local num = tonumber(text) or (text and tonumber(text:match("^%s*(%d+)%s*$")))
+				if not num or num < 1 or num > 30 then return end
+
+				-- Cancel any pending hide timer
+				if countdownHideTimer then
+					countdownHideTimer:Cancel()
+					countdownHideTimer = nil
+				end
+
+				-- Update countdown display
+				local db = GetDB()
+				if db then
+					cfs:SetFont(E.media.normFont, cdb.fontSize or 60, "OUTLINE")
+					cfs:SetTextColor(cdb.colorR or 1, cdb.colorG or 1, cdb.colorB or 1)
+				end
+				cfs:SetText(tostring(num))
+				countdownFrame:Show()
+
+				-- Suppress Blizzard's raid warning frame for this message if requested
+				if cdb.suppressBlizzard then
+					local rwf = _G.RaidWarningFrame
+					if rwf and rwf:IsShown() then C_Timer.After(0, function()
+						if rwf:IsShown() then rwf:Hide() end
+					end) end
+				end
+
+				-- Auto-hide after displayDuration
+				local dur = cdb.displayDuration or 1.1
+				countdownHideTimer = C_Timer.NewTimer(dur, function()
+					countdownHideTimer = nil
+					countdownFrame:Hide()
+				end)
 			end)
 		end
 
@@ -1074,6 +1156,95 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.abilityTimeline.cdFontSize = v
 						RefreshAllIconStyles()
+					end,
+				},
+				-- Pull Countdown section
+				pullCountdownHeader = { order = 90, type = "header", name = "Pull Countdown" },
+				pullCountdownDesc = {
+					order = 91,
+					type = "description",
+					name = "Shows a large number on screen when the raid leader sends a standalone number (1-30)"
+						.. " as a raid warning — the standard pull countdown convention. Position with /moveui.",
+				},
+				pullCountdownEnable = {
+					order = 92,
+					type = "toggle",
+					name = "Enable",
+					get = function()
+						local d = GetCountdownDB()
+						return d and d.enable
+					end,
+					set = function(_, v)
+						local d = GetCountdownDB()
+						if d then d.enable = v end
+						if countdownFrame and not v then countdownFrame:Hide() end
+					end,
+				},
+				pullCountdownFontSize = {
+					order = 93,
+					type = "range",
+					name = "Font Size",
+					min = 12,
+					max = 120,
+					step = 1,
+					get = function()
+						local d = GetCountdownDB()
+						return (d and d.fontSize) or 60
+					end,
+					set = function(_, v)
+						local d = GetCountdownDB()
+						if d then d.fontSize = v end
+						if countdownFrame and countdownFrame.fs then countdownFrame.fs:SetFont(E.media.normFont, v, "OUTLINE") end
+					end,
+				},
+				pullCountdownColor = {
+					order = 94,
+					type = "color",
+					name = "Color",
+					hasAlpha = false,
+					get = function()
+						local d = GetCountdownDB()
+						return (d and d.colorR) or 1, (d and d.colorG) or 1, (d and d.colorB) or 1
+					end,
+					set = function(_, r, g, b)
+						local d = GetCountdownDB()
+						if d then
+							d.colorR = r
+							d.colorG = g
+							d.colorB = b
+						end
+						if countdownFrame and countdownFrame.fs then countdownFrame.fs:SetTextColor(r, g, b) end
+					end,
+				},
+				pullCountdownDuration = {
+					order = 95,
+					type = "range",
+					name = "Display Duration (s)",
+					desc = "How long each countdown number remains visible before auto-hiding.",
+					min = 0.3,
+					max = 3.0,
+					step = 0.1,
+					get = function()
+						local d = GetCountdownDB()
+						return (d and d.displayDuration) or 1.1
+					end,
+					set = function(_, v)
+						local d = GetCountdownDB()
+						if d then d.displayDuration = v end
+					end,
+				},
+				pullCountdownSuppressBlizzard = {
+					order = 96,
+					type = "toggle",
+					name = "Hide Blizzard Warning Text",
+					desc = "Hides Blizzard's RaidWarningFrame for countdown messages (the large center-screen text).",
+					get = function()
+						local d = GetCountdownDB()
+						return d and d.suppressBlizzard
+					end,
+					set = function(_, v)
+						local d = GetCountdownDB()
+						if d then d.suppressBlizzard = v end
 					end,
 				},
 			},

@@ -1293,7 +1293,14 @@ brLogFrame:SetScript("OnEvent", function(_, event)
 			brNextTime = 0
 		elseif brInEncounter then -- COMBAT_LOG_EVENT_UNFILTERED (only care during encounters)
 			local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-			if sub == "SPELL_CAST_SUCCESS" and BR_SPELLS[spellID] then
+			-- In 12.x, CombatLogGetCurrentEventInfo() returns tainted (secret) values during
+			-- combat/encounters. Guard comparisons with issecretvalue to avoid Lua errors.
+			if
+				not (issecretvalue and issecretvalue(sub))
+				and sub == "SPELL_CAST_SUCCESS"
+				and not (issecretvalue and issecretvalue(spellID))
+				and BR_SPELLS[spellID]
+			then
 				if brCharges > 0 then brCharges = brCharges - 1 end
 				if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
 			end
