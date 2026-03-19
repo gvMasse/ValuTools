@@ -25,6 +25,7 @@ end
 P.ValuTools.soundAlerts = {
 	readyCheck = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	queuePop = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
+	suppressRaidWarningSound = false,
 	timerBar = {
 		enable = false,
 		width = 200,
@@ -267,21 +268,50 @@ local function SuppressNativeSoundsSetup()
 end
 
 ----------------------------------------------------------------
+-- Raid warning sound suppression
+-- Hook RaidWarning_AddMessage (global Lua function) and mute SFX during the
+-- call so the raid warning beep is silenced while the visual text still shows.
+----------------------------------------------------------------
+local raidWarningSuppressInstalled = false
+
+local function InstallRaidWarningSoundSuppress()
+	if raidWarningSuppressInstalled then return end
+	local fn = _G.RaidWarning_AddMessage -- luacheck: ignore 113
+	if not fn then return end
+	raidWarningSuppressInstalled = true
+	local getCVar = (C_CVar and C_CVar.GetCVar) or _G.GetCVar
+	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
+	_G.RaidWarning_AddMessage = function(text, ...) -- luacheck: ignore 111 122
+		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+		if db and db.suppressRaidWarningSound and getCVar and setCVar then
+			local prev = getCVar("Sound_EnableSFX") or "1"
+			pcall(setCVar, "Sound_EnableSFX", "0")
+			fn(text, ...)
+			pcall(setCVar, "Sound_EnableSFX", prev)
+		else
+			fn(text, ...)
+		end
+	end
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
 		SuppressNativeSoundsSetup()
+		InstallRaidWarningSoundSuppress()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("READY_CHECK")
 		ef:RegisterEvent("LFG_PROPOSAL_SHOW")
 		pcall(ef.RegisterEvent, ef, "PVPQUEUE_ANYWHERE_SHOW")
-		-- Hide timer on completion / decline
+		-- Hide timer on completion / decline / local player accept
 		pcall(ef.RegisterEvent, ef, "READY_CHECK_FINISHED")
+		pcall(ef.RegisterEvent, ef, "READY_CHECK_CONFIRM")
 		pcall(ef.RegisterEvent, ef, "LFG_PROPOSAL_DONE")
 		pcall(ef.RegisterEvent, ef, "LFG_PROPOSAL_FAILED")
 
-		ef:SetScript("OnEvent", function(_, event)
+		ef:SetScript("OnEvent", function(_, event, ...)
 			if event == "READY_CHECK" then
 				PlayAlert("readyCheck")
 				ShowTimerBar(30, "ReadyCheckFrame")
@@ -303,6 +333,10 @@ VT:RegisterSubModule({
 						ShowTimerBar(40, "PVPReadyDialog")
 					end
 				end)
+			elseif event == "READY_CHECK_CONFIRM" then
+				-- Hide when the LOCAL player accepts, regardless of others' responses
+				local unit = ...
+				if unit == "player" then HideTimerBar() end
 			elseif event == "READY_CHECK_FINISHED" or event == "LFG_PROPOSAL_DONE" or event == "LFG_PROPOSAL_FAILED" then
 				HideTimerBar()
 			end
@@ -425,6 +459,23 @@ VT:RegisterSubModule({
 				queuePop = MakeAlertGroup("queuePop", 3, "Queue Pop", "dungeon, raid, and PvP queue pops"),
 
 				-- ── Timer bar ──────────────────────────────────────────────
+				raidWarningHeader = { order = 5, type = "header", name = "Raid Warnings" },
+				suppressRaidWarningSound = {
+					order = 6,
+					type = "toggle",
+					name = "Suppress Raid Warning Sound",
+					desc = "Mute the default Blizzard raid warning beep while still showing the text on screen.\n"
+						.. "Useful to reduce noise from raid leader announcements.",
+					get = function()
+						local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+						return db and db.suppressRaidWarningSound
+					end,
+					set = function(_, v)
+						local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+						if db then db.suppressRaidWarningSound = v end
+						InstallRaidWarningSoundSuppress()
+					end,
+				},
 				timerBarHeader = { order = 10, type = "header", name = "Accept Timer Bar" },
 				timerBarDesc = {
 					order = 11,
