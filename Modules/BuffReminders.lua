@@ -1265,20 +1265,11 @@ end
 local function RefreshAll() UpdateAllIcons() end
 
 ----------------------------------------------------------------
--- CLUE frame — registered at MODULE FILE-LOAD time (clean context).
--- ElvUI's init chain runs inside Masque's AceAddon.EnableAddon which is
--- tainted in WoW 12.x; any RegisterEvent called during init triggers
--- ADDON_ACTION_FORBIDDEN.  File-level Lua runs at addon startup before
--- any event or init chain, so the call is always in a clean context.
--- Processing is gated by brInEncounter so CLUE events are silently
--- skipped until an encounter actually starts.
+-- CLUE frame — created at file-load time (SetScript/CreateFrame are always safe).
+-- RegisterEvent calls are in init() which runs after the VT module system
+-- initialises, well outside Masque's tainted AceAddon.EnableAddon chain.
 ----------------------------------------------------------------
 local brLogFrame = CreateFrame("Frame")
-brLogFrame:RegisterEvent("ENCOUNTER_START")
-brLogFrame:RegisterEvent("ENCOUNTER_END")
--- COMBAT_LOG_EVENT_UNFILTERED deferred 1 frame so this call is never inside
--- a tainted execution chain (avoids the 1x ADDON_ACTION_FORBIDDEN at startup).
-C_Timer.After(0, function() brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") end)
 brLogFrame:SetScript("OnEvent", function(_, event)
 	local ok, err = pcall(function()
 		if event == "ENCOUNTER_START" then
@@ -1337,8 +1328,12 @@ VT:RegisterSubModule({
 		brSlot.frame:Hide()
 		iconSlots[#iconSlots + 1] = brSlot
 
-		-- brLogFrame is created at module file-load time (above VT:RegisterSubModule)
-		-- to avoid ADDON_ACTION_FORBIDDEN from Masque's tainted init chain.
+		-- Register CLUE events here (not at file-load time) to avoid
+		-- ADDON_ACTION_FORBIDDEN — RegisterEvent is protected inside Masque's
+		-- AceAddon.EnableAddon tainted chain that runs during file load.
+		brLogFrame:RegisterEvent("ENCOUNTER_START")
+		brLogFrame:RegisterEvent("ENCOUNTER_END")
+		brLogFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 
 		C_Timer.NewTicker(1, function()
 			local db = GetDB()
