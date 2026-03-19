@@ -95,7 +95,7 @@ end
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
-P.ValuTools.classResources = { enable = false, formRestrict = false }
+P.ValuTools.classResources = { enable = false, formRestrict = false, blockBattleText = false }
 P.ValuTools.classResourceConfig = {}
 
 -- Monk-only stagger info overlay (tick damage text + stagger percent text)
@@ -119,8 +119,7 @@ P.ValuTools.monkStagger = {
 	pctR = 1.0,
 	pctG = 1.0,
 	pctB = 1.0,
-	-- Suppress PERIODIC_DAMAGE_PLAYER floating combat text (stagger ticks)
-	blockBattleText = true,
+	-- (blockBattleText moved to P.ValuTools.classResources — applies to all classes)
 }
 
 local RESOURCE_DEFAULTS = {
@@ -865,11 +864,10 @@ local function UpdateMonkStaggerState()
 	if not db or not db.enable or E.myclass ~= "MONK" then
 		if container.tickText then container.tickText:Hide() end
 		if container.pctText then container.pctText:Hide() end
-		SetBlockBattleText(false)
 		return
 	end
 	ApplyMonkStaggerStyle()
-	SetBlockBattleText(db.blockBattleText)
+	-- blockBattleText is now a global option; state already applied in Update()
 	UpdateMonkStagger()
 end
 
@@ -1495,8 +1493,8 @@ VT:RegisterSubModule({
 				-- Always sync FCT CVars immediately — don't wait for Update() which
 				-- requires container to be non-nil. This ensures CVars are reset when
 				-- switching from a monk to any other character.
-				local msDb = GetMonkStaggerDB()
-				ApplyWorldTextScaleWorkaround(msDb and msDb.enable and E.myclass == "MONK" and msDb.blockBattleText)
+				local gdb = GetGlobalDB()
+				ApplyWorldTextScaleWorkaround(gdb and gdb.blockBattleText)
 				C_Timer.After(0.5, Update)
 			elseif event == "UPDATE_SHAPESHIFT_FORM" then
 				C_Timer.After(0.1, Update)
@@ -1561,6 +1559,23 @@ VT:RegisterSubModule({
 						local gdb = GetGlobalDB()
 						if gdb then gdb.formRestrict = v end
 						Update()
+					end,
+				},
+				blockBattleText = {
+					order = 4,
+					type = "toggle",
+					name = "Block Floating Combat Text",
+					desc = "Hides all floating combat text (damage/heal numbers) by pushing them off-screen via CVars. "
+						.. "Useful for classes like Brewmaster Monk to suppress stagger tick spam. "
+						.. "Applies to ALL FCT — only enable if you want no floating numbers at all.",
+					get = function()
+						local gdb = GetGlobalDB()
+						return gdb and gdb.blockBattleText
+					end,
+					set = function(_, v)
+						local gdb = GetGlobalDB()
+						if gdb then gdb.blockBattleText = v end
+						SetBlockBattleText(v)
 					end,
 				},
 			},
@@ -1853,31 +1868,7 @@ VT:RegisterSubModule({
 						ApplyMonkStaggerStyle()
 					end,
 				},
-				-- ── Battle text suppression ────────────────────────────────
-				btHeader = {
-					order = 30,
-					type = "header",
-					name = "Battle Text",
-					hidden = function() return not msEnabled() end,
-				},
-				blockBattleText = {
-					order = 31,
-					type = "toggle",
-					name = "Block Stagger Battle Text",
-					desc = "Suppresses PERIODIC_DAMAGE_PLAYER floating combat text. "
-						.. "For Brewmaster this is primarily stagger ticks. "
-						.. "Only has effect if Blizzard floating combat text is enabled.",
-					hidden = function() return not msEnabled() end,
-					get = function()
-						local d = msdb()
-						return d and d.blockBattleText
-					end,
-					set = function(_, v)
-						local d = msdb()
-						if d then d.blockBattleText = v end
-						SetBlockBattleText(v)
-					end,
-				},
+				-- (blockBattleText option moved to classResources group — applies to all classes)
 			},
 		}
 	end,
