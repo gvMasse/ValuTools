@@ -766,7 +766,7 @@ VT:RegisterSubModule({
 
 			-- RAID_WARNING listener for countdown number detection
 			local cdFrame = CreateFrame("Frame")
-			cdFrame:RegisterEvent("RAID_WARNING")
+			cdFrame:RegisterEvent("CHAT_MSG_RAID_WARNING")
 			cdFrame:SetScript("OnEvent", function(_, _, text)
 				local cdb = GetCountdownDB()
 				if not cdb or not cdb.enable then return end
