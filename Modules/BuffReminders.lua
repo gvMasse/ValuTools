@@ -1285,12 +1285,14 @@ brLogFrame:SetScript("OnEvent", function(_, event)
 			brInEncounter = true
 			inCombat = true -- encounter restricts aura API before PLAYER_REGEN_DISABLED
 			InitBRCharges()
+			UpdateAllIcons()
 		elseif event == "ENCOUNTER_END" then
 			brInEncounter = false
 			inCombat = false
 			brCharges = 0
 			brMaxCharges = 0
 			brNextTime = 0
+			UpdateAllIcons()
 		elseif brInEncounter then -- COMBAT_LOG_EVENT_UNFILTERED (only care during encounters)
 			local _, sub, _, _, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
 			-- In 12.x, CombatLogGetCurrentEventInfo() returns tainted (secret) values during
@@ -1303,9 +1305,11 @@ brLogFrame:SetScript("OnEvent", function(_, event)
 			then
 				if brCharges > 0 then brCharges = brCharges - 1 end
 				if brNextTime == 0 then brNextTime = GetTime() + BR_REGEN_TIME end
+				-- Escape tainted CLUE context before updating UI
+				C_Timer.After(0, UpdateAllIcons)
 			end
+			-- No UpdateAllIcons() here — CLUE fires hundreds of times per second
 		end
-		UpdateAllIcons()
 	end)
 	if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 end)

@@ -1492,6 +1492,11 @@ VT:RegisterSubModule({
 		eventFrame = CreateFrame("Frame")
 		eventFrame:SetScript("OnEvent", function(_, event, unit)
 			if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+				-- Always sync FCT CVars immediately — don't wait for Update() which
+				-- requires container to be non-nil. This ensures CVars are reset when
+				-- switching from a monk to any other character.
+				local msDb = GetMonkStaggerDB()
+				ApplyWorldTextScaleWorkaround(msDb and msDb.enable and E.myclass == "MONK" and msDb.blockBattleText)
 				C_Timer.After(0.5, Update)
 			elseif event == "UPDATE_SHAPESHIFT_FORM" then
 				C_Timer.After(0.1, Update)

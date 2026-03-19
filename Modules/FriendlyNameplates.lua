@@ -71,6 +71,9 @@ end
 local isActive = false
 local _refreshGuard = false
 local _pendingRefresh = false
+-- Cached active flags — updated in RefreshState, read by hot nameplate hooks
+local _cachedPlayerActive = false
+local _cachedNpcActive = false
 
 ----------------------------------------------------------------
 -- CVar logic
@@ -106,10 +109,14 @@ local function RefreshState()
 	_refreshGuard = true
 	local ok, err = pcall(function()
 		if not IsEnabled() then
+			_cachedPlayerActive = false
+			_cachedNpcActive = false
 			if isActive then ApplyCVars(false, false) end
 			return
 		end
-		ApplyCVars(PlayerShouldBeActive(), NPCShouldBeActive())
+		_cachedPlayerActive = PlayerShouldBeActive()
+		_cachedNpcActive = NPCShouldBeActive()
+		ApplyCVars(_cachedPlayerActive, _cachedNpcActive)
 	end)
 	_refreshGuard = false
 	if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
@@ -157,8 +164,7 @@ VT:RegisterSubModule({
 		if NamePlateUnitFrameMixin.OnUnitSet then
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
 				local ok, err = pcall(function()
-					if not IsEnabled() then return end
-					if not NPCShouldBeActive() then return end
+					if not _cachedNpcActive then return end
 					if self:IsPlayer() then return end
 					TableUtil.TrySet(self, "showOnlyName")
 				end)
@@ -169,12 +175,12 @@ VT:RegisterSubModule({
 		-- UpdateNameClassColor: apply reaction color + name-only on health/cast bars.
 		-- Only operates on forbidden nameplates (np == nil), matching DFF pattern.
 		-- self.name:SetTextColor is NOT safe here — use colorNameBySelection instead.
+		-- Uses cached _cachedNpcActive to avoid IsInInstance() on every nameplate update.
 		if NamePlateUnitFrameMixin.UpdateNameClassColor then
 			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
 				local ok, err = pcall(function()
-					if not IsEnabled() then return end
+					if not _cachedNpcActive then return end
 					if self:IsPlayer() then return end
-					if not NPCShouldBeActive() then return end
 					-- Only operate on forbidden (NPC) nameplates
 					if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
 					-- Reaction color (green=friendly, yellow=neutral, etc.)
