@@ -83,6 +83,7 @@ local UpdateTrackVisibility -- forward declaration; assigned below ReleaseAll
 -- Pull countdown frame (separate VT Mover frame)
 local countdownFrame
 local countdownHideTimer = nil
+local countdownTimers = {}
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.abilityTimeline end
 local function GetCountdownDB()
@@ -765,36 +766,29 @@ VT:RegisterSubModule({
 			countdownFrame:Hide()
 			E:CreateMover(countdownFrame, "VTCountdownMover", "ValuTools: Countdown", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
-			-- RAID_WARNING listener for countdown number detection
+			-- Native Blizzard pull-timer events (used by BigWigs, DBM, /countdown)
 			local cdFrame = CreateFrame("Frame")
-			cdFrame:RegisterEvent("CHAT_MSG_RAID_WARNING")
-			cdFrame:SetScript("OnEvent", function(_, _, text)
-				local cdb = GetCountdownDB()
-				if not cdb or not cdb.enable then return end
-				if not text then return end
+			cdFrame:RegisterEvent("START_PLAYER_COUNTDOWN")
+			cdFrame:RegisterEvent("CANCEL_PLAYER_COUNTDOWN")
 
-				-- Strip WoW color codes (e.g. "|cffff0000DBM|r 3") before parsing
-				local cleanText = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^%s*(.-)%s*$") or text
-				-- Detect standalone numbers 1-30 (raid countdown pattern)
-				local num = tonumber(cleanText) or tonumber(cleanText:match("^%s*(%d+)%s*$"))
-				if not num or num < 1 or num > 30 then return end
-
-				-- Cancel any pending hide timer
+			local function CancelCountdown()
+				for _, t in ipairs(countdownTimers) do
+					pcall(t.Cancel, t)
+				end
+				wipe(countdownTimers)
 				if countdownHideTimer then
 					countdownHideTimer:Cancel()
 					countdownHideTimer = nil
 				end
+				countdownFrame:Hide()
+			end
 
-				-- Update countdown display
-				local db = GetDB()
-				if db then
-					cfs:SetFont(VT_FONT, cdb.fontSize or 60, "OUTLINE")
-					cfs:SetTextColor(cdb.colorR or 1, cdb.colorG or 1, cdb.colorB or 1)
-				end
+			local function ShowNumber(num, cdb)
+				cfs:SetFont(VT_FONT, cdb.fontSize or 60, "OUTLINE")
+				cfs:SetTextColor(cdb.colorR or 1, cdb.colorG or 1, cdb.colorB or 1)
 				cfs:SetText(tostring(num))
 				countdownFrame:Show()
 
-				-- Suppress Blizzard's raid warning frame for this message if requested
 				if cdb.suppressBlizzard then
 					local rwf = _G.RaidWarningFrame
 					if rwf then C_Timer.After(0, function()
@@ -802,12 +796,32 @@ VT:RegisterSubModule({
 					end) end
 				end
 
-				-- Auto-hide after displayDuration
+				if countdownHideTimer then countdownHideTimer:Cancel() end
 				local dur = cdb.displayDuration or 1.1
 				countdownHideTimer = C_Timer.NewTimer(dur, function()
 					countdownHideTimer = nil
 					countdownFrame:Hide()
 				end)
+			end
+
+			cdFrame:SetScript("OnEvent", function(_, event, _, timeSeconds)
+				local cdb = GetCountdownDB()
+				CancelCountdown()
+				if event == "CANCEL_PLAYER_COUNTDOWN" then return end
+				if not cdb or not cdb.enable then return end
+				if IsEncounterInProgress() then return end
+
+				-- Schedule one display per second: N shows at delay 0, N-1 at delay 1, …, 1 at delay N-1
+				local total = timeSeconds or 10
+				for i = total, 1, -1 do
+					local delay = total - i
+					local num = i
+					local t = C_Timer.NewTimer(delay, function()
+						local d = GetCountdownDB()
+						if d and d.enable then ShowNumber(num, d) end
+					end)
+					countdownTimers[#countdownTimers + 1] = t
+				end
 			end)
 		end
 

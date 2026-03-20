@@ -143,11 +143,13 @@ local function ApplyUFBackdrop()
 	local db = E.db.ValuTools and E.db.ValuTools.globalStyle
 	local enabled = db and db.applyBgToUnitFrames
 
-	-- Clear previous overrides
-	for frame in pairs(vtUFOverrideFrames) do
+	-- Restore all previously overridden frames (saved.orig may be nil for frames that had no callback)
+	for frame, saved in pairs(vtUFOverrideFrames) do
 		if frame and not frame:IsForbidden() then
-			frame.callbackBackdropColor = nil
-			if frame.template == "Default" and E.media.backdropcolor then
+			frame.callbackBackdropColor = saved.orig
+			if frame.callbackBackdropColor then
+				pcall(frame.callbackBackdropColor, frame)
+			elseif frame.template == "Default" and E.media.backdropcolor then
 				local r, g, b, a = unpack(E.media.backdropcolor)
 				pcall(frame.SetBackdropColor, frame, r, g, b, frame.customBackdropAlpha or a)
 			end
@@ -162,9 +164,12 @@ local function ApplyUFBackdrop()
 	local bgB = (db and db.bgB) or 0
 	local bgA = (db and db.bgA) or 0.5
 
+	-- Override ALL Default-template unit frame element backdrops, including
+	-- health/power bar backdrops that have StatusBarBlackBackdrop callbacks.
+	-- These cover the visible area; without overriding them nothing changes.
 	for frame in pairs(E.unitFrameElements) do
-		if frame and not frame:IsForbidden() and frame.template == "Default" and not frame.callbackBackdropColor then
-			vtUFOverrideFrames[frame] = true
+		if frame and not frame:IsForbidden() and frame.template == "Default" then
+			vtUFOverrideFrames[frame] = { orig = frame.callbackBackdropColor }
 			frame.callbackBackdropColor = function(self)
 				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
 				if d and d.applyBgToUnitFrames then
