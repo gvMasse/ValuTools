@@ -229,6 +229,9 @@ read_globals = {
     "GetPetActionInfo",
     "NUM_PET_ACTION_SLOTS",
 
+    -- Encounter state
+    "IsEncounterInProgress",
+
     -- Misc Blizzard
     "EvalBool",
     "issecretvalue",
