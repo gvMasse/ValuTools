@@ -12,8 +12,9 @@ P.ValuTools.globalStyle = {
 	bgG = 0,
 	bgB = 0,
 	bgA = 0.5,
-	-- Font settings (empty string = use ElvUI default font/flags)
-	fontName = "", -- LSM font name; "" = E.media.normFont
+	applyBgToUnitFrames = false,
+	-- Font settings
+	fontName = "Expressway", -- LSM font name; "Expressway" = ElvUI default
 	fontOutline = "", -- "OUTLINE" | "THICKOUTLINE" | "" (none)
 	fontShadow = false,
 	shadowOffsetX = 1,
@@ -25,6 +26,9 @@ P.ValuTools.globalStyle = {
 
 VT._styledFrames = VT._styledFrames or {}
 VT.styleRefreshCallbacks = VT.styleRefreshCallbacks or {}
+
+-- Track unit frame element backdrops we've overridden
+local vtUFOverrideFrames = {}
 
 -- Cached backdrop table (rebuilt when nil; invalidated on texture change)
 local VT_BACKDROP
@@ -62,7 +66,8 @@ end
 ----------------------------------------------------------------
 function VT:GetFont(size)
 	local db = E.db.ValuTools and E.db.ValuTools.globalStyle
-	local fontPath = E.media.normFont
+	local lsm = LSM()
+	local fontPath = (lsm and lsm:Fetch("font", "Expressway")) or E.media.normFont
 	local flags = ""
 
 	if db then
@@ -134,6 +139,46 @@ function VT:ApplySegmentStyle(frame)
 	VT._styledFrames[frame] = true
 end
 
+local function ApplyUFBackdrop()
+	local db = E.db.ValuTools and E.db.ValuTools.globalStyle
+	local enabled = db and db.applyBgToUnitFrames
+
+	-- Clear previous overrides
+	for frame in pairs(vtUFOverrideFrames) do
+		if frame and not frame:IsForbidden() then
+			frame.callbackBackdropColor = nil
+			if frame.template == "Default" and E.media.backdropcolor then
+				local r, g, b, a = unpack(E.media.backdropcolor)
+				pcall(frame.SetBackdropColor, frame, r, g, b, frame.customBackdropAlpha or a)
+			end
+		end
+	end
+	wipe(vtUFOverrideFrames)
+
+	if not enabled or not E.unitFrameElements then return end
+
+	local bgR = (db and db.bgR) or 0
+	local bgG = (db and db.bgG) or 0
+	local bgB = (db and db.bgB) or 0
+	local bgA = (db and db.bgA) or 0.5
+
+	for frame in pairs(E.unitFrameElements) do
+		if frame and not frame:IsForbidden() and frame.template == "Default" and not frame.callbackBackdropColor then
+			vtUFOverrideFrames[frame] = true
+			frame.callbackBackdropColor = function(self)
+				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
+				if d and d.applyBgToUnitFrames then
+					self:SetBackdropColor(d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
+				elseif E.media.backdropcolor then
+					local cr, cg, cb, ca = unpack(E.media.backdropcolor)
+					self:SetBackdropColor(cr, cg, cb, self.customBackdropAlpha or ca)
+				end
+			end
+			pcall(frame.SetBackdropColor, frame, bgR, bgG, bgB, bgA)
+		end
+	end
+end
+
 function VT:RefreshAllStyles()
 	-- Invalidate the backdrop cache so any texture changes take effect.
 	VT_BACKDROP = nil
@@ -146,6 +191,8 @@ function VT:RefreshAllStyles()
 	for _, cb in ipairs(VT.styleRefreshCallbacks) do
 		pcall(cb)
 	end
+
+	ApplyUFBackdrop()
 end
 
 ----------------------------------------------------------------
@@ -155,6 +202,8 @@ VT:RegisterSubModule({
 	init = function()
 		-- Safety net: re-apply our colours if ElvUI does a media refresh
 		if E.UpdateMedia then hooksecurefunc(E, "UpdateMedia", function() VT:RefreshAllStyles() end) end
+		-- Apply UF backdrop override after unit frame elements are registered
+		C_Timer.After(2, function() ApplyUFBackdrop() end)
 	end,
 
 	options = function(args)
@@ -202,6 +251,17 @@ VT:RegisterSubModule({
 						local db = E.db.ValuTools.globalStyle
 						db.bgR, db.bgG, db.bgB, db.bgA = r, g, b, a
 						VT:RefreshAllStyles()
+					end,
+				},
+				applyBgToUF = {
+					order = 5,
+					type = "toggle",
+					name = "Apply to Unit Frames",
+					desc = "Apply the background color above to all ElvUI unit frame element backdrops.",
+					get = function() return E.db.ValuTools.globalStyle.applyBgToUnitFrames end,
+					set = function(_, v)
+						E.db.ValuTools.globalStyle.applyBgToUnitFrames = v
+						ApplyUFBackdrop()
 					end,
 				},
 
@@ -267,7 +327,7 @@ VT:RegisterSubModule({
 					order = 21,
 					type = "description",
 					name = "Font settings applied via |cffffd100VT:ApplyFontStyle()|r to ValuTools text elements. "
-						.. "Leave Font blank to follow ElvUI's active font.\n",
+						.. "Defaults to Expressway (ElvUI's font). Leave blank to fall back to ElvUI's active font.\n",
 				},
 				fontName = {
 					order = 22,

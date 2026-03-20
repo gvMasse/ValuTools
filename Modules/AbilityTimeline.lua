@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
 
 -- This module requires the C_EncounterTimeline API (available in 12.x retail).
 -- If the API is absent the module registers no-ops and adds a disabled options tab.
@@ -187,7 +188,7 @@ local function ApplyIconStyle(f)
 	local db = GetDB()
 	if not db or not f then return end
 	local sz = db.iconSize or 40
-	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local font = VT_FONT or "Fonts\\FRIZQT__.TTF"
 
 	f:SetSize(sz, sz)
 	VT:ApplySegmentStyle(f)
@@ -758,7 +759,7 @@ VT:RegisterSubModule({
 			countdownFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 100)
 			countdownFrame:SetFrameStrata("HIGH")
 			local cfs = countdownFrame:CreateFontString(nil, "OVERLAY")
-			cfs:SetFont(E.media.normFont, 60, "OUTLINE")
+			cfs:SetFont(VT_FONT, 60, "OUTLINE")
 			cfs:SetPoint("CENTER", countdownFrame, "CENTER", 0, 0)
 			countdownFrame.fs = cfs
 			countdownFrame:Hide()
@@ -785,7 +786,7 @@ VT:RegisterSubModule({
 				-- Update countdown display
 				local db = GetDB()
 				if db then
-					cfs:SetFont(E.media.normFont, cdb.fontSize or 60, "OUTLINE")
+					cfs:SetFont(VT_FONT, cdb.fontSize or 60, "OUTLINE")
 					cfs:SetTextColor(cdb.colorR or 1, cdb.colorG or 1, cdb.colorB or 1)
 				end
 				cfs:SetText(tostring(num))
@@ -794,7 +795,7 @@ VT:RegisterSubModule({
 				-- Suppress Blizzard's raid warning frame for this message if requested
 				if cdb.suppressBlizzard then
 					local rwf = _G.RaidWarningFrame
-					if rwf and rwf:IsShown() then C_Timer.After(0, function()
+					if rwf then C_Timer.After(0, function()
 						if rwf:IsShown() then rwf:Hide() end
 					end) end
 				end
@@ -1194,7 +1195,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetCountdownDB()
 						if d then d.fontSize = v end
-						if countdownFrame and countdownFrame.fs then countdownFrame.fs:SetFont(E.media.normFont, v, "OUTLINE") end
+						if countdownFrame and countdownFrame.fs then countdownFrame.fs:SetFont(VT_FONT, v, "OUTLINE") end
 					end,
 				},
 				pullCountdownColor = {

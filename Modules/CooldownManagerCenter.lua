@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
 
 ----------------------------------------------------------------
 -- Defaults
@@ -317,7 +318,7 @@ end
 
 local function StyleBarTexts(childFrame, db)
 	if not childFrame or not childFrame.Bar then return end
-	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local font = VT_FONT or "Fonts\\FRIZQT__.TTF"
 	local bar = childFrame.Bar
 	if bar.Name then bar.Name:SetFont(font, db.barNameFontSize or 11, "OUTLINE") end
 	if bar.Duration then bar.Duration:SetFont(font, db.barTimerFontSize or 11, "OUTLINE") end
@@ -332,7 +333,7 @@ local function SkinExternalDef()
 	local db = GetViewerDB("externalBars")
 	if not db then return end
 
-	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local font = VT_FONT or "Fonts\\FRIZQT__.TTF"
 	local sz = db.iconSize and db.iconSize > 0 and db.iconSize
 	local timerSz = db.timerFontSize or 11
 
@@ -447,7 +448,7 @@ end
 ----------------------------------------------------------------
 local function StyleIconTexts(childFrame, db)
 	if not childFrame or not db then return end
-	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local font = VT_FONT or "Fonts\\FRIZQT__.TTF"
 	local cdAnchor = db.cdAnchor or "CENTER"
 	local cdX = db.cdOffsetX or 0
 	local cdY = db.cdOffsetY or 0

@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
 
 -- Sound playback — handles numeric kit IDs and SharedMedia file paths.
 -- Channel: "Master" | "SFX" | "Music" | "Ambience"
@@ -133,7 +134,7 @@ local function BuildTimerBar()
 
 	-- Timer countdown text
 	local timerText = timerFrame:CreateFontString(nil, "OVERLAY")
-	timerText:SetFont(E.media.normFont or "Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
+	timerText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
 	timerText:SetPoint("CENTER", timerFrame, "CENTER", 0, 0)
 	timerText:Hide()
 	timerFrame.timerText = timerText
@@ -167,7 +168,7 @@ local function ShowTimerBar(totalDuration, targetFrameName)
 	if tt then
 		local textOn = (tdb.textEnable ~= false)
 		if textOn then
-			local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+			local font = VT_FONT or "Fonts\\FRIZQT__.TTF"
 			tt:SetFont(font, tdb.textSize or 11, "OUTLINE")
 			tt:ClearAllPoints()
 			local anchor = tdb.textAnchor or "CENTER"

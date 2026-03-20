@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
 
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
@@ -110,7 +111,7 @@ local function RefreshButtonConfig()
 	local hideMacro = db.showMacroLabel ~= true
 	local hideHotkey = db.showHotkey == false
 	local hkSize = db.hotkeySize or 11
-	local hkFont = E.media.normFont or "Fonts\\ARIALN.TTF"
+	local hkFont = VT_FONT or "Fonts\\ARIALN.TTF"
 
 	for _, btn in ipairs(container.buttons) do
 		if btn.UpdateConfig then
