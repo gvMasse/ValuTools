@@ -5,7 +5,6 @@ local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local IsInRaid = IsInRaid
-local GetNumGroupMembers = GetNumGroupMembers
 local IsSpellKnown = IsSpellKnown
 local IsPlayerSpell = IsPlayerSpell
 local GetSpecialization = GetSpecialization
@@ -827,12 +826,15 @@ end
 ----------------------------------------------------------------
 local function IterateGroup(fn)
 	fn("player")
-	local n = GetNumGroupMembers()
-	if n > 0 then
-		local prefix = IsInRaid() and "raid" or "party"
-		for i = 1, n do
-			local unit = prefix .. i
-			if UnitExists(unit) then fn(unit) end
+	if IsInRaid() then
+		-- Iterate all 40 raid slots directly; GetNumGroupMembers() can return the
+		-- sub-group size in some WoW contexts, missing members in other raid groups.
+		for i = 1, 40 do
+			if UnitExists("raid" .. i) then fn("raid" .. i) end
+		end
+	else
+		for i = 1, 4 do
+			if UnitExists("party" .. i) then fn("party" .. i) end
 		end
 	end
 end
