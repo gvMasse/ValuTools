@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
 
 local CreateFrame = CreateFrame
 local UnitPower = UnitPower
@@ -544,7 +545,7 @@ local function LayoutSegs(key, def, rdb)
 
 		if seg.label then
 			if rdb.showLabel then
-				local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+				local font = VT_FONT or "Fonts\\FRIZQT__.TTF"
 				seg.label:SetFont(font, rdb.labelFontSize or 10, "OUTLINE")
 				seg.label:ClearAllPoints()
 				local lbA = rdb.labelAnchor or "CENTER"
@@ -781,7 +782,7 @@ local function ApplyMonkStaggerStyle()
 	if not container then return end
 	local db = GetMonkStaggerDB()
 	if not db then return end
-	local font = E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local font = VT_FONT or "Fonts\\FRIZQT__.TTF"
 
 	local tt = container.tickText
 	if tt then

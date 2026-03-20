@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
 
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
@@ -1106,7 +1107,7 @@ local function CreateIconFrame(parent)
 	f.cooldown = cd
 
 	local st = f:CreateFontString(nil, "OVERLAY")
-	st:SetFont(E.media.normFont or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
+	st:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
 	st:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
 	f.stackText = st
 
