@@ -202,8 +202,12 @@ VT:RegisterSubModule({
 	init = function()
 		-- Safety net: re-apply our colours if ElvUI does a media refresh
 		if E.UpdateMedia then hooksecurefunc(E, "UpdateMedia", function() VT:RefreshAllStyles() end) end
-		-- Apply UF backdrop override after unit frame elements are registered
-		C_Timer.After(2, function() ApplyUFBackdrop() end)
+		-- Apply UF backdrop after unit frames are fully initialised
+		local pewFrame = CreateFrame("Frame")
+		pewFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+		pewFrame:SetScript("OnEvent", function()
+			C_Timer.After(1, function() ApplyUFBackdrop() end)
+		end)
 	end,
 
 	options = function(args)
