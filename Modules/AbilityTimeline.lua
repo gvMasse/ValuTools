@@ -773,8 +773,10 @@ VT:RegisterSubModule({
 				if not cdb or not cdb.enable then return end
 				if not text then return end
 
+				-- Strip WoW color codes (e.g. "|cffff0000DBM|r 3") before parsing
+				local cleanText = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^%s*(.-)%s*$") or text
 				-- Detect standalone numbers 1-30 (raid countdown pattern)
-				local num = tonumber(text) or (text and tonumber(text:match("^%s*(%d+)%s*$")))
+				local num = tonumber(cleanText) or tonumber(cleanText:match("^%s*(%d+)%s*$"))
 				if not num or num < 1 or num > 30 then return end
 
 				-- Cancel any pending hide timer
