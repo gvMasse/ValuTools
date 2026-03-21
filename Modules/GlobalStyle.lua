@@ -145,7 +145,12 @@ local function ApplyUFBackdropColors()
 	if not d or not d.applyBgToUnitFrames then return end
 	local r, g, b, a = d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5
 	for frame in pairs(vtUFOverrideFrames) do
-		if frame and not frame:IsForbidden() then pcall(frame.SetBackdropColor, frame, r, g, b, a) end
+		if frame and not frame:IsForbidden() then
+			-- Power bars use a child .backdrop frame (HandleStatusBarTemplate);
+			-- health bars have the backdrop directly on the frame.
+			local bd = frame.backdrop or frame
+			pcall(bd.SetBackdropColor, bd, r, g, b, a)
+		end
 	end
 end
 
@@ -216,8 +221,10 @@ VT:RegisterSubModule({
 		local UF = E:GetModule("UnitFrames")
 		if UF and UF.HandleStatusBarTemplate then
 			hooksecurefunc(UF, "HandleStatusBarTemplate", function(_, statusBar)
-				local bd = statusBar and statusBar.backdrop
-				if not bd or not vtUFOverrideFrames[bd] then return end
+				-- vtUFOverrideFrames keys are the StatusBar frames (not .backdrop children).
+				if not statusBar or not vtUFOverrideFrames[statusBar] then return end
+				local bd = statusBar.backdrop
+				if not bd then return end
 				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
 				if not d or not d.applyBgToUnitFrames then return end
 				pcall(bd.SetBackdropColor, bd, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
