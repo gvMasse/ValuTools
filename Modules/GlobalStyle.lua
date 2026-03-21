@@ -139,6 +139,20 @@ function VT:ApplySegmentStyle(frame)
 	VT._styledFrames[frame] = true
 end
 
+-- Shared callback assigned to every frame we track; called by ElvUI's UpdateBackdropColors.
+local function UFBackdropCallback(self)
+	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
+	if d and d.applyBgToUnitFrames then
+		self:SetBackdropColor(d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
+	elseif self.template == "Transparent" and E.media.backdropfadecolor then
+		local cr, cg, cb, ca = unpack(E.media.backdropfadecolor)
+		self:SetBackdropColor(cr, cg, cb, self.customBackdropAlpha or ca)
+	elseif E.media.backdropcolor then
+		local cr, cg, cb, ca = unpack(E.media.backdropcolor)
+		self:SetBackdropColor(cr, cg, cb, self.customBackdropAlpha or ca)
+	end
+end
+
 local function ApplyUFBackdrop()
 	local db = E.db.ValuTools and E.db.ValuTools.globalStyle
 	local enabled = db and db.applyBgToUnitFrames
@@ -173,18 +187,7 @@ local function ApplyUFBackdrop()
 	for frame in pairs(E.unitFrameElements) do
 		if frame and not frame:IsForbidden() and (frame.template == "Default" or frame.template == "Transparent") then
 			vtUFOverrideFrames[frame] = { orig = frame.callbackBackdropColor }
-			frame.callbackBackdropColor = function(self)
-				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
-				if d and d.applyBgToUnitFrames then
-					self:SetBackdropColor(d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
-				elseif self.template == "Transparent" and E.media.backdropfadecolor then
-					local cr, cg, cb, ca = unpack(E.media.backdropfadecolor)
-					self:SetBackdropColor(cr, cg, cb, self.customBackdropAlpha or ca)
-				elseif E.media.backdropcolor then
-					local cr, cg, cb, ca = unpack(E.media.backdropcolor)
-					self:SetBackdropColor(cr, cg, cb, self.customBackdropAlpha or ca)
-				end
-			end
+			frame.callbackBackdropColor = UFBackdropCallback
 			pcall(frame.SetBackdropColor, frame, bgR, bgG, bgB, bgA)
 		end
 	end
@@ -219,15 +222,19 @@ VT:RegisterSubModule({
 		pewFrame:SetScript("OnEvent", function()
 			C_Timer.After(1, function() ApplyUFBackdrop() end)
 		end)
-		-- Power bars: UF:HandleStatusBarTemplate calls SetBackdropColor(0,0,0,1) directly
-		-- on every power-type change, bypassing callbackBackdropColor. Re-apply our color.
+		-- Power bars: UF:HandleStatusBarTemplate replaces callbackBackdropColor with
+		-- StatusBarBlackBackdrop AND calls SetBackdropColor(0,0,0,1) directly.
+		-- Restore both so that the color sticks and future UpdateBackdropColors calls
+		-- also use our color instead of resetting to black.
 		local UF = E:GetModule("UnitFrames")
 		if UF and UF.HandleStatusBarTemplate then
 			hooksecurefunc(UF, "HandleStatusBarTemplate", function(_, statusBar)
 				local bd = statusBar and statusBar.backdrop
 				if not bd or not vtUFOverrideFrames[bd] then return end
 				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
-				if d and d.applyBgToUnitFrames then pcall(bd.SetBackdropColor, bd, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5) end
+				if not d or not d.applyBgToUnitFrames then return end
+				bd.callbackBackdropColor = UFBackdropCallback
+				pcall(bd.SetBackdropColor, bd, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
 			end)
 		end
 	end,
