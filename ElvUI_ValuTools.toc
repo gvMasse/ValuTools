@@ -20,6 +20,7 @@ Modules/CooldownManagerCenter.lua
 Modules/AbilityTimeline.lua
 Modules/SoundAlerts.lua
 Modules/BossBannerHider.lua
+Modules/HideBWKeystone.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
 Modules/BuffReminders.lua

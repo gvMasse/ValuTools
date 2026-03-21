@@ -200,6 +200,10 @@ VT:RegisterSubModule({
 		-- (which resets power bars to black via StatusBarBlackBackdrop).  Hooking it here
 		-- means we always paint on top as the very last step.
 		hooksecurefunc(E, "UpdateBackdropColors", ApplyUFBackdropColors)
+		-- E:UpdateMediaItems → E:UpdateFrameTemplates resets all UF element backdrops via
+		-- callbackBackdropColor() but never calls UpdateBackdropColors afterwards.
+		-- Hook UpdateFrameTemplates so our colours survive media/skin refreshes too.
+		if E.UpdateFrameTemplates then hooksecurefunc(E, "UpdateFrameTemplates", ApplyUFBackdropColors) end
 		-- Apply UF backdrop after unit frames are fully initialised.
 		local pewFrame = CreateFrame("Frame")
 		pewFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
