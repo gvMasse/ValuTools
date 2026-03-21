@@ -29,6 +29,8 @@ P.ValuTools.soundAlerts = {
 	suppressRaidWarningSound = false,
 	timerBar = {
 		enable = false,
+		showOnReadyCheck = true,
+		showOnQueuePop = true,
 		width = 200,
 		height = 14,
 		colorR = 0.2,
@@ -315,23 +317,28 @@ VT:RegisterSubModule({
 		ef:SetScript("OnEvent", function(_, event, ...)
 			if event == "READY_CHECK" then
 				PlayAlert("readyCheck")
-				ShowTimerBar(30, "ReadyCheckFrame")
+				local tdb = GetTimerDB()
+				if not tdb or tdb.showOnReadyCheck ~= false then ShowTimerBar(30, "ReadyCheckFrame") end
 			elseif event == "LFG_PROPOSAL_SHOW" then
 				PlayAlert("queuePop")
-				-- Try to get the actual timeout from the LFG proposal; fall back to 40 s
-				local duration = 40
-				if C_LFG and C_LFG.GetProposalInfo then
-					local ok, _, _, _, _, _, _, _, _, _, timeLeft = pcall(C_LFG.GetProposalInfo)
-					if ok and type(timeLeft) == "number" and timeLeft > 0 then duration = timeLeft end
+				local tdb = GetTimerDB()
+				if not tdb or tdb.showOnQueuePop ~= false then
+					-- Try to get the actual timeout from the LFG proposal; fall back to 40 s
+					local duration = 40
+					if C_LFG and C_LFG.GetProposalInfo then
+						local ok, _, _, _, _, _, _, _, _, _, timeLeft = pcall(C_LFG.GetProposalInfo)
+						if ok and type(timeLeft) == "number" and timeLeft > 0 then duration = timeLeft end
+					end
+					ShowTimerBar(duration, "LFGDungeonReadyDialog")
 				end
-				ShowTimerBar(duration, "LFGDungeonReadyDialog")
 			elseif event == "PVPQUEUE_ANYWHERE_SHOW" then
 				-- Guard: only fire if the PVP ready dialog actually appears.
 				-- Opening the PVP LFG tab can trigger this event without a real queue pop.
 				C_Timer.After(0, function()
 					if _G.PVPReadyDialog and _G.PVPReadyDialog:IsShown() then
 						PlayAlert("queuePop")
-						ShowTimerBar(40, "PVPReadyDialog")
+						local tdb = GetTimerDB()
+						if not tdb or tdb.showOnQueuePop ~= false then ShowTimerBar(40, "PVPReadyDialog") end
 					end
 				end)
 			elseif event == "READY_CHECK_CONFIRM" then
@@ -496,6 +503,42 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local tdb = GetTimerDB()
 						if tdb then tdb.enable = v end
+					end,
+				},
+				timerBarOnReadyCheck = {
+					order = 12.2,
+					type = "toggle",
+					name = "Show on Ready Check",
+					desc = "Show the timer bar when a ready check is initiated.",
+					disabled = function()
+						local tdb = GetTimerDB()
+						return not (tdb and tdb.enable)
+					end,
+					get = function()
+						local tdb = GetTimerDB()
+						return not tdb or tdb.showOnReadyCheck ~= false
+					end,
+					set = function(_, v)
+						local tdb = GetTimerDB()
+						if tdb then tdb.showOnReadyCheck = v end
+					end,
+				},
+				timerBarOnQueuePop = {
+					order = 12.4,
+					type = "toggle",
+					name = "Show on Queue Pop",
+					desc = "Show the timer bar when a dungeon, raid, or PvP queue pops.",
+					disabled = function()
+						local tdb = GetTimerDB()
+						return not (tdb and tdb.enable)
+					end,
+					get = function()
+						local tdb = GetTimerDB()
+						return not tdb or tdb.showOnQueuePop ~= false
+					end,
+					set = function(_, v)
+						local tdb = GetTimerDB()
+						if tdb then tdb.showOnQueuePop = v end
 					end,
 				},
 				timerBarWidth = {
