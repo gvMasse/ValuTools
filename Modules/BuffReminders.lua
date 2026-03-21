@@ -523,9 +523,31 @@ for _, def in ipairs(BUFF_DEFS) do
 end
 
 ----------------------------------------------------------------
--- Battle Resurrection
+-- Battle Resurrection — BigWigs system
+-- Mirrors BigWigs BattleRes.lua: C_Spell.GetSpellCharges(20484) for the
+-- shared raid charge pool; same spell list and difficulty filter.
 ----------------------------------------------------------------
-local BR_SPELL_LIST = { 20484, 61999, 20707, 351338 }
+-- Spells that consume a combat-resurrection charge (BigWigs castableBattleResSpells)
+local BR_SPELL_IDS = {
+	[20484] = true, -- Rebirth (Druid)
+	[61999] = true, -- Raise Ally (Death Knight)
+	[95750] = true, -- Soulstone Resurrection (Warlock)
+	[391054] = true, -- Intercession (Evoker)
+	[345130] = true, -- Disposable Spectrophasic Reanimator
+	[385403] = true, -- Tinker: Arclight Vital Correctors
+	[384893] = true, -- Convincingly Realistic Jumper Cables
+}
+
+-- Difficulties where the shared BR charge pool exists (BigWigs difficultiesWithBattleRes)
+local BR_DIFFICULTIES = {
+	[14] = true, -- Normal (raid)
+	[15] = true, -- Heroic (raid)
+	[16] = true, -- Mythic (raid)
+	[17] = true, -- Looking For Raid
+	[33] = true, -- Timewalking (Raid)
+	[8] = true, -- Mythic+
+	[23] = true, -- Mythic (old classification)
+}
 
 ----------------------------------------------------------------
 -- Defaults
@@ -1037,11 +1059,15 @@ end
 -- Battle Resurrection helpers
 ----------------------------------------------------------------
 local function GetPlayerBRSpell()
-	for _, sid in ipairs(BR_SPELL_LIST) do
+	for sid in pairs(BR_SPELL_IDS) do
 		if IsSpellKnown(sid) then return sid end
 	end
 	return nil
 end
+
+-- Returns the shared-pool charge table from Rebirth (20484), which Blizzard
+-- uses as the authoritative source for all BR charges — same as BigWigs.
+local function GetBRChargesInfo() return C_Spell.GetSpellCharges and C_Spell.GetSpellCharges(20484) or nil end
 
 ----------------------------------------------------------------
 -- Grow offsets
@@ -1191,9 +1217,11 @@ local function UpdateAllIcons()
 		end
 
 		if slot.isBR then
-			local _, instanceType = IsInInstance()
-			local inInstance = instanceType ~= "none"
-			if not brdb or not brdb.enable or not inInstance then
+			-- Only show in difficulties where the shared BR charge pool exists
+			-- (BigWigs difficultiesWithBattleRes filter — raids + M+, NOT 5-man normal/heroic)
+			local _, _, diffID = GetInstanceInfo()
+			local inBRDiff = BR_DIFFICULTIES[diffID]
+			if not brdb or not brdb.enable or not inBRDiff then
 				slot.frame:Hide()
 			else
 				if not brSpellID then brSpellID = GetPlayerBRSpell() end
@@ -1207,19 +1235,20 @@ local function UpdateAllIcons()
 					slot.frame:Show()
 					anyVisible = true
 
-					if brdb.showTimer then
-						local cdInfo = C_Spell.GetSpellCooldown(brSpellID)
-						if cdInfo then
-							slot.frame.cooldown:SetCooldown(cdInfo.startTime, cdInfo.duration)
-						else
-							slot.frame.cooldown:SetCooldown(0, 0)
-						end
+					-- Cooldown shows the charge REGEN timer (BigWigs approach):
+					-- C_Spell.GetSpellCharges(20484) tracks the shared raid charge pool.
+					-- This is the 90-second window until the next charge becomes available,
+					-- NOT the player's personal spell cooldown.
+					local chargesInfo = GetBRChargesInfo()
+					if brdb.showTimer and chargesInfo and chargesInfo.cooldownDuration > 0 then
+						slot.frame.cooldown:SetCooldown(chargesInfo.cooldownStartTime, chargesInfo.cooldownDuration)
 					else
 						slot.frame.cooldown:SetCooldown(0, 0)
 					end
 
+					-- Stack count = current available charges (BigWigs currentCharges)
 					if brdb.showStacks then
-						local cur = GetCombatResurrectionCharges and GetCombatResurrectionCharges() or 0
+						local cur = chargesInfo and chargesInfo.currentCharges or 0
 						if cur > 0 then
 							slot.frame.stackText:SetText(cur)
 							slot.frame.stackText:Show()
@@ -1279,8 +1308,8 @@ local function RefreshAll() UpdateAllIcons() end
 ----------------------------------------------------------------
 -- Encounter event frame — file-load time registration.
 -- ENCOUNTER_START/END are non-restricted events.
--- BR charge display uses GetCombatResurrectionCharges() read on every
--- UpdateAllIcons() call (already triggered by UNIT_AURA at 0.5s throttle).
+-- BR charge display uses C_Spell.GetSpellCharges(20484) read on every
+-- UpdateAllIcons() call (triggered by ENCOUNTER_START/END and UNIT_AURA).
 ----------------------------------------------------------------
 local brLogFrame = CreateFrame("Frame")
 brLogFrame:RegisterEvent("ENCOUNTER_START")

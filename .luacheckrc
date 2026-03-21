@@ -186,8 +186,7 @@ read_globals = {
     "GetShapeshiftForm",
     "GetShapeshiftFormInfo",
 
-    -- Combat resurrection
-    "GetCombatResurrectionCharges",
+    -- Combat resurrection (now tracked via C_Spell.GetSpellCharges — no separate global needed)
 
     -- PvP queue
     "PVPReadyDialog",
