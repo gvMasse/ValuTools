@@ -827,17 +827,22 @@ end
 ----------------------------------------------------------------
 -- IterateGroup — calls fn("player") + all party/raid members
 ----------------------------------------------------------------
+-- fn may return false to stop iteration early (performance optimization).
 local function IterateGroup(fn)
-	fn("player")
+	if fn("player") == false then return end
 	if IsInRaid() then
 		-- Iterate all 40 raid slots directly; GetNumGroupMembers() can return the
 		-- sub-group size in some WoW contexts, missing members in other raid groups.
 		for i = 1, 40 do
-			if UnitExists("raid" .. i) then fn("raid" .. i) end
+			if UnitExists("raid" .. i) then
+				if fn("raid" .. i) == false then return end
+			end
 		end
 	else
 		for i = 1, 4 do
-			if UnitExists("party" .. i) then fn("party" .. i) end
+			if UnitExists("party" .. i) then
+				if fn("party" .. i) == false then return end
+			end
 		end
 	end
 end
@@ -927,14 +932,20 @@ local function CheckBuff(def)
 
 	IterateGroup(function(unit)
 		local _, cls = UnitClass(unit)
-		local isDead = UnitIsDeadOrGhost(unit)
 
-		if cls == def.class and unit == "player" then
+		-- providerInGroup can only come from the local player (always processed first).
+		if unit == "player" and cls == def.class then
 			local castID = def.castID or (def.spellID and def.spellID[1])
 			if castID and IsSpellKnown(castID) then providerInGroup = true end
 		end
 
-		if not isDead and HasBuff(unit, def) then anyHas = true end
+		if not anyHas and not UnitIsDeadOrGhost(unit) and HasBuff(unit, def) then anyHas = true end
+
+		-- Early exit: player is always first so providerInGroup is final after it.
+		-- If provider not in group, result is (false,false) regardless of anyHas.
+		if unit == "player" and not providerInGroup then return false end
+		-- Once buff found, no more aura queries needed.
+		if anyHas then return false end
 	end)
 
 	-- casterBuffId: check this combat-accessible buff on the player as a fallback
@@ -966,7 +977,10 @@ local function CheckConsumable(def)
 		local found = false
 		IterateGroup(function(unit)
 			local _, cls = UnitClass(unit)
-			if cls == def.casterClass then found = true end
+			if cls == def.casterClass then
+				found = true
+				return false
+			end
 		end)
 		if not found then return false, false end
 	end
