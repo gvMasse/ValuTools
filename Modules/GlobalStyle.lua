@@ -211,6 +211,64 @@ local function ApplyUFBackdrop()
 	ApplyUFBackdropColors()
 end
 
+-- Debug helper: prints UF backdrop state for known unit frames.
+-- Called via /vtdebuguf slash command from Core.lua.
+function VT:DebugUFBackdrops()
+	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
+	print("|cffffd100=== VT UF Backdrop Debug ===|r")
+	print("applyBgToUnitFrames:", d and d.applyBgToUnitFrames)
+	print("bgColor r/g/b/a:", d and d.bgR, d and d.bgG, d and d.bgB, d and d.bgA)
+
+	local ufCount = 0
+	if E.unitFrameElements then
+		for _ in pairs(E.unitFrameElements) do
+			ufCount = ufCount + 1
+		end
+	end
+	print("E.unitFrameElements count:", ufCount)
+
+	local overrideCount, patchedCount = 0, 0
+	for _ in pairs(vtUFOverrideFrames) do
+		overrideCount = overrideCount + 1
+	end
+	for _ in pairs(vtUFCallbackPatched) do
+		patchedCount = patchedCount + 1
+	end
+	print("vtUFOverrideFrames:", overrideCount, "  vtUFCallbackPatched:", patchedCount)
+
+	-- Inspect known ElvUI unit frame power bars directly
+	local known = { "ElvUF_Player", "ElvUF_Target", "ElvUF_Pet", "ElvUF_Focus" }
+	for _, name in ipairs(known) do
+		local uf = _G[name]
+		if uf and uf.Power then
+			local bd = uf.Power.backdrop
+			if bd then
+				local r, g, b, a = bd:GetBackdropColor()
+				local cb = tostring(bd.callbackBackdropColor)
+				print(name .. ".Power.backdrop color:", r, g, b, a)
+				print(name .. ".Power.backdrop callback:", cb)
+				print(name .. ".Power.backdrop inOverride:", vtUFOverrideFrames[bd] == true)
+				print(name .. ".Power.backdrop inUFElements:", E.unitFrameElements and E.unitFrameElements[bd] == true)
+			else
+				print(name .. ".Power.backdrop: NIL")
+			end
+		else
+			print(name .. ": no Power")
+		end
+	end
+
+	-- Force a full re-apply and show result
+	print("--- Forcing ApplyUFBackdrop ---")
+	ApplyUFBackdrop()
+	for _, name in ipairs(known) do
+		local uf = _G[name]
+		if uf and uf.Power and uf.Power.backdrop then
+			local r, g, b, a = uf.Power.backdrop:GetBackdropColor()
+			print(name .. ".Power.backdrop AFTER force:", r, g, b, a)
+		end
+	end
+end
+
 function VT:RefreshAllStyles()
 	-- Invalidate the backdrop cache so any texture changes take effect.
 	VT_BACKDROP = nil
