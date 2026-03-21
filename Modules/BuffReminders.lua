@@ -1576,9 +1576,18 @@ VT:RegisterSubModule({
 				brStackAnchor = {
 					order = 25,
 					type = "select",
-					name = "Charge Count Corner",
+					name = "Charge Count Position",
 					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
-					values = { TOPRIGHT = "Top Right", TOPLEFT = "Top Left", BOTTOMRIGHT = "Bottom Right", BOTTOMLEFT = "Bottom Left" },
+					values = {
+						TOPLEFT = "Top Left",
+						TOP = "Top",
+						TOPRIGHT = "Top Right",
+						LEFT = "Left",
+						RIGHT = "Right",
+						BOTTOMLEFT = "Bottom Left",
+						BOTTOM = "Bottom",
+						BOTTOMRIGHT = "Bottom Right",
+					},
 					get = function()
 						local d = GetBRDB()
 						return (d and d.brStackAnchor) or "BOTTOMRIGHT"
