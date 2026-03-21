@@ -27,8 +27,23 @@ P.ValuTools.globalStyle = {
 VT._styledFrames = VT._styledFrames or {}
 VT.styleRefreshCallbacks = VT.styleRefreshCallbacks or {}
 
--- Track unit frame element backdrops we've overridden
+-- ── UF backdrop override ─────────────────────────────────────────────────────
+-- ElvUI registers a per-frame callbackBackdropColor = UF.StatusBarBlackBackdrop
+-- on power-bar backdrop child frames.  Every time UpdateBackdropColors or
+-- SetTemplate (UpdateFrameTemplates) runs it calls frame:callbackBackdropColor()
+-- which resets the color to opaque black, discarding any SetBackdropColor call
+-- made afterwards.
+--
+-- Strategy: replace callbackBackdropColor with our own function so ElvUI's
+-- own machinery paints our color instead of black.  For frames that have no
+-- callback (health-bar backdrops), we re-apply after UpdateBackdropColors via
+-- a post-hook as a fallback.
+--
+-- vtUFOverrideFrames  – ALL UF element frames we track (with or without callback)
+-- vtUFCallbackPatched – subset whose callbackBackdropColor we replaced
 local vtUFOverrideFrames = {}
+local vtUFCallbackPatched = {}
+local vtUF_REF = nil -- UnitFrames module ref, set in init
 
 -- Cached backdrop table (rebuilt when nil; invalidated on texture change)
 local VT_BACKDROP
@@ -139,40 +154,59 @@ function VT:ApplySegmentStyle(frame)
 	VT._styledFrames[frame] = true
 end
 
--- Called after E:UpdateBackdropColors() to re-apply our colour on top of ElvUI's reset.
+-- Applied by our custom callback AND by the post-hook fallback.
 local function ApplyUFBackdropColors()
 	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
 	if not d or not d.applyBgToUnitFrames then return end
 	local r, g, b, a = d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5
 	for frame in pairs(vtUFOverrideFrames) do
-		if frame and not frame:IsForbidden() then
-			-- Power bars use a child .backdrop frame (HandleStatusBarTemplate);
-			-- health bars have the backdrop directly on the frame.
-			local bd = frame.backdrop or frame
-			pcall(bd.SetBackdropColor, bd, r, g, b, a)
-		end
+		if frame and not frame:IsForbidden() then pcall(frame.SetBackdropColor, frame, r, g, b, a) end
 	end
+end
+
+-- Replaces UF.StatusBarBlackBackdrop on patched power-bar backdrop frames.
+-- Called by ElvUI's own UpdateBackdropColors/SetTemplate machinery.
+local function VTUFBackdropCallback(self)
+	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
+	if d and d.applyBgToUnitFrames then
+		self:SetBackdropColor(d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
+	else
+		self:SetBackdropColor(0, 0, 0, 1) -- feature disabled: fall back to black
+	end
+end
+
+-- Patch a single UF element frame: replace its callbackBackdropColor so ElvUI's
+-- own update cycle applies our colour instead of black.
+local function PatchUFFrame(frame)
+	if not frame or frame:IsForbidden() then return end
+	if not frame.callbackBackdropColor then return end
+	if vtUFCallbackPatched[frame] then return end
+	frame.callbackBackdropColor = VTUFBackdropCallback
+	vtUFCallbackPatched[frame] = true
+	vtUFOverrideFrames[frame] = true
 end
 
 local function ApplyUFBackdrop()
 	local db = E.db.ValuTools and E.db.ValuTools.globalStyle
 	local enabled = db and db.applyBgToUnitFrames
 
-	-- On disable: wipe tracking and let E:UpdateBackdropColors restore ElvUI defaults.
 	if not enabled then
+		-- Restore original callback on patched frames, reset to black, let ElvUI resync.
+		for frame in pairs(vtUFCallbackPatched) do
+			if frame and not frame:IsForbidden() then frame.callbackBackdropColor = vtUF_REF and vtUF_REF.StatusBarBlackBackdrop or nil end
+		end
+		wipe(vtUFCallbackPatched)
 		wipe(vtUFOverrideFrames)
 		pcall(E.UpdateBackdropColors, E)
 		return
 	end
 
-	wipe(vtUFOverrideFrames)
 	if not E.unitFrameElements then return end
-
-	-- Collect every UF element backdrop frame that has a template set.
-	-- Both health (Default/StatusBarBlackBackdrop) and power (Transparent or Default)
-	-- backdrops land here — template string can be either.
 	for frame in pairs(E.unitFrameElements) do
-		if frame and not frame:IsForbidden() and frame.template then vtUFOverrideFrames[frame] = true end
+		if frame and not frame:IsForbidden() and frame.template then
+			vtUFOverrideFrames[frame] = true -- track for fallback post-hook
+			PatchUFFrame(frame) -- replace callback if present
+		end
 	end
 	ApplyUFBackdropColors()
 end
@@ -198,38 +232,53 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Safety net: re-apply our colours if ElvUI does a media refresh
+		vtUF_REF = E:GetModule("UnitFrames")
+
+		-- Safety net: re-apply our colours if ElvUI does a media refresh.
 		if E.UpdateMedia then hooksecurefunc(E, "UpdateMedia", function() VT:RefreshAllStyles() end) end
-		-- Re-apply our colour after every ElvUI backdrop colour sync.
-		-- E:UpdateBackdropColors iterates unitFrameElements and calls callbackBackdropColor
-		-- (which resets power bars to black via StatusBarBlackBackdrop).  Hooking it here
-		-- means we always paint on top as the very last step.
+
+		-- Fallback post-hook: for UF elements without callbackBackdropColor (health-bar
+		-- backdrops) that UpdateBackdropColors resets to ElvUI's backdrop colour.
+		-- Callback-patched power-bar frames are already handled by VTUFBackdropCallback,
+		-- but calling ApplyUFBackdropColors again on them is harmless.
 		hooksecurefunc(E, "UpdateBackdropColors", ApplyUFBackdropColors)
-		-- E:UpdateMediaItems → E:UpdateFrameTemplates resets all UF element backdrops via
-		-- callbackBackdropColor() but never calls UpdateBackdropColors afterwards.
-		-- Hook UpdateFrameTemplates so our colours survive media/skin refreshes too.
+
+		-- UpdateFrameTemplates (called by UpdateMediaItems) fires SetTemplate on all
+		-- UF elements, which invokes callbackBackdropColor.  Patched frames get our
+		-- colour via VTUFBackdropCallback; non-callback frames need the post-hook.
 		if E.UpdateFrameTemplates then hooksecurefunc(E, "UpdateFrameTemplates", ApplyUFBackdropColors) end
-		-- Apply UF backdrop after unit frames are fully initialised.
+
+		-- HandleStatusBarTemplate resets callbackBackdropColor back to
+		-- StatusBarBlackBackdrop (and calls SetBackdropColor(0,0,0,1)) on power-type
+		-- change or vehicle enter.  Re-patch the frame immediately after.
+		local UF = vtUF_REF
+		if UF and UF.HandleStatusBarTemplate then
+			hooksecurefunc(UF, "HandleStatusBarTemplate", function(_, statusBar)
+				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
+				if not d or not d.applyBgToUnitFrames then return end
+				-- Mirror HandleStatusBarTemplate's internal frame resolution.
+				local frame = statusBar and statusBar.backdrop
+				if not frame then
+					local parent = statusBar and statusBar:GetParent()
+					frame = parent and parent.template and parent
+				end
+				if not frame then return end
+				-- Remove stale patch flag so PatchUFFrame re-applies the callback.
+				vtUFCallbackPatched[frame] = nil
+				PatchUFFrame(frame)
+				if vtUFOverrideFrames[frame] then
+					local r, g, b, a = d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5
+					pcall(frame.SetBackdropColor, frame, r, g, b, a)
+				end
+			end)
+		end
+
+		-- Initial scan: 1 s after PLAYER_ENTERING_WORLD so all UF elements exist.
 		local pewFrame = CreateFrame("Frame")
 		pewFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		pewFrame:SetScript("OnEvent", function()
 			C_Timer.After(1, function() ApplyUFBackdrop() end)
 		end)
-		-- HandleStatusBarTemplate calls SetBackdropColor(0,0,0,1) directly on power bar
-		-- backdrops (on power-type change, vehicle enter, etc.) — outside UpdateBackdropColors.
-		-- Re-apply our colour immediately after.
-		local UF = E:GetModule("UnitFrames")
-		if UF and UF.HandleStatusBarTemplate then
-			hooksecurefunc(UF, "HandleStatusBarTemplate", function(_, statusBar)
-				-- vtUFOverrideFrames keys are the StatusBar frames (not .backdrop children).
-				if not statusBar or not vtUFOverrideFrames[statusBar] then return end
-				local bd = statusBar.backdrop
-				if not bd then return end
-				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
-				if not d or not d.applyBgToUnitFrames then return end
-				pcall(bd.SetBackdropColor, bd, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
-			end)
-		end
 	end,
 
 	options = function(args)
