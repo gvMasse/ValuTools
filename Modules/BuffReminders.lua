@@ -588,6 +588,9 @@ P.ValuTools.buffReminders = {
 		enable = true,
 		showTimer = true,
 		showStacks = true,
+		brStackAnchor = "BOTTOMRIGHT",
+		brStackOffsetX = -1,
+		brStackOffsetY = 1,
 	},
 }
 
@@ -1093,6 +1096,16 @@ local function ApplyStackTextPos(frame)
 	frame.stackText:SetPoint(anchor, frame, anchor, ox, oy)
 end
 
+local function ApplyBRStackTextPos(frame)
+	if not frame or not frame.stackText then return end
+	local brdb = GetBRDB()
+	local anchor = (brdb and brdb.brStackAnchor) or "BOTTOMRIGHT"
+	local ox = (brdb and brdb.brStackOffsetX ~= nil) and brdb.brStackOffsetX or -1
+	local oy = (brdb and brdb.brStackOffsetY ~= nil) and brdb.brStackOffsetY or 1
+	frame.stackText:ClearAllPoints()
+	frame.stackText:SetPoint(anchor, frame, anchor, ox, oy)
+end
+
 local function CreateIconFrame(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(36, 36)
@@ -1157,7 +1170,11 @@ local function UpdateAllIcons()
 
 	local anyVisible = false
 	for _, slot in ipairs(iconSlots) do
-		ApplyStackTextPos(slot.frame)
+		if slot.isBR then
+			ApplyBRStackTextPos(slot.frame)
+		else
+			ApplyStackTextPos(slot.frame)
+		end
 
 		if slot.isBR then
 			local _, instanceType = IsInInstance()
@@ -1189,13 +1206,8 @@ local function UpdateAllIcons()
 
 					if brdb.showStacks then
 						local cur = GetCombatResurrectionCharges and GetCombatResurrectionCharges() or 0
-						local mx = GetMaxCombatResurrectionCharges and GetMaxCombatResurrectionCharges() or 0 -- luacheck: ignore 113
-						if mx > 0 then
-							slot.frame.stackText:SetText(cur)
-							slot.frame.stackText:Show()
-						else
-							slot.frame.stackText:Hide()
-						end
+						slot.frame.stackText:SetText(cur)
+						slot.frame.stackText:Show()
 					else
 						slot.frame.stackText:Hide()
 					end
@@ -1558,6 +1570,58 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetBRDB()
 						if d then d.showStacks = v end
+						UpdateAllIcons()
+					end,
+				},
+				brStackAnchor = {
+					order = 25,
+					type = "select",
+					name = "Charge Count Corner",
+					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+					values = { TOPRIGHT = "Top Right", TOPLEFT = "Top Left", BOTTOMRIGHT = "Bottom Right", BOTTOMLEFT = "Bottom Left" },
+					get = function()
+						local d = GetBRDB()
+						return (d and d.brStackAnchor) or "BOTTOMRIGHT"
+					end,
+					set = function(_, v)
+						local d = GetBRDB()
+						if d then d.brStackAnchor = v end
+						UpdateAllIcons()
+					end,
+				},
+				brStackOffsetX = {
+					order = 26,
+					type = "range",
+					name = "Charge Count X",
+					min = -30,
+					max = 30,
+					step = 1,
+					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+					get = function()
+						local d = GetBRDB()
+						return (d and d.brStackOffsetX ~= nil) and d.brStackOffsetX or -1
+					end,
+					set = function(_, v)
+						local d = GetBRDB()
+						if d then d.brStackOffsetX = v end
+						UpdateAllIcons()
+					end,
+				},
+				brStackOffsetY = {
+					order = 27,
+					type = "range",
+					name = "Charge Count Y",
+					min = -30,
+					max = 30,
+					step = 1,
+					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+					get = function()
+						local d = GetBRDB()
+						return (d and d.brStackOffsetY ~= nil) and d.brStackOffsetY or 1
+					end,
+					set = function(_, v)
+						local d = GetBRDB()
+						if d then d.brStackOffsetY = v end
 						UpdateAllIcons()
 					end,
 				},
