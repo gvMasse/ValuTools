@@ -152,6 +152,9 @@ local function ApplyUFBackdrop()
 			elseif frame.template == "Default" and E.media.backdropcolor then
 				local r, g, b, a = unpack(E.media.backdropcolor)
 				pcall(frame.SetBackdropColor, frame, r, g, b, frame.customBackdropAlpha or a)
+			elseif frame.template == "Transparent" and E.media.backdropfadecolor then
+				local r, g, b, a = unpack(E.media.backdropfadecolor)
+				pcall(frame.SetBackdropColor, frame, r, g, b, frame.customBackdropAlpha or a)
 			end
 		end
 	end
@@ -164,16 +167,19 @@ local function ApplyUFBackdrop()
 	local bgB = (db and db.bgB) or 0
 	local bgA = (db and db.bgA) or 0.5
 
-	-- Override ALL Default-template unit frame element backdrops, including
-	-- health/power bar backdrops that have StatusBarBlackBackdrop callbacks.
-	-- These cover the visible area; without overriding them nothing changes.
+	-- Override Default AND Transparent template backdrops — health bar backdrops
+	-- use Default (StatusBarBlackBackdrop), power bar backdrops use Transparent.
+	-- Both must be overridden or the visible area remains unchanged.
 	for frame in pairs(E.unitFrameElements) do
-		if frame and not frame:IsForbidden() and frame.template == "Default" then
+		if frame and not frame:IsForbidden() and (frame.template == "Default" or frame.template == "Transparent") then
 			vtUFOverrideFrames[frame] = { orig = frame.callbackBackdropColor }
 			frame.callbackBackdropColor = function(self)
 				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
 				if d and d.applyBgToUnitFrames then
 					self:SetBackdropColor(d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
+				elseif self.template == "Transparent" and E.media.backdropfadecolor then
+					local cr, cg, cb, ca = unpack(E.media.backdropfadecolor)
+					self:SetBackdropColor(cr, cg, cb, self.customBackdropAlpha or ca)
 				elseif E.media.backdropcolor then
 					local cr, cg, cb, ca = unpack(E.media.backdropcolor)
 					self:SetBackdropColor(cr, cg, cb, self.customBackdropAlpha or ca)
