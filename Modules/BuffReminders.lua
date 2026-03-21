@@ -1220,8 +1220,12 @@ local function UpdateAllIcons()
 
 					if brdb.showStacks then
 						local cur = GetCombatResurrectionCharges and GetCombatResurrectionCharges() or 0
-						slot.frame.stackText:SetText(cur)
-						slot.frame.stackText:Show()
+						if cur > 0 then
+							slot.frame.stackText:SetText(cur)
+							slot.frame.stackText:Show()
+						else
+							slot.frame.stackText:Hide()
+						end
 					else
 						slot.frame.stackText:Hide()
 					end
