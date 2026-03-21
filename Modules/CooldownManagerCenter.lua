@@ -557,8 +557,9 @@ end
 ----------------------------------------------------------------
 -- Centering — buff icon viewer (single row or column)
 ----------------------------------------------------------------
-local BUFF_THROTTLE = 0.05
+local BUFF_THROTTLE = 0.2 -- 5Hz is more than enough for icon centering
 local buffNextUpdate = 0
+local vtVisibleBuff = {} -- reused each call to avoid per-update heap allocations
 
 local function CenterBuffs()
 	if not IsEnabled() then return end
@@ -570,10 +571,11 @@ local function CenterBuffs()
 	local viewer = _G["BuffIconCooldownViewer"]
 	if not viewer then return end
 
-	local visible = {}
+	wipe(vtVisibleBuff)
 	for _, child in ipairs({ viewer:GetChildren() }) do
-		if child and child:IsShown() and child.Icon then visible[#visible + 1] = child end
+		if child and child:IsShown() and child.Icon then vtVisibleBuff[#vtVisibleBuff + 1] = child end
 	end
+	local visible = vtVisibleBuff
 	table.sort(visible, function(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end)
 
 	local count = #visible
