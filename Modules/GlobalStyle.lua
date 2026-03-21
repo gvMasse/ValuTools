@@ -219,6 +219,17 @@ VT:RegisterSubModule({
 		pewFrame:SetScript("OnEvent", function()
 			C_Timer.After(1, function() ApplyUFBackdrop() end)
 		end)
+		-- Power bars: UF:HandleStatusBarTemplate calls SetBackdropColor(0,0,0,1) directly
+		-- on every power-type change, bypassing callbackBackdropColor. Re-apply our color.
+		local UF = E:GetModule("UnitFrames")
+		if UF and UF.HandleStatusBarTemplate then
+			hooksecurefunc(UF, "HandleStatusBarTemplate", function(_, statusBar)
+				local bd = statusBar and statusBar.backdrop
+				if not bd or not vtUFOverrideFrames[bd] then return end
+				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
+				if d and d.applyBgToUnitFrames then pcall(bd.SetBackdropColor, bd, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5) end
+			end)
+		end
 	end,
 
 	options = function(args)
