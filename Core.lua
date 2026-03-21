@@ -62,6 +62,15 @@ end
 ----------------------------------------------------------------
 -- Debug slash commands
 ----------------------------------------------------------------
+SLASH_VTDEBUGUF1 = "/vtdebuguf" -- luacheck: ignore 111
+SlashCmdList["VTDEBUGUF"] = function()
+	if VT.DebugUFBackdrops then
+		VT:DebugUFBackdrops()
+	else
+		print("VT:DebugUFBackdrops not ready")
+	end
+end
+
 SLASH_VTVENDOR1 = "/vtvendor"
 SlashCmdList["VTVENDOR"] = function()
 	print("=== VT Vendor Debug ===")
