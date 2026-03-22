@@ -9,8 +9,7 @@
 Core.lua
 Modules/GlobalStyle.lua
 Modules/DetachedDebuffs.lua
-Modules/HideWQPopup.lua
-Modules/HideEventToast.lua
+Modules/BlizzardTweaks.lua
 Modules/CustomBackgrounds.lua
 Modules/DetachedPortraits.lua
 Modules/ClassResources.lua
@@ -19,8 +18,7 @@ Modules/VehicleBar.lua
 Modules/CooldownManagerCenter.lua
 Modules/AbilityTimeline.lua
 Modules/SoundAlerts.lua
-Modules/BossBannerHider.lua
-Modules/HideBWKeystone.lua
+Modules/BossModTweaks.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
 Modules/BuffReminders.lua
