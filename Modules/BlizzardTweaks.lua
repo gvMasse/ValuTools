@@ -1,0 +1,421 @@
+local E, L, V, P, G = unpack(ElvUI)
+local VT = E:GetModule("ValuTools")
+
+----------------------------------------------------------------
+-- Defaults
+----------------------------------------------------------------
+P.ValuTools.blizzardTweaks = {
+	bossBanner = false,
+	wqPopup = false,
+	eventToast = false,
+}
+
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
+local function IsBossBannerEnabled()
+	local db = GetDB()
+	return db and db.bossBanner
+end
+local function IsWQPopupEnabled()
+	local db = GetDB()
+	return db and db.wqPopup
+end
+local function IsEventToastEnabled()
+	local db = GetDB()
+	return db and db.eventToast
+end
+
+----------------------------------------------------------------
+-- Boss Banner
+-- Hides the animated banner shown after a boss kill.
+----------------------------------------------------------------
+local BOSS_BANNER_FRAMES = {
+	"BossBanner",
+	"EncounterBannerFrame",
+	"BossDefeatedBannerFrame",
+}
+
+local function HookBossBannerFrame(frameName)
+	local frame = _G[frameName]
+	if not frame then return end
+	frame:HookScript("OnShow", function(self)
+		if IsBossBannerEnabled() then self:Hide() end
+	end)
+end
+
+----------------------------------------------------------------
+-- World Quest Popup
+-- Suppresses auto-tracking banners and super-track when entering a WQ area.
+----------------------------------------------------------------
+local WQ_NAMED_FRAMES = {
+	-- Midnight 12.x confirmed name (found via fstack)
+	"ObjectiveTrackerTopBannerFrame",
+	-- Pre-12.x names (kept as fallback)
+	"ObjectiveTrackerBonusBannerFrame",
+	"BonusObjectiveBannerFrame",
+	"QuestBonusObjectiveFrame",
+	"BonusObjectiveTrackerProgressBar",
+	"BonusObjectiveTrackerBannerFrame",
+	"ObjectiveTrackerBonusAreaBannerFrame",
+	"WQBannerFrame",
+	-- 12.x / Midnight content toast system
+	"ContentToastFrame",
+	"ContentToastManagerFrame",
+	"UIWidgetBelowMinimapFrame",
+}
+
+local WQ_FRAME_PATTERNS = {
+	"WQ",
+	"WorldQuest",
+	"BonusObj",
+	"BonusBanner",
+	"ContentToast",
+	"QuestBanner",
+	"ObjectiveTracker.*Banner",
+}
+
+local function ClearSuperTrack()
+	if not C_SuperTrack then return end
+	if InCombatLockdown() then return end
+	pcall(C_SuperTrack.ClearSuperTrackedQuest)
+	if C_SuperTrack.ClearSuperTracking then pcall(C_SuperTrack.ClearSuperTracking) end
+	if C_SuperTrack.ClearSuperTrackedContent then pcall(C_SuperTrack.ClearSuperTrackedContent) end
+end
+
+local function GetTrackedQuestID()
+	if not C_SuperTrack then return nil end
+	if C_SuperTrack.GetSuperTrackedQuestID then
+		local qid = C_SuperTrack.GetSuperTrackedQuestID()
+		if qid and qid ~= 0 then return qid end
+	end
+	if C_SuperTrack.GetSuperTrackedContent then
+		local ok, _, trackID = pcall(C_SuperTrack.GetSuperTrackedContent)
+		if ok and type(trackID) == "number" and trackID ~= 0 then return trackID end
+	end
+	return nil
+end
+
+local function IsWorldQuest(questID)
+	if not questID or questID == 0 then return false end
+	local ok, isWQ = pcall(C_QuestLog.IsWorldQuest, questID)
+	if ok and isWQ then return true end
+	if QuestUtils_IsQuestWorldQuest then
+		local ok2, wq2 = pcall(QuestUtils_IsQuestWorldQuest, questID)
+		if ok2 and wq2 then return true end
+	end
+	return false
+end
+
+local function HideIfBanner(frame)
+	if not frame or not frame:IsShown() then return end
+	if frame.StopBanner then frame:StopBanner() end
+	if frame.PlayBanner or frame.StopBanner then frame:Hide() end
+end
+
+local function ScanParentForBanners(parentName)
+	local parent = _G[parentName]
+	if not parent then return end
+	for _, child in ipairs({ parent:GetChildren() }) do
+		HideIfBanner(child)
+		for _, grandchild in ipairs({ child:GetChildren() }) do
+			HideIfBanner(grandchild)
+		end
+	end
+end
+
+local function BroadScanForWQFrames()
+	for _, child in ipairs({ UIParent:GetChildren() }) do
+		pcall(function()
+			if child:IsShown() then
+				local name = child:GetName() or ""
+				for _, pat in ipairs(WQ_FRAME_PATTERNS) do
+					if name:find(pat) then
+						if child.StopBanner then child:StopBanner() end
+						child:Hide()
+						break
+					end
+				end
+			end
+		end)
+	end
+end
+
+local wqActiveTicker = nil
+
+local function WQStopTicker()
+	if wqActiveTicker then
+		wqActiveTicker:Cancel()
+		wqActiveTicker = nil
+	end
+end
+
+local function WQStartTicker()
+	WQStopTicker()
+	if not IsWQPopupEnabled() then return end
+	local deadline = GetTime() + 30
+	wqActiveTicker = C_Timer.NewTicker(0.1, function()
+		if not IsWQPopupEnabled() or GetTime() > deadline then
+			WQStopTicker()
+			return
+		end
+		for _, name in ipairs(WQ_NAMED_FRAMES) do
+			local f = _G[name]
+			if f and f:IsShown() then
+				if f.StopBanner then f:StopBanner() end
+				f:Hide()
+			end
+		end
+		ScanParentForBanners("ObjectiveTrackerFrame")
+		BroadScanForWQFrames()
+		local qid = GetTrackedQuestID()
+		if IsWorldQuest(qid) then ClearSuperTrack() end
+	end)
+end
+
+local function SuppressWQBanner(banner)
+	if not banner then return end
+	if banner.PlayBanner then
+		hooksecurefunc(banner, "PlayBanner", function(self)
+			if IsWQPopupEnabled() then
+				if self.StopBanner then self:StopBanner() end
+				self:Hide()
+				WQStartTicker()
+			end
+		end)
+	end
+	if banner.Show then hooksecurefunc(banner, "Show", function(self)
+		if IsWQPopupEnabled() then
+			self:Hide()
+			WQStartTicker()
+		end
+	end) end
+	pcall(banner.HookScript, banner, "OnShow", function(self)
+		if IsWQPopupEnabled() then
+			self:Hide()
+			WQStartTicker()
+		end
+	end)
+end
+
+local function HookWQBannerFrames()
+	SuppressWQBanner(_G["ObjectiveTrackerTopBannerFrame"])
+	SuppressWQBanner(_G["ObjectiveTrackerBonusBannerFrame"])
+	SuppressWQBanner(_G["BonusObjectiveBannerFrame"])
+	SuppressWQBanner(_G["QuestBonusObjectiveFrame"])
+	SuppressWQBanner(_G["BonusObjectiveTrackerProgressBar"])
+	SuppressWQBanner(_G["ContentToastManagerFrame"])
+	SuppressWQBanner(_G["ContentToastFrame"])
+end
+
+local function PurgeWQWatches()
+	if not IsWQPopupEnabled() then return end
+	ClearSuperTrack()
+end
+
+----------------------------------------------------------------
+-- Event Toast
+-- Suppresses level-up, XP milestone, and event notification toasts.
+----------------------------------------------------------------
+local TOAST_FRAMES = {
+	"EventToastManagerFrame",
+	"EventToastFrame",
+	"EventToastContainerFrame",
+}
+
+local toastHooked = {}
+
+local function SuppressToastFrame(frame)
+	if not frame or toastHooked[frame] then return end
+	toastHooked[frame] = true
+	pcall(frame.HookScript, frame, "OnShow", function(self)
+		if IsEventToastEnabled() then self:Hide() end
+	end)
+	pcall(frame.HookScript, frame, "OnChildAdded", function(_, child)
+		if IsEventToastEnabled() and child and child.Hide then child:Hide() end
+	end)
+end
+
+local function ApplyEventToast()
+	if not IsEventToastEnabled() then return end
+	for _, name in ipairs(TOAST_FRAMES) do
+		local f = _G[name]
+		if f then
+			SuppressToastFrame(f)
+			if f:IsShown() then f:Hide() end
+		end
+	end
+	local mgr = _G["EventToastManagerFrame"]
+	if mgr then
+		for _, child in next, { mgr:GetChildren() } do
+			if child:IsShown() then child:Hide() end
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- Register
+----------------------------------------------------------------
+VT:RegisterSubModule({
+	init = function()
+		-- ── Boss Banner ──────────────────────────────────────────────
+		for _, name in ipairs(BOSS_BANNER_FRAMES) do
+			pcall(HookBossBannerFrame, name)
+		end
+
+		-- ── WQ Popup ─────────────────────────────────────────────────
+		if C_QuestLog and C_QuestLog.AddWorldQuestWatch then
+			hooksecurefunc(C_QuestLog, "AddWorldQuestWatch", function(questID)
+				if IsWQPopupEnabled() then C_Timer.After(0, function() pcall(C_QuestLog.RemoveWorldQuestWatch, questID) end) end
+			end)
+		end
+		if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
+			hooksecurefunc(C_SuperTrack, "SetSuperTrackedQuestID", function(questID)
+				if IsWQPopupEnabled() and IsWorldQuest(questID) then WQStartTicker() end
+			end)
+		end
+		if C_SuperTrack and C_SuperTrack.SetSuperTrackedContent then
+			hooksecurefunc(C_SuperTrack, "SetSuperTrackedContent", function(_, id)
+				if IsWQPopupEnabled() and IsWorldQuest(id) then WQStartTicker() end
+			end)
+		end
+		if QuestUtil and QuestUtil.TrackWorldQuest then
+			hooksecurefunc(QuestUtil, "TrackWorldQuest", function(questID)
+				if IsWQPopupEnabled() then
+					WQStartTicker()
+					C_Timer.After(0, function() pcall(C_QuestLog.RemoveWorldQuestWatch, questID) end)
+				end
+			end)
+		end
+		if C_ContentTracking and C_ContentTracking.SetTrackedContent then
+			hooksecurefunc(C_ContentTracking, "SetTrackedContent", function(_, id)
+				if IsWQPopupEnabled() and IsWorldQuest(id) then
+					PurgeWQWatches()
+					WQStartTicker()
+				end
+			end)
+		end
+		HookWQBannerFrames()
+
+		local wqEventFrame = CreateFrame("Frame")
+		wqEventFrame:RegisterEvent("ZONE_CHANGED")
+		wqEventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+		wqEventFrame:RegisterEvent("ZONE_CHANGED_INDOORS")
+		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "QUEST_WATCH_LIST_CHANGED")
+		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "TRACKED_QUEST_LIST_CHANGED")
+		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "SUPER_TRACKED_QUEST_CHANGED")
+		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "SUPER_TRACKING_CHANGED")
+		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "CONTENT_TRACKING_UPDATE")
+		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "AREA_POIS_UPDATED")
+		wqEventFrame:SetScript("OnEvent", function(_, event, questID)
+			if not IsWQPopupEnabled() then return end
+			if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED_INDOORS" then
+				PurgeWQWatches()
+				WQStartTicker()
+			elseif event == "QUEST_WATCH_LIST_CHANGED" or event == "TRACKED_QUEST_LIST_CHANGED" then
+				C_Timer.After(0, PurgeWQWatches)
+				WQStartTicker()
+			elseif event == "SUPER_TRACKING_CHANGED" or event == "CONTENT_TRACKING_UPDATE" or event == "AREA_POIS_UPDATED" then
+				C_Timer.After(0, PurgeWQWatches)
+				WQStartTicker()
+			else
+				local qid = questID or GetTrackedQuestID()
+				if IsWorldQuest(qid) then
+					PurgeWQWatches()
+					WQStartTicker()
+				end
+			end
+		end)
+
+		-- ── Event Toast ──────────────────────────────────────────────
+		local toastEventFrame = CreateFrame("Frame")
+		toastEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+		toastEventFrame:SetScript("OnEvent", function()
+			local ok, err = pcall(ApplyEventToast)
+			if not ok then E:Print("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
+		end)
+		C_Timer.After(2, function() pcall(ApplyEventToast) end)
+
+		-- ── Late-bind: re-hook frames that may be lazy-loaded ────────
+		local lateFrame = CreateFrame("Frame")
+		lateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+		lateFrame:SetScript("OnEvent", function()
+			HookWQBannerFrames()
+			local ctm = _G["ContentToastManagerFrame"]
+			if ctm then
+				for _, child in ipairs({ ctm:GetChildren() }) do
+					pcall(child.HookScript, child, "OnShow", function(self)
+						if IsWQPopupEnabled() then self:Hide() end
+					end)
+				end
+			end
+			if IsWQPopupEnabled() then C_Timer.After(2, PurgeWQWatches) end
+		end)
+	end,
+
+	options = function(args)
+		args.blizzardTweaks = {
+			order = 6,
+			type = "group",
+			name = "Blizzard UI Tweaks",
+			args = {
+				header = { order = 0, type = "header", name = "Blizzard UI Tweaks" },
+				desc = {
+					order = 1,
+					type = "description",
+					name = "Hide or suppress various built-in Blizzard UI elements.\n",
+				},
+
+				-- ── Boss Banner ──────────────────────────────────────
+				bossBannerHeader = { order = 10, type = "header", name = "Boss Banner" },
+				bossBannerDesc = {
+					order = 11,
+					type = "description",
+					name = "Hide the animated banner shown after a boss is defeated.\n",
+				},
+				bossBanner = {
+					order = 12,
+					type = "toggle",
+					name = "Hide Boss Banner",
+					get = function() return E.db.ValuTools.blizzardTweaks.bossBanner end,
+					set = function(_, v) E.db.ValuTools.blizzardTweaks.bossBanner = v end,
+				},
+
+				-- ── WQ Popup ─────────────────────────────────────────
+				wqHeader = { order = 20, type = "header", name = "World Quest Popup" },
+				wqDesc = {
+					order = 21,
+					type = "description",
+					name = "Suppress the auto-tracking popup and super-track that appears when entering a world quest area.\n",
+				},
+				wqPopup = {
+					order = 22,
+					type = "toggle",
+					name = "Hide WQ Popup",
+					desc = "Prevent world quests from being auto-tracked when you enter their area.",
+					get = function() return E.db.ValuTools.blizzardTweaks.wqPopup end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.wqPopup = v
+						if not v then WQStopTicker() end
+					end,
+				},
+
+				-- ── Event Toast ──────────────────────────────────────
+				toastHeader = { order = 30, type = "header", name = "Event Toasts" },
+				toastDesc = {
+					order = 31,
+					type = "description",
+					name = "Suppress event toast notifications (level-up, XP milestones, quest completion banners, etc.).\n",
+				},
+				eventToast = {
+					order = 32,
+					type = "toggle",
+					name = "Hide Event Toasts",
+					get = function() return E.db.ValuTools.blizzardTweaks.eventToast end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.eventToast = v
+						if v then pcall(ApplyEventToast) end
+					end,
+				},
+			},
+		}
+	end,
+})
