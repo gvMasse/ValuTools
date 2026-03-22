@@ -155,12 +155,22 @@ function VT:ApplySegmentStyle(frame)
 end
 
 -- Applied by our custom callback AND by the post-hook fallback.
+-- Targets both the backdrop FRAME (SetBackdropColor) and the bar's background
+-- TEXTURE (bar.bg:SetVertexColor) — the latter renders on top of the backdrop
+-- frame and is the main visible "dark background" the user sees.
 local function ApplyUFBackdropColors()
 	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
 	if not d or not d.applyBgToUnitFrames then return end
 	local r, g, b, a = d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5
 	for frame in pairs(vtUFOverrideFrames) do
-		if frame and not frame:IsForbidden() then pcall(frame.SetBackdropColor, frame, r, g, b, a) end
+		if frame and not frame:IsForbidden() then
+			pcall(frame.SetBackdropColor, frame, r, g, b, a)
+			-- The statusBar.bg texture is a child of statusBar (= frame:GetParent())
+			-- and renders above the backdrop frame.  Apply our alpha here too.
+			local bar = frame:GetParent()
+			local bg = bar and bar.bg
+			if bg then pcall(bg.SetVertexColor, bg, r, g, b, a) end
+		end
 	end
 end
 
@@ -328,6 +338,17 @@ VT:RegisterSubModule({
 					local r, g, b, a = d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5
 					pcall(frame.SetBackdropColor, frame, r, g, b, a)
 				end
+			end)
+		end
+
+		-- SetStatusBarColor fires on every power update and resets bar.bg:SetVertexColor
+		-- to ElvUI's computed opacity.  Re-apply our alpha immediately after.
+		if UF and UF.SetStatusBarColor then
+			hooksecurefunc(UF, "SetStatusBarColor", function(_, bar)
+				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
+				if not d or not d.applyBgToUnitFrames then return end
+				local bd = bar and bar.backdrop
+				if bd and vtUFOverrideFrames[bd] and bar.bg then pcall(bar.bg.SetVertexColor, bar.bg, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5) end
 			end)
 		end
 
