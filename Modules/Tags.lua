@@ -74,24 +74,29 @@ VT:RegisterSubModule({
 		powerFrame:SetScript("OnEvent", function(_, event, unit)
 			if event == "PLAYER_TARGET_CHANGED" then
 				CachePower("target")
-				-- Fire after all PLAYER_TARGET_CHANGED handlers so cache is fresh
-				-- when ElvUI's delayed tag update runs.
-				C_Timer.After(0, function()
-					local f = _G.ElvUF_Target
-					if f and E.UpdateTags then pcall(E.UpdateTags, E, f) end
-				end)
 			elseif event == "PLAYER_FOCUS_CHANGED" then
 				CachePower("focus")
-				C_Timer.After(0, function()
-					local f = _G.ElvUF_Focus
-					if f and E.UpdateTags then pcall(E.UpdateTags, E, f) end
-				end)
 			elseif event == "GROUP_ROSTER_UPDATE" then
 				for i = 1, 5 do
 					CachePower("party" .. i)
 				end
 			elseif unit then
 				CachePower(unit)
+			end
+		end)
+
+		-- Polling ticker: ensures cache is always populated from a guaranteed-clean
+		-- C_Timer context. Then calls frame:UpdateTags() (oUF meta-function) to
+		-- re-run tag functions from that same clean context so they read plain cache
+		-- values rather than potentially-tainted unit API returns.
+		local tickUnits = { "player", "target", "focus" }
+		local tickFrames = { player = "ElvUF_Player", target = "ElvUF_Target", focus = "ElvUF_Focus" }
+		C_Timer.NewTicker(0.5, function()
+			for _, unit in ipairs(tickUnits) do
+				CachePower(unit)
+				CacheAbsorbs(unit)
+				local f = _G[tickFrames[unit]]
+				if f and f.UpdateTags then pcall(f.UpdateTags, f) end
 			end
 		end)
 
