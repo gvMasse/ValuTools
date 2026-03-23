@@ -45,6 +45,19 @@ local vtUFOverrideFrames = {}
 local vtUFCallbackPatched = {}
 local vtUF_REF = nil -- UnitFrames module ref, set in init
 
+-- Returns true only when 'frame' (a UF element tracked by E.unitFrameElements) belongs
+-- to an actual oUF unit frame.  oUF sets a .unit string on every unit frame it creates.
+-- The element is either  statusBar.backdrop  (parent=bar, grandparent=unitFrame)
+-- or                      the bar itself      (parent=unitFrame).
+-- Tooltip/merchant/quest-progress bars fail this check because their containers have
+-- no .unit field, preventing taint from spreading into GameTooltip layout code.
+local function IsOwnedByUnitFrame(frame)
+	local p1 = frame:GetParent()
+	if p1 and p1.unit ~= nil then return true end
+	local p2 = p1 and p1:GetParent()
+	return p2 ~= nil and p2.unit ~= nil
+end
+
 -- Cached backdrop table (rebuilt when nil; invalidated on texture change)
 local VT_BACKDROP
 
@@ -165,11 +178,15 @@ local function ApplyUFBackdropColors()
 	for frame in pairs(vtUFOverrideFrames) do
 		if frame and not frame:IsForbidden() then
 			pcall(frame.SetBackdropColor, frame, r, g, b, a)
-			-- The statusBar.bg texture is a child of statusBar (= frame:GetParent())
-			-- and renders above the backdrop frame.  Apply our alpha here too.
-			local bar = frame:GetParent()
-			local bg = bar and bar.bg
-			if bg then pcall(bg.SetVertexColor, bg, r, g, b, a) end
+			-- bar.bg renders above the backdrop frame and must also be tinted.
+			-- Guard: only touch bars owned by a real unit frame; tooltip/quest-progress
+			-- StatusBars are also in E.unitFrameElements and must NOT be touched here
+			-- or their tainted GetWidth() propagates into GameTooltip layout code.
+			if IsOwnedByUnitFrame(frame) then
+				local bar = frame:GetParent()
+				local bg = bar and bar.bg
+				if bg then pcall(bg.SetVertexColor, bg, r, g, b, a) end
+			end
 		end
 	end
 end
@@ -191,6 +208,7 @@ local function PatchUFFrame(frame)
 	if not frame or frame:IsForbidden() then return end
 	if not frame.callbackBackdropColor then return end
 	if vtUFCallbackPatched[frame] then return end
+	if not IsOwnedByUnitFrame(frame) then return end
 	frame.callbackBackdropColor = VTUFBackdropCallback
 	vtUFCallbackPatched[frame] = true
 	vtUFOverrideFrames[frame] = true
@@ -213,7 +231,7 @@ local function ApplyUFBackdrop()
 
 	if not E.unitFrameElements then return end
 	for frame in pairs(E.unitFrameElements) do
-		if frame and not frame:IsForbidden() and frame.template then
+		if frame and not frame:IsForbidden() and frame.template and IsOwnedByUnitFrame(frame) then
 			vtUFOverrideFrames[frame] = true -- track for fallback post-hook
 			PatchUFFrame(frame) -- replace callback if present
 		end
@@ -343,12 +361,16 @@ VT:RegisterSubModule({
 
 		-- SetStatusBarColor fires on every power update and resets bar.bg:SetVertexColor
 		-- to ElvUI's computed opacity.  Re-apply our alpha immediately after.
+		-- Guard with IsOwnedByUnitFrame: E.unitFrameElements includes GameTooltipStatusBar
+		-- and tooltip progress-bar pools; tainting their bg causes GameTooltip layout errors.
 		if UF and UF.SetStatusBarColor then
 			hooksecurefunc(UF, "SetStatusBarColor", function(_, bar)
 				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
 				if not d or not d.applyBgToUnitFrames then return end
 				local bd = bar and bar.backdrop
-				if bd and vtUFOverrideFrames[bd] and bar.bg then pcall(bar.bg.SetVertexColor, bar.bg, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5) end
+				if bd and vtUFOverrideFrames[bd] and bar.bg and IsOwnedByUnitFrame(bd) then
+					pcall(bar.bg.SetVertexColor, bar.bg, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
+				end
 			end)
 		end
 
