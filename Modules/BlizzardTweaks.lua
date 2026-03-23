@@ -60,7 +60,8 @@ local WQ_NAMED_FRAMES = {
 	-- 12.x / Midnight content toast system
 	"ContentToastFrame",
 	"ContentToastManagerFrame",
-	"UIWidgetBelowMinimapFrame",
+	-- NOTE: UIWidgetBelowMinimapFrame intentionally excluded — hiding it taints
+	-- Blizzard's UIWidget layout system causing 600+ LayoutFrame.lua errors.
 }
 
 local WQ_FRAME_PATTERNS = {
