@@ -11,13 +11,18 @@ VT:RegisterSubModule({
 		-- [vt:absorbs]
 		-- Like [absorbs:shortvalue] (ElvUI) but hidden when absorb = 0.
 		----------------------------------------------------------------
-		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED", function(unit)
+		-- In WoW 12.x, ALL unit API calls made from our addon's tag functions return
+		-- addon-tainted secret numbers when the call chain originated from Blizzard's
+		-- SecureStateDriver (e.g. oUF frame Show on target/focus change).  Both ==
+		-- and > throw on these values; the only safe check is issecretvalue().
+		-- When tainted we return "" so the display is blank rather than showing "0".
+		-- A subsequent clean event (UNIT_POWER_FREQUENT, PLAYER_TARGET_CHANGED, etc.)
+		-- fires outside the tainted chain and fills in the correct value.
+
+		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
 			local absorb = UnitGetTotalAbsorbs(unit)
-			if not absorb then return "" end
-			-- In 12.x, unit APIs called from a tainted context return addon-tainted
-			-- secret numbers on which ALL comparisons (==, >, <) throw.  Guard with
-			-- issecretvalue: if tainted we cannot check zero, so show the value.
-			if not issecretvalue(absorb) and absorb == 0 then return "" end
+			if not absorb or issecretvalue(absorb) then return "" end
+			if absorb == 0 then return "" end
 			return E:AbbreviateNumbers(absorb, E.Abbreviate and E.Abbreviate.short)
 		end)
 
@@ -25,10 +30,10 @@ VT:RegisterSubModule({
 		-- [vt:healabsorbs]
 		-- Like [healabsorbs:shortvalue] (ElvUI) but hidden when value = 0.
 		----------------------------------------------------------------
-		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED", function(unit)
+		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
 			local healAbsorb = UnitGetTotalHealAbsorbs(unit)
-			if not healAbsorb then return "" end
-			if not issecretvalue(healAbsorb) and healAbsorb == 0 then return "" end
+			if not healAbsorb or issecretvalue(healAbsorb) then return "" end
+			if healAbsorb == 0 then return "" end
 			return E:AbbreviateNumbers(healAbsorb, E.Abbreviate and E.Abbreviate.short)
 		end)
 
@@ -40,14 +45,11 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag("vt:smart-power-nosign", "UNIT_DISPLAYPOWER UNIT_POWER_FREQUENT UNIT_MAXPOWER", function(unit)
 			local power = UnitPower(unit)
-			-- In SecureStateDriver->oUF Show paths ALL WoW API results are addon-tainted
-			-- secret numbers; both == and > throw on them.  Use issecretvalue to skip
-			-- comparisons when tainted (show value rather than error out and hide all text).
-			if not issecretvalue(power) and power == 0 then return "" end
-			local powerType = UnitPowerType(unit)
-			if not issecretvalue(powerType) and powerType == Enum.PowerType.Mana then
+			if issecretvalue(power) then return "" end
+			if power == 0 then return "" end
+			if UnitPowerType(unit) == Enum.PowerType.Mana then
 				local max = UnitPowerMax(unit)
-				if not max or issecretvalue(max) or max == 0 then return "" end
+				if not max or max == 0 then return "" end
 				return format("%d", power / max * 100)
 			end
 			return tostring(power)
