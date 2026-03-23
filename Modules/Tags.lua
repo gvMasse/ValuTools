@@ -1,9 +1,10 @@
 local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 local VT = E:GetModule("ValuTools")
 
--- TruncateWhenZero is a Blizzard C API: accepts tainted numbers, returns ""
--- when the value is 0, or the plain string representation when non-zero.
--- Checking `s == ""` (two plain strings) is taint-safe.
+-- TruncateWhenZero returns "" for zero, or the value as a string when non-zero.
+-- When called in a tainted context (initial render via SecureStateDriver) it may
+-- return a secret string. issecretvalue() short-circuits before any comparison
+-- on that string, keeping the function error-free in both contexts.
 local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
 local ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
 
@@ -16,7 +17,7 @@ VT:RegisterSubModule({
 		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
 			if not TruncateWhenZero then return end
 			local s = TruncateWhenZero(UnitGetTotalAbsorbs(unit))
-			if not s or s == "" then return end
+			if issecretvalue(s) or not s or s == "" then return end
 			return E:AbbreviateNumbers(tonumber(s), E.Abbreviate and E.Abbreviate.short)
 		end)
 
@@ -27,7 +28,7 @@ VT:RegisterSubModule({
 		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
 			if not TruncateWhenZero then return end
 			local s = TruncateWhenZero(UnitGetTotalHealAbsorbs(unit))
-			if not s or s == "" then return end
+			if issecretvalue(s) or not s or s == "" then return end
 			return E:AbbreviateNumbers(tonumber(s), E.Abbreviate and E.Abbreviate.short)
 		end)
 
@@ -42,13 +43,15 @@ VT:RegisterSubModule({
 			"UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE",
 			function(unit)
 				if not TruncateWhenZero then return end
-				if UnitPowerType(unit) == Enum.PowerType.Mana then
+				local pt = UnitPowerType(unit)
+				if issecretvalue(pt) then return end
+				if pt == Enum.PowerType.Mana then
 					local s = TruncateWhenZero(UnitPowerPercent(unit, nil, true, ScaleTo100))
-					if not s or s == "" then return end
+					if issecretvalue(s) or not s or s == "" then return end
 					return format("%d", tonumber(s))
 				end
 				local s = TruncateWhenZero(UnitPower(unit))
-				if not s or s == "" then return end
+				if issecretvalue(s) or not s or s == "" then return end
 				return s
 			end
 		)
