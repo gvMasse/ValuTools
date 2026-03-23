@@ -54,7 +54,7 @@ VT:RegisterSubModule({
 		-- [vt:absorbs]
 		-- absorbs:shortvalue but hidden when absorb = 0.
 		----------------------------------------------------------------
-		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
+		E:AddTag("vt:absorbs", "", function(unit)
 			local v = UnitGetTotalAbsorbs(unit)
 			if issecretvalue(v) then return end
 			if v == 0 then return end
@@ -65,7 +65,7 @@ VT:RegisterSubModule({
 		-- [vt:healabsorbs]
 		-- healabsorbs:shortvalue but hidden when value = 0.
 		----------------------------------------------------------------
-		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
+		E:AddTag("vt:healabsorbs", "", function(unit)
 			local v = UnitGetTotalHealAbsorbs(unit)
 			if issecretvalue(v) then return end
 			if v == 0 then return end
@@ -78,7 +78,7 @@ VT:RegisterSubModule({
 		-- Mana: percentage (0-100) without the % sign.
 		-- Other power types: raw current value.
 		----------------------------------------------------------------
-		E:AddTag("vt:smart-power-nosign", "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
+		E:AddTag("vt:smart-power-nosign", "", function(unit)
 			local pt = UnitPowerType(unit)
 			if issecretvalue(pt) then return end
 			local p = UnitPower(unit)
