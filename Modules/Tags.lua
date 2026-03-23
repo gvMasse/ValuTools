@@ -13,9 +13,11 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED", function(unit)
 			local absorb = UnitGetTotalAbsorbs(unit)
-			-- Use EvalBool(v > 0) instead of v == 0: the > operator on secret numbers
-			-- returns a secret boolean (no throw), EvalBool converts it to a plain bool.
-			if not absorb or EvalBool(absorb > 0, false, true) then return "" end
+			if not absorb then return "" end
+			-- In 12.x, unit APIs called from a tainted context return addon-tainted
+			-- secret numbers on which ALL comparisons (==, >, <) throw.  Guard with
+			-- issecretvalue: if tainted we cannot check zero, so show the value.
+			if not issecretvalue(absorb) and absorb == 0 then return "" end
 			return E:AbbreviateNumbers(absorb, E.Abbreviate and E.Abbreviate.short)
 		end)
 
@@ -25,7 +27,8 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED", function(unit)
 			local healAbsorb = UnitGetTotalHealAbsorbs(unit)
-			if not healAbsorb or EvalBool(healAbsorb > 0, false, true) then return "" end
+			if not healAbsorb then return "" end
+			if not issecretvalue(healAbsorb) and healAbsorb == 0 then return "" end
 			return E:AbbreviateNumbers(healAbsorb, E.Abbreviate and E.Abbreviate.short)
 		end)
 
@@ -37,10 +40,14 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag("vt:smart-power-nosign", "UNIT_DISPLAYPOWER UNIT_POWER_FREQUENT UNIT_MAXPOWER", function(unit)
 			local power = UnitPower(unit)
-			if EvalBool(power > 0, false, true) then return "" end
-			if UnitPowerType(unit) == Enum.PowerType.Mana then
+			-- In SecureStateDriver->oUF Show paths ALL WoW API results are addon-tainted
+			-- secret numbers; both == and > throw on them.  Use issecretvalue to skip
+			-- comparisons when tainted (show value rather than error out and hide all text).
+			if not issecretvalue(power) and power == 0 then return "" end
+			local powerType = UnitPowerType(unit)
+			if not issecretvalue(powerType) and powerType == Enum.PowerType.Mana then
 				local max = UnitPowerMax(unit)
-				if EvalBool(max > 0, false, true) then return "" end
+				if not max or issecretvalue(max) or max == 0 then return "" end
 				return format("%d", power / max * 100)
 			end
 			return tostring(power)
