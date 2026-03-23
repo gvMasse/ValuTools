@@ -43,17 +43,23 @@ VT:RegisterSubModule({
 		-- Mana users: percentage without the % sign (0-100).
 		-- All other power types: raw current power value.
 		----------------------------------------------------------------
-		E:AddTag("vt:smart-power-nosign", "UNIT_DISPLAYPOWER UNIT_POWER_FREQUENT UNIT_MAXPOWER", function(unit)
-			local power = UnitPower(unit)
-			if issecretvalue(power) then return "" end
-			if power == 0 then return "" end
-			if UnitPowerType(unit) == Enum.PowerType.Mana then
-				local max = UnitPowerMax(unit)
-				if not max or max == 0 then return "" end
-				return format("%d", power / max * 100)
+		E:AddTag(
+			"vt:smart-power-nosign",
+			"UNIT_DISPLAYPOWER UNIT_POWER_FREQUENT UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE",
+			function(unit)
+				local power = UnitPower(unit)
+				if not power or issecretvalue(power) then return "" end
+				if power == 0 then return "" end
+				local powerType = UnitPowerType(unit)
+				if issecretvalue(powerType) then return "" end
+				if powerType == Enum.PowerType.Mana then
+					local max = UnitPowerMax(unit)
+					if not max or issecretvalue(max) or max == 0 then return "" end
+					return format("%d", power / max * 100)
+				end
+				return tostring(power)
 			end
-			return tostring(power)
-		end)
+		)
 
 		-- Register tag metadata so the tags appear in ElvUI's tag selector UI.
 		if E.AddTagInfo then
