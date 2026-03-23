@@ -1,29 +1,75 @@
 local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 local VT = E:GetModule("ValuTools")
 
--- Pattern mirrors ElvUI's own absorbs tag (Shared/Tags/Tags.lua) which uses
--- `~= 0` for the zero-guard — the same pattern ElvUI ships for all users.
--- Mana % uses plain arithmetic (p / pm * 100) to avoid UnitPowerPercent /
--- CurveConstants dependencies that may not be available at tag call time.
+-- oUF unit frames are SecureUnitButtonTemplate frames. ALL tag function calls
+-- (both the initial render and event-driven updates) run in a tainted execution
+-- context where any comparison on unit API return values throws.
+--
+-- Fix: tag functions guard with issecretvalue() and return nil silently when
+-- called in tainted context. A plain CreateFrame event handler calls
+-- frame:UpdateTags() from the guaranteed-clean plain-frame context immediately
+-- after each relevant event, providing real display values. A ticker acts as
+-- a fallback for the initial render and any missed events.
 
 VT:RegisterSubModule({
 	init = function()
+		local unitFrames = {
+			player = "ElvUF_Player",
+			target = "ElvUF_Target",
+			focus = "ElvUF_Focus",
+		}
+
+		local function ForceUpdate(unit)
+			local f = unit and _G[unitFrames[unit]]
+			if f and f.UpdateTags then pcall(f.UpdateTags, f) end
+		end
+
+		-- Plain frame: fires in clean context, triggers tag re-evaluation immediately.
+		local cleanFrame = CreateFrame("Frame")
+		cleanFrame:RegisterEvent("UNIT_ABSORB_AMOUNT_CHANGED")
+		cleanFrame:RegisterEvent("UNIT_HEAL_ABSORB_AMOUNT_CHANGED")
+		cleanFrame:RegisterEvent("UNIT_POWER_FREQUENT")
+		cleanFrame:RegisterEvent("UNIT_DISPLAYPOWER")
+		cleanFrame:RegisterEvent("UNIT_MAXPOWER")
+		cleanFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+		cleanFrame:RegisterEvent("PLAYER_FOCUS_CHANGED")
+		cleanFrame:SetScript("OnEvent", function(_, event, unit)
+			if event == "PLAYER_TARGET_CHANGED" then
+				ForceUpdate("target")
+			elseif event == "PLAYER_FOCUS_CHANGED" then
+				ForceUpdate("focus")
+			elseif unit then
+				ForceUpdate(unit)
+			end
+		end)
+
+		-- Ticker: backup for initial display and any missed events.
+		C_Timer.NewTicker(0.5, function()
+			ForceUpdate("player")
+			ForceUpdate("target")
+			ForceUpdate("focus")
+		end)
+
 		----------------------------------------------------------------
 		-- [vt:absorbs]
 		-- absorbs:shortvalue but hidden when absorb = 0.
 		----------------------------------------------------------------
-		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
-			local v = UnitGetTotalAbsorbs(unit) or 0
-			if v ~= 0 then return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short) end
+		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
+			local v = UnitGetTotalAbsorbs(unit)
+			if issecretvalue(v) then return end
+			if v == 0 then return end
+			return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
 		end)
 
 		----------------------------------------------------------------
 		-- [vt:healabsorbs]
 		-- healabsorbs:shortvalue but hidden when value = 0.
 		----------------------------------------------------------------
-		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
-			local v = UnitGetTotalHealAbsorbs(unit) or 0
-			if v ~= 0 then return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short) end
+		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
+			local v = UnitGetTotalHealAbsorbs(unit)
+			if issecretvalue(v) then return end
+			if v == 0 then return end
+			return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
 		end)
 
 		----------------------------------------------------------------
@@ -34,17 +80,20 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag(
 			"vt:smart-power-nosign",
-			"UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE",
+			"UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED",
 			function(unit)
 				local pt = UnitPowerType(unit)
-				if pt ~= Enum.PowerType.Mana then
-					local p = UnitPower(unit)
-					if p ~= 0 then return p end
-				else
-					local p = UnitPower(unit)
+				if issecretvalue(pt) then return end
+				local p = UnitPower(unit)
+				if issecretvalue(p) then return end
+				if p == 0 then return end
+				if pt == Enum.PowerType.Mana then
 					local pm = UnitPowerMax(unit)
-					if p ~= 0 and pm ~= 0 then return format("%d", p / pm * 100) end
+					if issecretvalue(pm) then return end
+					if pm == 0 then return end
+					return format("%d", p / pm * 100)
 				end
+				return p
 			end
 		)
 
