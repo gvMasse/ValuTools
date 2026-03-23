@@ -1,14 +1,9 @@
 local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 local VT = E:GetModule("ValuTools")
 
--- Tags are registered once at init and persist for the session.
--- All three tags are zero-aware: they return nil when the underlying value is 0,
--- letting ElvUI hide any surrounding color/text wrappers cleanly.
---
--- C_StringUtil.TruncateWhenZero is a Blizzard C API that accepts tainted numbers
--- and returns nil when the value is 0. This avoids any Lua-level comparison on
--- unit API return values, sidestepping WoW 12.x taint restrictions entirely.
-
+-- TruncateWhenZero is a Blizzard C API: accepts tainted numbers, returns ""
+-- when the value is 0, or the plain string representation when non-zero.
+-- Checking `s == ""` (two plain strings) is taint-safe.
 local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
 local ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
 
@@ -20,9 +15,9 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
 			if not TruncateWhenZero then return end
-			local v = TruncateWhenZero(UnitGetTotalAbsorbs(unit))
-			if not v then return end
-			return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
+			local s = TruncateWhenZero(UnitGetTotalAbsorbs(unit))
+			if not s or s == "" then return end
+			return E:AbbreviateNumbers(tonumber(s), E.Abbreviate and E.Abbreviate.short)
 		end)
 
 		----------------------------------------------------------------
@@ -31,9 +26,9 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
 			if not TruncateWhenZero then return end
-			local v = TruncateWhenZero(UnitGetTotalHealAbsorbs(unit))
-			if not v then return end
-			return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
+			local s = TruncateWhenZero(UnitGetTotalHealAbsorbs(unit))
+			if not s or s == "" then return end
+			return E:AbbreviateNumbers(tonumber(s), E.Abbreviate and E.Abbreviate.short)
 		end)
 
 		----------------------------------------------------------------
@@ -47,8 +42,14 @@ VT:RegisterSubModule({
 			"UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE",
 			function(unit)
 				if not TruncateWhenZero then return end
-				if UnitPowerType(unit) == Enum.PowerType.Mana then return TruncateWhenZero(UnitPowerPercent(unit, nil, true, ScaleTo100)) end
-				return TruncateWhenZero(UnitPower(unit))
+				if UnitPowerType(unit) == Enum.PowerType.Mana then
+					local s = TruncateWhenZero(UnitPowerPercent(unit, nil, true, ScaleTo100))
+					if not s or s == "" then return end
+					return format("%d", tonumber(s))
+				end
+				local s = TruncateWhenZero(UnitPower(unit))
+				if not s or s == "" then return end
+				return s
 			end
 		)
 
