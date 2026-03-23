@@ -12,8 +12,10 @@ VT:RegisterSubModule({
 		-- Like [absorbs:shortvalue] (ElvUI) but hidden when absorb = 0.
 		----------------------------------------------------------------
 		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED", function(unit)
-			local absorb = UnitGetTotalAbsorbs(unit) or 0
-			if absorb == 0 then return "" end
+			local absorb = UnitGetTotalAbsorbs(unit)
+			-- Use EvalBool(v > 0) instead of v == 0: the > operator on secret numbers
+			-- returns a secret boolean (no throw), EvalBool converts it to a plain bool.
+			if not absorb or EvalBool(absorb > 0, false, true) then return "" end
 			return E:AbbreviateNumbers(absorb, E.Abbreviate and E.Abbreviate.short)
 		end)
 
@@ -22,8 +24,8 @@ VT:RegisterSubModule({
 		-- Like [healabsorbs:shortvalue] (ElvUI) but hidden when value = 0.
 		----------------------------------------------------------------
 		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED", function(unit)
-			local healAbsorb = UnitGetTotalHealAbsorbs(unit) or 0
-			if healAbsorb == 0 then return "" end
+			local healAbsorb = UnitGetTotalHealAbsorbs(unit)
+			if not healAbsorb or EvalBool(healAbsorb > 0, false, true) then return "" end
 			return E:AbbreviateNumbers(healAbsorb, E.Abbreviate and E.Abbreviate.short)
 		end)
 
@@ -35,10 +37,10 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag("vt:smart-power-nosign", "UNIT_DISPLAYPOWER UNIT_POWER_FREQUENT UNIT_MAXPOWER", function(unit)
 			local power = UnitPower(unit)
-			if power == 0 then return "" end
+			if EvalBool(power > 0, false, true) then return "" end
 			if UnitPowerType(unit) == Enum.PowerType.Mana then
 				local max = UnitPowerMax(unit)
-				if not max or max == 0 then return "" end
+				if EvalBool(max > 0, false, true) then return "" end
 				return format("%d", power / max * 100)
 			end
 			return tostring(power)
