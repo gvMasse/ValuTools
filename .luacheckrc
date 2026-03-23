@@ -62,6 +62,12 @@ read_globals = {
     -- Portrait
     "SetPortraitTexture",
 
+    -- String utilities
+    "C_StringUtil",
+
+    -- Curve constants (scaling helpers)
+    "CurveConstants",
+
     -- Unit query
     "UnitExists",
     "UnitName",
@@ -86,6 +92,7 @@ read_globals = {
     "IsMounted",
     "UnitPower",
     "UnitPowerMax",
+    "UnitPowerPercent",
     "UnitStagger",
     "UnitHealthMax",
     "GetRuneCooldown",
