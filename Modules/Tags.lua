@@ -93,6 +93,12 @@ VT:RegisterSubModule({
 			return p
 		end)
 
+		----------------------------------------------------------------
+		-- [vt:test]  ← DIAGNOSTIC: always returns "VT" to verify ForceUpdate works.
+		-- Remove once confirmed working.
+		----------------------------------------------------------------
+		E:AddTag("vt:test", "", function() return "VT" end)
+
 		-- Register tag metadata so the tags appear in ElvUI's tag selector UI.
 		if E.AddTagInfo then
 			E:AddTagInfo("vt:absorbs", "ValuTools", "Absorb shield (short format, hidden when 0).")
