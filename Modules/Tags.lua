@@ -4,26 +4,105 @@ local VT = E:GetModule("ValuTools")
 -- Tags are registered once at init and persist for the session.
 -- All three tags are zero-aware: they return "" when the underlying value is 0,
 -- letting ElvUI hide any surrounding color/text wrappers cleanly.
+--
+-- WoW 12.x taint: oUF unit frames are SecureUnitButtonTemplate frames.
+-- Event callbacks on secure frames run in a tainted context, so ALL unit API
+-- calls from tag functions return secret values that cannot be compared.
+--
+-- Solution: populate caches from plain CreateFrame() event handlers that run
+-- in a clean context. Tag functions read plain Lua numbers from the caches —
+-- table lookups are never tainted — and compare them safely.
+
+local absorbCache = {} -- [unit] = number
+local healAbsorbCache = {} -- [unit] = number
+local powerCache = {} -- [unit] = {power, powerType, powerMax}
+
+local function CacheAbsorbs(unit)
+	if not unit then return end
+	local v = UnitGetTotalAbsorbs(unit)
+	if v and not issecretvalue(v) then absorbCache[unit] = v end
+	local hv = UnitGetTotalHealAbsorbs(unit)
+	if hv and not issecretvalue(hv) then healAbsorbCache[unit] = hv end
+end
+
+local function CachePower(unit)
+	if not unit then return end
+	local p = UnitPower(unit)
+	if not p or issecretvalue(p) then return end
+	local pt = UnitPowerType(unit)
+	if issecretvalue(pt) then return end
+	local pm = UnitPowerMax(unit)
+	if issecretvalue(pm) then return end
+	powerCache[unit] = { power = p, powerType = pt, powerMax = pm }
+end
 
 VT:RegisterSubModule({
 	init = function()
 		----------------------------------------------------------------
+		-- Absorb cache frame (plain frame = clean context)
+		----------------------------------------------------------------
+		local absorbFrame = CreateFrame("Frame")
+		absorbFrame:RegisterEvent("UNIT_ABSORB_AMOUNT_CHANGED")
+		absorbFrame:RegisterEvent("UNIT_HEAL_ABSORB_AMOUNT_CHANGED")
+		absorbFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+		absorbFrame:RegisterEvent("PLAYER_FOCUS_CHANGED")
+		absorbFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+		absorbFrame:SetScript("OnEvent", function(_, event, unit)
+			if event == "PLAYER_TARGET_CHANGED" then
+				CacheAbsorbs("target")
+			elseif event == "PLAYER_FOCUS_CHANGED" then
+				CacheAbsorbs("focus")
+			elseif event == "GROUP_ROSTER_UPDATE" then
+				for i = 1, 5 do
+					CacheAbsorbs("party" .. i)
+				end
+			elseif unit then
+				CacheAbsorbs(unit)
+			end
+		end)
+
+		----------------------------------------------------------------
+		-- Power cache frame (plain frame = clean context)
+		----------------------------------------------------------------
+		local powerFrame = CreateFrame("Frame")
+		powerFrame:RegisterEvent("UNIT_POWER_FREQUENT")
+		powerFrame:RegisterEvent("UNIT_DISPLAYPOWER")
+		powerFrame:RegisterEvent("UNIT_MAXPOWER")
+		powerFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+		powerFrame:RegisterEvent("PLAYER_FOCUS_CHANGED")
+		powerFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+		powerFrame:SetScript("OnEvent", function(_, event, unit)
+			if event == "PLAYER_TARGET_CHANGED" then
+				CachePower("target")
+				-- Fire after all PLAYER_TARGET_CHANGED handlers so cache is fresh
+				-- when ElvUI's delayed tag update runs.
+				C_Timer.After(0, function()
+					local f = _G.ElvUF_Target
+					if f and E.UpdateTags then pcall(E.UpdateTags, E, f) end
+				end)
+			elseif event == "PLAYER_FOCUS_CHANGED" then
+				CachePower("focus")
+				C_Timer.After(0, function()
+					local f = _G.ElvUF_Focus
+					if f and E.UpdateTags then pcall(E.UpdateTags, E, f) end
+				end)
+			elseif event == "GROUP_ROSTER_UPDATE" then
+				for i = 1, 5 do
+					CachePower("party" .. i)
+				end
+			elseif unit then
+				CachePower(unit)
+			end
+		end)
+
+		----------------------------------------------------------------
 		-- [vt:absorbs]
 		-- Like [absorbs:shortvalue] (ElvUI) but hidden when absorb = 0.
 		----------------------------------------------------------------
-		-- In WoW 12.x, ALL unit API calls made from our addon's tag functions return
-		-- addon-tainted secret numbers when the call chain originated from Blizzard's
-		-- SecureStateDriver (e.g. oUF frame Show on target/focus change).  Both ==
-		-- and > throw on these values; the only safe check is issecretvalue().
-		-- When tainted we return "" so the display is blank rather than showing "0".
-		-- A subsequent clean event (UNIT_POWER_FREQUENT, PLAYER_TARGET_CHANGED, etc.)
-		-- fires outside the tainted chain and fills in the correct value.
-
 		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
-			local absorb = UnitGetTotalAbsorbs(unit)
-			if not absorb or issecretvalue(absorb) then return "" end
-			if absorb == 0 then return "" end
-			return E:AbbreviateNumbers(absorb, E.Abbreviate and E.Abbreviate.short)
+			local v = absorbCache[unit]
+			if not v or v == 0 then return "" end
+			return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
 		end)
 
 		----------------------------------------------------------------
@@ -31,10 +110,9 @@ VT:RegisterSubModule({
 		-- Like [healabsorbs:shortvalue] (ElvUI) but hidden when value = 0.
 		----------------------------------------------------------------
 		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
-			local healAbsorb = UnitGetTotalHealAbsorbs(unit)
-			if not healAbsorb or issecretvalue(healAbsorb) then return "" end
-			if healAbsorb == 0 then return "" end
-			return E:AbbreviateNumbers(healAbsorb, E.Abbreviate and E.Abbreviate.short)
+			local v = healAbsorbCache[unit]
+			if not v or v == 0 then return "" end
+			return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
 		end)
 
 		----------------------------------------------------------------
@@ -45,19 +123,15 @@ VT:RegisterSubModule({
 		----------------------------------------------------------------
 		E:AddTag(
 			"vt:smart-power-nosign",
-			"UNIT_DISPLAYPOWER UNIT_POWER_FREQUENT UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE",
+			"UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE",
 			function(unit)
-				local power = UnitPower(unit)
-				if not power or issecretvalue(power) then return "" end
-				if power == 0 then return "" end
-				local powerType = UnitPowerType(unit)
-				if issecretvalue(powerType) then return "" end
-				if powerType == Enum.PowerType.Mana then
-					local max = UnitPowerMax(unit)
-					if not max or issecretvalue(max) or max == 0 then return "" end
-					return format("%d", power / max * 100)
+				local c = powerCache[unit]
+				if not c or c.power == 0 then return "" end
+				if c.powerType == Enum.PowerType.Mana then
+					if c.powerMax == 0 then return "" end
+					return format("%d", c.power / c.powerMax * 100)
 				end
-				return tostring(power)
+				return tostring(c.power)
 			end
 		)
 
