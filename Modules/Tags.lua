@@ -1,58 +1,50 @@
 local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 local VT = E:GetModule("ValuTools")
 
--- issecretvalue(v) detects tainted values before any comparison is attempted.
--- In the initial render (SecureStateDriver context) unit APIs return secret values;
--- we bail out silently. On all subsequent event-driven updates the values are
--- plain, so the == 0 comparison is safe and zero-hiding works correctly.
-local ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
+-- Pattern mirrors ElvUI's own absorbs tag (Shared/Tags/Tags.lua) which uses
+-- `~= 0` for the zero-guard — the same pattern ElvUI ships for all users.
+-- Mana % uses plain arithmetic (p / pm * 100) to avoid UnitPowerPercent /
+-- CurveConstants dependencies that may not be available at tag call time.
 
 VT:RegisterSubModule({
 	init = function()
 		----------------------------------------------------------------
 		-- [vt:absorbs]
-		-- Like [absorbs:shortvalue] (ElvUI) but hidden when absorb = 0.
+		-- absorbs:shortvalue but hidden when absorb = 0.
 		----------------------------------------------------------------
 		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
-			local v = UnitGetTotalAbsorbs(unit)
-			if issecretvalue(v) then return end
-			if v == 0 then return end
-			return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
+			local v = UnitGetTotalAbsorbs(unit) or 0
+			if v ~= 0 then return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short) end
 		end)
 
 		----------------------------------------------------------------
 		-- [vt:healabsorbs]
-		-- Like [healabsorbs:shortvalue] (ElvUI) but hidden when value = 0.
+		-- healabsorbs:shortvalue but hidden when value = 0.
 		----------------------------------------------------------------
 		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE", function(unit)
-			local v = UnitGetTotalHealAbsorbs(unit)
-			if issecretvalue(v) then return end
-			if v == 0 then return end
-			return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
+			local v = UnitGetTotalHealAbsorbs(unit) or 0
+			if v ~= 0 then return E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short) end
 		end)
 
 		----------------------------------------------------------------
 		-- [vt:smart-power-nosign]
-		-- Like [smart-power-nosign] (ElvUI WindTools) but hidden when value = 0.
-		-- Mana users: percentage without the % sign (0-100).
-		-- All other power types: raw current power value.
+		-- smart-power-nosign (WindTools) but hidden when value = 0.
+		-- Mana: percentage (0-100) without the % sign.
+		-- Other power types: raw current value.
 		----------------------------------------------------------------
 		E:AddTag(
 			"vt:smart-power-nosign",
 			"UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED GROUP_ROSTER_UPDATE",
 			function(unit)
 				local pt = UnitPowerType(unit)
-				if issecretvalue(pt) then return end
-				if pt == Enum.PowerType.Mana then
-					local pct = UnitPowerPercent(unit, nil, true, ScaleTo100)
-					if issecretvalue(pct) then return end
-					if pct == 0 then return end
-					return format("%d", pct)
+				if pt ~= Enum.PowerType.Mana then
+					local p = UnitPower(unit)
+					if p ~= 0 then return p end
+				else
+					local p = UnitPower(unit)
+					local pm = UnitPowerMax(unit)
+					if p ~= 0 and pm ~= 0 then return format("%d", p / pm * 100) end
 				end
-				local p = UnitPower(unit)
-				if issecretvalue(p) then return end
-				if p == 0 then return end
-				return p
 			end
 		)
 
