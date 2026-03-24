@@ -6,13 +6,12 @@ local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 -- RefreshEvents (passes self=oUF.Tags as the frame arg) silently fails to
 -- register our events for existing font strings.
 --
--- C_StringUtil.TruncateWhenZero accepts tainted/secret values (WoW 12.x) and
--- returns a plain string: "" when value is 0, numeric string otherwise. This
--- allows safe zero-detection without Lua comparisons on secret values.
+-- Taint: tag functions run in oUF's call chain where unit API return values are
+-- addon-tainted — any Lua comparison on them throws. Fix: pre-compute display
+-- strings in the standalone cf frame (clean event context, plain values) and
+-- have tag functions just do a table lookup (no API calls, no comparisons).
 
--- ── Power-type cache (mana vs non-mana) ──────────────────────────────────────
--- Populated from clean non-combat events (PLAYER_ENTERING_WORLD, target/focus
--- changes, UNIT_DISPLAYPOWER). issecretvalue() guards the UnitPowerType call.
+-- ── Power-type cache ──────────────────────────────────────────────────────────
 local isMana = {} -- unit → true if power type is Mana
 
 local function updPowType(unit)
@@ -22,74 +21,116 @@ local function updPowType(unit)
 	isMana[unit] = (pt == Enum.PowerType.Mana)
 end
 
+-- ── Display-value caches (formatted strings or nil = zero/hide) ───────────────
+local absorbCache = {} -- unit → abbreviated absorb string, or nil
+local healAbsCache = {} -- unit → abbreviated heal-absorb string, or nil
+local powerCache = {} -- unit → power display string, or nil
+
+local function updateAbsorb(unit)
+	if not unit then return end
+	local v = UnitGetTotalAbsorbs(unit)
+	if issecretvalue(v) then return end
+	if not v or v == 0 then
+		absorbCache[unit] = nil
+	else
+		absorbCache[unit] = E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
+	end
+end
+
+local function updateHealAbs(unit)
+	if not unit then return end
+	local v = UnitGetTotalHealAbsorbs(unit)
+	if issecretvalue(v) then return end
+	if not v or v == 0 then
+		healAbsCache[unit] = nil
+	else
+		healAbsCache[unit] = E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
+	end
+end
+
+local function updatePower(unit)
+	if not unit then return end
+	local v = UnitPower(unit)
+	if issecretvalue(v) then return end
+	if not v or v == 0 then
+		powerCache[unit] = nil
+		return
+	end
+	if isMana[unit] then
+		local mv = UnitPowerMax(unit)
+		if issecretvalue(mv) then return end
+		if not mv or mv == 0 then
+			powerCache[unit] = nil
+			return
+		end
+		powerCache[unit] = format("%d", v / mv * 100)
+	else
+		powerCache[unit] = tostring(v)
+	end
+end
+
+-- ── Event frame (clean context — unit API values are plain here) ──────────────
 local cf = CreateFrame("Frame")
 cf:RegisterEvent("PLAYER_ENTERING_WORLD")
 cf:RegisterEvent("PLAYER_TARGET_CHANGED")
 cf:RegisterEvent("PLAYER_FOCUS_CHANGED")
 cf:RegisterEvent("UNIT_DISPLAYPOWER")
+cf:RegisterEvent("UNIT_ABSORB_AMOUNT_CHANGED")
+cf:RegisterEvent("UNIT_HEAL_ABSORB_AMOUNT_CHANGED")
+cf:RegisterEvent("UNIT_POWER_FREQUENT")
+cf:RegisterEvent("UNIT_MAXPOWER")
 cf:SetScript("OnEvent", function(_, event, unit)
 	if event == "PLAYER_ENTERING_WORLD" then
-		updPowType("player")
-		updPowType("target")
-		updPowType("focus")
+		for _, u in ipairs({ "player", "target", "focus" }) do
+			updPowType(u)
+			updateAbsorb(u)
+			updateHealAbs(u)
+			updatePower(u)
+		end
 	elseif event == "PLAYER_TARGET_CHANGED" then
 		updPowType("target")
+		updateAbsorb("target")
+		updateHealAbs("target")
+		updatePower("target")
 	elseif event == "PLAYER_FOCUS_CHANGED" then
 		updPowType("focus")
-	elseif unit then
+		updateAbsorb("focus")
+		updateHealAbs("focus")
+		updatePower("focus")
+	elseif event == "UNIT_ABSORB_AMOUNT_CHANGED" and unit then
+		updateAbsorb(unit)
+	elseif event == "UNIT_HEAL_ABSORB_AMOUNT_CHANGED" and unit then
+		updateHealAbs(unit)
+	elseif event == "UNIT_DISPLAYPOWER" and unit then
 		updPowType(unit)
+		updatePower(unit)
+	elseif (event == "UNIT_POWER_FREQUENT" or event == "UNIT_MAXPOWER") and unit then
+		updatePower(unit)
 	end
 end)
-
--- Taint-safe zero-detection barrier (nil-guarded in case API is unavailable).
-local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
 
 ----------------------------------------------------------------
 -- [vt:absorbs]
--- absorbs:shortvalue but hidden when absorb = 0.
+-- Abbreviated absorb shield, hidden when 0.
+-- Cache lookup only — no WoW API calls, no comparisons.
 ----------------------------------------------------------------
-E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
-	if not TruncateWhenZero then return nil end
-	local s = TruncateWhenZero(UnitGetTotalAbsorbs(unit))
-	if not s or s == "" then return nil end
-	local n = tonumber(s)
-	if not n then return nil end
-	return E:AbbreviateNumbers(n, E.Abbreviate and E.Abbreviate.short)
-end)
+E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit) return absorbCache[unit] end)
 
 ----------------------------------------------------------------
 -- [vt:healabsorbs]
--- healabsorbs:shortvalue but hidden when value = 0.
+-- Abbreviated heal absorb, hidden when 0.
 ----------------------------------------------------------------
-E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
-	if not TruncateWhenZero then return nil end
-	local s = TruncateWhenZero(UnitGetTotalHealAbsorbs(unit))
-	if not s or s == "" then return nil end
-	local n = tonumber(s)
-	if not n then return nil end
-	return E:AbbreviateNumbers(n, E.Abbreviate and E.Abbreviate.short)
-end)
+E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit) return healAbsCache[unit] end)
 
 ----------------------------------------------------------------
 -- [vt:smart-power-nosign]
--- smart-power-nosign (WindTools) but hidden when value = 0.
--- Mana: percentage (0-100) without the % sign.
--- Other power types: raw current value.
+-- Power value, hidden when 0. Mana: integer %, others: raw value.
 ----------------------------------------------------------------
-E:AddTag("vt:smart-power-nosign", "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
-	if not TruncateWhenZero then return nil end
-	local s = TruncateWhenZero(UnitPower(unit))
-	if not s or s == "" then return nil end
-	local p = tonumber(s)
-	if not p then return nil end
-	if isMana[unit] then
-		local ms = TruncateWhenZero(UnitPowerMax(unit))
-		local m = tonumber(ms)
-		if not m or m == 0 then return nil end
-		return format("%d", p / m * 100)
-	end
-	return tostring(p)
-end)
+E:AddTag(
+	"vt:smart-power-nosign",
+	"UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED",
+	function(unit) return powerCache[unit] end
+)
 
 -- Register tag metadata so the tags appear in ElvUI's tag selector UI.
 if E.AddTagInfo then
