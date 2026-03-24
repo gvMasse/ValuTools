@@ -29,36 +29,24 @@ local powerCache = {} -- unit → power display string, or nil
 local function updateAbsorb(unit)
 	if not unit then return end
 	local v = UnitGetTotalAbsorbs(unit)
-	if issecretvalue(v) then return end
-	if not v or v == 0 then
-		absorbCache[unit] = nil
-	else
-		absorbCache[unit] = E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
-	end
+	absorbCache[unit] = (v and v ~= 0) and E:ShortValue(v) or nil
 end
 
 local function updateHealAbs(unit)
 	if not unit then return end
 	local v = UnitGetTotalHealAbsorbs(unit)
-	if issecretvalue(v) then return end
-	if not v or v == 0 then
-		healAbsCache[unit] = nil
-	else
-		healAbsCache[unit] = E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
-	end
+	healAbsCache[unit] = (v and v ~= 0) and E:ShortValue(v) or nil
 end
 
 local function updatePower(unit)
 	if not unit then return end
 	local v = UnitPower(unit)
-	if issecretvalue(v) then return end
 	if not v or v == 0 then
 		powerCache[unit] = nil
 		return
 	end
 	if isMana[unit] then
 		local mv = UnitPowerMax(unit)
-		if issecretvalue(mv) then return end
 		if not mv or mv == 0 then
 			powerCache[unit] = nil
 			return
