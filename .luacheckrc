@@ -68,6 +68,10 @@ read_globals = {
     -- Curve constants (scaling helpers)
     "CurveConstants",
 
+    -- Number abbreviation (Blizzard C fn, used by ElvUI and Tags.lua)
+    "AbbreviateNumbers",
+    "CreateAbbreviateConfig",
+
     -- Unit query
     "UnitExists",
     "UnitName",
