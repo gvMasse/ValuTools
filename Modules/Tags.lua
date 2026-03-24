@@ -6,21 +6,19 @@ local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 -- RefreshEvents (passes self=oUF.Tags as the frame arg) silently fails to
 -- register our events for existing font strings.
 --
--- WoW 12.x taint: UnitPower, UnitGetTotalAbsorbs etc. always return secret
--- values when called from addon code — any Lua comparison throws. The only
--- safe operation is passing them to Blizzard C functions.
+-- WoW 12.x taint — SecureStateDriver context (frame Show → UpdateAllElements →
+-- tag fn) is the most restricted path. Only WoW-specific C fns are exempt:
+--   SAFE:   TruncateWhenZero, AbbreviateNumbers, issecretvalue
+--   THROWS: floor, tonumber, format, math.*, arithmetic ops, comparisons
+-- "attempt to perform numeric conversion on a secret number value" is the error
+-- from floor/tonumber on tainted values; we avoid all of them.
 --
--- C_StringUtil.TruncateWhenZero(n): Blizzard C fn that inspects the numeric
--- value of a tainted number, returns "" when 0 or a (possibly tainted) number
--- string when non-zero. No comparison needed, hide-at-zero works.
---
--- Abbreviation: TruncateWhenZero → tonumber (nil when "") → nil-guard (safe
--- because nil and tainted-number are both evaluated via truthiness only) →
--- E:AbbreviateNumbers(taintedNum) uses the global AbbreviateNumbers C fn.
+-- TruncateWhenZero(n): returns "" when 0 or a tainted number-string when
+-- non-zero. Returned directly to oUF SetText — no comparison needed.
 --
 -- Mana %: UnitPowerPercent(unit,nil,true,CurveConstants.ScaleTo100) returns
--- 0-100 float without Lua arithmetic. floor() is a C fn call (safe in
--- SecureStateDriver context); TruncateWhenZero hides at 0.
+-- 0-100. Power is stored as integers so the result is a whole-number float;
+-- Lua formats 75.0 as "75". No floor needed — pass directly to TruncateWhenZero.
 
 -- ── Power-type cache ──────────────────────────────────────────────────────────
 -- UnitPowerType returns a plain integer (power-type enum), not secret.
@@ -56,45 +54,33 @@ end)
 local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
 local CurveConstants_ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
 
--- Abbreviate a tainted absorb/heal-absorb value to e.g. "50k", hidden when 0.
--- tonumber("") == nil (plain nil, safe for truthiness check).
--- tonumber(taintedString) == tainted number; AbbreviateNumbers is a Blizzard C fn.
-local function AbbrevOrNil(v)
-	if not TruncateWhenZero then return nil end
-	local num = tonumber(TruncateWhenZero(v)) -- nil when 0, tainted number when non-zero
-	if not num then return nil end
-	return E:AbbreviateNumbers(num, E.Abbreviate and E.Abbreviate.short)
-end
-
 ----------------------------------------------------------------
 -- [vt:absorbs]
--- Absorb shield value, abbreviated (e.g. "50k"), hidden when 0.
+-- Absorb shield value, hidden when 0.
 ----------------------------------------------------------------
-E:AddTag(
-	"vt:absorbs",
-	"UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED",
-	function(unit) return AbbrevOrNil(UnitGetTotalAbsorbs(unit)) end
-)
+E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
+	if not TruncateWhenZero then return nil end
+	return TruncateWhenZero(UnitGetTotalAbsorbs(unit))
+end)
 
 ----------------------------------------------------------------
 -- [vt:healabsorbs]
--- Heal absorb value, abbreviated, hidden when 0.
+-- Heal absorb value, hidden when 0.
 ----------------------------------------------------------------
-E:AddTag(
-	"vt:healabsorbs",
-	"UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED",
-	function(unit) return AbbrevOrNil(UnitGetTotalHealAbsorbs(unit)) end
-)
+E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
+	if not TruncateWhenZero then return nil end
+	return TruncateWhenZero(UnitGetTotalHealAbsorbs(unit))
+end)
 
 ----------------------------------------------------------------
 -- [vt:smart-power-nosign]
 -- Power value, hidden when 0.
--- Mana: integer % via UnitPowerPercent (no Lua arithmetic), hidden when 0.
--- Other power types: raw current value via TruncateWhenZero.
+-- Mana: integer % via UnitPowerPercent (no floor — would throw), hidden when 0.
+-- Other power types: raw current value.
 ----------------------------------------------------------------
 E:AddTag("vt:smart-power-nosign", "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
 	if not TruncateWhenZero then return nil end
-	if isMana[unit] then return TruncateWhenZero(floor(UnitPowerPercent(unit, nil, true, CurveConstants_ScaleTo100))) end
+	if isMana[unit] then return TruncateWhenZero(UnitPowerPercent(unit, nil, true, CurveConstants_ScaleTo100)) end
 	return TruncateWhenZero(UnitPower(unit))
 end)
 
