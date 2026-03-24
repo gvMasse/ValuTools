@@ -64,6 +64,7 @@ read_globals = {
 
     -- String utilities
     "C_StringUtil",
+    "C_StringUtil_TruncateWhenZero", -- global alias used in tag functions (taint-safe zero check)
 
     -- Curve constants (scaling helpers)
     "CurveConstants",
