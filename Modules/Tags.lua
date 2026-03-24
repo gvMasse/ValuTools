@@ -5,7 +5,7 @@ local VT = E:GetModule("ValuTools")
 -- frames it creates during frame setup are themselves tainted). Any Lua
 -- comparison on unit API values throws ("secret value") there.
 --
--- Solution: use C_StringUtil_TruncateWhenZero (a Blizzard C function) directly
+-- Solution: use C_StringUtil.TruncateWhenZero (a Blizzard C function) directly
 -- in each tag function. It accepts tainted/secret values and returns a plain
 -- string: "" when the value is 0, or the number as a plain string otherwise.
 -- We then call tonumber() + E:AbbreviateNumbers() on that plain string.
@@ -16,6 +16,8 @@ local VT = E:GetModule("ValuTools")
 
 VT:RegisterSubModule({
 	init = function()
+		local TruncateWhenZero = C_StringUtil.TruncateWhenZero
+
 		-- ── Power-type cache (mana vs non-mana) ──────────────────────────────
 		-- Populated only from clean-context events (no taint risk).
 		local isMana = {} -- unit → true if power type is Mana
@@ -46,16 +48,16 @@ VT:RegisterSubModule({
 			end
 		end)
 
-		-- ── Tags: C_StringUtil_TruncateWhenZero as taint barrier ──────────────
+		-- ── Tags: C_StringUtil.TruncateWhenZero as taint barrier ─────────────
 
 		----------------------------------------------------------------
 		-- [vt:absorbs]
 		-- absorbs:shortvalue but hidden when absorb = 0.
-		-- C_StringUtil_TruncateWhenZero accepts secret/tainted values and
-		-- returns a plain string: "" when 0, numeric string otherwise.
+		-- TruncateWhenZero accepts secret/tainted values and returns a
+		-- plain string: "" when 0, numeric string otherwise.
 		----------------------------------------------------------------
 		E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
-			local s = C_StringUtil_TruncateWhenZero(UnitGetTotalAbsorbs(unit))
+			local s = TruncateWhenZero(UnitGetTotalAbsorbs(unit))
 			if not s or s == "" then return nil end
 			local n = tonumber(s)
 			if not n then return nil end
@@ -67,7 +69,7 @@ VT:RegisterSubModule({
 		-- healabsorbs:shortvalue but hidden when value = 0.
 		----------------------------------------------------------------
 		E:AddTag("vt:healabsorbs", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
-			local s = C_StringUtil_TruncateWhenZero(UnitGetTotalHealAbsorbs(unit))
+			local s = TruncateWhenZero(UnitGetTotalHealAbsorbs(unit))
 			if not s or s == "" then return nil end
 			local n = tonumber(s)
 			if not n then return nil end
@@ -81,12 +83,12 @@ VT:RegisterSubModule({
 		-- Other power types: raw current value.
 		----------------------------------------------------------------
 		E:AddTag("vt:smart-power-nosign", "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
-			local s = C_StringUtil_TruncateWhenZero(UnitPower(unit))
+			local s = TruncateWhenZero(UnitPower(unit))
 			if not s or s == "" then return nil end
 			local p = tonumber(s)
 			if not p then return nil end
 			if isMana[unit] then
-				local ms = C_StringUtil_TruncateWhenZero(UnitPowerMax(unit))
+				local ms = TruncateWhenZero(UnitPowerMax(unit))
 				local m = tonumber(ms)
 				if not m or m == 0 then return nil end
 				return format("%d", p / m * 100)
