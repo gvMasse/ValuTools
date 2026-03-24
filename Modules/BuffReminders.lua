@@ -524,20 +524,9 @@ end
 
 ----------------------------------------------------------------
 -- Battle Resurrection — BigWigs system
--- Mirrors BigWigs BattleRes.lua: C_Spell.GetSpellCharges(20484) for the
--- shared raid charge pool; same spell list and difficulty filter.
+-- C_Spell.GetSpellCharges(20484) tracks the shared raid charge pool.
+-- Icon: always Rebirth (20484) — shows whether any BR is available in the group.
 ----------------------------------------------------------------
--- Spells that consume a combat-resurrection charge (BigWigs castableBattleResSpells)
-local BR_SPELL_IDS = {
-	[20484] = true, -- Rebirth (Druid)
-	[61999] = true, -- Raise Ally (Death Knight)
-	[95750] = true, -- Soulstone Resurrection (Warlock)
-	[391054] = true, -- Intercession (Evoker)
-	[345130] = true, -- Disposable Spectrophasic Reanimator
-	[385403] = true, -- Tinker: Arclight Vital Correctors
-	[384893] = true, -- Convincingly Realistic Jumper Cables
-}
-
 -- Difficulties where the shared BR charge pool exists (BigWigs difficultiesWithBattleRes)
 local BR_DIFFICULTIES = {
 	[14] = true, -- Normal (raid)
@@ -1058,13 +1047,6 @@ end
 ----------------------------------------------------------------
 -- Battle Resurrection helpers
 ----------------------------------------------------------------
-local function GetPlayerBRSpell()
-	for sid in pairs(BR_SPELL_IDS) do
-		if IsSpellKnown(sid) then return sid end
-	end
-	return nil
-end
-
 -- Returns the shared-pool charge table from Rebirth (20484), which Blizzard
 -- uses as the authoritative source for all BR charges — same as BigWigs.
 local function GetBRChargesInfo() return C_Spell.GetSpellCharges and C_Spell.GetSpellCharges(20484) or nil end
@@ -1084,8 +1066,6 @@ local GROW_OFFSETS = {
 ----------------------------------------------------------------
 local anchorFrame
 local iconSlots = {}
-
-local brSpellID = nil
 
 ----------------------------------------------------------------
 -- Icon skinning
@@ -1217,47 +1197,41 @@ local function UpdateAllIcons()
 		end
 
 		if slot.isBR then
-			-- Only show in difficulties where the shared BR charge pool exists
-			-- (BigWigs difficultiesWithBattleRes filter — raids + M+, NOT 5-man normal/heroic)
+			-- Show in raid/M+ difficulties for ALL classes — icon indicates whether
+			-- a battle res is available in the group (BigWigs difficultiesWithBattleRes).
 			local _, _, diffID = GetInstanceInfo()
 			local inBRDiff = BR_DIFFICULTIES[diffID]
 			if not brdb or not brdb.enable or not inBRDiff then
 				slot.frame:Hide()
 			else
-				if not brSpellID then brSpellID = GetPlayerBRSpell() end
-				if not brSpellID then
-					slot.frame:Hide()
+				-- Use Rebirth (20484) as the icon — consistent across all classes.
+				local brIcon = C_Spell.GetSpellTexture(20484) or [[Interface\Icons\Spell_Nature_Reincarnation]]
+				slot.frame.tex:SetTexture(brIcon)
+				slot.frame.tex:SetTexCoord(unpack(tc))
+				slot.frame:SetSize(sz, sz)
+				slot.frame:Show()
+				anyVisible = true
+
+				-- Cooldown shows the charge REGEN timer (BigWigs approach):
+				-- C_Spell.GetSpellCharges(20484) tracks the shared raid charge pool.
+				local chargesInfo = GetBRChargesInfo()
+				if brdb.showTimer and chargesInfo and chargesInfo.cooldownDuration > 0 then
+					slot.frame.cooldown:SetCooldown(chargesInfo.cooldownStartTime, chargesInfo.cooldownDuration)
 				else
-					local tex = C_Spell.GetSpellTexture(brSpellID) or [[Interface\Icons\Spell_Holy_BlessingOfProtection]]
-					slot.frame.tex:SetTexture(tex)
-					slot.frame.tex:SetTexCoord(unpack(tc))
-					slot.frame:SetSize(sz, sz)
-					slot.frame:Show()
-					anyVisible = true
+					slot.frame.cooldown:SetCooldown(0, 0)
+				end
 
-					-- Cooldown shows the charge REGEN timer (BigWigs approach):
-					-- C_Spell.GetSpellCharges(20484) tracks the shared raid charge pool.
-					-- This is the 90-second window until the next charge becomes available,
-					-- NOT the player's personal spell cooldown.
-					local chargesInfo = GetBRChargesInfo()
-					if brdb.showTimer and chargesInfo and chargesInfo.cooldownDuration > 0 then
-						slot.frame.cooldown:SetCooldown(chargesInfo.cooldownStartTime, chargesInfo.cooldownDuration)
-					else
-						slot.frame.cooldown:SetCooldown(0, 0)
-					end
-
-					-- Stack count = current available charges (BigWigs currentCharges)
-					if brdb.showStacks then
-						local cur = chargesInfo and chargesInfo.currentCharges or 0
-						if cur > 0 then
-							slot.frame.stackText:SetText(cur)
-							slot.frame.stackText:Show()
-						else
-							slot.frame.stackText:Hide()
-						end
+				-- Stack count = current available charges
+				if brdb.showStacks then
+					local cur = chargesInfo and chargesInfo.currentCharges or 0
+					if cur > 0 then
+						slot.frame.stackText:SetText(cur)
+						slot.frame.stackText:Show()
 					else
 						slot.frame.stackText:Hide()
 					end
+				else
+					slot.frame.stackText:Hide()
 				end
 			end
 		else
@@ -1365,7 +1339,6 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_REGEN_ENABLED") -- combat end
 		ef:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
-				if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "SPELLS_CHANGED" then brSpellID = nil end
 				if event == "PLAYER_REGEN_DISABLED" then
 					inCombat = true
 				elseif event == "PLAYER_REGEN_ENABLED" then

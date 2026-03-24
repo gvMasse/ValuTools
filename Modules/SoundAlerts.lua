@@ -26,6 +26,7 @@ end
 P.ValuTools.soundAlerts = {
 	readyCheck = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	queuePop = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
+	lowHP = { enable = false, threshold = 30, soundPreset = "8459", customSoundID = 0, soundMedia = "", channel = "Master" },
 	suppressRaidWarningSound = false,
 	timerBar = {
 		enable = false,
@@ -298,12 +299,51 @@ local function InstallRaidWarningSoundSuppress()
 end
 
 ----------------------------------------------------------------
+-- Low HP alert
+-- Plays a sound when the player's health drops below a threshold.
+----------------------------------------------------------------
+local lastLowHPTime = 0
+local LOW_HP_COOLDOWN = 5
+
+local function SetupLowHPAlert()
+	local f = CreateFrame("Frame")
+	f:RegisterUnitEvent("UNIT_HEALTH_FREQUENT", "player")
+	f:SetScript("OnEvent", function()
+		local ok, err = pcall(function()
+			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+			if not db or not db.lowHP or not db.lowHP.enable then return end
+			if UnitIsDeadOrGhost("player") then return end
+			local hp = UnitHealth("player")
+			local hpMax = UnitHealthMax("player")
+			if not hp or not hpMax or hpMax <= 0 then return end
+			local pct = hp / hpMax * 100
+			if pct > (db.lowHP.threshold or 30) then return end
+			local now = GetTime()
+			if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
+			lastLowHPTime = now
+			PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
+		end)
+		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
+	end)
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
 		SuppressNativeSoundsSetup()
 		InstallRaidWarningSoundSuppress()
+		-- Retry at login in case RaidWarning_AddMessage was nil at addon load time
+		if not raidWarningSuppressInstalled then
+			local retryF = CreateFrame("Frame")
+			retryF:RegisterEvent("PLAYER_LOGIN")
+			retryF:SetScript("OnEvent", function(self)
+				self:UnregisterAllEvents()
+				InstallRaidWarningSoundSuppress()
+			end)
+		end
+		SetupLowHPAlert()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("READY_CHECK")
 		ef:RegisterEvent("LFG_PROPOSAL_SHOW")
@@ -465,6 +505,97 @@ VT:RegisterSubModule({
 				},
 				readyCheck = MakeAlertGroup("readyCheck", 2, "Ready Check", "ready checks"),
 				queuePop = MakeAlertGroup("queuePop", 3, "Queue Pop", "dungeon, raid, and PvP queue pops"),
+
+				-- Low HP
+				lowHPHeader = { order = 4, type = "header", name = "Low Health Warning" },
+				lowHP = {
+					order = 4.5,
+					type = "group",
+					name = "Low Health",
+					args = {
+						enable = {
+							order = 1,
+							type = "toggle",
+							name = "Enable",
+							desc = "Play a sound when your health drops below the threshold.",
+							get = function()
+								local db = E.db.ValuTools.soundAlerts.lowHP
+								return db and db.enable
+							end,
+							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.enable = v end,
+						},
+						threshold = {
+							order = 2,
+							type = "range",
+							name = "Threshold (%)",
+							desc = "Play the alert when your HP falls below this percentage.",
+							min = 5,
+							max = 90,
+							step = 1,
+							disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
+							get = function() return E.db.ValuTools.soundAlerts.lowHP.threshold or 30 end,
+							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.threshold = v end,
+						},
+						soundPreset = {
+							order = 3,
+							type = "select",
+							name = "Sound",
+							values = SOUND_PRESETS,
+							disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
+							get = function() return E.db.ValuTools.soundAlerts.lowHP.soundPreset or "8459" end,
+							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.soundPreset = v end,
+						},
+						customSoundID = {
+							order = 4,
+							type = "range",
+							name = "Custom Sound ID",
+							min = 0,
+							max = 2000000,
+							step = 1,
+							disabled = function()
+								local sub = E.db.ValuTools.soundAlerts.lowHP
+								return not sub.enable or sub.soundPreset ~= "custom"
+							end,
+							get = function() return E.db.ValuTools.soundAlerts.lowHP.customSoundID or 0 end,
+							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.customSoundID = v end,
+						},
+						soundMedia = {
+							order = 4.5,
+							type = "select",
+							name = "SharedMedia Sound",
+							dialogControl = "LSM30_Sound",
+							values = function()
+								local LSM = E.Libs and E.Libs.LSM
+								return LSM and LSM:HashTable("sound") or {}
+							end,
+							disabled = function()
+								local sub = E.db.ValuTools.soundAlerts.lowHP
+								return not sub.enable or sub.soundPreset ~= "media"
+							end,
+							get = function() return E.db.ValuTools.soundAlerts.lowHP.soundMedia or "" end,
+							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.soundMedia = v end,
+						},
+						channel = {
+							order = 5,
+							type = "select",
+							name = "Audio Channel",
+							disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
+							values = { Master = "Master", SFX = "Sound Effects", Music = "Music", Ambience = "Ambience" },
+							get = function() return E.db.ValuTools.soundAlerts.lowHP.channel or "Master" end,
+							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.channel = v end,
+						},
+						test = {
+							order = 6,
+							type = "execute",
+							name = "Test Sound",
+							disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
+							func = function()
+								local sub = E.db.ValuTools.soundAlerts.lowHP
+								PlaySoundID(GetSoundForAlert("lowHP"), sub.channel or "Master")
+							end,
+						},
+					},
+				},
 
 				-- ── Timer bar ──────────────────────────────────────────────
 				raidWarningHeader = { order = 5, type = "header", name = "Raid Warnings" },
