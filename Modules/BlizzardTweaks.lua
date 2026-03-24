@@ -8,6 +8,7 @@ P.ValuTools.blizzardTweaks = {
 	bossBanner = false,
 	wqPopup = false,
 	eventToast = false,
+	blockFCT = false,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
@@ -253,6 +254,45 @@ local function ApplyEventToast()
 end
 
 ----------------------------------------------------------------
+-- Floating Combat Text (FCT)
+-- Primary: SHOW_COMBAT_TEXT CVar. Fallback: alpha=0 on CombatText frames
+-- and a no-op hook on CombatText_AddMessage.
+----------------------------------------------------------------
+local _vtOrigAddMsg = nil
+
+local function ApplyFCT(enable)
+	local showCT = enable and "0" or "1"
+	if C_CVar and C_CVar.SetCVar then
+		pcall(C_CVar.SetCVar, "SHOW_COMBAT_TEXT", showCT)
+	elseif _G.SetCVar then -- luacheck: ignore 113
+		pcall(_G.SetCVar, "SHOW_COMBAT_TEXT", showCT) -- luacheck: ignore 113
+	end
+	local alpha = enable and 0 or 1
+	local ct = _G.CombatText -- luacheck: ignore 113
+	if ct then pcall(ct.SetAlpha, ct, alpha) end
+	for _, n in ipairs({ "CombatText_SCROLL1", "CombatText_SCROLL2", "CombatText_SCROLL3" }) do
+		local f = _G[n] -- luacheck: ignore 113
+		if f then pcall(f.SetAlpha, f, alpha) end
+	end
+	if enable then
+		if _G.CombatText_AddMessage and not _vtOrigAddMsg then -- luacheck: ignore 113
+			_vtOrigAddMsg = _G.CombatText_AddMessage -- luacheck: ignore 113
+			_G.CombatText_AddMessage = function() end -- luacheck: ignore 122 113
+		end
+	else
+		if _vtOrigAddMsg then
+			_G.CombatText_AddMessage = _vtOrigAddMsg -- luacheck: ignore 122 113
+			_vtOrigAddMsg = nil
+		end
+	end
+end
+
+local function IsBlockFCTEnabled()
+	local db = GetDB()
+	return db and db.blockFCT
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -335,6 +375,16 @@ VT:RegisterSubModule({
 		end)
 		C_Timer.After(2, function() pcall(ApplyEventToast) end)
 
+		-- ── FCT ──────────────────────────────────────────────────────
+		local fctFrame = CreateFrame("Frame")
+		fctFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+		fctFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+		fctFrame:SetScript("OnEvent", function()
+			local ok, err = pcall(ApplyFCT, IsBlockFCTEnabled())
+			if not ok then E:Print("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
+		end)
+		C_Timer.After(1, function() pcall(ApplyFCT, IsBlockFCTEnabled()) end)
+
 		-- ── Late-bind: re-hook frames that may be lazy-loaded ────────
 		local lateFrame = CreateFrame("Frame")
 		lateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -414,6 +464,26 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.blizzardTweaks.eventToast = v
 						if v then pcall(ApplyEventToast) end
+					end,
+				},
+
+				-- Floating Combat Text
+				fctHeader = { order = 40, type = "header", name = "Floating Combat Text" },
+				fctDesc = {
+					order = 41,
+					type = "description",
+					name = "Suppress all floating combat text (damage/heal numbers). "
+						.. "Useful for classes like Brewmaster Monk to reduce stagger tick spam.\n",
+				},
+				blockFCT = {
+					order = 42,
+					type = "toggle",
+					name = "Block Floating Combat Text",
+					desc = "Hide all floating combat numbers via CVar and frame alpha.",
+					get = function() return E.db.ValuTools.blizzardTweaks.blockFCT end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.blockFCT = v
+						pcall(ApplyFCT, v)
 					end,
 				},
 			},

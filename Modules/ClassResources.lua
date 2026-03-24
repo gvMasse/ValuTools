@@ -96,7 +96,7 @@ end
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
-P.ValuTools.classResources = { enable = false, formRestrict = false, blockBattleText = false }
+P.ValuTools.classResources = { enable = false, formRestrict = false }
 P.ValuTools.classResourceConfig = {}
 
 -- Monk-only stagger info overlay (tick damage text + stagger percent text)
@@ -120,7 +120,6 @@ P.ValuTools.monkStagger = {
 	pctR = 1.0,
 	pctG = 1.0,
 	pctB = 1.0,
-	-- (blockBattleText moved to P.ValuTools.classResources — applies to all classes)
 }
 
 local RESOURCE_DEFAULTS = {
@@ -839,41 +838,6 @@ UpdateMonkStagger = function()
 	end
 end
 
--- Suppress floating combat text (FCT).
--- Primary: SHOW_COMBAT_TEXT CVar (master toggle for all Blizzard FCT).
--- Fallback: alpha=0 on CombatText frame children + CombatText_AddMessage hook.
-local _vtOrigAddMsg = nil
-local function ApplyWorldTextScaleWorkaround(enable)
-	local showCT = enable and "0" or "1"
-	if C_CVar and C_CVar.SetCVar then
-		pcall(C_CVar.SetCVar, "SHOW_COMBAT_TEXT", showCT)
-	elseif _G.SetCVar then -- luacheck: ignore 113
-		pcall(_G.SetCVar, "SHOW_COMBAT_TEXT", showCT) -- luacheck: ignore 113
-	end
-	-- Fallback: alpha=0 on CombatText frame and scroll children
-	local alpha = enable and 0 or 1
-	local ct = _G.CombatText -- luacheck: ignore 113
-	if ct then pcall(ct.SetAlpha, ct, alpha) end
-	for _, n in ipairs({ "CombatText_SCROLL1", "CombatText_SCROLL2", "CombatText_SCROLL3" }) do
-		local f = _G[n] -- luacheck: ignore 113
-		if f then pcall(f.SetAlpha, f, alpha) end
-	end
-	-- Fallback: suppress CombatText_AddMessage (catches ElvUI FCT override too)
-	if enable then
-		if _G.CombatText_AddMessage and not _vtOrigAddMsg then -- luacheck: ignore 113
-			_vtOrigAddMsg = _G.CombatText_AddMessage -- luacheck: ignore 113
-			_G.CombatText_AddMessage = function() end -- luacheck: ignore 122 113
-		end
-	else
-		if _vtOrigAddMsg then
-			_G.CombatText_AddMessage = _vtOrigAddMsg -- luacheck: ignore 122 113
-			_vtOrigAddMsg = nil
-		end
-	end
-end
-
-local function SetBlockBattleText(enable) ApplyWorldTextScaleWorkaround(enable) end
-
 local function UpdateMonkStaggerState()
 	if not container then return end
 	local db = GetMonkStaggerDB()
@@ -883,7 +847,6 @@ local function UpdateMonkStaggerState()
 		return
 	end
 	ApplyMonkStaggerStyle()
-	-- blockBattleText is now a global option; state already applied in Update()
 	UpdateMonkStagger()
 end
 
@@ -1506,11 +1469,6 @@ VT:RegisterSubModule({
 		eventFrame = CreateFrame("Frame")
 		eventFrame:SetScript("OnEvent", function(_, event, unit)
 			if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
-				-- Always sync FCT CVars immediately — don't wait for Update() which
-				-- requires container to be non-nil. This ensures CVars are reset when
-				-- switching from a monk to any other character.
-				local gdb = GetGlobalDB()
-				ApplyWorldTextScaleWorkaround(gdb and gdb.blockBattleText)
 				C_Timer.After(0.5, Update)
 			elseif event == "UPDATE_SHAPESHIFT_FORM" then
 				C_Timer.After(0.1, Update)
@@ -1575,23 +1533,6 @@ VT:RegisterSubModule({
 						local gdb = GetGlobalDB()
 						if gdb then gdb.formRestrict = v end
 						Update()
-					end,
-				},
-				blockBattleText = {
-					order = 4,
-					type = "toggle",
-					name = "Block Floating Combat Text",
-					desc = "Hides all floating combat text (damage/heal numbers) by pushing them off-screen via CVars. "
-						.. "Useful for classes like Brewmaster Monk to suppress stagger tick spam. "
-						.. "Applies to ALL FCT — only enable if you want no floating numbers at all.",
-					get = function()
-						local gdb = GetGlobalDB()
-						return gdb and gdb.blockBattleText
-					end,
-					set = function(_, v)
-						local gdb = GetGlobalDB()
-						if gdb then gdb.blockBattleText = v end
-						SetBlockBattleText(v)
 					end,
 				},
 			},
@@ -1884,7 +1825,6 @@ VT:RegisterSubModule({
 						ApplyMonkStaggerStyle()
 					end,
 				},
-				-- (blockBattleText option moved to classResources group — applies to all classes)
 			},
 		}
 	end,

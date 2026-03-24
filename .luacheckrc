@@ -74,6 +74,7 @@ read_globals = {
 
     -- Unit query
     "UnitExists",
+    "UnitHealth",
     "UnitName",
     "UnitClass",
     "UnitPowerType",
