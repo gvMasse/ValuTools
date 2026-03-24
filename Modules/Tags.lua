@@ -19,6 +19,12 @@ local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 
 local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
 
+-- UPDATE_SHAPESHIFT_FORM has no unit arg so oUF won't fire it for unit tags by
+-- default. Register it as a unitless (SharedEvents) event so all frames refresh
+-- when a druid (or any shapeshifter) switches form.
+local ElvUF = E.oUF
+if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true end
+
 -- AbsorbStr: zero-hides via TruncateWhenZero, abbreviates non-zero via ElvUI helper.
 -- TruncateWhenZero(v) returns nil for v=0 → nil and ... → nil (hidden) ✓
 local function AbsorbStr(v)
@@ -49,7 +55,8 @@ E:AddTag(
 -- Other power types: raw current value.
 -- UnitPowerType returns a plain integer — safe to compare directly.
 ----------------------------------------------------------------
-E:AddTag("vt:smart-power-nosign", "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit)
+local VT_POWER_EVENTS = "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER UPDATE_SHAPESHIFT_FORM PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED"
+E:AddTag("vt:smart-power-nosign", VT_POWER_EVENTS, function(unit)
 	if not TruncateWhenZero then return nil end
 	if UnitPowerType(unit) == Enum.PowerType.Mana then return TruncateWhenZero(UnitPowerPercent(unit)) end
 	return TruncateWhenZero(UnitPower(unit))
