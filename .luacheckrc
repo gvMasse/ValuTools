@@ -77,6 +77,7 @@ read_globals = {
     "UnitHealth",
     "UnitName",
     "UnitFullName",
+    "UnitIsUnit",
     "UnitClass",
     "UnitPowerType",
     "UnitGetTotalAbsorbs",
