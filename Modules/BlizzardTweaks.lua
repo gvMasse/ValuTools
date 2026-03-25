@@ -379,11 +379,14 @@ VT:RegisterSubModule({
 		local fctFrame = CreateFrame("Frame")
 		fctFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		fctFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-		fctFrame:SetScript("OnEvent", function()
+		-- Re-apply when Blizzard_CombatText loads (it may redefine CombatText_AddMessage)
+		fctFrame:RegisterEvent("ADDON_LOADED")
+		fctFrame:SetScript("OnEvent", function(_, event, arg1)
+			if event == "ADDON_LOADED" and arg1 ~= "Blizzard_CombatText" then return end
 			local ok, err = pcall(ApplyFCT, IsBlockFCTEnabled())
 			if not ok then E:Print("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
 		end)
-		C_Timer.After(1, function() pcall(ApplyFCT, IsBlockFCTEnabled()) end)
+		C_Timer.After(3, function() pcall(ApplyFCT, IsBlockFCTEnabled()) end)
 
 		-- ── Late-bind: re-hook frames that may be lazy-loaded ────────
 		local lateFrame = CreateFrame("Frame")

@@ -76,6 +76,7 @@ read_globals = {
     "UnitExists",
     "UnitHealth",
     "UnitName",
+    "UnitFullName",
     "UnitClass",
     "UnitPowerType",
     "UnitGetTotalAbsorbs",
@@ -205,6 +206,9 @@ read_globals = {
 
     -- PvP queue
     "PVPReadyDialog",
+
+    -- Raid warning
+    "RaidWarningFrame",
 
     -- Blizzard UI globals
     "UIWidgetBelowMinimapFrame",
