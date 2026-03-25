@@ -363,12 +363,9 @@ VT:RegisterSubModule({
 
 		ef:SetScript("OnEvent", function(_, event, ...)
 			if event == "READY_CHECK" then
-				local initiatedBy = ...
-				local isSelf = false
-				if initiatedBy then
-					local myName = UnitName("player")
-					if myName then isSelf = initiatedBy == myName or initiatedBy:sub(1, #myName + 1) == myName .. "-" end
-				end
+				-- First arg is a unit token ("player", "raid1", etc.), not a name string.
+				local initiatorUnit = ...
+				local isSelf = initiatorUnit and UnitIsUnit(initiatorUnit, "player")
 				if not isSelf then PlayAlert("readyCheck") end
 				local tdb = GetTimerDB()
 				if not isSelf and (not tdb or tdb.showOnReadyCheck ~= false) then ShowTimerBar(30, "ReadyCheckFrame") end
