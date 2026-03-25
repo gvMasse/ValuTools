@@ -273,29 +273,36 @@ end
 
 ----------------------------------------------------------------
 -- Raid warning sound suppression
--- Hook RaidWarning_AddMessage (global Lua function) and mute SFX during the
--- call so the raid warning beep is silenced while the visual text still shows.
+-- Hook RaidWarningFrame's OnEvent handler for RAID_WARNING and mute SFX
+-- during the original call so the beep is silenced but text still shows.
+-- RaidWarningFrame is a reliable hook point; _G.RaidWarning_AddMessage may
+-- not exist in WoW 12.x.
 ----------------------------------------------------------------
 local raidWarningSuppressInstalled = false
 
 local function InstallRaidWarningSoundSuppress()
 	if raidWarningSuppressInstalled then return end
-	local fn = _G.RaidWarning_AddMessage -- luacheck: ignore 113
-	if not fn then return end
-	raidWarningSuppressInstalled = true
+	local frame = _G.RaidWarningFrame -- luacheck: ignore 113
+	if not frame or not frame.GetScript then return end
+	local orig = frame:GetScript("OnEvent")
+	if not orig then return end
 	local getCVar = (C_CVar and C_CVar.GetCVar) or _G.GetCVar
 	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
-	_G.RaidWarning_AddMessage = function(text, ...) -- luacheck: ignore 111 122
-		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-		if db and db.suppressRaidWarningSound and getCVar and setCVar then
-			local prev = getCVar("Sound_EnableSFX") or "1"
-			pcall(setCVar, "Sound_EnableSFX", "0")
-			fn(text, ...)
-			pcall(setCVar, "Sound_EnableSFX", prev)
-		else
-			fn(text, ...)
+	if not getCVar or not setCVar then return end
+	local ok = pcall(frame.SetScript, frame, "OnEvent", function(self, event, ...)
+		if event == "RAID_WARNING" or event == "RAID_BOSS_WHISPER" then
+			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+			if db and db.suppressRaidWarningSound then
+				local prev = getCVar("Sound_EnableSFX") or "1"
+				pcall(setCVar, "Sound_EnableSFX", "0")
+				orig(self, event, ...)
+				pcall(setCVar, "Sound_EnableSFX", prev)
+				return
+			end
 		end
-	end
+		orig(self, event, ...)
+	end)
+	if ok then raidWarningSuppressInstalled = true end
 end
 
 ----------------------------------------------------------------
@@ -356,9 +363,15 @@ VT:RegisterSubModule({
 
 		ef:SetScript("OnEvent", function(_, event, ...)
 			if event == "READY_CHECK" then
-				PlayAlert("readyCheck")
+				local initiatedBy = ...
+				local isSelf = false
+				if initiatedBy then
+					local myName = UnitName("player")
+					if myName then isSelf = initiatedBy == myName or initiatedBy:sub(1, #myName + 1) == myName .. "-" end
+				end
+				if not isSelf then PlayAlert("readyCheck") end
 				local tdb = GetTimerDB()
-				if not tdb or tdb.showOnReadyCheck ~= false then ShowTimerBar(30, "ReadyCheckFrame") end
+				if not isSelf and (not tdb or tdb.showOnReadyCheck ~= false) then ShowTimerBar(30, "ReadyCheckFrame") end
 			elseif event == "LFG_PROPOSAL_SHOW" then
 				PlayAlert("queuePop")
 				local tdb = GetTimerDB()

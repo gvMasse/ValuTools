@@ -25,11 +25,15 @@ local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
 local ElvUF = E.oUF
 if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true end
 
--- AbsorbStr: zero-hides via TruncateWhenZero, abbreviates non-zero via ElvUI helper.
--- TruncateWhenZero(v) returns nil for v=0 → nil and ... → nil (hidden) ✓
+-- AbsorbStr: zero-hides via TruncateWhenZero, abbreviates non-zero via Blizzard C fn.
+-- AbbreviateNumbers is a Blizzard C fn (taint-safe); E:AbbreviateNumbers internally
+-- calls tonumber() which THROWS in SecureStateDriver context — bypass it entirely.
+-- Pass E.Abbreviate.short.config (the opaque AbbreviateConfig object from CreateAbbreviateConfig).
 local function AbsorbStr(v)
 	if not TruncateWhenZero then return nil end
-	return TruncateWhenZero(v) and E:AbbreviateNumbers(v, E.Abbreviate and E.Abbreviate.short)
+	local cfg = E.Abbreviate and E.Abbreviate.short and E.Abbreviate.short.config
+	if AbbreviateNumbers and cfg then return TruncateWhenZero(v) and AbbreviateNumbers(v, cfg) end
+	return TruncateWhenZero(v)
 end
 
 ----------------------------------------------------------------

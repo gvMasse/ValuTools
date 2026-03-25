@@ -75,7 +75,7 @@ local function ScanBWMessageFrames()
 	for _, child in ipairs({ UIParent:GetChildren() }) do
 		if not bwMsgFrames[child] then
 			local ok1, strata = pcall(child.GetFrameStrata, child)
-			if ok1 and strata == "FULLSCREEN_DIALOG" then
+			if ok1 and not issecretvalue(strata) and strata == "FULLSCREEN_DIALOG" then
 				local ok2, lvl = pcall(child.GetFrameLevel, child)
 				if ok2 and BW_MSG_LEVELS[lvl] then
 					local name = child:GetName()
