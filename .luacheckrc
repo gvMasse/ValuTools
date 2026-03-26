@@ -124,6 +124,8 @@ read_globals = {
     "IsSpellKnown",
     "GetItemInfo",
     "PlaySoundKitID",
+    "MuteSoundFile",
+    "UnmuteSoundFile",
 
     -- Cooldowns
     "GetSpellCooldown",
