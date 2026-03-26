@@ -27,43 +27,47 @@ local ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
 local ElvUF = E.oUF
 if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true end
 
--- AbsorbStr: zero-hides and abbreviates absorb values for both plain and tainted contexts.
--- UnitGetTotalAbsorbs is always tainted (ValuTools context), so we cannot use
--- comparisons or E:ShortValue directly.
---
--- Zero-gate via TruncateWhenZero + string.byte:
---   plain  0  → TruncateWhenZero → nil        → `not t` = true  → hide ✓
---   tainted 0 → TruncateWhenZero → tainted ""  → string.byte("",1) = nil → hide ✓
---   non-zero  → TruncateWhenZero → string      → string.byte(s,1) = num  → show ✓
--- Then AbbreviateNumbers(v, cfg) formats the non-zero value (safe Blizzard C fn,
--- accepts tainted input).
+-- AbsorbStr: inner body — may throw on tainted values; always called inside pcall.
+-- TruncateWhenZero: nil → plain 0; string → non-zero (possibly tainted).
+-- tonumber: nil for "" (zero gate without comparison); number for non-zero.
+-- AbbreviateNumbers: Blizzard C fn — accepts tainted numbers.
 local function AbsorbStr(v)
 	if not v then return nil end
 	if not TruncateWhenZero then return nil end
 	local t = TruncateWhenZero(v)
 	if not t then return nil end -- plain 0 → nil
-	if not string.byte(t, 1) then return nil end -- tainted 0 → tainted ""
+	local n = tonumber(t) -- nil for ""; number for non-zero
+	if not n then return nil end -- tainted "" or empty
 	local cfg = E.Abbreviate and E.Abbreviate.short and E.Abbreviate.short.config
-	if AbbreviateNumbers and cfg then return AbbreviateNumbers(v, cfg) end -- luacheck: ignore 113
+	if AbbreviateNumbers and cfg then return AbbreviateNumbers(n, cfg) end -- luacheck: ignore 113
 	return t
+end
+
+-- pcall wrapper: if AbsorbStr throws (tainted comparison/cast), return nil
+-- instead of propagating through oUF → UpdateAllElements → ConfigureFrame.
+local function SafeAbsorbStr(v)
+	local ok, r = pcall(AbsorbStr, v)
+	return ok and r or nil
 end
 
 ----------------------------------------------------------------
 -- [vt:absorbs]
 -- Absorb shield value, hidden when 0, abbreviated (e.g. "50k").
--- Mirrors ElvUI's [absorbs] tag body + hide-zero condition.
 ----------------------------------------------------------------
-E:AddTag("vt:absorbs", "UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED", function(unit) return AbsorbStr(UnitGetTotalAbsorbs(unit)) end)
+E:AddTag(
+	"vt:absorbs",
+	"UNIT_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED",
+	function(unit) return SafeAbsorbStr(UnitGetTotalAbsorbs(unit)) end
+)
 
 ----------------------------------------------------------------
 -- [vt:healabsorbs]
 -- Heal absorb value, hidden when 0, abbreviated.
--- Mirrors ElvUI's [healabsorbs] tag body + hide-zero condition.
 ----------------------------------------------------------------
 E:AddTag(
 	"vt:healabsorbs",
 	"UNIT_HEAL_ABSORB_AMOUNT_CHANGED PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED",
-	function(unit) return AbsorbStr(UnitGetTotalHealAbsorbs(unit)) end
+	function(unit) return SafeAbsorbStr(UnitGetTotalHealAbsorbs(unit)) end
 )
 
 ----------------------------------------------------------------
