@@ -22,5 +22,6 @@ Modules/BossModTweaks.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
 Modules/BuffReminders.lua
+Modules/PrivateAuras.lua
 Modules/Tags.lua
 
