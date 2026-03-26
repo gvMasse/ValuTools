@@ -1,0 +1,401 @@
+local E, L, V, P, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
+local VT = E:GetModule("ValuTools")
+
+local CreateFrame = CreateFrame
+local ipairs = ipairs
+local wipe = wipe
+local math_max = math.max
+local math_min = math.min
+local hooksecurefunc = hooksecurefunc
+
+local AddPrivateAuraAnchor = C_UnitAuras and C_UnitAuras.AddPrivateAuraAnchor
+local RemovePrivateAuraAnchor = C_UnitAuras and C_UnitAuras.RemovePrivateAuraAnchor
+
+----------------------------------------------------------------
+-- Defaults
+----------------------------------------------------------------
+P.ValuTools.privateAuras = {
+	player = {
+		enabled = true,
+		iconSize = 40,
+		maxIcons = 5,
+		growDirection = "RIGHT",
+		spacing = 4,
+		showCountdownFrame = true,
+		showCountdownNumbers = true,
+	},
+	tank = {
+		enabled = false,
+		iconSize = 40,
+		maxIcons = 5,
+		growDirection = "RIGHT",
+		spacing = 4,
+		showCountdownFrame = true,
+		showCountdownNumbers = true,
+	},
+}
+
+----------------------------------------------------------------
+-- Helpers
+----------------------------------------------------------------
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.privateAuras end
+local function GetPlayerDB()
+	local d = GetDB()
+	return d and d.player
+end
+local function GetTankDB()
+	local d = GetDB()
+	return d and d.tank
+end
+
+----------------------------------------------------------------
+-- State
+----------------------------------------------------------------
+local playerFrame, tankFrame
+local playerAnchorIDs = {}
+local tankAnchorIDs = {}
+
+----------------------------------------------------------------
+-- ElvUI conflict: suppress their player anchors while ours are active
+----------------------------------------------------------------
+local paModule -- set in init
+
+local function SuppressElvUIAnchors()
+	if not (paModule and paModule.Auras) then return end
+	pcall(paModule.RemoveAuras, paModule, paModule.Auras)
+	if paModule.Auras.mover then pcall(E.DisableMover, E, paModule.Auras.mover.name) end
+end
+
+local function RestoreElvUI()
+	if not paModule then return end
+	pcall(paModule.Update, paModule)
+end
+
+----------------------------------------------------------------
+-- Co-tank detection
+----------------------------------------------------------------
+local function FindTankUnit()
+	local n = GetNumGroupMembers()
+	if n == 0 then return nil end
+	local inRaid = IsInRaid()
+	for i = 1, inRaid and n or 4 do
+		local unit = (inRaid and "raid" or "party") .. i
+		if UnitExists(unit) and not UnitIsUnit(unit, "player") then
+			if UnitGroupRolesAssigned(unit) == "TANK" then return unit end
+		end
+	end
+	return nil
+end
+
+----------------------------------------------------------------
+-- Anchor building
+----------------------------------------------------------------
+local function ClearAnchors(ids)
+	if not RemovePrivateAuraAnchor then return end
+	for _, id in ipairs(ids) do
+		pcall(RemovePrivateAuraAnchor, id)
+	end
+	wipe(ids)
+end
+
+-- Maps grow direction → opposite anchor point (for chaining slots)
+local GROW_INV = {
+	RIGHT = "LEFT",
+	LEFT = "RIGHT",
+	TOP = "BOTTOM",
+	BOTTOM = "TOP",
+}
+
+-- Returns (offsetX, offsetY) for SetPoint(inv, prev, dir, ox, oy)
+-- so there is `sp` pixels of gap between consecutive slots.
+local function GrowOffset(dir, sp)
+	if dir == "RIGHT" then return sp, 0 end
+	if dir == "LEFT" then return -sp, 0 end
+	if dir == "TOP" then return 0, sp end
+	return 0, -sp -- BOTTOM
+end
+
+local function BuildSlots(rootFrame, unit, db, ids)
+	if not AddPrivateAuraAnchor then return end
+	ClearAnchors(ids)
+
+	if not rootFrame.vtSlots then rootFrame.vtSlots = {} end
+	for _, s in ipairs(rootFrame.vtSlots) do
+		s:Hide()
+		s:ClearAllPoints()
+	end
+
+	if not unit then return end
+
+	local sz = math_max(8, db.iconSize or 40)
+	local sp = math_max(0, db.spacing or 4)
+	local n = math_max(1, math_min(10, db.maxIcons or 5))
+	local dir = db.growDirection or "RIGHT"
+	local inv = GROW_INV[dir] or "LEFT"
+
+	rootFrame:SetSize(sz, sz)
+
+	local prev = nil
+	for i = 1, n do
+		local slot = rootFrame.vtSlots[i]
+		if not slot then
+			slot = CreateFrame("Frame", nil, rootFrame)
+			rootFrame.vtSlots[i] = slot
+		end
+		slot:SetSize(sz, sz)
+		slot:ClearAllPoints()
+		if i == 1 then
+			slot:SetPoint("CENTER", rootFrame, "CENTER", 0, 0)
+		else
+			local ox, oy = GrowOffset(dir, sp)
+			slot:SetPoint(inv, prev, dir, ox, oy)
+		end
+		slot:Show()
+
+		local ok, id = pcall(AddPrivateAuraAnchor, {
+			unitToken = unit,
+			auraIndex = i,
+			parent = slot,
+			showCountdownFrame = db.showCountdownFrame ~= false,
+			showCountdownNumbers = db.showCountdownNumbers ~= false,
+			iconInfo = {
+				borderScale = -100,
+				iconWidth = sz,
+				iconHeight = sz,
+				iconAnchor = {
+					relativeTo = slot,
+					point = "CENTER",
+					relativePoint = "CENTER",
+					offsetX = 0,
+					offsetY = 0,
+				},
+			},
+		})
+		if ok and id then ids[#ids + 1] = id end
+		prev = slot
+	end
+end
+
+----------------------------------------------------------------
+-- Refresh
+----------------------------------------------------------------
+local function RefreshPlayer()
+	local db = GetPlayerDB()
+	if not db or not playerFrame then return end
+	if db.enabled then
+		BuildSlots(playerFrame, "player", db, playerAnchorIDs)
+		SuppressElvUIAnchors()
+		playerFrame:Show()
+		if playerFrame.mover then E:EnableMover(playerFrame.mover.name) end
+	else
+		ClearAnchors(playerAnchorIDs)
+		playerFrame:Hide()
+		if playerFrame.mover then E:DisableMover(playerFrame.mover.name) end
+		RestoreElvUI()
+	end
+end
+
+local function RefreshTank()
+	local db = GetTankDB()
+	if not db or not tankFrame then return end
+	local unit = FindTankUnit()
+	if db.enabled and unit then
+		BuildSlots(tankFrame, unit, db, tankAnchorIDs)
+		tankFrame:Show()
+		if tankFrame.mover then E:EnableMover(tankFrame.mover.name) end
+	else
+		ClearAnchors(tankAnchorIDs)
+		tankFrame:Hide()
+		if tankFrame.mover then E:DisableMover(tankFrame.mover.name) end
+	end
+end
+
+local function SafeRefreshAll()
+	local ok, err = pcall(function()
+		RefreshPlayer()
+		RefreshTank()
+	end)
+	if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
+end
+
+----------------------------------------------------------------
+-- Registration
+----------------------------------------------------------------
+VT:RegisterSubModule({
+	init = function()
+		-- Player anchor frame (mover anchor for slot 1)
+		playerFrame = CreateFrame("Frame", "VT_PrivateAurasPlayer", E.UIParent)
+		playerFrame:SetSize(40, 40)
+		playerFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, -150)
+		E:CreateMover(playerFrame, "VTPrivateAurasPlayerMover", "ValuTools: Private Auras (Player)", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+
+		-- Tank anchor frame
+		tankFrame = CreateFrame("Frame", "VT_PrivateAurasTank", E.UIParent)
+		tankFrame:SetSize(40, 40)
+		tankFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, -200)
+		E:CreateMover(tankFrame, "VTPrivateAurasTankMover", "ValuTools: Private Auras (Tank)", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+
+		-- Suppress ElvUI's own player private auras after any Update (prevents duplicates)
+		paModule = E:GetModule("PrivateAuras", true)
+		if paModule and type(paModule.Update) == "function" then
+			hooksecurefunc(paModule, "Update", function()
+				local db = GetPlayerDB()
+				if db and db.enabled then SuppressElvUIAnchors() end
+			end)
+		end
+
+		-- Roster events: refresh tank section when group changes
+		local ef = CreateFrame("Frame")
+		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
+		ef:RegisterEvent("PLAYER_ROLES_ASSIGNED")
+		ef:SetScript("OnEvent", function()
+			local ok, err = pcall(RefreshTank)
+			if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
+		end)
+
+		SafeRefreshAll()
+	end,
+
+	update = function() SafeRefreshAll() end,
+
+	options = function(args)
+		local GROW_VALUES = {
+			RIGHT = "Right",
+			LEFT = "Left",
+			TOP = "Up",
+			BOTTOM = "Down",
+		}
+
+		local function MakeSectionOpts(sectionName, order, getDbFn, refreshFn)
+			return {
+				order = order,
+				type = "group",
+				name = sectionName,
+				args = {
+					enabled = {
+						order = 1,
+						type = "toggle",
+						name = "Enable",
+						get = function()
+							local d = getDbFn()
+							return d and d.enabled
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.enabled = v end
+							refreshFn()
+						end,
+						width = "full",
+					},
+					iconSize = {
+						order = 2,
+						type = "range",
+						name = "Icon Size",
+						min = 16,
+						max = 80,
+						step = 1,
+						get = function()
+							local d = getDbFn()
+							return d and d.iconSize or 40
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.iconSize = v end
+							refreshFn()
+						end,
+					},
+					maxIcons = {
+						order = 3,
+						type = "range",
+						name = "Max Icons",
+						min = 1,
+						max = 10,
+						step = 1,
+						get = function()
+							local d = getDbFn()
+							return d and d.maxIcons or 5
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.maxIcons = v end
+							refreshFn()
+						end,
+					},
+					growDirection = {
+						order = 4,
+						type = "select",
+						name = "Grow Direction",
+						values = GROW_VALUES,
+						get = function()
+							local d = getDbFn()
+							return d and d.growDirection or "RIGHT"
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.growDirection = v end
+							refreshFn()
+						end,
+					},
+					spacing = {
+						order = 5,
+						type = "range",
+						name = "Spacing",
+						min = 0,
+						max = 30,
+						step = 1,
+						get = function()
+							local d = getDbFn()
+							return d and d.spacing or 4
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.spacing = v end
+							refreshFn()
+						end,
+					},
+					showCountdownFrame = {
+						order = 6,
+						type = "toggle",
+						name = "Countdown Ring",
+						desc = "Show the circular countdown ring on icons.",
+						get = function()
+							local d = getDbFn()
+							return d and d.showCountdownFrame ~= false
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.showCountdownFrame = v end
+							refreshFn()
+						end,
+					},
+					showCountdownNumbers = {
+						order = 7,
+						type = "toggle",
+						name = "Countdown Numbers",
+						desc = "Show numeric countdown text on icons.",
+						get = function()
+							local d = getDbFn()
+							return d and d.showCountdownNumbers ~= false
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.showCountdownNumbers = v end
+							refreshFn()
+						end,
+					},
+				},
+			}
+		end
+
+		args.privateAuras = {
+			order = 650,
+			type = "group",
+			name = "Private Auras",
+			childGroups = "tab",
+			args = {
+				player = MakeSectionOpts("Player", 1, GetPlayerDB, RefreshPlayer),
+				tank = MakeSectionOpts("Tank", 2, GetTankDB, RefreshTank),
+			},
+		}
+	end,
+})
