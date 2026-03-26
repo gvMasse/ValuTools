@@ -314,7 +314,7 @@ local LOW_HP_COOLDOWN = 5
 
 local function SetupLowHPAlert()
 	local f = CreateFrame("Frame")
-	f:RegisterUnitEvent("UNIT_HEALTH_FREQUENT", "player")
+	f:RegisterUnitEvent("UNIT_HEALTH", "player")
 	f:SetScript("OnEvent", function()
 		local ok, err = pcall(function()
 			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
