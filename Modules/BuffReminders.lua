@@ -1199,8 +1199,9 @@ local function UpdateAllIcons()
 		if slot.isBR then
 			-- Show in raid/M+ difficulties for ALL classes — icon indicates whether
 			-- a battle res is available in the group (BigWigs difficultiesWithBattleRes).
-			local _, _, diffID = GetInstanceInfo()
-			local inBRDiff = BR_DIFFICULTIES[diffID]
+			-- Also match any instanceType=="raid" to cover new Midnight difficulty IDs.
+			local _, instanceType, diffID = GetInstanceInfo()
+			local inBRDiff = BR_DIFFICULTIES[diffID] or instanceType == "raid"
 			if not brdb or not brdb.enable or not inBRDiff then
 				slot.frame:Hide()
 			else

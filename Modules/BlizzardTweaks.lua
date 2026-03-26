@@ -383,6 +383,11 @@ VT:RegisterSubModule({
 		fctFrame:RegisterEvent("ADDON_LOADED")
 		fctFrame:SetScript("OnEvent", function(_, event, arg1)
 			if event == "ADDON_LOADED" and arg1 ~= "Blizzard_CombatText" then return end
+			if event == "ADDON_LOADED" then
+				-- Blizzard_CombatText reloaded and redefined CombatText_AddMessage.
+				-- Clear saved ref so ApplyFCT can re-hook the new function.
+				_vtOrigAddMsg = nil
+			end
 			local ok, err = pcall(ApplyFCT, IsBlockFCTEnabled())
 			if not ok then E:Print("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
 		end)
