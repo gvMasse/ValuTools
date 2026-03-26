@@ -26,15 +26,17 @@ local ElvUF = E.oUF
 if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true end
 
 -- AbsorbStr: zero-hides, abbreviates non-zero via Blizzard C fns (taint-safe).
--- TruncateWhenZero returns "" (plain empty string) for zero, numeric string otherwise.
--- "" is truthy in Lua, so we must check explicitly rather than rely on `and` chaining.
--- AbbreviateNumbers(v, cfg) formats with the original value; E:AbbreviateNumbers
--- calls tonumber() internally which THROWS in SecureStateDriver context.
+-- UnitGetTotalAbsorbs returns a tainted number during UpdateAllElements/ConfigureFrame.
+-- issecretvalue guards against tainted values — return nil to hide; next real event
+-- (UNIT_ABSORB_AMOUNT_CHANGED) will refresh in a clean context.
+-- AbbreviateNumbers(v, cfg) is a safe Blizzard C fn; E:AbbreviateNumbers throws (tonumber).
 local function AbsorbStr(v)
-	if not v or v == 0 then return nil end -- plain number check, no taint risk
+	if not v then return nil end
+	if issecretvalue and issecretvalue(v) then return nil end -- tainted: hide safely
+	if v == 0 then return nil end
 	local cfg = E.Abbreviate and E.Abbreviate.short and E.Abbreviate.short.config
 	if AbbreviateNumbers and cfg then return AbbreviateNumbers(v, cfg) end
-	return TruncateWhenZero and TruncateWhenZero(v) -- tainted but SetText accepts it
+	return TruncateWhenZero and TruncateWhenZero(v)
 end
 
 ----------------------------------------------------------------
