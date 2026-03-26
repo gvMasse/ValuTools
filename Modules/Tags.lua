@@ -27,24 +27,24 @@ local ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
 local ElvUF = E.oUF
 if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true end
 
--- AbsorbStr: zero-hides and abbreviates absorb values for both plain and tainted contexts.
--- UnitGetTotalAbsorbs is always tainted (ValuTools context), so we cannot use
--- comparisons or E:ShortValue directly.
+-- AbsorbStr: zero-hides and abbreviates absorb values in tainted context.
 --
--- Zero-gate via TruncateWhenZero + string.byte:
---   plain  0  → TruncateWhenZero → nil        → `not t` = true  → hide ✓
---   tainted 0 → TruncateWhenZero → tainted ""  → string.byte("",1) = nil → hide ✓
---   non-zero  → TruncateWhenZero → string      → string.byte(s,1) = num  → show ✓
--- Then AbbreviateNumbers(v, cfg) formats the non-zero value (safe Blizzard C fn,
--- accepts tainted input).
+-- TruncateWhenZero gates zero without needing a comparison:
+--   plain  0  → nil         → `not t` = true  → hide ✓
+--   tainted 0 → tainted ""  → tonumber("") = nil → `not n` = true → hide ✓
+--   non-zero  → string S    → tonumber(S) = num  → AbbreviateNumbers(n) → show ✓
+--
+-- tonumber on a tainted string does NOT throw (only comparisons/arithmetic throw).
+-- AbbreviateNumbers is a Blizzard C fn that accepts tainted numbers.
 local function AbsorbStr(v)
 	if not v then return nil end
 	if not TruncateWhenZero then return nil end
 	local t = TruncateWhenZero(v)
 	if not t then return nil end -- plain 0 → nil
-	if not string.byte(t, 1) then return nil end -- tainted 0 → tainted ""
+	local n = tonumber(t) -- tainted "" → nil; non-zero string → number
+	if not n then return nil end -- tainted 0 ("")
 	local cfg = E.Abbreviate and E.Abbreviate.short and E.Abbreviate.short.config
-	if AbbreviateNumbers and cfg then return AbbreviateNumbers(v, cfg) end -- luacheck: ignore 113
+	if AbbreviateNumbers and cfg then return AbbreviateNumbers(n, cfg) end -- luacheck: ignore 113
 	return t
 end
 
