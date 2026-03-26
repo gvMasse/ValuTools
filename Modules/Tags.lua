@@ -31,12 +31,10 @@ if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents
 -- AbbreviateNumbers(v, cfg) formats with the original value; E:AbbreviateNumbers
 -- calls tonumber() internally which THROWS in SecureStateDriver context.
 local function AbsorbStr(v)
-	if not TruncateWhenZero then return nil end
-	local t = TruncateWhenZero(v)
-	if not t or t == "" then return nil end -- v is zero; hide
+	if not v or v == 0 then return nil end -- plain number check, no taint risk
 	local cfg = E.Abbreviate and E.Abbreviate.short and E.Abbreviate.short.config
 	if AbbreviateNumbers and cfg then return AbbreviateNumbers(v, cfg) end
-	return t -- fallback: plain numeric string from TruncateWhenZero
+	return TruncateWhenZero and TruncateWhenZero(v) -- tainted but SetText accepts it
 end
 
 ----------------------------------------------------------------
