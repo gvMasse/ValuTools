@@ -27,16 +27,25 @@ local ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
 local ElvUF = E.oUF
 if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true end
 
--- AbsorbStr mirrors ElvUI's absorbs/healabsorbs tags (E:ShortValue + hide 0).
--- Tainted path: TruncateWhenZero handles zero→blank, non-zero→raw number string.
--- Plain path: v == 0 check then E:ShortValue (same as ElvUI's absorbs tag body).
+-- AbsorbStr: zero-hides and abbreviates absorb values for both plain and tainted contexts.
+-- UnitGetTotalAbsorbs is always tainted (ValuTools context), so we cannot use
+-- comparisons or E:ShortValue directly.
+--
+-- Zero-gate via TruncateWhenZero + string.byte:
+--   plain  0  → TruncateWhenZero → nil        → `not t` = true  → hide ✓
+--   tainted 0 → TruncateWhenZero → tainted ""  → string.byte("",1) = nil → hide ✓
+--   non-zero  → TruncateWhenZero → string      → string.byte(s,1) = num  → show ✓
+-- Then AbbreviateNumbers(v, cfg) formats the non-zero value (safe Blizzard C fn,
+-- accepts tainted input).
 local function AbsorbStr(v)
 	if not v then return nil end
-	if issecretvalue and issecretvalue(v) then -- luacheck: ignore 113
-		return TruncateWhenZero and TruncateWhenZero(v)
-	end
-	if v == 0 then return nil end
-	return E:ShortValue(v)
+	if not TruncateWhenZero then return nil end
+	local t = TruncateWhenZero(v)
+	if not t then return nil end -- plain 0 → nil
+	if not string.byte(t, 1) then return nil end -- tainted 0 → tainted ""
+	local cfg = E.Abbreviate and E.Abbreviate.short and E.Abbreviate.short.config
+	if AbbreviateNumbers and cfg then return AbbreviateNumbers(v, cfg) end -- luacheck: ignore 113
+	return t
 end
 
 ----------------------------------------------------------------
