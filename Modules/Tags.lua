@@ -6,16 +6,19 @@ local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 -- RefreshEvents (passes self=oUF.Tags as the frame arg) silently fails to
 -- register our events for existing font strings.
 --
--- WoW 12.x taint — SecureStateDriver context (frame Show → UpdateAllElements →
--- tag fn) is the most restricted path. Only WoW-specific C fns are exempt:
---   SAFE:   TruncateWhenZero, AbbreviateNumbers, issecretvalue, E:AbbreviateNumbers
---   THROWS: floor, tonumber, format, math.*, arithmetic ops, comparisons
+-- WoW 12.x taint — all tag functions run in a tainted context (called from
+-- ElvUI/oUF's UpdateAllElements C chain). Unit API return values are tainted
+-- by 'ElvUI_ValuTools'. Rules:
+--   SAFE:   not/and/or, issecretvalue(), TruncateWhenZero(), AbbreviateNumbers()
+--   THROWS: == != < > comparisons, arithmetic (+/-*/) on tainted values
 --
--- UnitPowerType returns a plain (non-secret) integer — safe to compare in all
--- contexts including SecureStateDriver.
+-- UnitPowerType returns a plain (non-secret) integer — safe to compare.
+-- UnitPowerPercent returns a 0.0–1.0 fraction in WoW 12.x (NOT 0–100).
 --
--- TruncateWhenZero(n): returns nil when 0 (hidden); tainted number-string when
--- non-zero. Returned directly to oUF SetText — no comparison needed.
+-- TruncateWhenZero behaviour with tainted input:
+--   plain 0   → nil   (oUF hides the tag)
+--   tainted 0 → tainted ""  (SetText("") = blank, visually hidden)
+--   non-zero  → tainted/plain numeric string
 
 local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
 
@@ -25,17 +28,24 @@ local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
 local ElvUF = E.oUF
 if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true end
 
--- AbsorbStr: zero-hides, abbreviates non-zero via Blizzard C fns (taint-safe).
--- UnitGetTotalAbsorbs returns a tainted number during UpdateAllElements/ConfigureFrame.
--- issecretvalue guards against tainted values — return nil to hide; next real event
--- (UNIT_ABSORB_AMOUNT_CHANGED) will refresh in a clean context.
--- AbbreviateNumbers(v, cfg) is a safe Blizzard C fn; E:AbbreviateNumbers throws (tonumber).
+-- AbsorbStr: zero-hides, abbreviates non-zero.
+-- For tainted values we can't compare, so we route through TruncateWhenZero
+-- which returns tainted "" for 0 (SetText("") = blank) or a string for non-zero.
+-- AbbreviateNumbers is a safe Blizzard C fn and accepts tainted input.
 local function AbsorbStr(v)
 	if not v then return nil end
-	if issecretvalue and issecretvalue(v) then return nil end -- tainted: hide safely
+	if issecretvalue and issecretvalue(v) then -- luacheck: ignore 113
+		-- tainted path: TruncateWhenZero gates zero (→ ""), non-zero gets formatted
+		local t = TruncateWhenZero and TruncateWhenZero(v)
+		if not t then return nil end
+		local cfg = E.Abbreviate and E.Abbreviate.short and E.Abbreviate.short.config
+		if AbbreviateNumbers and cfg then return AbbreviateNumbers(v, cfg) end -- luacheck: ignore 113
+		return t
+	end
+	-- plain value: safe to compare
 	if v == 0 then return nil end
 	local cfg = E.Abbreviate and E.Abbreviate.short and E.Abbreviate.short.config
-	if AbbreviateNumbers and cfg then return AbbreviateNumbers(v, cfg) end
+	if AbbreviateNumbers and cfg then return AbbreviateNumbers(v, cfg) end -- luacheck: ignore 113
 	return TruncateWhenZero and TruncateWhenZero(v)
 end
 
@@ -58,14 +68,22 @@ E:AddTag(
 ----------------------------------------------------------------
 -- [vt:smart-power-nosign]
 -- Power value, hidden when 0.
--- Mana: integer % (0-100) via UnitPowerPercent, hidden when 0.
--- Other power types: raw current value.
+-- Mana: integer % (0-100), computed from UnitPower/UnitPowerMax to avoid the
+--   0.0-1.0 fraction that UnitPowerPercent returns in WoW 12.x.
+-- Other power types: raw current value via TruncateWhenZero.
 -- UnitPowerType returns a plain integer — safe to compare directly.
 ----------------------------------------------------------------
 local VT_POWER_EVENTS = "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER UPDATE_SHAPESHIFT_FORM PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED"
 E:AddTag("vt:smart-power-nosign", VT_POWER_EVENTS, function(unit)
 	if not TruncateWhenZero then return nil end
-	if UnitPowerType(unit) == Enum.PowerType.Mana then return TruncateWhenZero(UnitPowerPercent(unit)) end
+	if UnitPowerType(unit) == Enum.PowerType.Mana then
+		local mp = UnitPower(unit)
+		local mmax = UnitPowerMax(unit)
+		if not mp or not mmax then return nil end
+		if issecretvalue and (issecretvalue(mp) or issecretvalue(mmax)) then return nil end -- luacheck: ignore 113
+		if mmax == 0 then return nil end
+		return TruncateWhenZero(math.floor(mp / mmax * 100))
+	end
 	return TruncateWhenZero(UnitPower(unit))
 end)
 
