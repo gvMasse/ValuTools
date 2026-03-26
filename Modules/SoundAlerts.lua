@@ -26,7 +26,7 @@ end
 P.ValuTools.soundAlerts = {
 	readyCheck = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	queuePop = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
-	lowHP = { enable = false, threshold = 30, soundPreset = "8459", customSoundID = 0, soundMedia = "", channel = "Master" },
+	lowHP = { enable = false, threshold = 30, soundPreset = "8459", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	suppressRaidWarningSound = false,
 	timerBar = {
 		enable = false,
@@ -273,36 +273,23 @@ end
 
 ----------------------------------------------------------------
 -- Raid warning sound suppression
--- Hook RaidWarningFrame's OnEvent handler for RAID_WARNING and mute SFX
--- during the original call so the beep is silenced but text still shows.
--- RaidWarningFrame is a reliable hook point; _G.RaidWarning_AddMessage may
--- not exist in WoW 12.x.
+-- Uses MuteSoundFile/UnmuteSoundFile to persistently mute the beep sounds
+-- while the toggle is on (same approach as BigWigs BossBlock).
+-- FileDataIDs: 567394 = RAID_BOSS_EMOTE_WARNING (soundkit 8459)
+--              876098 = UI_RAID_BOSS_WHISPER_WARNING
+-- RaidWarningFrame uses EventRegistry in WoW 12.x so GetScript("OnEvent")
+-- returns nil — the frame-hook approach no longer works.
 ----------------------------------------------------------------
-local raidWarningSuppressInstalled = false
+local RAID_WARNING_SOUND_IDS = { 567394, 876098 }
 
-local function InstallRaidWarningSoundSuppress()
-	if raidWarningSuppressInstalled then return end
-	local frame = _G.RaidWarningFrame -- luacheck: ignore 113
-	if not frame or not frame.GetScript then return end
-	local orig = frame:GetScript("OnEvent")
-	if not orig then return end
-	local getCVar = (C_CVar and C_CVar.GetCVar) or _G.GetCVar
-	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
-	if not getCVar or not setCVar then return end
-	local ok = pcall(frame.SetScript, frame, "OnEvent", function(self, event, ...)
-		if event == "RAID_WARNING" or event == "RAID_BOSS_WHISPER" then
-			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-			if db and db.suppressRaidWarningSound then
-				local prev = getCVar("Sound_EnableSFX") or "1"
-				pcall(setCVar, "Sound_EnableSFX", "0")
-				orig(self, event, ...)
-				pcall(setCVar, "Sound_EnableSFX", prev)
-				return
-			end
+local function ApplyRaidWarningSoundMute(mute)
+	for _, id in ipairs(RAID_WARNING_SOUND_IDS) do
+		if mute then
+			pcall(_G.MuteSoundFile, id) -- luacheck: ignore 113
+		else
+			pcall(_G.UnmuteSoundFile, id) -- luacheck: ignore 113
 		end
-		orig(self, event, ...)
-	end)
-	if ok then raidWarningSuppressInstalled = true end
+	end
 end
 
 ----------------------------------------------------------------
@@ -340,16 +327,19 @@ end
 VT:RegisterSubModule({
 	init = function()
 		SuppressNativeSoundsSetup()
-		InstallRaidWarningSoundSuppress()
-		-- Retry at login in case RaidWarning_AddMessage was nil at addon load time
-		if not raidWarningSuppressInstalled then
-			local retryF = CreateFrame("Frame")
-			retryF:RegisterEvent("PLAYER_LOGIN")
-			retryF:SetScript("OnEvent", function(self)
-				self:UnregisterAllEvents()
-				InstallRaidWarningSoundSuppress()
-			end)
+		-- Apply raid warning mute from saved db immediately and again at login
+		-- (profile may not be fully loaded before PLAYER_LOGIN).
+		local function ApplyRaidMuteFromDB()
+			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+			ApplyRaidWarningSoundMute(db and db.suppressRaidWarningSound)
 		end
+		ApplyRaidMuteFromDB()
+		local muteLoginF = CreateFrame("Frame")
+		muteLoginF:RegisterEvent("PLAYER_LOGIN")
+		muteLoginF:SetScript("OnEvent", function(self)
+			self:UnregisterAllEvents()
+			ApplyRaidMuteFromDB()
+		end)
 		SetupLowHPAlert()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("READY_CHECK")
@@ -363,9 +353,21 @@ VT:RegisterSubModule({
 
 		ef:SetScript("OnEvent", function(_, event, ...)
 			if event == "READY_CHECK" then
-				-- First arg is a unit token ("player", "raid1", etc.), not a name string.
+				-- In WoW 12.x the first arg may be a plain name string, not a unit token.
+				-- Try UnitIsUnit first (handles "player", "raid1", etc.); fall back to
+				-- a name string comparison stripping the realm suffix.
 				local initiatorUnit = ...
-				local isSelf = initiatorUnit and UnitIsUnit(initiatorUnit, "player")
+				local isSelf = false
+				if initiatorUnit then
+					local ok, result = pcall(UnitIsUnit, initiatorUnit, "player")
+					if ok and result then
+						isSelf = true
+					else
+						local playerName = UnitName("player") or ""
+						local shortInit = initiatorUnit:match("^([^%-]+)") or initiatorUnit
+						isSelf = (playerName ~= "" and shortInit == playerName)
+					end
+				end
 				if not isSelf then PlayAlert("readyCheck") end
 				local tdb = GetTimerDB()
 				if not isSelf and (not tdb or tdb.showOnReadyCheck ~= false) then ShowTimerBar(30, "ReadyCheckFrame") end
@@ -518,94 +520,22 @@ VT:RegisterSubModule({
 
 				-- Low HP
 				lowHPHeader = { order = 4, type = "header", name = "Low Health Warning" },
-				lowHP = {
-					order = 4.5,
-					type = "group",
-					name = "Low Health",
-					args = {
-						enable = {
-							order = 1,
-							type = "toggle",
-							name = "Enable",
-							desc = "Play a sound when your health drops below the threshold.",
-							get = function()
-								local db = E.db.ValuTools.soundAlerts.lowHP
-								return db and db.enable
-							end,
-							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.enable = v end,
-						},
-						threshold = {
-							order = 2,
-							type = "range",
-							name = "Threshold (%)",
-							desc = "Play the alert when your HP falls below this percentage.",
-							min = 5,
-							max = 90,
-							step = 1,
-							disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
-							get = function() return E.db.ValuTools.soundAlerts.lowHP.threshold or 30 end,
-							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.threshold = v end,
-						},
-						soundPreset = {
-							order = 3,
-							type = "select",
-							name = "Sound",
-							values = SOUND_PRESETS,
-							disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
-							get = function() return E.db.ValuTools.soundAlerts.lowHP.soundPreset or "8459" end,
-							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.soundPreset = v end,
-						},
-						customSoundID = {
-							order = 4,
-							type = "range",
-							name = "Custom Sound ID",
-							min = 0,
-							max = 2000000,
-							step = 1,
-							disabled = function()
-								local sub = E.db.ValuTools.soundAlerts.lowHP
-								return not sub.enable or sub.soundPreset ~= "custom"
-							end,
-							get = function() return E.db.ValuTools.soundAlerts.lowHP.customSoundID or 0 end,
-							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.customSoundID = v end,
-						},
-						soundMedia = {
-							order = 4.5,
-							type = "select",
-							name = "SharedMedia Sound",
-							dialogControl = "LSM30_Sound",
-							values = function()
-								local LSM = E.Libs and E.Libs.LSM
-								return LSM and LSM:HashTable("sound") or {}
-							end,
-							disabled = function()
-								local sub = E.db.ValuTools.soundAlerts.lowHP
-								return not sub.enable or sub.soundPreset ~= "media"
-							end,
-							get = function() return E.db.ValuTools.soundAlerts.lowHP.soundMedia or "" end,
-							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.soundMedia = v end,
-						},
-						channel = {
-							order = 5,
-							type = "select",
-							name = "Audio Channel",
-							disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
-							values = { Master = "Master", SFX = "Sound Effects", Music = "Music", Ambience = "Ambience" },
-							get = function() return E.db.ValuTools.soundAlerts.lowHP.channel or "Master" end,
-							set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.channel = v end,
-						},
-						test = {
-							order = 6,
-							type = "execute",
-							name = "Test Sound",
-							disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
-							func = function()
-								local sub = E.db.ValuTools.soundAlerts.lowHP
-								PlaySoundID(GetSoundForAlert("lowHP"), sub.channel or "Master")
-							end,
-						},
-					},
-				},
+				lowHP = (function()
+					local g = MakeAlertGroup("lowHP", 4.5, "Low Health", "low health warnings")
+					g.args.threshold = {
+						order = 1.5,
+						type = "range",
+						name = "Threshold (%)",
+						desc = "Play the alert when your HP falls below this percentage.",
+						min = 5,
+						max = 90,
+						step = 1,
+						disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
+						get = function() return E.db.ValuTools.soundAlerts.lowHP.threshold or 30 end,
+						set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.threshold = v end,
+					}
+					return g
+				end)(),
 
 				-- ── Timer bar ──────────────────────────────────────────────
 				raidWarningHeader = { order = 5, type = "header", name = "Raid Warnings" },
@@ -622,7 +552,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 						if db then db.suppressRaidWarningSound = v end
-						InstallRaidWarningSoundSuppress()
+						ApplyRaidWarningSoundMute(v)
 					end,
 				},
 				timerBarHeader = { order = 10, type = "header", name = "Accept Timer Bar" },
