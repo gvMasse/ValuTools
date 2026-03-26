@@ -940,6 +940,7 @@ local function CheckBuff(def)
 	-- checkAny / default raid buff: scan the whole group
 	local providerInGroup = false
 	local anyHas = false
+	local hadGroupMembers = false
 
 	IterateGroup(function(unit)
 		local _, cls = UnitClass(unit)
@@ -950,7 +951,13 @@ local function CheckBuff(def)
 			if castID and IsSpellKnown(castID) then providerInGroup = true end
 		end
 
-		if not anyHas and not UnitIsDeadOrGhost(unit) and HasBuff(unit, def) then anyHas = true end
+		-- For group-wide buffs (not checkAny): skip the player's own buff.
+		-- The player may have a stale buff from before joining the group; only count
+		-- actual group members so the reminder shows when anyone in the group is missing it.
+		-- For checkAny targeted buffs (Beacon, Earth Shield etc.): count everyone.
+		local shouldCheckAuras = def.checkAny or unit ~= "player"
+		if shouldCheckAuras and not anyHas and not UnitIsDeadOrGhost(unit) and HasBuff(unit, def) then anyHas = true end
+		if unit ~= "player" then hadGroupMembers = true end
 
 		-- Early exit: player is always first so providerInGroup is final after it.
 		-- If provider not in group, result is (false,false) regardless of anyHas.
@@ -958,6 +965,12 @@ local function CheckBuff(def)
 		-- Once buff found, no more aura queries needed.
 		if anyHas then return false end
 	end)
+
+	-- Solo fallback: when there are no group members the player's own buff is the
+	-- only relevant check (skipped above for group-wide buffs).
+	if not def.checkAny and not hadGroupMembers then
+		if not UnitIsDeadOrGhost("player") and HasBuff("player", def) then anyHas = true end
+	end
 
 	-- casterBuffId: check this combat-accessible buff on the player as a fallback
 	if def.casterBuffId and not anyHas then
