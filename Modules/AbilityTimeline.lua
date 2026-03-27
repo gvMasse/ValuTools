@@ -1083,7 +1083,7 @@ VT:RegisterSubModule({
 					desc = "Square size of each support icon in pixels.",
 					min = 6,
 					max = 32,
-					step = 1,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.supportIconSize or 12 end,
 					set = function(_, v)
@@ -1098,7 +1098,7 @@ VT:RegisterSubModule({
 					desc = "Gap between support icons in pixels.",
 					min = 0,
 					max = 16,
-					step = 1,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.abilityTimeline.supportIconGap or 2 end,
 					set = function(_, v)

@@ -11,6 +11,14 @@ local hooksecurefunc = hooksecurefunc
 local AddPrivateAuraAnchor = C_UnitAuras and C_UnitAuras.AddPrivateAuraAnchor
 local RemovePrivateAuraAnchor = C_UnitAuras and C_UnitAuras.RemovePrivateAuraAnchor
 
+-- Dispel type corner indicator colors
+local DISPEL_COLOR = {
+	Magic = { 0.20, 0.60, 1.00 },
+	Curse = { 0.60, 0.00, 1.00 },
+	Poison = { 0.00, 0.65, 0.15 },
+	Disease = { 0.60, 0.40, 0.00 },
+}
+
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
@@ -121,16 +129,25 @@ local function GrowOffset(dir, sp)
 end
 
 local function SetupDispelIconOverlay(slot, db)
-	if not slot.vtDispelIcon then
-		local t = slot:CreateTexture(nil, "OVERLAY", nil, 7)
+	-- The Blizzard private-aura anchor is a child frame of slot, so it renders
+	-- above all textures on slot itself.  We put the dispel icon on a holder
+	-- frame whose FrameLevel is set above whatever Blizzard creates.
+	if not slot.vtDispelHolder then
+		local h = CreateFrame("Frame", nil, slot)
+		h:SetAllPoints(slot)
+		slot.vtDispelHolder = h
+		local t = h:CreateTexture(nil, "OVERLAY", nil, 7)
 		t:Hide()
 		slot.vtDispelIcon = t
 	end
+	-- Raise above private-aura anchor content (set each call since slot level
+	-- may change when the frame is re-parented/shown).
+	slot.vtDispelHolder:SetFrameLevel(slot:GetFrameLevel() + 100)
+
 	local sz = math_max(6, db.dispelIconSize or 14)
 	local point = db.dispelIconPoint or "TOPRIGHT"
 	slot.vtDispelIcon:SetSize(sz, sz)
 	slot.vtDispelIcon:ClearAllPoints()
-	-- Center the small icon on the corner of the slot
 	slot.vtDispelIcon:SetPoint("CENTER", slot, point, 0, 0)
 end
 
@@ -198,23 +215,21 @@ local function BuildSlots(rootFrame, unit, db, ids)
 end
 
 ----------------------------------------------------------------
--- Dispel type icon overlay (small corner indicator, BigWigs atlas)
+-- Dispel type icon overlay (small corner indicator, colored square)
 ----------------------------------------------------------------
--- Scan unit's harmful boss debuffs and update each slot's dispel icon.
--- Private auras are boss mechanics and typically appear as isBossDebuff=true.
+-- Scan unit's harmful auras and update each slot's dispel icon.
+-- Uses a solid-color square keyed on dispel type — reliable across patches.
 local function UpdateDispelIcons(rootFrame, unit)
 	if not (rootFrame and rootFrame.vtSlots) then return end
-	local dispelTypeInfo = AuraUtil and AuraUtil.GetDebuffDisplayInfoTable and AuraUtil.GetDebuffDisplayInfoTable()
-	if not dispelTypeInfo then return end
 
-	-- Collect dispel types from boss debuffs in order
 	local dispelTypes = {}
 	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
 		local i = 1
 		while i <= 40 do
 			local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HARMFUL")
 			if not aura then break end
-			if aura.dispelName and aura.isBossDebuff then dispelTypes[#dispelTypes + 1] = aura.dispelName end
+			-- Include any dispellable aura (not limited to isBossDebuff)
+			if aura.dispelName then dispelTypes[#dispelTypes + 1] = aura.dispelName end
 			i = i + 1
 		end
 	end
@@ -222,9 +237,10 @@ local function UpdateDispelIcons(rootFrame, unit)
 	for idx, slot in ipairs(rootFrame.vtSlots) do
 		if slot.vtDispelIcon then
 			local dispelName = dispelTypes[idx]
-			local info = dispelName and dispelTypeInfo[dispelName]
-			if info and info.dispelAtlas then
-				slot.vtDispelIcon:SetAtlas(info.dispelAtlas)
+			local color = dispelName and DISPEL_COLOR[dispelName]
+			if color then
+				slot.vtDispelIcon:SetTexture(E.media.blankTex)
+				slot.vtDispelIcon:SetVertexColor(color[1], color[2], color[3], 0.9)
 				slot.vtDispelIcon:Show()
 			else
 				slot.vtDispelIcon:Hide()
@@ -241,6 +257,7 @@ local function RefreshPlayer()
 	if not db or not playerFrame then return end
 	if db.enabled then
 		BuildSlots(playerFrame, "player", db, playerAnchorIDs)
+		UpdateDispelIcons(playerFrame, "player")
 		SuppressElvUIAnchors()
 		playerFrame:Show()
 		if playerFrame.mover then E:EnableMover(playerFrame.mover.name) end
@@ -256,10 +273,19 @@ local function RefreshTank()
 	local db = GetTankDB()
 	if not db or not tankFrame then return end
 	if db.enabled then
+		-- Only relevant when the local player is also a tank (co-tank scenario).
+		if UnitGroupRolesAssigned("player") ~= "TANK" then
+			ClearAnchors(tankAnchorIDs)
+			currentTankUnit = nil
+			tankFrame:Hide()
+			if tankFrame.mover then E:DisableMover(tankFrame.mover.name) end
+			return
+		end
 		local unit = FindTankUnit()
 		currentTankUnit = unit
 		if unit then
 			BuildSlots(tankFrame, unit, db, tankAnchorIDs)
+			UpdateDispelIcons(tankFrame, unit)
 		else
 			ClearAnchors(tankAnchorIDs)
 		end
@@ -368,7 +394,7 @@ VT:RegisterSubModule({
 						name = "Icon Size",
 						min = 16,
 						max = 80,
-						step = 1,
+						step = 0.1,
 						get = function()
 							local d = getDbFn()
 							return d and d.iconSize or 40
@@ -417,7 +443,7 @@ VT:RegisterSubModule({
 						name = "Spacing",
 						min = 0,
 						max = 30,
-						step = 1,
+						step = 0.1,
 						get = function()
 							local d = getDbFn()
 							return d and d.spacing or 4
@@ -465,7 +491,7 @@ VT:RegisterSubModule({
 						desc = "Size of the dispel type indicator shown in the corner of each icon.",
 						min = 6,
 						max = 32,
-						step = 1,
+						step = 0.1,
 						get = function()
 							local d = getDbFn()
 							return d and d.dispelIconSize or 14

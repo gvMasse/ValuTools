@@ -989,7 +989,7 @@ local function MakeBarViewerGroup(order)
 				desc = "Override the width of each bar frame. 0 = Blizzard default.",
 				min = 0,
 				max = 400,
-				step = 1,
+				step = 0.1,
 				disabled = isDisabled,
 				get = function()
 					local d = vdb()
@@ -1279,7 +1279,7 @@ local function MakeExternalBarsGroup(order)
 				name = "Timer X Offset",
 				min = -30,
 				max = 30,
-				step = 1,
+				step = 0.1,
 				disabled = isDisabled,
 				get = function()
 					local d = vdb()
@@ -1297,7 +1297,7 @@ local function MakeExternalBarsGroup(order)
 				name = "Timer Y Offset",
 				min = -30,
 				max = 30,
-				step = 1,
+				step = 0.1,
 				disabled = isDisabled,
 				get = function()
 					local d = vdb()

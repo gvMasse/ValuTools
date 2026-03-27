@@ -4,6 +4,8 @@ local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"
 
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
+local UnitIsConnected = UnitIsConnected -- luacheck: ignore 113
+local UnitInRange = UnitInRange -- luacheck: ignore 113
 local IsInRaid = IsInRaid
 local IsSpellKnown = IsSpellKnown
 local IsPlayerSpell = IsPlayerSpell
@@ -967,7 +969,11 @@ local function CheckBuff(def)
 			end
 		end
 
-		if not UnitIsDeadOrGhost(unit) then
+		-- Skip dead, disconnected, or out-of-range units — they can't receive
+		-- buffs and shouldn't trigger "buff missing" warnings.
+		-- UnitInRange returns a secret bool; `not not` converts it to plain.
+		local isCheckable = not UnitIsDeadOrGhost(unit) and (unit == "player" or (UnitIsConnected(unit) and not not UnitInRange(unit)))
+		if isCheckable then
 			local hasBuff = HasBuff(unit, def)
 			if def.checkAny then
 				if hasBuff then anyHas = true end
@@ -1179,7 +1185,12 @@ local function CreateIconFrame(parent)
 	cd:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
 	f.cooldown = cd
 
-	local st = f:CreateFontString(nil, "OVERLAY")
+	-- Stack text must be above the cooldown sweep (child frames render above
+	-- parent textures/fontstrings).  Put it on a holder frame with higher level.
+	local stHolder = CreateFrame("Frame", nil, f)
+	stHolder:SetAllPoints()
+	stHolder:SetFrameLevel(cd:GetFrameLevel() + 2)
+	local st = stHolder:CreateFontString(nil, "OVERLAY")
 	st:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
 	st:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
 	f.stackText = st
@@ -1480,7 +1491,7 @@ VT:RegisterSubModule({
 					name = "Icon Size",
 					min = 12,
 					max = 64,
-					step = 1,
+					step = 0.1,
 					disabled = isOff,
 					get = function()
 						local d = GetDB()
@@ -1498,7 +1509,7 @@ VT:RegisterSubModule({
 					name = "Icon Spacing",
 					min = 0,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					disabled = isOff,
 					get = function()
 						local d = GetDB()
@@ -1549,7 +1560,7 @@ VT:RegisterSubModule({
 					name = "Stack Text X Offset",
 					min = -20,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					disabled = isOff,
 					get = function()
 						local d = GetDB()
@@ -1567,7 +1578,7 @@ VT:RegisterSubModule({
 					name = "Stack Text Y Offset",
 					min = -20,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					disabled = isOff,
 					get = function()
 						local d = GetDB()
@@ -1663,7 +1674,7 @@ VT:RegisterSubModule({
 					name = "Charge Count X",
 					min = -30,
 					max = 30,
-					step = 1,
+					step = 0.1,
 					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
 					get = function()
 						local d = GetBRDB()
@@ -1681,7 +1692,7 @@ VT:RegisterSubModule({
 					name = "Charge Count Y",
 					min = -30,
 					max = 30,
-					step = 1,
+					step = 0.1,
 					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
 					get = function()
 						local d = GetBRDB()
