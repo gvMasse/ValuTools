@@ -198,9 +198,13 @@ end
 local function RefreshTank()
 	local db = GetTankDB()
 	if not db or not tankFrame then return end
-	local unit = FindTankUnit()
-	if db.enabled and unit then
-		BuildSlots(tankFrame, unit, db, tankAnchorIDs)
+	if db.enabled then
+		local unit = FindTankUnit()
+		if unit then
+			BuildSlots(tankFrame, unit, db, tankAnchorIDs)
+		else
+			ClearAnchors(tankAnchorIDs)
+		end
 		tankFrame:Show()
 		if tankFrame.mover then E:EnableMover(tankFrame.mover.name) end
 	else
