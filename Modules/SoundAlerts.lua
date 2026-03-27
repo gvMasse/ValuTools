@@ -299,11 +299,20 @@ end
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 
+-- UnitHealth("player") returns a Blizzard-restricted secret value in all addon
+-- contexts — arithmetic on it always throws. Read from ElvUI's already-updated
+-- health bar frame instead; GetValue/GetMinMaxValues on an addon-created frame
+-- return non-secret values that allow normal arithmetic.
+local function GetPlayerHealthPct()
+	local uf = _G.ElvUF_Player
+	if not uf or not uf.Health then return nil end
+	local current = uf.Health:GetValue()
+	local _, maxVal = uf.Health:GetMinMaxValues()
+	if not current or not maxVal or maxVal <= 0 then return nil end
+	return current / maxVal * 100
+end
+
 local function SetupLowHPAlert()
-	-- OnUpdate poller: UnitHealth returns secret values in event/C_Timer contexts
-	-- (taint carries forward from the UNIT_HEALTH event chain).
-	-- An OnUpdate initiated by the engine runs in a clean frame context where
-	-- UnitHealth/UnitHealthMax return plain comparable values.
 	local f = CreateFrame("Frame")
 	local checkTimer = 0
 	f:SetScript("OnUpdate", function(_, dt)
@@ -314,11 +323,8 @@ local function SetupLowHPAlert()
 			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 			if not db or not db.lowHP or not db.lowHP.enable then return end
 			if UnitIsDeadOrGhost("player") then return end
-			local hp = UnitHealth("player")
-			local hpMax = UnitHealthMax("player")
-			if not hp or not hpMax or hpMax <= 0 then return end
-			local pct = hp / hpMax * 100
-			if pct > (db.lowHP.threshold or 30) then return end
+			local pct = GetPlayerHealthPct()
+			if not pct or pct > (db.lowHP.threshold or 30) then return end
 			local now = GetTime()
 			if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
 			lastLowHPTime = now
