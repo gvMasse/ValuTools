@@ -300,14 +300,9 @@ local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 
 -- Health comparison is impossible in WoW 12.x: UnitHealth/UnitHealthPercent and
--- all derived values (GetValue, GetWidth, GetRGBA) return secret numbers that
--- throw on comparison or arithmetic.
---
--- Approach: use a Step color curve with UnitHealthPercent to get a secret alpha
--- (0=above threshold, 1=below). Set it on a hidden frame via SetAlpha (which
--- accepts secret values). WoW's C code fires OnAlphaChanged only when the stored
--- alpha actually changes (0→1 or 1→0), i.e. only on threshold crossings.
--- We toggle a plain-bool flag there and play sound on the "entered low HP" edge.
+-- all derived values return secret numbers that throw on comparison/arithmetic.
+-- We route the secret alpha through a hidden frame (SetAlpha→GetAlpha) to
+-- recover a plain float, then do a normal > 0.5 comparison.
 local healthCurves = {}
 local function GetHealthCurve(thresholdPct)
 	thresholdPct = math.max(1, math.min(100, thresholdPct or 30))
@@ -322,24 +317,19 @@ local function GetHealthCurve(thresholdPct)
 end
 
 local function SetupLowHPAlert()
-	-- healthStateFrame alpha: 1 = player below threshold, 0 = above threshold.
-	-- OnAlphaChanged fires only on transitions → trigger sound on 0→1 edge only.
+	-- Health values are always secret in WoW 12.x (UnitHealth/UnitHealthPercent
+	-- return protected numbers; arithmetic and comparison throw in addon context).
+	--
+	-- Approach: use a Step color curve to map health to a 0/1 secret alpha, then
+	-- pass it through a hidden frame:
+	--   SetAlpha(secret) → frame C layer stores raw float (no taint tracking)
+	--   GetAlpha()       → reads C-layer float → returns fresh plain value
+	-- This lets us compare the threshold state without ever touching the secret
+	-- value directly.  issecretvalue guard covers the unlikely case that WoW ever
+	-- propagates taint through frame state.
 	local healthStateFrame = CreateFrame("Frame")
 	healthStateFrame:SetAlpha(0)
-	local prevIsLow = false -- plain bool, toggled on each alpha transition
-
-	healthStateFrame:SetScript("OnAlphaChanged", function()
-		prevIsLow = not prevIsLow
-		if prevIsLow then
-			-- just crossed from above → below threshold
-			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-			if not db or not db.lowHP or not db.lowHP.enable then return end
-			local now = GetTime()
-			if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
-			lastLowHPTime = now
-			PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
-		end
-	end)
+	local prevIsLow = false
 
 	local f = CreateFrame("Frame")
 	local checkTimer = 0
@@ -357,7 +347,20 @@ local function SetupLowHPAlert()
 			if not cok or not color or type(color.GetRGBA) ~= "function" then return end
 			local _, _, _, a = color:GetRGBA()
 			if a == nil then return end
-			healthStateFrame:SetAlpha(a) -- secret alpha; SetAlpha accepts it, fires OnAlphaChanged on change
+			healthStateFrame:SetAlpha(a) -- write secret → C layer
+			local curAlpha = healthStateFrame:GetAlpha() -- read back as plain
+			if issecretvalue and issecretvalue(curAlpha) then return end -- luacheck: ignore 113
+			local curIsLow = curAlpha > 0.5 -- 1=low health, 0=above threshold
+			if curIsLow and not prevIsLow then
+				local now = GetTime()
+				if now - lastLowHPTime < LOW_HP_COOLDOWN then
+					prevIsLow = true
+					return
+				end
+				lastLowHPTime = now
+				PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
+			end
+			prevIsLow = curIsLow
 		end)
 		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
