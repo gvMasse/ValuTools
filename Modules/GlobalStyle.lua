@@ -45,17 +45,20 @@ local vtUFOverrideFrames = {}
 local vtUFCallbackPatched = {}
 local vtUF_REF = nil -- UnitFrames module ref, set in init
 
--- Returns true only when 'frame' (a UF element tracked by E.unitFrameElements) belongs
--- to an actual oUF unit frame.  oUF sets a .unit string on every unit frame it creates.
--- The element is either  statusBar.backdrop  (parent=bar, grandparent=unitFrame)
--- or                      the bar itself      (parent=unitFrame).
--- Tooltip/merchant/quest-progress bars fail this check because their containers have
--- no .unit field, preventing taint from spreading into GameTooltip layout code.
+-- Returns true only when 'frame' belongs to an actual oUF unit frame.
+-- oUF sets .__elements (a table of registered elements) on every unit frame it
+-- creates.  We walk up backdrop→statusBar→unitFrame (p1→p2) and also one extra
+-- level (p3) for nested layouts.
+-- Checking .__elements is far more reliable than .unit: GameTooltip.unit gets
+-- set by Blizzard when showing a unit tooltip, causing .unit-based checks to
+-- false-positive on GameTooltipStatusBar and spread our taint into the tooltip
+-- layout system (MoneyFrame arithmetic, UIWidget LayoutFrame comparisons, etc.).
 local function IsOwnedByUnitFrame(frame)
 	local p1 = frame:GetParent()
-	if p1 and p1.unit ~= nil then return true end
 	local p2 = p1 and p1:GetParent()
-	return p2 ~= nil and p2.unit ~= nil
+	if p2 and p2.__elements then return true end
+	local p3 = p2 and p2:GetParent()
+	return p3 ~= nil and p3.__elements ~= nil
 end
 
 -- Cached backdrop table (rebuilt when nil; invalidated on texture change)
