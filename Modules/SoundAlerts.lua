@@ -309,9 +309,7 @@ local function SetupLowHPAlert()
 			if UnitIsDeadOrGhost("player") then return end
 			local hp = UnitHealth("player")
 			local hpMax = UnitHealthMax("player")
-			if not hp or not hpMax then return end
-			if issecretvalue and (issecretvalue(hp) or issecretvalue(hpMax)) then return end -- luacheck: ignore 113
-			if hpMax <= 0 then return end
+			if not hp or not hpMax or hpMax <= 0 then return end
 			local pct = hp / hpMax * 100
 			if pct > (db.lowHP.threshold or 30) then return end
 			local now = GetTime()
