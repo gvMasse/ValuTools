@@ -40,6 +40,8 @@ P.ValuTools.privateAuras = {
 		maxIcons = 5,
 		growDirection = "RIGHT",
 		spacing = 4,
+		rowSpacing = 4,
+		stackDirection = "DOWN",
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
 		dispelIconSize = 14,
@@ -65,8 +67,10 @@ end
 ----------------------------------------------------------------
 local playerFrame, tankFrame
 local playerAnchorIDs = {}
-local tankAnchorIDs = {}
-local currentTankUnit = nil
+-- Per-tank-row state: tankRowFrames[i], tankAnchorIDsList[i], currentTankUnits[i]
+local tankRowFrames = {}
+local tankAnchorIDsList = {}
+local currentTankUnits = {}
 
 ----------------------------------------------------------------
 -- ElvUI conflict: suppress their player anchors while ours are active
@@ -87,17 +91,18 @@ end
 ----------------------------------------------------------------
 -- Co-tank detection
 ----------------------------------------------------------------
-local function FindTankUnit()
+local function FindAllTankUnits()
+	local tanks = {}
 	local n = GetNumGroupMembers()
-	if n == 0 then return nil end
+	if n == 0 then return tanks end
 	local inRaid = IsInRaid()
 	for i = 1, inRaid and n or 4 do
 		local unit = (inRaid and "raid" or "party") .. i
 		if UnitExists(unit) and not UnitIsUnit(unit, "player") then
-			if UnitGroupRolesAssigned(unit) == "TANK" then return unit end
+			if UnitGroupRolesAssigned(unit) == "TANK" then tanks[#tanks + 1] = unit end
 		end
 	end
-	return nil
+	return tanks
 end
 
 ----------------------------------------------------------------
@@ -109,6 +114,14 @@ local function ClearAnchors(ids)
 		pcall(RemovePrivateAuraAnchor, id)
 	end
 	wipe(ids)
+end
+
+local function ClearAllTankAnchors()
+	for _, ids in ipairs(tankAnchorIDsList) do
+		ClearAnchors(ids)
+	end
+	wipe(tankAnchorIDsList)
+	wipe(currentTankUnits)
 end
 
 -- Maps grow direction → opposite anchor point (for chaining slots)
@@ -269,31 +282,65 @@ local function RefreshPlayer()
 	end
 end
 
+-- Returns the (offsetX, offsetY) of tank row `i` from the mover anchor.
+-- Row 1 is at (0,0); subsequent rows step in stackDirection.
+local function TankRowOffset(i, db)
+	if i <= 1 then return 0, 0 end
+	local sz = math_max(8, db.iconSize or 40)
+	local rowSp = math_max(0, db.rowSpacing or 4)
+	local step = (i - 1) * (sz + rowSp)
+	local dir = db.stackDirection or "DOWN"
+	if dir == "DOWN" then return 0, -step end
+	if dir == "UP" then return 0, step end
+	if dir == "RIGHT" then return step, 0 end
+	return -step, 0 -- LEFT
+end
+
 local function RefreshTank()
 	local db = GetTankDB()
 	if not db or not tankFrame then return end
 	if db.enabled then
 		-- Only relevant when the local player is also a tank (co-tank scenario).
 		if UnitGroupRolesAssigned("player") ~= "TANK" then
-			ClearAnchors(tankAnchorIDs)
-			currentTankUnit = nil
+			ClearAllTankAnchors()
+			for _, rf in ipairs(tankRowFrames) do
+				rf:Hide()
+			end
 			tankFrame:Hide()
 			if tankFrame.mover then E:DisableMover(tankFrame.mover.name) end
 			return
 		end
-		local unit = FindTankUnit()
-		currentTankUnit = unit
-		if unit then
-			BuildSlots(tankFrame, unit, db, tankAnchorIDs)
-			UpdateDispelIcons(tankFrame, unit)
-		else
-			ClearAnchors(tankAnchorIDs)
+
+		local tanks = FindAllTankUnits()
+		ClearAllTankAnchors()
+
+		for i, unit in ipairs(tanks) do
+			-- Create row frame on demand
+			if not tankRowFrames[i] then tankRowFrames[i] = CreateFrame("Frame", "VT_PrivateAurasTankRow" .. i, E.UIParent) end
+			local rf = tankRowFrames[i]
+			local ox, oy = TankRowOffset(i, db)
+			rf:ClearAllPoints()
+			rf:SetPoint("TOPLEFT", tankFrame, "TOPLEFT", ox, oy)
+
+			tankAnchorIDsList[i] = {}
+			currentTankUnits[i] = unit
+			BuildSlots(rf, unit, db, tankAnchorIDsList[i])
+			UpdateDispelIcons(rf, unit)
+			rf:Show()
 		end
+
+		-- Hide stale row frames beyond current tank count
+		for i = #tanks + 1, #tankRowFrames do
+			tankRowFrames[i]:Hide()
+		end
+
 		tankFrame:Show()
 		if tankFrame.mover then E:EnableMover(tankFrame.mover.name) end
 	else
-		currentTankUnit = nil
-		ClearAnchors(tankAnchorIDs)
+		ClearAllTankAnchors()
+		for _, rf in ipairs(tankRowFrames) do
+			rf:Hide()
+		end
 		tankFrame:Hide()
 		if tankFrame.mover then E:DisableMover(tankFrame.mover.name) end
 	end
@@ -343,9 +390,11 @@ VT:RegisterSubModule({
 				if event == "UNIT_AURA" then
 					local pdb = GetPlayerDB()
 					if pdb and pdb.enabled and unit == "player" then UpdateDispelIcons(playerFrame, "player") end
-					if currentTankUnit and unit == currentTankUnit then
-						local tdb = GetTankDB()
-						if tdb and tdb.enabled then UpdateDispelIcons(tankFrame, currentTankUnit) end
+					local tdb = GetTankDB()
+					if tdb and tdb.enabled then
+						for i, tankUnit in ipairs(currentTankUnits) do
+							if unit == tankUnit then UpdateDispelIcons(tankRowFrames[i], tankUnit) end
+						end
 					end
 				else
 					RefreshTank()
@@ -527,6 +576,50 @@ VT:RegisterSubModule({
 			}
 		end
 
+		local STACK_DIR_VALUES = {
+			DOWN = "Down",
+			UP = "Up",
+			RIGHT = "Right",
+			LEFT = "Left",
+		}
+
+		local tankOpts = MakeSectionOpts("Tank", 2, GetTankDB, RefreshTank)
+		-- Extra tank-only options: row spacing + stack direction for the multi-tank grid
+		tankOpts.args.rowSpacing = {
+			order = 5.5,
+			type = "range",
+			name = "Row Spacing",
+			desc = "Gap between rows when multiple co-tanks are present.",
+			min = 0,
+			max = 30,
+			step = 0.1,
+			get = function()
+				local d = GetTankDB()
+				return d and d.rowSpacing or 4
+			end,
+			set = function(_, v)
+				local d = GetTankDB()
+				if d then d.rowSpacing = v end
+				RefreshTank()
+			end,
+		}
+		tankOpts.args.stackDirection = {
+			order = 4.5,
+			type = "select",
+			name = "Stack Direction",
+			desc = "Direction to stack each additional co-tank's row.",
+			values = STACK_DIR_VALUES,
+			get = function()
+				local d = GetTankDB()
+				return d and d.stackDirection or "DOWN"
+			end,
+			set = function(_, v)
+				local d = GetTankDB()
+				if d then d.stackDirection = v end
+				RefreshTank()
+			end,
+		}
+
 		args.privateAuras = {
 			order = 650,
 			type = "group",
@@ -534,7 +627,7 @@ VT:RegisterSubModule({
 			childGroups = "tab",
 			args = {
 				player = MakeSectionOpts("Player", 1, GetPlayerDB, RefreshPlayer),
-				tank = MakeSectionOpts("Tank", 2, GetTankDB, RefreshTank),
+				tank = tankOpts,
 			},
 		}
 	end,
