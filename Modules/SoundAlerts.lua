@@ -299,17 +299,21 @@ end
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 
--- UnitHealth("player") returns a Blizzard-restricted secret value in all addon
--- contexts — arithmetic on it always throws. Read from ElvUI's already-updated
--- health bar frame instead; GetValue/GetMinMaxValues on an addon-created frame
--- return non-secret values that allow normal arithmetic.
+-- UnitHealth/GetValue/GetMinMaxValues all return secret values from addon code.
+-- Pixel dimensions (GetWidth) are plain geometric values even when set from
+-- secret health data. StatusBar fills by resizing its texture, so the ratio
+-- of texture width to bar width gives health % from entirely plain numbers.
 local function GetPlayerHealthPct()
 	local uf = _G.ElvUF_Player
 	if not uf or not uf.Health then return nil end
-	local current = uf.Health:GetValue()
-	local _, maxVal = uf.Health:GetMinMaxValues()
-	if not current or not maxVal or maxVal <= 0 then return nil end
-	return current / maxVal * 100
+	local bar = uf.Health
+	local barW = bar:GetWidth()
+	if not barW or barW <= 0 then return nil end
+	local tex = bar:GetStatusBarTexture()
+	if not tex then return nil end
+	local texW = tex:GetWidth()
+	if not texW or texW <= 0 then return nil end
+	return texW / barW * 100
 end
 
 local function SetupLowHPAlert()
