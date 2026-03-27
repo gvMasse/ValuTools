@@ -300,28 +300,31 @@ local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 
 local function SetupLowHPAlert()
+	-- OnUpdate poller: UnitHealth returns secret values in event/C_Timer contexts
+	-- (taint carries forward from the UNIT_HEALTH event chain).
+	-- An OnUpdate initiated by the engine runs in a clean frame context where
+	-- UnitHealth/UnitHealthMax return plain comparable values.
 	local f = CreateFrame("Frame")
-	f:RegisterUnitEvent("UNIT_HEALTH", "player")
-	f:SetScript("OnEvent", function()
-		-- UNIT_HEALTH fires in ElvUI's tainted thread — defer to a clean C_Timer context
-		-- so UnitHealth/UnitHealthMax return plain (non-tainted) values.
-		C_Timer.After(0, function()
-			local ok, err = pcall(function()
-				local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-				if not db or not db.lowHP or not db.lowHP.enable then return end
-				if UnitIsDeadOrGhost("player") then return end
-				local hp = UnitHealth("player")
-				local hpMax = UnitHealthMax("player")
-				if not hp or not hpMax or hpMax <= 0 then return end
-				local pct = hp / hpMax * 100
-				if pct > (db.lowHP.threshold or 30) then return end
-				local now = GetTime()
-				if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
-				lastLowHPTime = now
-				PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
-			end)
-			if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
+	local checkTimer = 0
+	f:SetScript("OnUpdate", function(_, dt)
+		checkTimer = checkTimer + dt
+		if checkTimer < 0.5 then return end
+		checkTimer = 0
+		local ok, err = pcall(function()
+			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+			if not db or not db.lowHP or not db.lowHP.enable then return end
+			if UnitIsDeadOrGhost("player") then return end
+			local hp = UnitHealth("player")
+			local hpMax = UnitHealthMax("player")
+			if not hp or not hpMax or hpMax <= 0 then return end
+			local pct = hp / hpMax * 100
+			if pct > (db.lowHP.threshold or 30) then return end
+			local now = GetTime()
+			if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
+			lastLowHPTime = now
+			PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
 		end)
+		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
 end
 
