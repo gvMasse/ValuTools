@@ -513,7 +513,7 @@ VT:RegisterSubModule({
 					desc = "Horizontal offset of the stack count text (positive = moves left).",
 					min = -20,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.countOffsetX or 0 end,
 					set = function(_, v)
@@ -528,7 +528,7 @@ VT:RegisterSubModule({
 					desc = "Vertical offset of the stack count text (positive = moves up).",
 					min = -20,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.countOffsetY or 0 end,
 					set = function(_, v)
@@ -566,7 +566,7 @@ VT:RegisterSubModule({
 					desc = "Horizontal offset of the hotkey text.",
 					min = -20,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.hotkeyOffsetX or 0 end,
 					set = function(_, v)
@@ -581,7 +581,7 @@ VT:RegisterSubModule({
 					desc = "Vertical offset of the hotkey text.",
 					min = -20,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					disabled = isDisabled,
 					get = function() return E.db.ValuTools.vehicleBar.hotkeyOffsetY or 0 end,
 					set = function(_, v)
