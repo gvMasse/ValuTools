@@ -938,8 +938,18 @@ local function CheckBuff(def)
 		return true, missing
 	end
 
-	-- checkAny / default raid buff: scan the whole group
+	-- checkAny / default raid buff: scan the whole group.
+	--
+	-- Scope logic (mirrors reference BuffReminders addon):
+	--   providerInGroup  → player is the caster class AND knows the spell
+	--                       → show if group is missing the buff (group scan)
+	--   hasCasterInGroup → any group member (incl. player) is the caster class
+	--   non-provider + hasCasterInGroup + not checkAny
+	--                       → show if PLAYER is missing the buff (receiver perspective)
+	--   checkAny targeted buffs are only shown to the caster class (providerInGroup)
+	--   no caster in group → hide entirely
 	local providerInGroup = false
+	local hasCasterInGroup = false
 	local anyHas = false -- checkAny path: true if anyone has the targeted buff
 	local allHave = true -- group buff path: false if any member is missing the buff
 	local hadGroupMembers = false
@@ -947,16 +957,17 @@ local function CheckBuff(def)
 	IterateGroup(function(unit)
 		local _, cls = UnitClass(unit)
 
-		-- providerInGroup can only come from the local player (always processed first).
-		if unit == "player" and cls == def.class then
-			local castID = def.castID or (def.spellID and def.spellID[1])
-			if castID and IsSpellKnown(castID) then providerInGroup = true end
+		-- Track whether ANY unit of def.class is present (incl. player).
+		if def.class and cls == def.class then
+			hasCasterInGroup = true
+			-- Player is provider if they know the cast spell.
+			if unit == "player" then
+				local castID = def.castID or (def.spellID and def.spellID[1])
+				if not castID or IsSpellKnown(castID) then providerInGroup = true end
+			end
 		end
 
-		-- Track allHave/anyHas across all units including the player.
-		-- For checkAny targeted buffs (Beacon, Earth Shield etc.): check everyone.
-		local shouldCheck = true
-		if shouldCheck and not UnitIsDeadOrGhost(unit) then
+		if not UnitIsDeadOrGhost(unit) then
 			local hasBuff = HasBuff(unit, def)
 			if def.checkAny then
 				if hasBuff then anyHas = true end
@@ -966,8 +977,6 @@ local function CheckBuff(def)
 		end
 		if unit ~= "player" then hadGroupMembers = true end
 
-		-- Early exit: player is always first so providerInGroup is final after it.
-		if unit == "player" and not providerInGroup then return false end
 		if def.checkAny and anyHas then return false end
 		if not def.checkAny and not allHave then return false end
 	end)
@@ -984,8 +993,18 @@ local function CheckBuff(def)
 		if ok and data ~= nil then anyHas = true end
 	end
 
-	local buffMissing = def.checkAny and not anyHas or not allHave
-	return providerInGroup, providerInGroup and buffMissing
+	if providerInGroup then
+		-- Player is the buff provider: show based on full group scan.
+		local buffMissing = def.checkAny and not anyHas or not allHave
+		return true, buffMissing
+	elseif not def.checkAny and hasCasterInGroup then
+		-- A caster is in the group but it's not us: show if WE are missing the buff.
+		local playerMissing = not UnitIsDeadOrGhost("player") and not HasBuff("player", def)
+		return true, playerMissing
+	else
+		-- No relevant caster present (or checkAny and we're not the caster): hide.
+		return false, false
+	end
 end
 
 ----------------------------------------------------------------
