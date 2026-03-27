@@ -10,6 +10,9 @@ local hooksecurefunc = hooksecurefunc
 
 local AddPrivateAuraAnchor = C_UnitAuras and C_UnitAuras.AddPrivateAuraAnchor
 local RemovePrivateAuraAnchor = C_UnitAuras and C_UnitAuras.RemovePrivateAuraAnchor
+local InCombatLockdown = InCombatLockdown -- luacheck: ignore 113
+
+local pendingRefresh = false
 
 -- Dispel type corner indicator colors
 local DISPEL_COLOR = {
@@ -347,6 +350,13 @@ local function RefreshTank()
 end
 
 local function SafeRefreshAll()
+	-- AddPrivateAuraAnchor / RemovePrivateAuraAnchor are protected and blocked
+	-- during combat lockdown.  Defer and retry on PLAYER_REGEN_ENABLED.
+	if InCombatLockdown() then
+		pendingRefresh = true
+		return
+	end
+	pendingRefresh = false
 	local ok, err = pcall(function()
 		RefreshPlayer()
 		RefreshTank()
@@ -385,9 +395,12 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 		ef:RegisterEvent("UNIT_AURA")
+		ef:RegisterEvent("PLAYER_REGEN_ENABLED")
 		ef:SetScript("OnEvent", function(_, event, unit)
 			local ok, err = pcall(function()
-				if event == "UNIT_AURA" then
+				if event == "PLAYER_REGEN_ENABLED" then
+					if pendingRefresh then SafeRefreshAll() end
+				elseif event == "UNIT_AURA" then
 					local pdb = GetPlayerDB()
 					if pdb and pdb.enabled and unit == "player" then UpdateDispelIcons(playerFrame, "player") end
 					local tdb = GetTankDB()
