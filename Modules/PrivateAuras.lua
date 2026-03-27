@@ -238,17 +238,26 @@ end
 local function UpdateDispelIcons(rootFrame, unit)
 	if not (rootFrame and rootFrame.vtSlots) then return end
 
-	local dispelTypes = {}
+	-- Build a slot-indexed list of dispel types for boss debuffs only.
+	-- AddPrivateAuraAnchor(auraIndex=N) shows the Nth priority private aura,
+	-- which are boss debuffs. We match that ordering here so slot N gets the
+	-- dispel color of its actual aura. Regular debuffs are excluded entirely.
+	-- false entries mean "boss debuff present but not dispellable" (no icon).
+	local slotDispel = {}
 	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
 		local i = 1
 		while i <= 40 do
 			local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HARMFUL")
 			if not aura then break end
-			-- dispelName can be a secret string in tainted contexts; skip it then
-			-- (using a secret value as a table key throws in WoW 12.x)
-			local dn = aura.dispelName
-			if dn and not (issecretvalue and issecretvalue(dn)) then -- luacheck: ignore 113
-				dispelTypes[#dispelTypes + 1] = dn
+			local isBoss = aura.isBossDebuff
+			-- issecretvalue check must come first so we never test the secret bool itself
+			if not (issecretvalue and issecretvalue(isBoss)) and isBoss then -- luacheck: ignore 113
+				local dn = aura.dispelName
+				if dn and not (issecretvalue and issecretvalue(dn)) then -- luacheck: ignore 113
+					slotDispel[#slotDispel + 1] = dn
+				else
+					slotDispel[#slotDispel + 1] = false -- boss debuff, not dispellable
+				end
 			end
 			i = i + 1
 		end
@@ -256,7 +265,7 @@ local function UpdateDispelIcons(rootFrame, unit)
 
 	for idx, slot in ipairs(rootFrame.vtSlots) do
 		if slot.vtDispelIcon then
-			local dispelName = dispelTypes[idx]
+			local dispelName = slotDispel[idx]
 			local color = dispelName and DISPEL_COLOR[dispelName]
 			if color then
 				slot.vtDispelIcon:SetTexture(E.media.blankTex)
