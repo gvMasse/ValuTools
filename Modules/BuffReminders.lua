@@ -744,9 +744,10 @@ local function HasBuff(unit, def)
 	-- from "buff missing"). Skip the check and treat as present to avoid false reminders.
 	if inCombat and not IsIDsCombatSafe(buffIDs) then return true end
 
-	-- Non-player units: use GetUnitAuraBySpellID directly (no filter).
-	-- This is the same approach as the reference BuffReminders addon.
+	-- Non-player units: aura API is fully restricted during combat for party/raid
+	-- members regardless of spell ID whitelist. Treat as having the buff.
 	if unit ~= "player" then
+		if inCombat then return true end
 		for _, id in ipairs(buffIDs) do
 			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
 			if ok and data ~= nil then return true end

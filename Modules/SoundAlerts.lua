@@ -299,21 +299,33 @@ end
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 
--- UnitHealth/GetValue/GetMinMaxValues all return secret values from addon code.
--- Pixel dimensions (GetWidth) are plain geometric values even when set from
--- secret health data. StatusBar fills by resizing its texture, so the ratio
--- of texture width to bar width gives health % from entirely plain numbers.
-local function GetPlayerHealthPct()
-	local uf = _G.ElvUF_Player
-	if not uf or not uf.Health then return nil end
-	local bar = uf.Health
-	local barW = bar:GetWidth()
-	if not barW or barW <= 0 then return nil end
-	local tex = bar:GetStatusBarTexture()
-	if not tex then return nil end
-	local texW = tex:GetWidth()
-	if not texW or texW <= 0 then return nil end
-	return texW / barW * 100
+-- UnitHealth/GetValue/GetWidth all return secret values in WoW 12.x — arithmetic
+-- and comparisons throw. Instead we use a Step color curve via UnitHealthPercent:
+-- the curve maps 0→alpha=1 (below threshold) and threshold→alpha=0 (above).
+-- UnitHealthPercent returns a ColorMixin; GetRGBA() yields a plain float 0 or 1.
+-- Technique borrowed from NaowhQoL PetTrackerDisplay.lua.
+local healthCurves = {}
+local function GetHealthCurve(thresholdPct)
+	thresholdPct = math.max(1, math.min(100, thresholdPct or 30))
+	if healthCurves[thresholdPct] then return healthCurves[thresholdPct] end
+	if not (C_CurveUtil and C_CurveUtil.CreateColorCurve) then return nil end
+	local curve = C_CurveUtil.CreateColorCurve()
+	curve:SetType(Enum.LuaCurveType.Step)
+	curve:AddPoint(0, CreateColor(1, 1, 1, 1)) -- luacheck: ignore 113
+	curve:AddPoint(thresholdPct / 100, CreateColor(1, 1, 1, 0)) -- luacheck: ignore 113
+	healthCurves[thresholdPct] = curve
+	return curve
+end
+
+local function IsPlayerBelowHealthPct(thresholdPct)
+	if not UnitHealthPercent then return false end -- luacheck: ignore 113
+	if UnitIsDeadOrGhost("player") then return false end
+	local curve = GetHealthCurve(thresholdPct)
+	if not curve then return false end
+	local ok, color = pcall(UnitHealthPercent, "player", false, curve) -- luacheck: ignore 113
+	if not ok or not color or type(color.GetRGBA) ~= "function" then return false end
+	local _, _, _, a = color:GetRGBA()
+	return a ~= nil and a > 0.5
 end
 
 local function SetupLowHPAlert()
@@ -326,9 +338,7 @@ local function SetupLowHPAlert()
 		local ok, err = pcall(function()
 			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 			if not db or not db.lowHP or not db.lowHP.enable then return end
-			if UnitIsDeadOrGhost("player") then return end
-			local pct = GetPlayerHealthPct()
-			if not pct or pct > (db.lowHP.threshold or 30) then return end
+			if not IsPlayerBelowHealthPct(db.lowHP.threshold or 30) then return end
 			local now = GetTime()
 			if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
 			lastLowHPTime = now
