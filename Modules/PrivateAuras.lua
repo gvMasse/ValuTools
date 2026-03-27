@@ -23,6 +23,8 @@ P.ValuTools.privateAuras = {
 		spacing = 4,
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
+		dispelIconSize = 14,
+		dispelIconPoint = "TOPRIGHT",
 	},
 	tank = {
 		enabled = false,
@@ -32,6 +34,8 @@ P.ValuTools.privateAuras = {
 		spacing = 4,
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
+		dispelIconSize = 14,
+		dispelIconPoint = "TOPRIGHT",
 	},
 }
 
@@ -54,6 +58,7 @@ end
 local playerFrame, tankFrame
 local playerAnchorIDs = {}
 local tankAnchorIDs = {}
+local currentTankUnit = nil
 
 ----------------------------------------------------------------
 -- ElvUI conflict: suppress their player anchors while ours are active
@@ -115,6 +120,20 @@ local function GrowOffset(dir, sp)
 	return 0, -sp -- BOTTOM
 end
 
+local function SetupDispelIconOverlay(slot, db)
+	if not slot.vtDispelIcon then
+		local t = slot:CreateTexture(nil, "OVERLAY", nil, 7)
+		t:Hide()
+		slot.vtDispelIcon = t
+	end
+	local sz = math_max(6, db.dispelIconSize or 14)
+	local point = db.dispelIconPoint or "TOPRIGHT"
+	slot.vtDispelIcon:SetSize(sz, sz)
+	slot.vtDispelIcon:ClearAllPoints()
+	-- Center the small icon on the corner of the slot
+	slot.vtDispelIcon:SetPoint("CENTER", slot, point, 0, 0)
+end
+
 local function BuildSlots(rootFrame, unit, db, ids)
 	if not AddPrivateAuraAnchor then return end
 	ClearAnchors(ids)
@@ -152,6 +171,8 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		end
 		slot:Show()
 
+		SetupDispelIconOverlay(slot, db)
+
 		local ok, id = pcall(AddPrivateAuraAnchor, {
 			unitToken = unit,
 			auraIndex = i,
@@ -159,7 +180,7 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			showCountdownFrame = db.showCountdownFrame ~= false,
 			showCountdownNumbers = db.showCountdownNumbers ~= false,
 			iconInfo = {
-				borderScale = -100,
+				borderScale = -10000,
 				iconWidth = sz,
 				iconHeight = sz,
 				iconAnchor = {
@@ -173,6 +194,42 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		})
 		if ok and id then ids[#ids + 1] = id end
 		prev = slot
+	end
+end
+
+----------------------------------------------------------------
+-- Dispel type icon overlay (small corner indicator, BigWigs atlas)
+----------------------------------------------------------------
+-- Scan unit's harmful boss debuffs and update each slot's dispel icon.
+-- Private auras are boss mechanics and typically appear as isBossDebuff=true.
+local function UpdateDispelIcons(rootFrame, unit)
+	if not (rootFrame and rootFrame.vtSlots) then return end
+	local dispelTypeInfo = AuraUtil and AuraUtil.GetDebuffDisplayInfoTable and AuraUtil.GetDebuffDisplayInfoTable()
+	if not dispelTypeInfo then return end
+
+	-- Collect dispel types from boss debuffs in order
+	local dispelTypes = {}
+	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+		local i = 1
+		while i <= 40 do
+			local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HARMFUL")
+			if not aura then break end
+			if aura.dispelName and aura.isBossDebuff then dispelTypes[#dispelTypes + 1] = aura.dispelName end
+			i = i + 1
+		end
+	end
+
+	for idx, slot in ipairs(rootFrame.vtSlots) do
+		if slot.vtDispelIcon then
+			local dispelName = dispelTypes[idx]
+			local info = dispelName and dispelTypeInfo[dispelName]
+			if info and info.dispelAtlas then
+				slot.vtDispelIcon:SetAtlas(info.dispelAtlas)
+				slot.vtDispelIcon:Show()
+			else
+				slot.vtDispelIcon:Hide()
+			end
+		end
 	end
 end
 
@@ -200,6 +257,7 @@ local function RefreshTank()
 	if not db or not tankFrame then return end
 	if db.enabled then
 		local unit = FindTankUnit()
+		currentTankUnit = unit
 		if unit then
 			BuildSlots(tankFrame, unit, db, tankAnchorIDs)
 		else
@@ -208,6 +266,7 @@ local function RefreshTank()
 		tankFrame:Show()
 		if tankFrame.mover then E:EnableMover(tankFrame.mover.name) end
 	else
+		currentTankUnit = nil
 		ClearAnchors(tankAnchorIDs)
 		tankFrame:Hide()
 		if tankFrame.mover then E:DisableMover(tankFrame.mover.name) end
@@ -248,12 +307,24 @@ VT:RegisterSubModule({
 			end)
 		end
 
-		-- Roster events: refresh tank section when group changes
+		-- Roster + aura events
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:RegisterEvent("PLAYER_ROLES_ASSIGNED")
-		ef:SetScript("OnEvent", function()
-			local ok, err = pcall(RefreshTank)
+		ef:RegisterEvent("UNIT_AURA")
+		ef:SetScript("OnEvent", function(_, event, unit)
+			local ok, err = pcall(function()
+				if event == "UNIT_AURA" then
+					local pdb = GetPlayerDB()
+					if pdb and pdb.enabled and unit == "player" then UpdateDispelIcons(playerFrame, "player") end
+					if currentTankUnit and unit == currentTankUnit then
+						local tdb = GetTankDB()
+						if tdb and tdb.enabled then UpdateDispelIcons(tankFrame, currentTankUnit) end
+					end
+				else
+					RefreshTank()
+				end
+			end)
 			if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
 		end)
 
@@ -384,6 +455,45 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = getDbFn()
 							if d then d.showCountdownNumbers = v end
+							refreshFn()
+						end,
+					},
+					dispelIconSize = {
+						order = 8,
+						type = "range",
+						name = "Dispel Icon Size",
+						desc = "Size of the dispel type indicator shown in the corner of each icon.",
+						min = 6,
+						max = 32,
+						step = 1,
+						get = function()
+							local d = getDbFn()
+							return d and d.dispelIconSize or 14
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.dispelIconSize = v end
+							refreshFn()
+						end,
+					},
+					dispelIconPoint = {
+						order = 9,
+						type = "select",
+						name = "Dispel Icon Corner",
+						desc = "Which corner of the icon the dispel indicator appears on.",
+						values = {
+							TOPRIGHT = "Top Right",
+							TOPLEFT = "Top Left",
+							BOTTOMRIGHT = "Bottom Right",
+							BOTTOMLEFT = "Bottom Left",
+						},
+						get = function()
+							local d = getDbFn()
+							return d and d.dispelIconPoint or "TOPRIGHT"
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.dispelIconPoint = v end
 							refreshFn()
 						end,
 					},
