@@ -953,11 +953,9 @@ local function CheckBuff(def)
 			if castID and IsSpellKnown(castID) then providerInGroup = true end
 		end
 
-		-- For group-wide buffs: skip the player's own buff (stale-buff guard).
-		-- Track allHave: reminder shows when ANY group member is missing the buff,
-		-- regardless of whether someone else already has it.
+		-- Track allHave/anyHas across all units including the player.
 		-- For checkAny targeted buffs (Beacon, Earth Shield etc.): check everyone.
-		local shouldCheck = def.checkAny or unit ~= "player"
+		local shouldCheck = true
 		if shouldCheck and not UnitIsDeadOrGhost(unit) then
 			local hasBuff = HasBuff(unit, def)
 			if def.checkAny then

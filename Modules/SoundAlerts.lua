@@ -299,11 +299,15 @@ end
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 
--- UnitHealth/GetValue/GetWidth all return secret values in WoW 12.x — arithmetic
--- and comparisons throw. Instead we use a Step color curve via UnitHealthPercent:
--- the curve maps 0→alpha=1 (below threshold) and threshold→alpha=0 (above).
--- UnitHealthPercent returns a ColorMixin; GetRGBA() yields a plain float 0 or 1.
--- Technique borrowed from NaowhQoL PetTrackerDisplay.lua.
+-- Health comparison is impossible in WoW 12.x: UnitHealth/UnitHealthPercent and
+-- all derived values (GetValue, GetWidth, GetRGBA) return secret numbers that
+-- throw on comparison or arithmetic.
+--
+-- Approach: use a Step color curve with UnitHealthPercent to get a secret alpha
+-- (0=above threshold, 1=below). Set it on a hidden frame via SetAlpha (which
+-- accepts secret values). WoW's C code fires OnAlphaChanged only when the stored
+-- alpha actually changes (0→1 or 1→0), i.e. only on threshold crossings.
+-- We toggle a plain-bool flag there and play sound on the "entered low HP" edge.
 local healthCurves = {}
 local function GetHealthCurve(thresholdPct)
 	thresholdPct = math.max(1, math.min(100, thresholdPct or 30))
@@ -317,18 +321,26 @@ local function GetHealthCurve(thresholdPct)
 	return curve
 end
 
-local function IsPlayerBelowHealthPct(thresholdPct)
-	if not UnitHealthPercent then return false end -- luacheck: ignore 113
-	if UnitIsDeadOrGhost("player") then return false end
-	local curve = GetHealthCurve(thresholdPct)
-	if not curve then return false end
-	local ok, color = pcall(UnitHealthPercent, "player", false, curve) -- luacheck: ignore 113
-	if not ok or not color or type(color.GetRGBA) ~= "function" then return false end
-	local _, _, _, a = color:GetRGBA()
-	return a ~= nil and a > 0.5
-end
-
 local function SetupLowHPAlert()
+	-- healthStateFrame alpha: 1 = player below threshold, 0 = above threshold.
+	-- OnAlphaChanged fires only on transitions → trigger sound on 0→1 edge only.
+	local healthStateFrame = CreateFrame("Frame")
+	healthStateFrame:SetAlpha(0)
+	local prevIsLow = false -- plain bool, toggled on each alpha transition
+
+	healthStateFrame:SetScript("OnAlphaChanged", function()
+		prevIsLow = not prevIsLow
+		if prevIsLow then
+			-- just crossed from above → below threshold
+			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+			if not db or not db.lowHP or not db.lowHP.enable then return end
+			local now = GetTime()
+			if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
+			lastLowHPTime = now
+			PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
+		end
+	end)
+
 	local f = CreateFrame("Frame")
 	local checkTimer = 0
 	f:SetScript("OnUpdate", function(_, dt)
@@ -338,11 +350,14 @@ local function SetupLowHPAlert()
 		local ok, err = pcall(function()
 			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 			if not db or not db.lowHP or not db.lowHP.enable then return end
-			if not IsPlayerBelowHealthPct(db.lowHP.threshold or 30) then return end
-			local now = GetTime()
-			if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
-			lastLowHPTime = now
-			PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
+			if UnitIsDeadOrGhost("player") then return end
+			local curve = GetHealthCurve(db.lowHP.threshold or 30)
+			if not curve then return end
+			local cok, color = pcall(UnitHealthPercent, "player", false, curve) -- luacheck: ignore 113
+			if not cok or not color or type(color.GetRGBA) ~= "function" then return end
+			local _, _, _, a = color:GetRGBA()
+			if a == nil then return end
+			healthStateFrame:SetAlpha(a) -- secret alpha; SetAlpha accepts it, fires OnAlphaChanged on change
 		end)
 		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
