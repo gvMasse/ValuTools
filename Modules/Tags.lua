@@ -21,6 +21,8 @@ local E, L, V, _, G = unpack(ElvUI) -- luacheck: ignore 211/G 211/V 211/L
 --   non-zero  → tainted/plain numeric string
 
 local TruncateWhenZero = C_StringUtil and C_StringUtil.TruncateWhenZero
+-- Makes UnitPowerPercent return 0-100 integer instead of 0.0-1.0 fraction.
+local ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
 
 -- UPDATE_SHAPESHIFT_FORM has no unit arg so oUF won't fire it for unit tags by
 -- default. Register it as a unitless (SharedEvents) event so all frames refresh
@@ -68,8 +70,8 @@ E:AddTag(
 ----------------------------------------------------------------
 -- [vt:smart-power-nosign]
 -- Power value, hidden when 0.
--- Mana: integer % (0-100), computed from UnitPower/UnitPowerMax to avoid the
---   0.0-1.0 fraction that UnitPowerPercent returns in WoW 12.x.
+-- Mana: integer % (0-100) via UnitPowerPercent+ScaleTo100 — avoids arithmetic
+--   on tainted values (UnitPower/UnitPowerMax are tainted in the tag context).
 -- Other power types: raw current value via TruncateWhenZero.
 -- UnitPowerType returns a plain integer — safe to compare directly.
 ----------------------------------------------------------------
@@ -77,12 +79,8 @@ local VT_POWER_EVENTS = "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER UPD
 E:AddTag("vt:smart-power-nosign", VT_POWER_EVENTS, function(unit)
 	if not TruncateWhenZero then return nil end
 	if UnitPowerType(unit) == Enum.PowerType.Mana then
-		local mp = UnitPower(unit)
-		local mmax = UnitPowerMax(unit)
-		if not mp or not mmax then return nil end
-		if issecretvalue and (issecretvalue(mp) or issecretvalue(mmax)) then return nil end -- luacheck: ignore 113
-		if mmax == 0 then return nil end
-		return TruncateWhenZero(math.floor(mp / mmax * 100))
+		if not ScaleTo100 then return nil end
+		return TruncateWhenZero(UnitPowerPercent(unit, nil, true, ScaleTo100))
 	end
 	return TruncateWhenZero(UnitPower(unit))
 end)
