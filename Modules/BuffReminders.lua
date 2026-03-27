@@ -5,7 +5,7 @@ local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local UnitIsConnected = UnitIsConnected -- luacheck: ignore 113
-local UnitInRange = UnitInRange -- luacheck: ignore 113
+local UnitIsVisible = UnitIsVisible -- luacheck: ignore 113
 local IsInRaid = IsInRaid
 local IsSpellKnown = IsSpellKnown
 local IsPlayerSpell = IsPlayerSpell
@@ -969,10 +969,10 @@ local function CheckBuff(def)
 			end
 		end
 
-		-- Skip dead, disconnected, or out-of-range units — they can't receive
-		-- buffs and shouldn't trigger "buff missing" warnings.
-		-- UnitInRange returns a secret bool; `not not` converts it to plain.
-		local isCheckable = not UnitIsDeadOrGhost(unit) and (unit == "player" or (UnitIsConnected(unit) and not not UnitInRange(unit)))
+		-- Skip dead, disconnected, or invisible (phased/OOR) units.
+		-- UnitInRange returns a secret bool — not/and/or on secret bools all throw
+		-- in WoW 12.x. UnitIsVisible is a plain bool and serves as a range proxy.
+		local isCheckable = not UnitIsDeadOrGhost(unit) and (unit == "player" or (UnitIsConnected(unit) and UnitIsVisible(unit)))
 		if isCheckable then
 			local hasBuff = HasBuff(unit, def)
 			if def.checkAny then
