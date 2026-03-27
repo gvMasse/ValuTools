@@ -244,8 +244,12 @@ local function UpdateDispelIcons(rootFrame, unit)
 		while i <= 40 do
 			local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HARMFUL")
 			if not aura then break end
-			-- Include any dispellable aura (not limited to isBossDebuff)
-			if aura.dispelName then dispelTypes[#dispelTypes + 1] = aura.dispelName end
+			-- dispelName can be a secret string in tainted contexts; skip it then
+			-- (using a secret value as a table key throws in WoW 12.x)
+			local dn = aura.dispelName
+			if dn and not (issecretvalue and issecretvalue(dn)) then -- luacheck: ignore 113
+				dispelTypes[#dispelTypes + 1] = dn
+			end
 			i = i + 1
 		end
 	end
