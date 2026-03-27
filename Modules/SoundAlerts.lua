@@ -299,36 +299,11 @@ end
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 
--- Health comparison is impossible in WoW 12.x: UnitHealth/UnitHealthPercent and
--- all derived values return secret numbers that throw on comparison/arithmetic.
--- We route the secret alpha through a hidden frame (SetAlpha→GetAlpha) to
--- recover a plain float, then do a normal > 0.5 comparison.
-local healthCurves = {}
-local function GetHealthCurve(thresholdPct)
-	thresholdPct = math.max(1, math.min(100, thresholdPct or 30))
-	if healthCurves[thresholdPct] then return healthCurves[thresholdPct] end
-	if not (C_CurveUtil and C_CurveUtil.CreateColorCurve) then return nil end
-	local curve = C_CurveUtil.CreateColorCurve()
-	curve:SetType(Enum.LuaCurveType.Step)
-	curve:AddPoint(0, CreateColor(1, 1, 1, 1)) -- luacheck: ignore 113
-	curve:AddPoint(thresholdPct / 100, CreateColor(1, 1, 1, 0)) -- luacheck: ignore 113
-	healthCurves[thresholdPct] = curve
-	return curve
-end
-
+-- UnitHealth/UnitHealthMax are plain values when called directly from a clean
+-- frame OnUpdate (not from inside ElvUI's oUF tainted C chain).
+-- The previous curve approach taints the result because we passed our own
+-- Lua-constructed curve object as a parameter to UnitHealthPercent.
 local function SetupLowHPAlert()
-	-- Health values are always secret in WoW 12.x (UnitHealth/UnitHealthPercent
-	-- return protected numbers; arithmetic and comparison throw in addon context).
-	--
-	-- Approach: use a Step color curve to map health to a 0/1 secret alpha, then
-	-- pass it through a hidden frame:
-	--   SetAlpha(secret) → frame C layer stores raw float (no taint tracking)
-	--   GetAlpha()       → reads C-layer float → returns fresh plain value
-	-- This lets us compare the threshold state without ever touching the secret
-	-- value directly.  issecretvalue guard covers the unlikely case that WoW ever
-	-- propagates taint through frame state.
-	local healthStateFrame = CreateFrame("Frame")
-	healthStateFrame:SetAlpha(0)
 	local prevIsLow = false
 
 	local f = CreateFrame("Frame")
@@ -341,16 +316,10 @@ local function SetupLowHPAlert()
 			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 			if not db or not db.lowHP or not db.lowHP.enable then return end
 			if UnitIsDeadOrGhost("player") then return end
-			local curve = GetHealthCurve(db.lowHP.threshold or 30)
-			if not curve then return end
-			local cok, color = pcall(UnitHealthPercent, "player", false, curve) -- luacheck: ignore 113
-			if not cok or not color or type(color.GetRGBA) ~= "function" then return end
-			local _, _, _, a = color:GetRGBA()
-			if a == nil then return end
-			healthStateFrame:SetAlpha(a) -- write secret → C layer
-			local curAlpha = healthStateFrame:GetAlpha() -- read back as plain
-			if issecretvalue and issecretvalue(curAlpha) then return end -- luacheck: ignore 113
-			local curIsLow = curAlpha > 0.5 -- 1=low health, 0=above threshold
+			local hp = UnitHealth("player")
+			local maxHp = UnitHealthMax("player")
+			if not hp or not maxHp or maxHp == 0 then return end
+			local curIsLow = (hp / maxHp * 100) < (db.lowHP.threshold or 30)
 			if curIsLow and not prevIsLow then
 				local now = GetTime()
 				if now - lastLowHPTime < LOW_HP_COOLDOWN then
