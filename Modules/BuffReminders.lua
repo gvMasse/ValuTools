@@ -839,6 +839,36 @@ local function HasConsumable(def)
 end
 
 ----------------------------------------------------------------
+-- Buff beneficiaries — classes that benefit from a buff key.
+-- nil = everyone benefits (all classes counted for missing checks).
+-- Mirrors reference BuffReminders addon's BR.BuffBeneficiaries.
+----------------------------------------------------------------
+local BUFF_BENEFICIARIES = {
+	intellect = {
+		MAGE = true,
+		WARLOCK = true,
+		PRIEST = true,
+		DRUID = true,
+		SHAMAN = true,
+		MONK = true,
+		EVOKER = true,
+		PALADIN = true,
+		DEMONHUNTER = true,
+	},
+	attackPower = {
+		WARRIOR = true,
+		ROGUE = true,
+		HUNTER = true,
+		DEATHKNIGHT = true,
+		PALADIN = true,
+		MONK = true,
+		DRUID = true,
+		DEMONHUNTER = true,
+		SHAMAN = true,
+	},
+}
+
+----------------------------------------------------------------
 -- IterateGroup — calls fn("player") + all party/raid members
 ----------------------------------------------------------------
 -- fn may return false to stop iteration early (performance optimization).
@@ -859,6 +889,70 @@ local function IterateGroup(fn)
 			end
 		end
 	end
+end
+
+----------------------------------------------------------------
+-- Group unit cache — rebuilt once per UpdateAllIcons call.
+-- Separates "who is in the group" from "does the buff scan" so that
+-- the caster-presence check is never short-circuited by the buff scan.
+-- Mirrors BuildValidUnitCache / HasCasterForBuff / CountMissingBuff
+-- from the reference BuffReminders addon's State.lua.
+----------------------------------------------------------------
+-- Each entry: { unit = string, class = string }
+local currentValidUnits = {}
+local classMaxLevels = {} -- class → max player level among group members
+
+local function BuildValidUnitCache()
+	wipe(currentValidUnits)
+	wipe(classMaxLevels)
+	local _, playerClass = UnitClass("player")
+	local inRaid = IsInRaid()
+	local groupSize = GetNumGroupMembers()
+	if groupSize == 0 then
+		-- Solo
+		currentValidUnits[1] = { unit = "player", class = playerClass }
+		classMaxLevels[playerClass] = UnitLevel("player")
+		return
+	end
+	for i = 1, groupSize do
+		local unit = inRaid and ("raid" .. i) or (i == 1 and "player" or ("party" .. (i - 1)))
+		if UnitExists(unit) then
+			local _, cls = UnitClass(unit)
+			if cls then
+				currentValidUnits[#currentValidUnits + 1] = { unit = unit, class = cls }
+				local level = UnitLevel(unit)
+				if not classMaxLevels[cls] or level > classMaxLevels[cls] then classMaxLevels[cls] = level end
+			end
+		end
+	end
+end
+
+-- Returns true if any group member of requiredClass meets the level requirement.
+local function HasCasterForBuff(requiredClass, levelRequired)
+	if not requiredClass then return true end
+	local maxLevel = classMaxLevels[requiredClass]
+	if not maxLevel then return false end
+	return not levelRequired or maxLevel >= levelRequired
+end
+
+-- Count group members who are missing buff def and benefit from it.
+-- playerOnly=true: only check the local player (non-provider receiver perspective).
+local function CountMissingBuff(def, playerOnly)
+	local _, playerClass = UnitClass("player")
+	local beneficiaries = BUFF_BENEFICIARIES[def.key]
+	local missing = 0
+	if playerOnly or #currentValidUnits <= 1 then
+		if beneficiaries and not beneficiaries[playerClass] then return 0 end
+		if not UnitIsDeadOrGhost("player") and not HasBuff("player", def) then missing = 1 end
+		return missing
+	end
+	for _, data in ipairs(currentValidUnits) do
+		if not beneficiaries or beneficiaries[data.class] then
+			local isCheckable = data.unit == "player" or (not UnitIsDeadOrGhost(data.unit) and UnitIsConnected(data.unit) and UnitIsVisible(data.unit))
+			if isCheckable and not HasBuff(data.unit, def) then missing = missing + 1 end
+		end
+	end
+	return missing
 end
 
 ----------------------------------------------------------------
@@ -940,76 +1034,50 @@ local function CheckBuff(def)
 		return true, missing
 	end
 
-	-- checkAny / default raid buff: scan the whole group.
+	-- checkAny / raid buff: use pre-built unit cache for correct caster detection.
+	-- BuildValidUnitCache() is called once per UpdateAllIcons — classMaxLevels is
+	-- fully populated before any per-buff check runs, so the caster-presence test
+	-- is never short-circuited by the buff scan (the previous single-pass approach
+	-- would early-return when the player was missing the buff, stopping iteration
+	-- before the actual caster unit was reached).
 	--
-	-- Scope logic (mirrors reference BuffReminders addon):
-	--   providerInGroup  → player is the caster class AND knows the spell
-	--                       → show if group is missing the buff (group scan)
-	--   hasCasterInGroup → any group member (incl. player) is the caster class
-	--   non-provider + hasCasterInGroup + not checkAny
-	--                       → show if PLAYER is missing the buff (receiver perspective)
-	--   checkAny targeted buffs are only shown to the caster class (providerInGroup)
-	--   no caster in group → hide entirely
-	local providerInGroup = false
-	local hasCasterInGroup = false
-	local anyHas = false -- checkAny path: true if anyone has the targeted buff
-	local allHave = true -- group buff path: false if any member is missing the buff
-	local hadGroupMembers = false
+	-- Scope:
+	--   No caster of def.class in group          → hide entirely
+	--   Player IS the caster (knows the spell)   → scan full group (provider view)
+	--   Player is NOT the caster, caster present → check player only (receiver view)
+	--   checkAny buffs                           → only shown to the provider
 
-	IterateGroup(function(unit)
-		local _, cls = UnitClass(unit)
+	if not HasCasterForBuff(def.class, def.levelRequired) then return false, false end
 
-		-- Track whether ANY unit of def.class is present (incl. player).
-		if def.class and cls == def.class then
-			hasCasterInGroup = true
-			-- Player is provider if they know the cast spell.
-			if unit == "player" then
-				local castID = def.castID or (def.spellID and def.spellID[1])
-				if not castID or IsSpellKnown(castID) then providerInGroup = true end
-			end
-		end
-
-		-- Skip dead, disconnected, or invisible (phased/OOR) units.
-		-- UnitInRange returns a secret bool — not/and/or on secret bools all throw
-		-- in WoW 12.x. UnitIsVisible is a plain bool and serves as a range proxy.
-		local isCheckable = not UnitIsDeadOrGhost(unit) and (unit == "player" or (UnitIsConnected(unit) and UnitIsVisible(unit)))
-		if isCheckable then
-			local hasBuff = HasBuff(unit, def)
-			if def.checkAny then
-				if hasBuff then anyHas = true end
-			else
-				if not hasBuff then allHave = false end
-			end
-		end
-		if unit ~= "player" then hadGroupMembers = true end
-
-		if def.checkAny and anyHas then return false end
-		if not def.checkAny and not allHave then return false end
-	end)
-
-	-- Solo fallback: when there are no group members the player's own buff is the
-	-- only relevant check (skipped above for group-wide buffs).
-	if not def.checkAny and not hadGroupMembers then
-		if not UnitIsDeadOrGhost("player") and not HasBuff("player", def) then allHave = false end
+	local isProvider = false
+	if def.class and playerClass == def.class then
+		local castID = def.castID or (def.spellID and def.spellID[1])
+		if not castID or IsSpellKnown(castID) then isProvider = true end
 	end
 
-	-- casterBuffId: check this combat-accessible buff on the player as a fallback (checkAny only).
-	if def.casterBuffId and not anyHas then
-		local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", def.casterBuffId)
-		if ok and data ~= nil then anyHas = true end
-	end
-
-	if providerInGroup then
-		-- Player is the buff provider: show based on full group scan.
-		local buffMissing = def.checkAny and not anyHas or not allHave
-		return true, buffMissing
-	elseif not def.checkAny and hasCasterInGroup then
-		-- A caster is in the group but it's not us: show if WE are missing the buff.
-		local playerMissing = not UnitIsDeadOrGhost("player") and not HasBuff("player", def)
-		return true, playerMissing
+	if def.checkAny then
+		-- checkAny (targeted group buffs): only shown to the provider.
+		if not isProvider then return false, false end
+		local anyHas = false
+		for _, data in ipairs(currentValidUnits) do
+			local isCheckable = data.unit == "player" or (not UnitIsDeadOrGhost(data.unit) and UnitIsConnected(data.unit) and UnitIsVisible(data.unit))
+			if isCheckable and HasBuff(data.unit, def) then
+				anyHas = true
+				break
+			end
+		end
+		-- casterBuffId: combat-accessible fallback (e.g. symbioticRelationship)
+		if not anyHas and def.casterBuffId then
+			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", def.casterBuffId)
+			if ok and data then anyHas = true end
+		end
+		return true, not anyHas
 	else
-		-- No relevant caster present (or checkAny and we're not the caster): hide.
-		return false, false
+		-- Raid buff: provider scans the whole group; non-provider checks only themselves.
+		-- CountMissingBuff applies BUFF_BENEFICIARIES filtering (e.g. warriors don't count
+		-- as "missing intellect", mages don't count as "missing Battle Shout").
+		local missing = CountMissingBuff(def, not isProvider)
+		return true, missing > 0
 	end
 end
 
@@ -1231,6 +1299,10 @@ local function UpdateAllIcons()
 		return
 	end
 	anchorFrame:Show()
+
+	-- Build group unit cache once per refresh so CheckBuff's caster-presence check
+	-- (HasCasterForBuff) is complete before any per-buff scan runs.
+	BuildValidUnitCache()
 
 	local buffDB = db.buffs or {}
 	local brdb = db.battleRes
