@@ -303,37 +303,17 @@ VT:RegisterSubModule({
 		end
 
 		-- ── WQ Popup ─────────────────────────────────────────────────
-		if C_QuestLog and C_QuestLog.AddWorldQuestWatch then
-			hooksecurefunc(C_QuestLog, "AddWorldQuestWatch", function(questID)
-				if IsWQPopupEnabled() then C_Timer.After(0, function() pcall(C_QuestLog.RemoveWorldQuestWatch, questID) end) end
-			end)
-		end
-		if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
-			hooksecurefunc(C_SuperTrack, "SetSuperTrackedQuestID", function(questID)
-				if IsWQPopupEnabled() and IsWorldQuest(questID) then WQStartTicker() end
-			end)
-		end
-		if C_SuperTrack and C_SuperTrack.SetSuperTrackedContent then
-			hooksecurefunc(C_SuperTrack, "SetSuperTrackedContent", function(_, id)
-				if IsWQPopupEnabled() and IsWorldQuest(id) then WQStartTicker() end
-			end)
-		end
-		if QuestUtil and QuestUtil.TrackWorldQuest then
-			hooksecurefunc(QuestUtil, "TrackWorldQuest", function(questID)
-				if IsWQPopupEnabled() then
-					WQStartTicker()
-					C_Timer.After(0, function() pcall(C_QuestLog.RemoveWorldQuestWatch, questID) end)
-				end
-			end)
-		end
-		if C_ContentTracking and C_ContentTracking.SetTrackedContent then
-			hooksecurefunc(C_ContentTracking, "SetTrackedContent", function(_, id)
-				if IsWQPopupEnabled() and IsWorldQuest(id) then
-					PurgeWQWatches()
-					WQStartTicker()
-				end
-			end)
-		end
+		-- NOTE: Do NOT use hooksecurefunc on C_QuestLog.AddWorldQuestWatch,
+		-- C_SuperTrack.SetSuperTrackedQuestID/SetSuperTrackedContent,
+		-- QuestUtil.TrackWorldQuest, or C_ContentTracking.SetTrackedContent.
+		-- These functions are called inside MapCanvas's secureexecuterange.
+		-- Any addon hook that runs inside secureexecuterange taints the
+		-- execution context, causing all subsequent protected function calls
+		-- (e.g. Button:SetPassThroughButtons) to fail with ADDON_ACTION_BLOCKED,
+		-- and C function return values to become tainted (MoneyFrame arithmetic,
+		-- UIWidget textHeight, LayoutFrame comparison errors).
+		-- The event-based approach below handles all the same triggers safely,
+		-- since event handlers fire in a separate processing pass.
 		HookWQBannerFrames()
 
 		local wqEventFrame = CreateFrame("Frame")
