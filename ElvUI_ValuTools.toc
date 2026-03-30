@@ -24,5 +24,7 @@ Modules/FriendlyNameplates.lua
 Modules/CastColors.lua
 Modules/BuffReminders.lua
 Modules/PrivateAuras.lua
+Modules/GroupInterrupts.lua
+Modules/PartyCooldowns.lua
 Modules/Tags.lua
 
