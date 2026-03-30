@@ -69,6 +69,7 @@ local TRACKED_SPELLS = {
 ----------------------------------------------------------------
 P.ValuTools.partyCooldowns = {
 	enable = false,
+	ignoreSelf = false,
 	numIcons = 3,
 	iconSize = 20,
 	gap = 2,
@@ -258,7 +259,12 @@ local function SetupAllContainers()
 	local db = GetDB()
 	if not db or not db.enable then return end
 	for _, unit in ipairs(PARTY_UNITS) do
-		SetupContainer(unit, db)
+		if unit == "player" and db.ignoreSelf then
+			local c = pcContainers[unit]
+			if c then c:Hide() end
+		else
+			SetupContainer(unit, db)
+		end
 	end
 end
 
@@ -362,6 +368,8 @@ local function InitPartyCooldowns()
 			elseif event == "GROUP_ROSTER_UPDATE" then
 				C_Timer.After(0.5, FullRebuild)
 			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+				local cdb2 = GetDB()
+				if unit == "player" and cdb2 and cdb2.ignoreSelf then return end
 				local cd = TRACKED_SPELLS[spellID]
 				if cd then
 					RecordCD(unit, spellID, cd)
@@ -420,6 +428,23 @@ VT:RegisterSubModule({
 							StopTicker()
 							HideAllContainers()
 						end
+					end,
+				},
+
+				ignoreSelf = {
+					order = 3,
+					type = "toggle",
+					name = "Ignore Self",
+					desc = "Do not show cooldown icons on your own party frame.",
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return db and db.ignoreSelf
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.ignoreSelf = v end
+						FullRebuild()
 					end,
 				},
 

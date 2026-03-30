@@ -64,6 +64,7 @@ end
 ----------------------------------------------------------------
 P.ValuTools.groupInterrupts = {
 	enable = false,
+	ignoreSelf = false,
 	iconSize = 24,
 	nameFontSize = 11,
 	gap = 4,
@@ -138,9 +139,10 @@ end
 local function ScanGroupBody()
 	wipe(giMembers)
 	wipe(giGUIDMap)
+	local db = GetDB()
 	local units = { "player", "party1", "party2", "party3", "party4" }
 	for _, unit in ipairs(units) do
-		if UnitExists(unit) then
+		if not (unit == "player" and db and db.ignoreSelf) and UnitExists(unit) then
 			local guid = UnitGUID(unit)
 			if guid and not giGUIDMap[guid] then
 				local name, realm = UnitName(unit)
@@ -537,6 +539,23 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local db = GetDB()
 						if db then db.showReady = v end
+						LayoutRows()
+					end,
+				},
+				ignoreSelf = {
+					order = 32,
+					type = "toggle",
+					name = "Ignore Self",
+					desc = "Do not show your own interrupt in the list.",
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return db and db.ignoreSelf
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.ignoreSelf = v end
+						ScanGroup()
 						LayoutRows()
 					end,
 				},
