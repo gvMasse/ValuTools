@@ -160,41 +160,41 @@ VT:RegisterSubModule({
 		-- matching the DFFriendlyNameplates approach.
 		if not (NamePlateUnitFrameMixin and TableUtil and TableUtil.TrySet) then return end
 
+		-- Named bodies avoid the closure-per-call allocation that pcall(function()…end) creates.
+		-- UpdateNameClassColor fires on every health bar update for every visible nameplate;
+		-- creating a closure there at 60+ fps causes GC pressure and FPS spikes.
+		local function OnUnitSetBody(self)
+			if self:IsPlayer() then return end
+			TableUtil.TrySet(self, "showOnlyName")
+		end
+
+		-- Only operate on forbidden (NPC) nameplates; self.name:SetTextColor is NOT safe here.
+		local function UpdateNameClassColorBody(self)
+			if self:IsPlayer() then return end
+			if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
+			if self.optionTable then TableUtil.TrySet(self.optionTable, "colorNameBySelection") end
+			if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName") end
+			if self.castBar then
+				TableUtil.TrySet(self.castBar, "showOnlyName")
+				TableUtil.TrySet(self.castBar, "widgetsOnly")
+			end
+		end
+
 		-- OnUnitSet: mark friendly NPC frames as name-only (DFF pattern).
 		if NamePlateUnitFrameMixin.OnUnitSet then
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
-				local ok, err = pcall(function()
-					if not _cachedNpcActive then return end
-					if self:IsPlayer() then return end
-					TableUtil.TrySet(self, "showOnlyName")
-				end)
+				if not _cachedNpcActive then return end
+				local ok, err = pcall(OnUnitSetBody, self)
 				if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 			end)
 		end
 
 		-- UpdateNameClassColor: apply reaction color + name-only on health/cast bars.
-		-- Only operates on forbidden nameplates (np == nil), matching DFF pattern.
-		-- self.name:SetTextColor is NOT safe here — use colorNameBySelection instead.
 		-- Uses cached _cachedNpcActive to avoid IsInInstance() on every nameplate update.
 		if NamePlateUnitFrameMixin.UpdateNameClassColor then
 			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
-				local ok, err = pcall(function()
-					if not _cachedNpcActive then return end
-					if self:IsPlayer() then return end
-					-- Only operate on forbidden (NPC) nameplates
-					if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
-					-- Reaction color (green=friendly, yellow=neutral, etc.)
-					if self.optionTable then TableUtil.TrySet(self.optionTable, "colorNameBySelection") end
-					-- Health bar: name-only
-					if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then
-						TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
-					end
-					-- Cast bar: name-only
-					if self.castBar then
-						TableUtil.TrySet(self.castBar, "showOnlyName")
-						TableUtil.TrySet(self.castBar, "widgetsOnly")
-					end
-				end)
+				if not _cachedNpcActive then return end
+				local ok, err = pcall(UpdateNameClassColorBody, self)
 				if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 			end)
 		end
