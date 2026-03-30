@@ -10,6 +10,7 @@ local hooksecurefunc = hooksecurefunc
 
 local AddPrivateAuraAnchor = C_UnitAuras and C_UnitAuras.AddPrivateAuraAnchor
 local RemovePrivateAuraAnchor = C_UnitAuras and C_UnitAuras.RemovePrivateAuraAnchor
+local GetAuraDataByIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
 local InCombatLockdown = InCombatLockdown -- luacheck: ignore 113
 
 local pendingRefresh = false
@@ -247,10 +248,10 @@ local function UpdateDispelIcons(rootFrame, unit)
 	-- dispel color of its actual aura. Regular debuffs are excluded entirely.
 	-- false entries mean "boss debuff present but not dispellable" (no icon).
 	wipe(slotDispel)
-	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+	if GetAuraDataByIndex then
 		local i = 1
 		while i <= 40 do
-			local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HARMFUL")
+			local aura = GetAuraDataByIndex(unit, i, "HARMFUL")
 			if not aura then break end
 			local isBoss = aura.isBossDebuff
 			-- issecretvalue check must come first so we never test the secret bool itself

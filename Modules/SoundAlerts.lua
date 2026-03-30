@@ -298,39 +298,37 @@ end
 ----------------------------------------------------------------
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
+local lowHPPrevIsLow = false
 
--- UnitHealth/UnitHealthMax are plain values when called directly from a clean
--- frame OnUpdate (not from inside ElvUI's oUF tainted C chain).
--- The previous curve approach taints the result because we passed our own
--- Lua-constructed curve object as a parameter to UnitHealthPercent.
+-- Named body avoids closure allocation; runs from a UNIT_HEALTH event (clean
+-- C-dispatched context so UnitHealth values are plain, never secret).
+local function LowHPCheckBody()
+	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+	if not db or not db.lowHP or not db.lowHP.enable then return end
+	if UnitIsDeadOrGhost("player") then return end
+	local hp = UnitHealth("player")
+	local maxHp = UnitHealthMax("player")
+	if not hp or not maxHp or maxHp == 0 then return end
+	-- Guard: if engine somehow returns a secret value, skip rather than throw.
+	if issecretvalue and (issecretvalue(hp) or issecretvalue(maxHp)) then return end -- luacheck: ignore 113
+	local curIsLow = (hp / maxHp * 100) < (db.lowHP.threshold or 30)
+	if curIsLow and not lowHPPrevIsLow then
+		local now = GetTime()
+		if now - lastLowHPTime >= LOW_HP_COOLDOWN then
+			lastLowHPTime = now
+			PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
+		end
+	end
+	lowHPPrevIsLow = curIsLow
+end
+
 local function SetupLowHPAlert()
-	local prevIsLow = false
-
-	local f = CreateFrame("Frame")
-	local checkTimer = 0
-	f:SetScript("OnUpdate", function(_, dt)
-		checkTimer = checkTimer + dt
-		if checkTimer < 0.5 then return end
-		checkTimer = 0
-		local ok, err = pcall(function()
-			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-			if not db or not db.lowHP or not db.lowHP.enable then return end
-			if UnitIsDeadOrGhost("player") then return end
-			local hp = UnitHealth("player")
-			local maxHp = UnitHealthMax("player")
-			if not hp or not maxHp or maxHp == 0 then return end
-			local curIsLow = (hp / maxHp * 100) < (db.lowHP.threshold or 30)
-			if curIsLow and not prevIsLow then
-				local now = GetTime()
-				if now - lastLowHPTime < LOW_HP_COOLDOWN then
-					prevIsLow = true
-					return
-				end
-				lastLowHPTime = now
-				PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
-			end
-			prevIsLow = curIsLow
-		end)
+	local ef = CreateFrame("Frame")
+	ef:RegisterUnitEvent("UNIT_HEALTH", "player")
+	ef:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
+	ef:SetScript("OnEvent", function(_, _, unit)
+		if unit ~= "player" then return end
+		local ok, err = pcall(LowHPCheckBody)
 		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
 end

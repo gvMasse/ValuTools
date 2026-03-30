@@ -21,6 +21,7 @@ Modules/SoundAlerts.lua
 Modules/BossModTweaks.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
+Modules/CastColors.lua
 Modules/BuffReminders.lua
 Modules/PrivateAuras.lua
 Modules/Tags.lua
