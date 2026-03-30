@@ -233,6 +233,9 @@ end
 ----------------------------------------------------------------
 -- Dispel type icon overlay (small corner indicator, colored square)
 ----------------------------------------------------------------
+-- Reused table — avoids a per-call allocation on every UNIT_AURA event.
+local slotDispel = {}
+
 -- Scan unit's harmful auras and update each slot's dispel icon.
 -- Uses a solid-color square keyed on dispel type — reliable across patches.
 local function UpdateDispelIcons(rootFrame, unit)
@@ -243,7 +246,7 @@ local function UpdateDispelIcons(rootFrame, unit)
 	-- which are boss debuffs. We match that ordering here so slot N gets the
 	-- dispel color of its actual aura. Regular debuffs are excluded entirely.
 	-- false entries mean "boss debuff present but not dispellable" (no icon).
-	local slotDispel = {}
+	wipe(slotDispel)
 	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
 		local i = 1
 		while i <= 40 do
@@ -377,6 +380,25 @@ local function SafeRefreshAll()
 	if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
 end
 
+-- Named event body — avoids the closure allocation that pcall(function()…end) creates.
+-- UNIT_AURA fires for every unit every time any aura changes; the closure overhead adds up.
+local function OnEventBody(event, unit)
+	if event == "PLAYER_REGEN_ENABLED" then
+		if pendingRefresh then SafeRefreshAll() end
+	elseif event == "UNIT_AURA" then
+		local pdb = GetPlayerDB()
+		if pdb and pdb.enabled and unit == "player" then UpdateDispelIcons(playerFrame, "player") end
+		local tdb = GetTankDB()
+		if tdb and tdb.enabled then
+			for i, tankUnit in ipairs(currentTankUnits) do
+				if unit == tankUnit then UpdateDispelIcons(tankRowFrames[i], tankUnit) end
+			end
+		end
+	else
+		RefreshTank()
+	end
+end
+
 ----------------------------------------------------------------
 -- Registration
 ----------------------------------------------------------------
@@ -410,22 +432,7 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("UNIT_AURA")
 		ef:RegisterEvent("PLAYER_REGEN_ENABLED")
 		ef:SetScript("OnEvent", function(_, event, unit)
-			local ok, err = pcall(function()
-				if event == "PLAYER_REGEN_ENABLED" then
-					if pendingRefresh then SafeRefreshAll() end
-				elseif event == "UNIT_AURA" then
-					local pdb = GetPlayerDB()
-					if pdb and pdb.enabled and unit == "player" then UpdateDispelIcons(playerFrame, "player") end
-					local tdb = GetTankDB()
-					if tdb and tdb.enabled then
-						for i, tankUnit in ipairs(currentTankUnits) do
-							if unit == tankUnit then UpdateDispelIcons(tankRowFrames[i], tankUnit) end
-						end
-					end
-				else
-					RefreshTank()
-				end
-			end)
+			local ok, err = pcall(OnEventBody, event, unit)
 			if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
 		end)
 
