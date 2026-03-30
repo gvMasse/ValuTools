@@ -1,0 +1,546 @@
+local E, L, V, P, G = unpack(ElvUI)
+local VT = E:GetModule("ValuTools")
+
+----------------------------------------------------------------
+-- Interrupt database: specID → {spellID, baseCooldown}
+-- Specs without a dedicated interrupt spell are omitted.
+----------------------------------------------------------------
+local INTERRUPT_DATA = {
+	-- Death Knight (Unholy=250, Frost=251, Blood=252) — Mind Freeze
+	[250] = { 47528, 12 },
+	[251] = { 47528, 12 },
+	[252] = { 47528, 12 },
+	-- Demon Hunter (Havoc=577, Vengeance=581, Aldrachi Reaver=1480) — Consume Magic
+	[577] = { 183752, 15 },
+	[581] = { 183752, 15 },
+	[1480] = { 183752, 15 },
+	-- Druid (Feral=103, Guardian=104) — Skull Bash
+	[103] = { 106839, 15 },
+	[104] = { 106839, 15 },
+	-- Evoker (Devastation=1467, Augmentation=1473) — Quell
+	[1467] = { 351338, 20 },
+	[1473] = { 351338, 18 },
+	-- Hunter (BM=253, MM=254 — Counter Shot; Survival=255 — Intimidation)
+	[253] = { 147362, 24 },
+	[254] = { 147362, 24 },
+	[255] = { 187707, 15 },
+	-- Mage (Arcane=62, Fire=63, Frost=64) — Counterspell
+	[62] = { 2139, 20 },
+	[63] = { 2139, 20 },
+	[64] = { 2139, 20 },
+	-- Monk (Brewmaster=268, Windwalker=269) — Spear Hand Strike
+	[268] = { 116705, 15 },
+	[269] = { 116705, 15 },
+	-- Paladin (Protection=66, Retribution=70) — Rebuke
+	[66] = { 96231, 15 },
+	[70] = { 96231, 15 },
+	-- Priest (Shadow=258) — Silence
+	[258] = { 15487, 30 },
+	-- Rogue (Assassination=259, Outlaw=260, Subtlety=261) — Kick
+	[259] = { 1766, 15 },
+	[260] = { 1766, 15 },
+	[261] = { 1766, 15 },
+	-- Shaman (Elemental=262, Enhancement=263) — Wind Shear
+	[262] = { 57994, 12 },
+	[263] = { 57994, 12 },
+	-- Warlock (Affliction=265, Demonology=266, Destruction=267) — Spell Lock
+	[265] = { 19647, 24 },
+	[266] = { 19647, 24 },
+	[267] = { 19647, 24 },
+	-- Warrior (Arms=71, Fury=72, Protection=73) — Pummel
+	[71] = { 6552, 15 },
+	[72] = { 6552, 15 },
+	[73] = { 6552, 15 },
+}
+
+-- Reverse map: spellID → baseCooldown for fast CLUE lookup
+local ALL_INTERRUPT_SPELLS = {}
+for _, v in pairs(INTERRUPT_DATA) do
+	ALL_INTERRUPT_SPELLS[v[1]] = v[2]
+end
+
+----------------------------------------------------------------
+-- Defaults
+----------------------------------------------------------------
+P.ValuTools.groupInterrupts = {
+	enable = false,
+	iconSize = 24,
+	nameFontSize = 11,
+	gap = 4,
+	direction = "DOWN",
+	showReady = true,
+	showTimer = true,
+	rowWidth = 160,
+}
+
+----------------------------------------------------------------
+-- Module state
+----------------------------------------------------------------
+local giAnchor -- mover target frame
+local giRows = {} -- pool of row frames
+-- giMembers: array of {guid,unit,name,classFile,spellID,baseCooldown,iconID,startTime}
+local giMembers = {}
+local giGUIDMap = {} -- guid → member table
+local giTicker
+
+local GetSpecIDForUnit = C_SpecializationInfo and C_SpecializationInfo.GetSpecIDForUnit -- luacheck: ignore 113
+
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.groupInterrupts end
+
+local function IsEnabled()
+	local db = GetDB()
+	return db and db.enable
+end
+
+----------------------------------------------------------------
+-- Row frame pool
+----------------------------------------------------------------
+local function CreateRow(parent)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetHeight(24)
+
+	local iconF = CreateFrame("Frame", nil, f)
+	iconF:SetSize(24, 24)
+	iconF:SetPoint("LEFT", f, "LEFT", 0, 0)
+	f.vtIconF = iconF
+
+	local border = iconF:CreateTexture(nil, "BACKGROUND")
+	border:SetColorTexture(0, 0, 0, 1)
+	border:SetPoint("TOPLEFT", iconF, "TOPLEFT", -1, 1)
+	border:SetPoint("BOTTOMRIGHT", iconF, "BOTTOMRIGHT", 1, -1)
+
+	local tex = iconF:CreateTexture(nil, "ARTWORK")
+	tex:SetAllPoints(iconF)
+	tex:SetTexCoord(unpack(E.TexCoords))
+	f.vtIconTex = tex
+
+	local cd = CreateFrame("Cooldown", nil, iconF, "CooldownFrameTemplate")
+	cd:SetAllPoints(iconF)
+	cd:SetDrawSwipe(true)
+	cd:SetDrawEdge(false)
+	cd:SetDrawBling(false)
+	cd:SetHideCountdownNumbers(false)
+	f.vtCD = cd
+
+	local nameFS = f:CreateFontString(nil, "OVERLAY")
+	nameFS:SetFont(E.media.normFont, 11, "OUTLINE")
+	nameFS:SetJustifyH("LEFT")
+	nameFS:SetPoint("LEFT", iconF, "RIGHT", 4, 0)
+	f.vtNameFS = nameFS
+
+	f:Hide()
+	return f
+end
+
+----------------------------------------------------------------
+-- Scan group members
+----------------------------------------------------------------
+local function ScanGroupBody()
+	wipe(giMembers)
+	wipe(giGUIDMap)
+	local units = { "player", "party1", "party2", "party3", "party4" }
+	for _, unit in ipairs(units) do
+		if UnitExists(unit) then
+			local guid = UnitGUID(unit)
+			if guid and not giGUIDMap[guid] then
+				local name, realm = UnitName(unit)
+				if realm and realm ~= "" then name = (name or "?") .. "-" .. realm end
+				local _, classFile = UnitClass(unit)
+				local spellID, baseCooldown, iconID
+				if GetSpecIDForUnit then
+					local ok, specID = pcall(GetSpecIDForUnit, unit)
+					if ok and specID then
+						local d = INTERRUPT_DATA[specID]
+						if d then
+							spellID, baseCooldown = d[1], d[2]
+							if C_Spell and C_Spell.GetSpellInfo then
+								local ok2, si = pcall(C_Spell.GetSpellInfo, spellID)
+								if ok2 and si then iconID = si.iconID end
+							end
+						end
+					end
+				end
+				if spellID then
+					local md = {
+						guid = guid,
+						unit = unit,
+						name = name or "?",
+						classFile = classFile,
+						spellID = spellID,
+						baseCooldown = baseCooldown,
+						iconID = iconID,
+						startTime = 0,
+					}
+					giMembers[#giMembers + 1] = md
+					giGUIDMap[guid] = md
+				end
+			end
+		end
+	end
+end
+
+local function ScanGroup()
+	local ok, err = pcall(ScanGroupBody)
+	if not ok then E:Print("|cffff0000ValuTools GI ScanGroup:|r " .. tostring(err)) end
+end
+
+----------------------------------------------------------------
+-- Sort: ready first, then by shortest remaining CD
+----------------------------------------------------------------
+local function SortMembers()
+	local now = GetTime()
+	table.sort(giMembers, function(a, b)
+		local aR = a.startTime > 0 and math.max(0, a.startTime + a.baseCooldown - now) or 0
+		local bR = b.startTime > 0 and math.max(0, b.startTime + b.baseCooldown - now) or 0
+		if (aR == 0) ~= (bR == 0) then return aR == 0 end
+		return aR < bR
+	end)
+end
+
+----------------------------------------------------------------
+-- Layout rows
+----------------------------------------------------------------
+local function LayoutRowsBody()
+	if not giAnchor then return end
+	local db = GetDB()
+	if not db then return end
+
+	if not IsEnabled() then
+		giAnchor:Hide()
+		for _, row in ipairs(giRows) do
+			row:Hide()
+		end
+		return
+	end
+
+	SortMembers()
+
+	local sz = math.max(8, db.iconSize or 24)
+	local gap = math.max(0, db.gap or 4)
+	local dir = db.direction or "DOWN"
+	local fsz = math.max(6, db.nameFontSize or 11)
+	local rw = math.max(60, db.rowWidth or 160)
+	local now = GetTime()
+	local prev = nil
+	local shown = 0
+
+	for i, md in ipairs(giMembers) do
+		local remain = md.startTime > 0 and math.max(0, md.startTime + md.baseCooldown - now) or 0
+		local isReady = remain == 0
+
+		if not db.showReady and isReady then
+			if giRows[i] then giRows[i]:Hide() end
+		else
+			if not giRows[i] then giRows[i] = CreateRow(giAnchor) end
+			local row = giRows[i]
+
+			row:SetHeight(sz)
+			row:SetWidth(rw)
+			row.vtIconF:SetSize(sz, sz)
+
+			if md.iconID then row.vtIconTex:SetTexture(md.iconID) end
+
+			if isReady then
+				row.vtIconTex:SetVertexColor(1, 1, 1, 1)
+				row.vtCD:SetCooldown(0, 0)
+			else
+				row.vtIconTex:SetVertexColor(0.4, 0.4, 0.4, 1)
+				row.vtCD:SetHideCountdownNumbers(not db.showTimer)
+				row.vtCD:SetCooldown(md.startTime, md.baseCooldown)
+			end
+
+			local cc = _G.RAID_CLASS_COLORS and md.classFile and _G.RAID_CLASS_COLORS[md.classFile]
+			row.vtNameFS:SetFont(E.media.normFont, fsz, "OUTLINE")
+			if cc then
+				row.vtNameFS:SetTextColor(cc.r, cc.g, cc.b, 1)
+			else
+				row.vtNameFS:SetTextColor(1, 1, 1, 1)
+			end
+			row.vtNameFS:SetText(md.name)
+			row.vtNameFS:SetWidth(math.max(20, rw - sz - 8))
+
+			row:ClearAllPoints()
+			if not prev then
+				if dir == "DOWN" then
+					row:SetPoint("TOPLEFT", giAnchor, "TOPLEFT", 0, 0)
+				else
+					row:SetPoint("BOTTOMLEFT", giAnchor, "BOTTOMLEFT", 0, 0)
+				end
+			else
+				if dir == "DOWN" then
+					row:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -gap)
+				else
+					row:SetPoint("BOTTOMLEFT", prev, "TOPLEFT", 0, gap)
+				end
+			end
+
+			row:Show()
+			prev = row
+			shown = shown + 1
+		end
+	end
+
+	for i = shown + 1, #giRows do
+		if giRows[i] then giRows[i]:Hide() end
+	end
+
+	local totalH = shown > 0 and (shown * sz + math.max(0, shown - 1) * gap) or sz
+	giAnchor:SetSize(rw, totalH)
+	giAnchor:Show()
+end
+
+local function LayoutRows()
+	local ok, err = pcall(LayoutRowsBody)
+	if not ok then E:Print("|cffff0000ValuTools GI Layout:|r " .. tostring(err)) end
+end
+
+----------------------------------------------------------------
+-- CLUE handler
+----------------------------------------------------------------
+local function CLUEBody()
+	local _, subevent, _, srcGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+	if subevent ~= "SPELL_CAST_SUCCESS" then return end
+	local cd = ALL_INTERRUPT_SPELLS[spellID]
+	if not cd then return end
+	local md = giGUIDMap[srcGUID]
+	if not md then return end
+	md.startTime = GetTime()
+	md.baseCooldown = cd
+	LayoutRows()
+end
+
+----------------------------------------------------------------
+-- Ticker
+----------------------------------------------------------------
+local function StartTicker()
+	if giTicker then return end
+	giTicker = C_Timer.NewTicker(0.5, function()
+		if IsEnabled() then LayoutRows() end
+	end)
+end
+
+local function StopTicker()
+	if giTicker then
+		giTicker:Cancel()
+		giTicker = nil
+	end
+end
+
+----------------------------------------------------------------
+-- Initialize
+----------------------------------------------------------------
+local function InitGroupInterrupts()
+	local db = GetDB()
+	if not db then return end
+
+	giAnchor = CreateFrame("Frame", "VT_GroupInterruptsAnchor", E.UIParent)
+	giAnchor:SetSize(160, 24)
+	giAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 300, 0)
+	giAnchor:Hide()
+
+	E:CreateMover(giAnchor, "VTGroupInterruptsMover", "ValuTools: Group Interrupts", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+
+	local ef = CreateFrame("Frame")
+	ef:RegisterEvent("PLAYER_LOGIN")
+	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
+	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+	ef:SetScript("OnEvent", function(_, event)
+		local ok, err = pcall(function()
+			if event == "PLAYER_LOGIN" then
+				C_Timer.After(2, function()
+					ScanGroup()
+					LayoutRows()
+				end)
+			elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_SPECIALIZATION_CHANGED" then
+				C_Timer.After(0.5, function()
+					ScanGroup()
+					LayoutRows()
+				end)
+			elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+				CLUEBody()
+			end
+		end)
+		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+	end)
+
+	if db.enable then StartTicker() end
+end
+
+----------------------------------------------------------------
+-- Options
+----------------------------------------------------------------
+VT:RegisterSubModule({
+	init = InitGroupInterrupts,
+
+	options = function(args)
+		local function isDisabled() return not IsEnabled() end
+
+		args.groupInterrupts = {
+			order = 70,
+			type = "group",
+			name = "Group Interrupts",
+			args = {
+				header = { order = 0, type = "header", name = "Group Interrupts" },
+				desc = {
+					order = 1,
+					type = "description",
+					name = "Shows interrupt spell cooldowns for all group members. "
+						.. "One row per member: icon (grey = on CD, colored = ready) + player name.\n",
+					fontSize = "small",
+				},
+				enable = {
+					order = 2,
+					type = "toggle",
+					name = "Enable",
+					get = function()
+						local db = GetDB()
+						return db and db.enable
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if not db then return end
+						db.enable = v
+						if v then
+							StartTicker()
+							ScanGroup()
+							LayoutRows()
+						else
+							StopTicker()
+							if giAnchor then giAnchor:Hide() end
+							for _, row in ipairs(giRows) do
+								row:Hide()
+							end
+						end
+					end,
+				},
+
+				secLayout = { order = 9, type = "header", name = "Layout" },
+				direction = {
+					order = 10,
+					type = "select",
+					name = "Growth Direction",
+					values = { DOWN = "Down", UP = "Up" },
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return (db and db.direction) or "DOWN"
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.direction = v end
+						LayoutRows()
+					end,
+				},
+				gap = {
+					order = 11,
+					type = "range",
+					name = "Row Gap",
+					min = 0,
+					max = 20,
+					step = 0.1,
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return (db and db.gap) or 4
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.gap = v end
+						LayoutRows()
+					end,
+				},
+				rowWidth = {
+					order = 12,
+					type = "range",
+					name = "Row Width",
+					min = 60,
+					max = 400,
+					step = 1,
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return (db and db.rowWidth) or 160
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.rowWidth = v end
+						LayoutRows()
+					end,
+				},
+
+				secIcons = { order = 19, type = "header", name = "Icon" },
+				iconSize = {
+					order = 20,
+					type = "range",
+					name = "Icon Size",
+					min = 8,
+					max = 60,
+					step = 0.1,
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return (db and db.iconSize) or 24
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.iconSize = v end
+						LayoutRows()
+					end,
+				},
+				showTimer = {
+					order = 21,
+					type = "toggle",
+					name = "Show Cooldown Timer",
+					desc = "Show countdown numbers on the icon when on cooldown.",
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return db and db.showTimer
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.showTimer = v end
+						LayoutRows()
+					end,
+				},
+
+				secText = { order = 29, type = "header", name = "Text" },
+				nameFontSize = {
+					order = 30,
+					type = "range",
+					name = "Name Font Size",
+					min = 6,
+					max = 24,
+					step = 1,
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return (db and db.nameFontSize) or 11
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.nameFontSize = v end
+						LayoutRows()
+					end,
+				},
+				showReady = {
+					order = 31,
+					type = "toggle",
+					name = "Show When Ready",
+					desc = "Keep rows visible when an interrupt is off cooldown.",
+					disabled = isDisabled,
+					get = function()
+						local db = GetDB()
+						return db and db.showReady
+					end,
+					set = function(_, v)
+						local db = GetDB()
+						if db then db.showReady = v end
+						LayoutRows()
+					end,
+				},
+			},
+		}
+	end,
+})
