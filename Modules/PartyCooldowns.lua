@@ -299,17 +299,10 @@ end
 
 ----------------------------------------------------------------
 -- Spell cast handler (UNIT_SPELLCAST_SUCCEEDED replaces blocked CLUE in 12.x)
--- spellID from UNIT_SPELLCAST_SUCCEEDED is a secret value in 12.x — cannot
--- be used as a table index directly. Pass through C_Spell.GetSpellInfo to
--- obtain a fresh plain spellID from the Blizzard C layer.
+-- RegisterUnitEvent for friendly party tokens gives plain (non-secret) spellIDs.
 ----------------------------------------------------------------
-local function SpellCastBody(unit, secretSpellID)
+local function SpellCastBody(unit, spellID)
 	if not PARTY_UNIT_SET[unit] then return end
-	if not (C_Spell and C_Spell.GetSpellInfo) then return end
-	local ok, si = pcall(C_Spell.GetSpellInfo, secretSpellID)
-	if not ok or not si then return end
-	local spellID = si.spellID -- plain value from Blizzard C function
-	if not spellID then return end
 	local db = GetDB()
 	if not db then return end
 	if unit == "player" and db.ignoreSelf then return end
@@ -408,8 +401,9 @@ do
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	-- COMBAT_LOG_EVENT_UNFILTERED is blocked in WoW 12.x (Midnight).
-	-- Use UNIT_SPELLCAST_SUCCEEDED instead — fires (unit, castGUID, spellID).
-	ef:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+	-- Use UNIT_SPELLCAST_SUCCEEDED registered per unit token — friendly party
+	-- tokens yield plain (non-secret) spellIDs, matching MiniCC pattern.
+	ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "party1", "party2", "party3", "party4")
 	ef:SetScript("OnEvent", function(_, event, a1, _, a3)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
