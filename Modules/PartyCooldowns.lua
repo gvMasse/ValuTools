@@ -298,19 +298,43 @@ local function HideAllContainers()
 end
 
 ----------------------------------------------------------------
--- Spell cast handler (UNIT_SPELLCAST_SUCCEEDED replaces blocked CLUE in 12.x)
--- RegisterUnitEvent for friendly party tokens gives plain (non-secret) spellIDs.
+-- Spell cast handler — player only (spellID is plain for local events).
+-- Party member spellID is secret in 12.x; detected via UNIT_AURA instead.
 ----------------------------------------------------------------
 local function SpellCastBody(unit, spellID)
-	if not PARTY_UNIT_SET[unit] then return end
+	if not IsEnabled() then return end
+	if unit ~= "player" then return end -- party members handled by AuraBody
 	local db = GetDB()
 	if not db then return end
-	if unit == "player" and db.ignoreSelf then return end
+	if db.ignoreSelf then return end
 	local cd = TRACKED_SPELLS[spellID]
 	if not cd then return end
 	RecordCD(unit, spellID, cd)
 	local container = pcContainers[unit]
 	if container and container:IsShown() then RefreshContainerSlots(unit, db) end
+end
+
+-- Aura-based detection for party members.
+-- When a tracked defensive buff appears on a party unit, record the CD.
+-- aura.spellId from updateInfo may be secret for some spells; guard with issecretvalue.
+local function AuraBody(unit, updateInfo)
+	if not IsEnabled() then return end
+	if not PARTY_UNIT_SET[unit] then return end
+	if unit == "player" then return end -- player handled by SpellCastBody
+	local db = GetDB()
+	if not db then return end
+	if not updateInfo or not updateInfo.addedAuras then return end
+	for _, aura in ipairs(updateInfo.addedAuras) do
+		local sid = aura.spellId
+		if sid and not (issecretvalue and issecretvalue(sid)) then -- luacheck: ignore 113
+			local cd = TRACKED_SPELLS[sid]
+			if cd then
+				RecordCD(unit, sid, cd)
+				local container = pcContainers[unit]
+				if container and container:IsShown() then RefreshContainerSlots(unit, db) end
+			end
+		end
+	end
 end
 
 ----------------------------------------------------------------
@@ -400,18 +424,20 @@ do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-	-- COMBAT_LOG_EVENT_UNFILTERED is blocked in WoW 12.x (Midnight).
-	-- Use UNIT_SPELLCAST_SUCCEEDED registered per unit token — friendly party
-	-- tokens yield plain (non-secret) spellIDs, matching MiniCC pattern.
-	ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "party1", "party2", "party3", "party4")
-	ef:SetScript("OnEvent", function(_, event, a1, _, a3)
+	-- Player: spellID is plain (local event, unencrypted) — detect via UNIT_SPELLCAST_SUCCEEDED.
+	ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+	-- Party members: spellID is secret in 12.x — detect defensive buffs via UNIT_AURA instead.
+	ef:RegisterUnitEvent("UNIT_AURA", "party1", "party2", "party3", "party4")
+	ef:SetScript("OnEvent", function(_, event, a1, a2, a3)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(1, FullRebuild)
 			elseif event == "GROUP_ROSTER_UPDATE" then
 				C_Timer.After(0.5, FullRebuild)
 			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-				SpellCastBody(a1, a3) -- a1=unit, a3=spellID
+				SpellCastBody(a1, a3) -- a1=unit, a3=spellID (plain for player)
+			elseif event == "UNIT_AURA" then
+				AuraBody(a1, a2) -- a1=unit, a2=updateInfo
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
