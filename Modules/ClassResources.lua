@@ -883,11 +883,11 @@ UpdateMonkStagger = function()
 		return
 	end
 	if db.showTick and container.tickText then
-		container.tickText:SetText(FormatShortNumber(stagger))
+		container.tickText:SetText(FormatShortNumber(stagger / 10))
 		container.tickText:Show()
 	end
 	if db.showPct and container.pctText then
-		container.pctText:SetText(string.format("%.1f%%", stagger / maxHP * 100))
+		container.pctText:SetText(string.format("%.1f", stagger / maxHP * 100))
 		container.pctText:Show()
 	end
 end
