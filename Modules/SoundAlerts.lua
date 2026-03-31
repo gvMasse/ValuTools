@@ -300,8 +300,8 @@ local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
 
--- Named body avoids closure allocation; runs from a UNIT_HEALTH event (clean
--- C-dispatched context so UnitHealth values are plain, never secret).
+-- Named body avoids closure allocation; runs from a UNIT_HEALTH_FREQUENT event
+-- (more reliable than UNIT_HEALTH in 12.x; C-dispatched so values are plain).
 local function LowHPCheckBody()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	if not db or not db.lowHP or not db.lowHP.enable then return end
@@ -322,9 +322,10 @@ local function LowHPCheckBody()
 	lowHPPrevIsLow = curIsLow
 end
 
-local function SetupLowHPAlert()
+-- Event frame at file-load scope so RegisterUnitEvent runs in a clean context.
+do
 	local ef = CreateFrame("Frame")
-	ef:RegisterUnitEvent("UNIT_HEALTH", "player")
+	ef:RegisterUnitEvent("UNIT_HEALTH_FREQUENT", "player")
 	ef:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
 	ef:SetScript("OnEvent", function(_, _, unit)
 		if unit ~= "player" then return end
@@ -332,6 +333,8 @@ local function SetupLowHPAlert()
 		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
 end
+
+local function SetupLowHPAlert() end -- registration moved to file-load scope above
 
 ----------------------------------------------------------------
 -- Register

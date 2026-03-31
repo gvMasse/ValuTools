@@ -360,12 +360,10 @@ do
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-	-- COMBAT_LOG_EVENT_UNFILTERED is protected at file-load time; register it inside
-	-- the PLAYER_LOGIN handler where the execution context is clean (post-login).
+	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
-				ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 				C_Timer.After(2, function()
 					ScanGroup()
 					LayoutRows()
