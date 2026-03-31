@@ -849,11 +849,32 @@ SlashCmdList["VTGI"] = function()
 	local db = E.db.ValuTools and E.db.ValuTools.groupInterrupts
 	print("  db.enable=" .. tostring(db and db.enable))
 	local anchor = _G["VT_GroupInterruptsAnchor"]
-	print("  anchor=" .. tostring(anchor ~= nil) .. (anchor and (" shown=" .. tostring(anchor:IsShown())) or ""))
+	if anchor then
+		local point, _, rpoint, x, y = anchor:GetPoint()
+		local w, h = anchor:GetSize()
+		print(
+			string.format(
+				"  anchor shown=%s size=%.0fx%.0f point=%s rpoint=%s x=%.0f y=%.0f",
+				tostring(anchor:IsShown()),
+				w,
+				h,
+				tostring(point),
+				tostring(rpoint),
+				x or 0,
+				y or 0
+			)
+		)
+	else
+		print("  anchor=nil (init not called?)")
+	end
 	local isRaid = IsInRaid() -- luacheck: ignore 113
 	local isParty = _G.IsInGroup and _G.IsInGroup() -- luacheck: ignore 113
 	print("  IsInRaid=" .. tostring(isRaid) .. " IsInGroup=" .. tostring(isParty))
-	local units = { "player", "party1", "party2", "party3", "party4" }
+	-- Player spec via correct 12.x API
+	local playerIdx = _G.GetSpecialization and _G.GetSpecialization() -- luacheck: ignore 113
+	local playerSpecID = playerIdx and _G.GetSpecializationInfo and _G.GetSpecializationInfo(playerIdx) -- luacheck: ignore 113
+	print("  player GetSpecialization idx=" .. tostring(playerIdx) .. " specID=" .. tostring(playerSpecID))
+	local units = { "party1", "party2", "party3", "party4" }
 	local CSI = _G.C_SpecializationInfo -- luacheck: ignore 113
 	for _, unit in ipairs(units) do
 		if UnitExists(unit) then
@@ -863,7 +884,7 @@ SlashCmdList["VTGI"] = function()
 				local ok, sid = pcall(CSI.GetSpecIDForUnit, unit)
 				specID = ok and sid or ("err:" .. tostring(sid))
 			end
-			print(string.format("  unit=%s name=%s specID=%s", unit, name, tostring(specID)))
+			print(string.format("  unit=%s name=%s GetSpecIDForUnit=%s", unit, name, tostring(specID)))
 		end
 	end
 end
@@ -876,11 +897,22 @@ SlashCmdList["VTPC"] = function()
 	print("=== VT PartyCooldowns Debug ===")
 	local db = E.db.ValuTools and E.db.ValuTools.partyCooldowns
 	print("  db.enable=" .. tostring(db and db.enable))
-	local units = { "player", "party1", "party2", "party3", "party4" }
+	-- Check direct global names
 	local frameNames = { player = "ElvUF_Player", party1 = "ElvUF_Party1", party2 = "ElvUF_Party2", party3 = "ElvUF_Party3", party4 = "ElvUF_Party4" }
+	local units = { "player", "party1", "party2", "party3", "party4" }
 	for _, unit in ipairs(units) do
 		local pf = _G[frameNames[unit]]
-		print(string.format("  %s: partyFrame=%s unitExists=%s", unit, tostring(pf ~= nil), tostring(UnitExists(unit))))
+		print(string.format("  %s: direct=%s unitExists=%s", unit, tostring(pf ~= nil), tostring(UnitExists(unit))))
+	end
+	-- Check ElvUF_PartyGroup1 children
+	local header = _G["ElvUF_PartyGroup1"]
+	print("  ElvUF_PartyGroup1=" .. tostring(header ~= nil))
+	if header then
+		for i = 1, 5 do
+			local child = header:GetAttribute("child" .. i)
+			local childUnit = child and child:GetAttribute("unit")
+			print(string.format("    child%d=%s unit=%s", i, tostring(child ~= nil), tostring(childUnit)))
+		end
 	end
 end
 
