@@ -391,11 +391,10 @@ do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-	-- COMBAT_LOG_EVENT_UNFILTERED is protected at file-load time; register inside PLAYER_LOGIN.
+	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
-				ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 				RebuildGUIDMap()
 				C_Timer.After(1, FullRebuild)
 			elseif event == "GROUP_ROSTER_UPDATE" then
