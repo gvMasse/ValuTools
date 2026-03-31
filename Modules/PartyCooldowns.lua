@@ -239,7 +239,8 @@ end
 ----------------------------------------------------------------
 -- Locate the ElvUI unit frame for a given unit token.
 -- Direct globals (ElvUF_Party1 etc.) work in some builds; fall back to
--- iterating ElvUF_PartyGroup1 children via GetAttribute (ElvUI 15.x pattern).
+-- iterating ElvUF_Party children via GetAttribute (ElvUI 15.x pattern).
+-- Note: ElvUI party group header is named 'ElvUF_Party', NOT 'ElvUF_PartyGroup1'.
 ----------------------------------------------------------------
 local function FindPartyFrame(unit)
 	local name = PARTY_FRAME_NAMES[unit]
@@ -247,7 +248,7 @@ local function FindPartyFrame(unit)
 		local f = _G[name]
 		if f then return f end
 	end
-	local header = _G["ElvUF_PartyGroup1"]
+	local header = _G["ElvUF_Party"]
 	if not header then return nil end
 	for i = 1, 5 do
 		local child = header:GetAttribute("child" .. i)

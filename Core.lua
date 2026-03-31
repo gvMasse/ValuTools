@@ -904,9 +904,9 @@ SlashCmdList["VTPC"] = function()
 		local pf = _G[frameNames[unit]]
 		print(string.format("  %s: direct=%s unitExists=%s", unit, tostring(pf ~= nil), tostring(UnitExists(unit))))
 	end
-	-- Check ElvUF_PartyGroup1 children
-	local header = _G["ElvUF_PartyGroup1"]
-	print("  ElvUF_PartyGroup1=" .. tostring(header ~= nil))
+	-- Check ElvUF_Party children (correct header name)
+	local header = _G["ElvUF_Party"]
+	print("  ElvUF_Party=" .. tostring(header ~= nil))
 	if header then
 		for i = 1, 5 do
 			local child = header:GetAttribute("child" .. i)
