@@ -376,13 +376,22 @@ local function StopTicker()
 end
 
 ----------------------------------------------------------------
--- Initialize
+-- Initialize (UI only — event registration is at file-load scope below)
 ----------------------------------------------------------------
 local function InitPartyCooldowns()
 	local db = GetDB()
 	if not db then return end
+	if db.enable then StartTicker() end
+end
 
+----------------------------------------------------------------
+-- Event frame — created at FILE-LOAD SCOPE (same reasoning as GroupInterrupts).
+----------------------------------------------------------------
+do
 	local ef = CreateFrame("Frame")
+	ef:RegisterEvent("PLAYER_LOGIN")
+	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
+	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
@@ -397,20 +406,6 @@ local function InitPartyCooldowns()
 		end)
 		if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
 	end)
-
-	-- Defer RegisterEvent to avoid ADDON_ACTION_FORBIDDEN (protected init context).
-	-- Use CLUE instead of RegisterUnitEvent (RegisterUnitEvent is a protected API).
-	C_Timer.After(0, function()
-		ef:RegisterEvent("PLAYER_LOGIN")
-		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-		ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-		RebuildGUIDMap()
-		if IsLoggedIn() then -- luacheck: ignore 113
-			C_Timer.After(1, FullRebuild)
-		end
-	end)
-
-	if db.enable then StartTicker() end
 end
 
 ----------------------------------------------------------------
