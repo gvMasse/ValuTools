@@ -841,6 +841,50 @@ SlashCmdList["VTCDM2"] = function()
 end
 
 ----------------------------------------------------------------
+-- Debug: Group Interrupts state
+----------------------------------------------------------------
+SLASH_VTGI1 = "/vtgi" -- luacheck: ignore 111
+SlashCmdList["VTGI"] = function()
+	print("=== VT GroupInterrupts Debug ===")
+	local db = E.db.ValuTools and E.db.ValuTools.groupInterrupts
+	print("  db.enable=" .. tostring(db and db.enable))
+	local anchor = _G["VT_GroupInterruptsAnchor"]
+	print("  anchor=" .. tostring(anchor ~= nil) .. (anchor and (" shown=" .. tostring(anchor:IsShown())) or ""))
+	local isRaid = IsInRaid() -- luacheck: ignore 113
+	local isParty = _G.IsInGroup and _G.IsInGroup() -- luacheck: ignore 113
+	print("  IsInRaid=" .. tostring(isRaid) .. " IsInGroup=" .. tostring(isParty))
+	local units = { "player", "party1", "party2", "party3", "party4" }
+	local CSI = _G.C_SpecializationInfo -- luacheck: ignore 113
+	for _, unit in ipairs(units) do
+		if UnitExists(unit) then
+			local name = UnitName(unit) or "?"
+			local specID
+			if CSI and CSI.GetSpecIDForUnit then
+				local ok, sid = pcall(CSI.GetSpecIDForUnit, unit)
+				specID = ok and sid or ("err:" .. tostring(sid))
+			end
+			print(string.format("  unit=%s name=%s specID=%s", unit, name, tostring(specID)))
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- Debug: Party Cooldowns state
+----------------------------------------------------------------
+SLASH_VTPC1 = "/vtpc" -- luacheck: ignore 111
+SlashCmdList["VTPC"] = function()
+	print("=== VT PartyCooldowns Debug ===")
+	local db = E.db.ValuTools and E.db.ValuTools.partyCooldowns
+	print("  db.enable=" .. tostring(db and db.enable))
+	local units = { "player", "party1", "party2", "party3", "party4" }
+	local frameNames = { player = "ElvUF_Player", party1 = "ElvUF_Party1", party2 = "ElvUF_Party2", party3 = "ElvUF_Party3", party4 = "ElvUF_Party4" }
+	for _, unit in ipairs(units) do
+		local pf = _G[frameNames[unit]]
+		print(string.format("  %s: partyFrame=%s unitExists=%s", unit, tostring(pf ~= nil), tostring(UnitExists(unit))))
+	end
+end
+
+----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------
 function VT:InsertOptions()
