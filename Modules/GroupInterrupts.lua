@@ -53,7 +53,7 @@ local INTERRUPT_DATA = {
 	[73] = { 6552, 15 },
 }
 
--- Reverse map: spellID → baseCooldown for fast CLUE lookup
+-- Reverse map: spellID → baseCooldown for UNIT_SPELLCAST_SUCCEEDED lookup
 local ALL_INTERRUPT_SPELLS = {}
 for _, v in pairs(INTERRUPT_DATA) do
 	ALL_INTERRUPT_SPELLS[v[1]] = v[2]
@@ -79,12 +79,10 @@ P.ValuTools.groupInterrupts = {
 ----------------------------------------------------------------
 local giAnchor -- mover target frame
 local giRows = {} -- pool of row frames
--- giMembers: array of {guid,unit,name,classFile,spellID,baseCooldown,iconID,startTime}
+-- giMembers: array of {unit,name,classFile,spellID,baseCooldown,iconID,startTime}
 local giMembers = {}
-local giGUIDMap = {} -- guid → member table
+local giUnitMap = {} -- unit token → member table (for UNIT_SPELLCAST_SUCCEEDED)
 local giTicker
-
-local GetSpecIDForUnit = C_SpecializationInfo and C_SpecializationInfo.GetSpecIDForUnit -- luacheck: ignore 113
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.groupInterrupts end
 
@@ -134,38 +132,61 @@ local function CreateRow(parent)
 end
 
 ----------------------------------------------------------------
+-- Spec detection helpers
+-- GetSpecIDForUnit does not work for non-player units in 12.x without prior
+-- inspection. Use GetSpecialization() for the player and NotifyInspect for
+-- party members; INSPECT_READY will trigger a re-scan when data arrives.
+----------------------------------------------------------------
+local function GetUnitSpecID(unit)
+	if unit == "player" then
+		local idx = _G.GetSpecialization and _G.GetSpecialization() -- luacheck: ignore 113
+		if idx and idx > 0 then
+			return _G.GetSpecializationInfo and _G.GetSpecializationInfo(idx) -- luacheck: ignore 113
+		end
+		return nil
+	end
+	-- Try GetSpecIDForUnit (works only after inspection in 12.x)
+	local CSI = _G.C_SpecializationInfo -- luacheck: ignore 113
+	if CSI and CSI.GetSpecIDForUnit then
+		local ok, sid = pcall(CSI.GetSpecIDForUnit, unit)
+		if ok and sid and sid > 0 then return sid end
+	end
+	-- Queue inspection; INSPECT_READY fires later and triggers re-scan
+	if UnitExists(unit) then
+		pcall(_G.NotifyInspect, unit) -- luacheck: ignore 113
+	end
+	return nil
+end
+
+----------------------------------------------------------------
 -- Scan group members
 ----------------------------------------------------------------
 local function ScanGroupBody()
 	wipe(giMembers)
-	wipe(giGUIDMap)
+	wipe(giUnitMap)
 	if IsInRaid() then return end -- party (5-man) only
 	local db = GetDB()
 	local units = { "player", "party1", "party2", "party3", "party4" }
 	for _, unit in ipairs(units) do
 		if not (unit == "player" and db and db.ignoreSelf) and UnitExists(unit) then
-			local guid = UnitGUID(unit)
-			if guid and not giGUIDMap[guid] then
+			if not giUnitMap[unit] then
 				local name, realm = UnitName(unit)
 				if realm and realm ~= "" then name = (name or "?") .. "-" .. realm end
 				local _, classFile = UnitClass(unit)
 				local spellID, baseCooldown, iconID
-				if GetSpecIDForUnit then
-					local ok, specID = pcall(GetSpecIDForUnit, unit)
-					if ok and specID then
-						local d = INTERRUPT_DATA[specID]
-						if d then
-							spellID, baseCooldown = d[1], d[2]
-							if C_Spell and C_Spell.GetSpellInfo then
-								local ok2, si = pcall(C_Spell.GetSpellInfo, spellID)
-								if ok2 and si then iconID = si.iconID end
-							end
+				local specID = GetUnitSpecID(unit)
+				if specID then
+					local d = INTERRUPT_DATA[specID]
+					if d then
+						spellID, baseCooldown = d[1], d[2]
+						if C_Spell and C_Spell.GetSpellInfo then
+							local ok2, si = pcall(C_Spell.GetSpellInfo, spellID)
+							if ok2 and si then iconID = si.iconID end
 						end
 					end
 				end
 				if spellID then
 					local md = {
-						guid = guid,
 						unit = unit,
 						name = name or "?",
 						classFile = classFile,
@@ -175,7 +196,7 @@ local function ScanGroupBody()
 						startTime = 0,
 					}
 					giMembers[#giMembers + 1] = md
-					giGUIDMap[guid] = md
+					giUnitMap[unit] = md
 				end
 			end
 		end
@@ -301,14 +322,12 @@ local function LayoutRows()
 end
 
 ----------------------------------------------------------------
--- CLUE handler
+-- Spell cast handler (UNIT_SPELLCAST_SUCCEEDED replaces blocked CLUE in 12.x)
 ----------------------------------------------------------------
-local function CLUEBody()
-	local _, subevent, _, srcGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-	if subevent ~= "SPELL_CAST_SUCCESS" then return end
+local function SpellCastBody(unit, spellID)
 	local cd = ALL_INTERRUPT_SPELLS[spellID]
 	if not cd then return end
-	local md = giGUIDMap[srcGUID]
+	local md = giUnitMap[unit]
 	if not md then return end
 	md.startTime = GetTime()
 	md.baseCooldown = cd
@@ -360,12 +379,13 @@ do
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-	-- COMBAT_LOG_EVENT_UNFILTERED is protected at file-load AND in event handlers;
-	-- C_Timer.After(0) defers to the main game loop which has a clean context.
-	ef:SetScript("OnEvent", function(_, event)
+	ef:RegisterEvent("INSPECT_READY")
+	-- COMBAT_LOG_EVENT_UNFILTERED is blocked in WoW 12.x (Midnight).
+	-- Use UNIT_SPELLCAST_SUCCEEDED instead — fires (unit, castGUID, spellID).
+	ef:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+	ef:SetScript("OnEvent", function(_, event, a1, _, a3)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
-				C_Timer.After(0, function() ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") end)
 				C_Timer.After(2, function()
 					ScanGroup()
 					LayoutRows()
@@ -375,8 +395,14 @@ do
 					ScanGroup()
 					LayoutRows()
 				end)
-			elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-				CLUEBody()
+			elseif event == "INSPECT_READY" then
+				-- Spec data for a party member just became available; re-scan.
+				C_Timer.After(0, function()
+					ScanGroup()
+					LayoutRows()
+				end)
+			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+				SpellCastBody(a1, a3) -- a1=unit, a3=spellID
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
