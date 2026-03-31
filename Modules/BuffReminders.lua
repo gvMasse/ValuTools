@@ -127,6 +127,7 @@ local BUFF_DEFS = {
 		class = "MAGE",
 		levelRequired = 8,
 		section = "raid",
+		receiverSpecExclude = { 66, 70, 581 }, -- Prot Paladin, Ret Paladin, Vengeance DH
 	},
 	{
 		key = "versatility",
@@ -289,7 +290,7 @@ local BUFF_DEFS = {
 			return ok and info and info.duration == 0
 		end,
 	},
-	-- Paladin Rites: need BOTH the weapon enchant AND the buff aura
+	-- Paladin Rites: enchant OR buff active = satisfied
 	{
 		key = "riteOfAdjuration",
 		name = "Rite of Adjuration",
@@ -297,7 +298,6 @@ local BUFF_DEFS = {
 		buffIdOverride = { 433584 },
 		castID = 433583,
 		enchantID = 7144,
-		requiresBuffWithEnchant = true,
 		class = "PALADIN",
 		checkSelf = true,
 		section = "personal",
@@ -309,7 +309,6 @@ local BUFF_DEFS = {
 		buffIdOverride = { 433550 },
 		castID = 433568,
 		enchantID = 7143,
-		requiresBuffWithEnchant = true,
 		class = "PALADIN",
 		checkSelf = true,
 		section = "personal",
@@ -854,9 +853,8 @@ local BUFF_BENEFICIARIES = {
 		SHAMAN = true,
 		MONK = true,
 		EVOKER = true,
-		-- PALADIN: only Holy benefits meaningfully; Prot/Ret are STR-based → excluded to avoid
-		--          false reminders to tank paladins.
-		-- DEMONHUNTER: AGI-based, does not benefit from Arcane Intellect.
+		PALADIN = true, -- Holy (65) benefits; Prot (66) and Ret (70) excluded via receiverSpecExclude on def
+		DEMONHUNTER = true, -- Havoc (577) benefits; Vengeance (581) excluded via receiverSpecExclude on def
 	},
 	attackPower = {
 		WARRIOR = true,
@@ -946,6 +944,12 @@ local function CountMissingBuff(def, playerOnly)
 	local missing = 0
 	if playerOnly or #currentValidUnits <= 1 then
 		if beneficiaries and not beneficiaries[playerClass] then return 0 end
+		if def.receiverSpecExclude then
+			local specID = GetPlayerSpecID()
+			for _, s in ipairs(def.receiverSpecExclude) do
+				if s == specID then return 0 end
+			end
+		end
 		if not UnitIsDeadOrGhost("player") and not HasBuff("player", def) then missing = 1 end
 		return missing
 	end
