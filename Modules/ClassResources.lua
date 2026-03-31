@@ -976,9 +976,7 @@ local function RegisterEvents()
 	if def and def.isRunes then
 		eventFrame:RegisterEvent("RUNE_POWER_UPDATE")
 	elseif def and def.isStagger then
-		eventFrame:RegisterEvent("UNIT_AURA")
-		eventFrame:RegisterEvent("UNIT_MAXHEALTH")
-		eventFrame:RegisterEvent("UNIT_POWER_FREQUENT")
+		eventFrame:RegisterEvent("UNIT_MAXHEALTH") -- still cache max HP for UpdateBarPower fallback
 	elseif def and def.isMaelstrom then
 		eventFrame:RegisterEvent("UNIT_AURA")
 	elseif key then
@@ -993,8 +991,9 @@ local function Update()
 
 	local key = GetCurrentResourceKey()
 	local def = key and DefByKey[key]
-	-- Runes need OnUpdate polling (GetRuneCooldown); stagger uses UNIT_AURA events
-	if def and def.isRunes then
+	-- Runes and stagger need OnUpdate polling — UnitStagger/GetRuneCooldown return
+	-- secret values when called from a UNIT_AURA event fired in tainted combat context.
+	if def and (def.isRunes or def.isStagger) then
 		container:SetScript("OnUpdate", function()
 			if ShouldShow() then UpdatePower() end
 		end)
