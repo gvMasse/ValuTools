@@ -84,6 +84,10 @@ local giMembers = {}
 local giUnitMap = {} -- unit token → member table (for UNIT_SPELLCAST_SUCCEEDED)
 local giTicker
 
+-- Inspection queue: one party member inspected at a time
+local giInspectQueue = {}
+local giInspecting = false
+
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.groupInterrupts end
 
 local function IsEnabled()
@@ -134,9 +138,42 @@ end
 ----------------------------------------------------------------
 -- Spec detection helpers
 -- GetSpecIDForUnit does not work for non-player units in 12.x without prior
--- inspection. Use GetSpecialization() for the player and NotifyInspect for
--- party members; INSPECT_READY will trigger a re-scan when data arrives.
+-- inspection. Use GetSpecialization() for the player; queue NotifyInspect one
+-- at a time for party members — INSPECT_READY triggers a re-scan.
 ----------------------------------------------------------------
+local function TryNextInspect()
+	if giInspecting or #giInspectQueue == 0 then return end
+	local unit = table.remove(giInspectQueue, 1)
+	if not UnitExists(unit) then
+		TryNextInspect() -- skip and try the next one
+		return
+	end
+	local canInspect = _G.CanInspect -- luacheck: ignore 113
+	if canInspect and not canInspect(unit) then
+		TryNextInspect()
+		return
+	end
+	local ok = pcall(_G.NotifyInspect, unit) -- luacheck: ignore 113
+	if ok then
+		giInspecting = true
+		-- Safety timeout: if INSPECT_READY never fires, move on after 3s
+		C_Timer.After(3, function()
+			if giInspecting then
+				giInspecting = false
+				TryNextInspect()
+			end
+		end)
+	end
+end
+
+local function QueueInspect(unit)
+	for _, u in ipairs(giInspectQueue) do
+		if u == unit then return end -- already queued
+	end
+	giInspectQueue[#giInspectQueue + 1] = unit
+	TryNextInspect()
+end
+
 local function GetUnitSpecID(unit)
 	if unit == "player" then
 		local idx = _G.GetSpecialization and _G.GetSpecialization() -- luacheck: ignore 113
@@ -152,9 +189,7 @@ local function GetUnitSpecID(unit)
 		if ok and sid and sid > 0 then return sid end
 	end
 	-- Queue inspection; INSPECT_READY fires later and triggers re-scan
-	if UnitExists(unit) then
-		pcall(_G.NotifyInspect, unit) -- luacheck: ignore 113
-	end
+	if UnitExists(unit) then QueueInspect(unit) end
 	return nil
 end
 
@@ -396,7 +431,9 @@ do
 					LayoutRows()
 				end)
 			elseif event == "INSPECT_READY" then
-				-- Spec data for a party member just became available; re-scan.
+				-- Spec data arrived; advance queue then re-scan.
+				giInspecting = false
+				TryNextInspect()
 				C_Timer.After(0, function()
 					ScanGroup()
 					LayoutRows()
