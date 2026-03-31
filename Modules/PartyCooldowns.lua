@@ -248,7 +248,9 @@ local function FindPartyFrame(unit)
 		local f = _G[name]
 		if f then return f end
 	end
-	local header = _G["ElvUF_Party"]
+	-- ElvUF_Party is a plain container Frame; the actual SecureGroupHeaderTemplate
+	-- whose children are unit buttons is ElvUF_PartyGroup1.
+	local header = _G["ElvUF_PartyGroup1"]
 	if not header then return nil end
 	for i = 1, 5 do
 		local child = header:GetAttribute("child" .. i)

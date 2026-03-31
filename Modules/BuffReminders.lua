@@ -127,7 +127,7 @@ local BUFF_DEFS = {
 		class = "MAGE",
 		levelRequired = 8,
 		section = "raid",
-		receiverSpecExclude = { 66, 70, 581 }, -- Prot Paladin, Ret Paladin, Vengeance DH
+		receiverSpecExclude = { 66, 70, 263, 581 }, -- Prot Paladin, Ret Paladin, Enhancement Shaman, Vengeance DH
 	},
 	{
 		key = "versatility",
@@ -771,8 +771,12 @@ local function HasBuff(unit, def)
 	end
 
 	-- Player: use GetUnitAuraBySpellID (same as reference BuffReminders; GetAuraDataBySpellID
-	-- may not exist / behaves differently in WoW 12.x)
+	-- may not exist / behaves differently in WoW 12.x).
+	-- In combat, non-whitelisted IDs silently return nil (indistinguishable from "missing").
+	-- Treat them as "present" to avoid false reminders for multi-ID defs (e.g. shamanShieldBasic
+	-- where Lightning/Water Shield are active but not combat-safe to query).
 	for _, id in ipairs(buffIDs) do
+		if inCombat and not COMBAT_SAFE_SPELLS[id] then return true end
 		local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
 		if ok and data ~= nil then return true end
 	end
