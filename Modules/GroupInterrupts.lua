@@ -139,6 +139,7 @@ end
 local function ScanGroupBody()
 	wipe(giMembers)
 	wipe(giGUIDMap)
+	if IsInRaid() then return end -- party (5-man) only
 	local db = GetDB()
 	local units = { "player", "party1", "party2", "party3", "party4" }
 	for _, unit in ipairs(units) do
@@ -286,8 +287,11 @@ local function LayoutRowsBody()
 		if giRows[i] then giRows[i]:Hide() end
 	end
 
-	local totalH = shown > 0 and (shown * sz + math.max(0, shown - 1) * gap) or sz
-	giAnchor:SetSize(rw, totalH)
+	if shown == 0 then
+		giAnchor:Hide()
+		return
+	end
+	giAnchor:SetSize(rw, shown * sz + math.max(0, shown - 1) * gap)
 	giAnchor:Show()
 end
 
@@ -356,10 +360,12 @@ do
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+	-- COMBAT_LOG_EVENT_UNFILTERED is protected at file-load time; register it inside
+	-- the PLAYER_LOGIN handler where the execution context is clean (post-login).
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
+				ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 				C_Timer.After(2, function()
 					ScanGroup()
 					LayoutRows()
