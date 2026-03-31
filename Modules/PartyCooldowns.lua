@@ -315,8 +315,9 @@ local function SpellCastBody(unit, spellID)
 end
 
 -- Aura-based detection for party members.
--- When a tracked defensive buff appears on a party unit, record the CD.
--- aura.spellId from updateInfo may be secret for some spells; guard with issecretvalue.
+-- aura.spellId from updateInfo is secret in 12.x (confirmed by MiniCC annotations).
+-- Use aura.auraInstanceID (non-secret) to call GetAuraDataByAuraInstanceID,
+-- which returns fresh plain data — same pattern used by oUF and Details.
 local function AuraBody(unit, updateInfo)
 	if not IsEnabled() then return end
 	if not PARTY_UNIT_SET[unit] then return end
@@ -324,14 +325,26 @@ local function AuraBody(unit, updateInfo)
 	local db = GetDB()
 	if not db then return end
 	if not updateInfo or not updateInfo.addedAuras then return end
+	if not (C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID) then return end
 	for _, aura in ipairs(updateInfo.addedAuras) do
-		local sid = aura.spellId
-		if sid and not (issecretvalue and issecretvalue(sid)) then -- luacheck: ignore 113
-			local cd = TRACKED_SPELLS[sid]
-			if cd then
-				RecordCD(unit, sid, cd)
-				local container = pcContainers[unit]
-				if container and container:IsShown() then RefreshContainerSlots(unit, db) end
+		local instanceID = aura.auraInstanceID
+		if instanceID then
+			-- Skip non-HELPFUL auras using safe filter API (returns plain bool)
+			local notHelpful = C_UnitAuras.IsAuraFilteredOutByInstanceID and C_UnitAuras.IsAuraFilteredOutByInstanceID(unit, instanceID, "HELPFUL")
+			if not notHelpful then
+				-- Fresh query: spellId is plain since inputs are non-secret
+				local fresh = C_UnitAuras.GetAuraDataByAuraInstanceID(unit, instanceID)
+				if fresh then
+					local sid = fresh.spellId
+					if sid and not (issecretvalue and issecretvalue(sid)) then -- luacheck: ignore 113
+						local cd = TRACKED_SPELLS[sid]
+						if cd then
+							RecordCD(unit, sid, cd)
+							local container = pcContainers[unit]
+							if container and container:IsShown() then RefreshContainerSlots(unit, db) end
+						end
+					end
+				end
 			end
 		end
 	end
