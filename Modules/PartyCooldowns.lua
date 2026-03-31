@@ -86,12 +86,12 @@ P.ValuTools.partyCooldowns = {
 -- Newest at index 1.  Max numIcons entries kept.
 local pcCDData = {}
 local pcContainers = {} -- unit → container frame
-local pcGUIDToUnit = {} -- guid → unit string (rebuilt on roster change)
 local pcTicker
-local RecordCD -- forward declaration (used in PCLUEBody before its definition)
+local RecordCD -- forward declaration (used in SpellCastBody before its definition)
 
 local PARTY_UNITS = { "player", "party1", "party2", "party3", "party4" }
--- ElvUI party frame names matching each unit
+local PARTY_UNIT_SET = { player = true, party1 = true, party2 = true, party3 = true, party4 = true }
+-- Direct global names (ElvUF_Party1 etc. exist in some ElvUI builds)
 local PARTY_FRAME_NAMES = {
 	player = "ElvUF_Player",
 	party1 = "ElvUF_Party1",
@@ -237,12 +237,33 @@ local function RefreshContainerSlots(unit, db)
 end
 
 ----------------------------------------------------------------
+-- Locate the ElvUI unit frame for a given unit token.
+-- Direct globals (ElvUF_Party1 etc.) work in some builds; fall back to
+-- iterating ElvUF_PartyGroup1 children via GetAttribute (ElvUI 15.x pattern).
+----------------------------------------------------------------
+local function FindPartyFrame(unit)
+	local name = PARTY_FRAME_NAMES[unit]
+	if name then
+		local f = _G[name]
+		if f then return f end
+	end
+	local header = _G["ElvUF_PartyGroup1"]
+	if not header then return nil end
+	for i = 1, 5 do
+		local child = header:GetAttribute("child" .. i)
+		if child then
+			local childUnit = child:GetAttribute("unit")
+			if childUnit == unit then return child end
+		end
+	end
+	return nil
+end
+
+----------------------------------------------------------------
 -- Create or update a container for a party unit
 ----------------------------------------------------------------
 local function SetupContainer(unit, db)
-	local frameName = PARTY_FRAME_NAMES[unit]
-	if not frameName then return end
-	local partyFrame = _G[frameName]
+	local partyFrame = FindPartyFrame(unit)
 	if not partyFrame then return end
 
 	if not pcContainers[unit] then
@@ -277,23 +298,11 @@ local function HideAllContainers()
 end
 
 ----------------------------------------------------------------
--- GUID map (for CLUE-based detection)
+-- Spell cast handler (UNIT_SPELLCAST_SUCCEEDED replaces blocked CLUE in 12.x)
+-- Receives unit token directly — no GUID map needed.
 ----------------------------------------------------------------
-local function RebuildGUIDMap()
-	wipe(pcGUIDToUnit)
-	for _, unit in ipairs(PARTY_UNITS) do
-		if UnitExists(unit) then
-			local guid = UnitGUID(unit)
-			if guid then pcGUIDToUnit[guid] = unit end
-		end
-	end
-end
-
-local function PCLUEBody()
-	local _, subevent, _, srcGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-	if subevent ~= "SPELL_CAST_SUCCESS" then return end
-	local unit = pcGUIDToUnit[srcGUID]
-	if not unit then return end
+local function SpellCastBody(unit, spellID)
+	if not PARTY_UNIT_SET[unit] then return end
 	local db = GetDB()
 	if not db then return end
 	if unit == "player" and db.ignoreSelf then return end
@@ -391,18 +400,17 @@ do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-	-- COMBAT_LOG_EVENT_UNFILTERED deferred to C_Timer.After(0) for a clean context.
-	ef:SetScript("OnEvent", function(_, event)
+	-- COMBAT_LOG_EVENT_UNFILTERED is blocked in WoW 12.x (Midnight).
+	-- Use UNIT_SPELLCAST_SUCCEEDED instead — fires (unit, castGUID, spellID).
+	ef:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+	ef:SetScript("OnEvent", function(_, event, a1, _, a3)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
-				C_Timer.After(0, function() ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") end)
-				RebuildGUIDMap()
 				C_Timer.After(1, FullRebuild)
 			elseif event == "GROUP_ROSTER_UPDATE" then
-				RebuildGUIDMap()
 				C_Timer.After(0.5, FullRebuild)
-			elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-				PCLUEBody()
+			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+				SpellCastBody(a1, a3) -- a1=unit, a3=spellID
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
