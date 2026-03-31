@@ -328,8 +328,13 @@ VT:RegisterSubModule({
 		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "AREA_POIS_UPDATED")
 		wqEventFrame:SetScript("OnEvent", function(_, event, questID)
 			if not IsWQPopupEnabled() then return end
+			-- Always defer ClearSuperTrack via C_Timer.After(0) so it runs in a fresh
+			-- execution frame. Calling C_SuperTrack.ClearSuperTracked* synchronously
+			-- inside an event handler can propagate taint into the CallbackRegistry chain
+			-- that feeds RefreshAllData/AddWorldQuest (secureexecuterange), causing
+			-- ADDON_ACTION_BLOCKED on SetPassThroughButtons and cascading LayoutFrame errors.
 			if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED_INDOORS" then
-				PurgeWQWatches()
+				C_Timer.After(0, PurgeWQWatches)
 				WQStartTicker()
 			elseif event == "QUEST_WATCH_LIST_CHANGED" or event == "TRACKED_QUEST_LIST_CHANGED" then
 				C_Timer.After(0, PurgeWQWatches)
@@ -340,7 +345,7 @@ VT:RegisterSubModule({
 			else
 				local qid = questID or GetTrackedQuestID()
 				if IsWorldQuest(qid) then
-					PurgeWQWatches()
+					C_Timer.After(0, PurgeWQWatches)
 					WQStartTicker()
 				end
 			end
