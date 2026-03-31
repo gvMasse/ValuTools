@@ -86,7 +86,9 @@ P.ValuTools.partyCooldowns = {
 -- Newest at index 1.  Max numIcons entries kept.
 local pcCDData = {}
 local pcContainers = {} -- unit → container frame
+local pcGUIDToUnit = {} -- guid → unit string (rebuilt on roster change)
 local pcTicker
+local RecordCD -- forward declaration (used in PCLUEBody before its definition)
 
 local PARTY_UNITS = { "player", "party1", "party2", "party3", "party4" }
 -- ElvUI party frame names matching each unit
@@ -275,9 +277,37 @@ local function HideAllContainers()
 end
 
 ----------------------------------------------------------------
+-- GUID map (for CLUE-based detection)
+----------------------------------------------------------------
+local function RebuildGUIDMap()
+	wipe(pcGUIDToUnit)
+	for _, unit in ipairs(PARTY_UNITS) do
+		if UnitExists(unit) then
+			local guid = UnitGUID(unit)
+			if guid then pcGUIDToUnit[guid] = unit end
+		end
+	end
+end
+
+local function PCLUEBody()
+	local _, subevent, _, srcGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+	if subevent ~= "SPELL_CAST_SUCCESS" then return end
+	local unit = pcGUIDToUnit[srcGUID]
+	if not unit then return end
+	local db = GetDB()
+	if not db then return end
+	if unit == "player" and db.ignoreSelf then return end
+	local cd = TRACKED_SPELLS[spellID]
+	if not cd then return end
+	RecordCD(unit, spellID, cd)
+	local container = pcContainers[unit]
+	if container and container:IsShown() then RefreshContainerSlots(unit, db) end
+end
+
+----------------------------------------------------------------
 -- Record a new CD for a unit
 ----------------------------------------------------------------
-local function RecordCD(unit, spellID, duration)
+RecordCD = function(unit, spellID, duration)
 	if not pcCDData[unit] then pcCDData[unit] = {} end
 	local data = pcCDData[unit]
 	local iconID = nil
@@ -353,35 +383,31 @@ local function InitPartyCooldowns()
 	if not db then return end
 
 	local ef = CreateFrame("Frame")
-	ef:RegisterEvent("PLAYER_LOGIN")
-	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-
-	-- Register spell cast event for each party unit separately (multi-arg form fails in 12.x)
-	for _, unit in ipairs(PARTY_UNITS) do
-		ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", unit)
-	end
-
-	ef:SetScript("OnEvent", function(_, event, unit, _, spellID)
+	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
+				RebuildGUIDMap()
 				C_Timer.After(1, FullRebuild)
 			elseif event == "GROUP_ROSTER_UPDATE" then
+				RebuildGUIDMap()
 				C_Timer.After(0.5, FullRebuild)
-			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-				local cdb2 = GetDB()
-				if unit == "player" and cdb2 and cdb2.ignoreSelf then return end
-				local cd = TRACKED_SPELLS[spellID]
-				if cd then
-					RecordCD(unit, spellID, cd)
-					local cdb = GetDB()
-					if cdb then
-						local container = pcContainers[unit]
-						if container and container:IsShown() then RefreshContainerSlots(unit, cdb) end
-					end
-				end
+			elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+				PCLUEBody()
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
+	end)
+
+	-- Defer RegisterEvent to avoid ADDON_ACTION_FORBIDDEN (protected init context).
+	-- Use CLUE instead of RegisterUnitEvent (RegisterUnitEvent is a protected API).
+	C_Timer.After(0, function()
+		ef:RegisterEvent("PLAYER_LOGIN")
+		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
+		ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+		RebuildGUIDMap()
+		if IsLoggedIn() then -- luacheck: ignore 113
+			C_Timer.After(1, FullRebuild)
+		end
 	end)
 
 	if db.enable then StartTicker() end
