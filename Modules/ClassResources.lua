@@ -17,10 +17,6 @@ local ipairs = ipairs
 -- Maelstrom Weapon (Enhancement Shaman aura stack)
 local MAELSTROM_SPELL_ID = 344179
 
--- Brewmaster stagger aura IDs (active while stagger pool > 0)
-local STAGGER_HEAVY = 124273 -- Heavy Stagger  (> 60% HP)
-local STAGGER_MOD = 124274 -- Moderate Stagger (30–60% HP)
-local STAGGER_LIGHT = 124275 -- Light Stagger   (< 30% HP)
 -- Cached max HP — updated on UNIT_MAXHEALTH when non-secret; used for > 100%/150% checks
 local cachedMaxHP = 1
 
@@ -285,34 +281,14 @@ local function GetBinaryColor(isOn, rdb)
 	return rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB
 end
 
--- Stagger colour from aura presence — no arithmetic on secret UnitStagger values.
--- Also checks > 100% / > 150% HP thresholds via aura.points[1] (per-tick dmg, non-secret).
-local function GetStaggerColorFromAura(rdb)
+-- Stagger colour from plain UnitStagger / UnitHealthMax values.
+local function GetStaggerColor(stagger, maxHP, rdb)
 	if not rdb then return 0.5, 0.5, 0.5 end
-	if not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5 end
-	local aura, tier
-	aura = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_HEAVY)
-	if aura then
-		tier = "heavy"
-	else
-		aura = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_MOD)
-		if aura then
-			tier = "mod"
-		else
-			aura = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_LIGHT)
-			if aura then tier = "light" end
-		end
-	end
-	if not aura then return rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5 end
-	-- points[1] = damage per tick; total stagger ≈ points[1] * 10
-	local pts = aura.points and aura.points[1]
-	if pts and cachedMaxHP > 0 and not (issecretvalue and issecretvalue(pts)) then -- luacheck: ignore 113
-		local totalStagger = pts * 10
-		if totalStagger >= cachedMaxHP * 1.5 then return rdb.colorOver150R or 0.8, rdb.colorOver150G or 0.1, rdb.colorOver150B or 0.8 end
-		if totalStagger >= cachedMaxHP then return rdb.colorOver100R or 1.0, rdb.colorOver100G or 0.2, rdb.colorOver100B or 0.2 end
-	end
-	if tier == "heavy" then return rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB end
-	if tier == "mod" then return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB end
+	if stagger <= 0 or maxHP <= 0 then return rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5 end
+	if stagger >= maxHP * 1.5 then return rdb.colorOver150R or 0.8, rdb.colorOver150G or 0.1, rdb.colorOver150B or 0.8 end
+	if stagger >= maxHP then return rdb.colorOver100R or 1.0, rdb.colorOver100G or 0.2, rdb.colorOver100B or 0.2 end
+	if stagger / maxHP >= 0.6 then return rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB end
+	if stagger / maxHP >= 0.3 then return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB end
 	return rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB
 end
 
@@ -693,30 +669,17 @@ local function UpdateSepPower(def, rdb)
 			end
 		end
 	elseif def.isStagger then
-		-- Aura-based fill: avoids arithmetic on secret UnitStagger values.
-		-- points[1] = per-tick damage; total stagger ≈ points[1] * 10.
-		-- If points[1] is nil/secret, fall back to tier-based fill approximation.
-		local r, g, b = GetStaggerColorFromAura(rdb)
+		local stagger = UnitStagger("player") or 0
+		local maxHP = UnitHealthMax("player") or 1
+		local sv = issecretvalue -- luacheck: ignore 113
+		local staggerOk = not (sv and (sv(stagger) or sv(maxHP))) and maxHP > 0
+		local r, g, b
 		local filled = 0
-		if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
-			-- Query all three tiers independently — avoids boolean operations on aura tables
-			-- which can be problematic in 12.x taint contexts.
-			local heavyA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_HEAVY)
-			local modA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_MOD)
-			local lightA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_LIGHT)
-			local aura = heavyA or modA or lightA
-			if aura then
-				local pts = aura.points and aura.points[1]
-				if pts and cachedMaxHP > 0 and not (issecretvalue and issecretvalue(pts)) then -- luacheck: ignore 113
-					filled = math.min(10, math.floor(pts * 100 / cachedMaxHP))
-				elseif heavyA then
-					filled = 8 -- >60% HP stagger
-				elseif modA then
-					filled = 5 -- 30–60%
-				else
-					filled = 2 -- <30%
-				end
-			end
+		if staggerOk then
+			r, g, b = GetStaggerColor(stagger, maxHP, rdb)
+			filled = math.min(10, math.floor(stagger / maxHP * 10))
+		else
+			r, g, b = rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5
 		end
 		for i = 1, 10 do
 			local seg = activeSegs[i]
@@ -794,12 +757,25 @@ local function UpdateBarPower(def, rdb)
 		r, g, b = rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB
 		numDivisions = 6
 	elseif def.isStagger then
-		-- StatusBar accepts secret UnitStagger values at C level; auto-caps at cachedMaxHP.
 		if bf.staggerSB then
 			bf.fill:Hide()
-			bf.staggerSB:SetMinMaxValues(0, cachedMaxHP)
-			bf.staggerSB:SetValue(UnitStagger("player") or 0)
-			local r2, g2, b2 = GetStaggerColorFromAura(rdb)
+			local stagger = UnitStagger("player") or 0
+			local maxHP = UnitHealthMax("player") or 1
+			local sv = issecretvalue -- luacheck: ignore 113
+			local staggerOk = not (sv and (sv(stagger) or sv(maxHP))) and maxHP > 0
+			if staggerOk then
+				bf.staggerSB:SetMinMaxValues(0, maxHP)
+				cachedMaxHP = maxHP
+			else
+				bf.staggerSB:SetMinMaxValues(0, cachedMaxHP)
+			end
+			bf.staggerSB:SetValue(stagger)
+			local r2, g2, b2
+			if staggerOk then
+				r2, g2, b2 = GetStaggerColor(stagger, maxHP, rdb)
+			else
+				r2, g2, b2 = rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5
+			end
 			bf.staggerSB:SetStatusBarColor(r2, g2, b2, 1)
 			ApplyBarTicks(activeBar, 10, rdb)
 		end
@@ -897,37 +873,21 @@ UpdateMonkStagger = function()
 		if container.pctText then container.pctText:Hide() end
 		return
 	end
-	-- Detect tier and obtain the aura (avoids comparison on secret UnitStagger values).
-	local heavyA, modA, lightA
-	if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
-		heavyA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_HEAVY)
-		modA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_MOD)
-		lightA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_LIGHT)
-	end
-	local aura = heavyA or modA or lightA
-	if not aura then
+	local stagger = UnitStagger("player") or 0
+	local maxHP = UnitHealthMax("player") or 1
+	local sv = issecretvalue -- luacheck: ignore 113
+	local staggerOk = not (sv and (sv(stagger) or sv(maxHP))) and maxHP > 0 and stagger > 0
+	if not staggerOk then
 		if container.tickText then container.tickText:Hide() end
 		if container.pctText then container.pctText:Hide() end
 		return
 	end
-	-- points[1] = damage per tick; total stagger ≈ points[1] * 10.
-	-- If nil/secret, fall back to tier labels so text always shows while stagger is active.
-	local pts = aura.points and aura.points[1]
-	local ptsOk = pts and not (issecretvalue and issecretvalue(pts)) -- luacheck: ignore 113
 	if db.showTick and container.tickText then
-		if ptsOk then
-			container.tickText:SetText(FormatShortNumber(pts))
-		else
-			container.tickText:SetText(heavyA and "Heavy" or modA and "Moderate" or "Light")
-		end
+		container.tickText:SetText(FormatShortNumber(stagger))
 		container.tickText:Show()
 	end
 	if db.showPct and container.pctText then
-		if ptsOk and cachedMaxHP > 0 then
-			container.pctText:SetText(string.format("%.1f", pts * 10 / cachedMaxHP * 100) .. "%")
-		else
-			container.pctText:SetText(heavyA and ">60%" or modA and "30-60%" or "<30%")
-		end
+		container.pctText:SetText(string.format("%.1f%%", stagger / maxHP * 100))
 		container.pctText:Show()
 	end
 end
