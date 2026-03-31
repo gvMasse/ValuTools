@@ -360,10 +360,12 @@ do
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+	-- COMBAT_LOG_EVENT_UNFILTERED is protected at file-load AND in event handlers;
+	-- C_Timer.After(0) defers to the main game loop which has a clean context.
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
+				C_Timer.After(0, function() ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") end)
 				C_Timer.After(2, function()
 					ScanGroup()
 					LayoutRows()
