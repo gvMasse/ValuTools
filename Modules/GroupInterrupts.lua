@@ -343,10 +343,6 @@ local function InitGroupInterrupts()
 	E:CreateMover(giAnchor, "VTGroupInterruptsMover", "ValuTools: Group Interrupts", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 	local ef = CreateFrame("Frame")
-	ef:RegisterEvent("PLAYER_LOGIN")
-	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
@@ -364,6 +360,22 @@ local function InitGroupInterrupts()
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+	end)
+
+	-- Defer RegisterEvent to avoid ADDON_ACTION_FORBIDDEN when init runs inside a
+	-- protected execution context (Details AceAddon → C-level Initialize chain).
+	C_Timer.After(0, function()
+		ef:RegisterEvent("PLAYER_LOGIN")
+		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
+		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+		ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+		-- Player may already be logged in (reload scenario)
+		if IsLoggedIn() then -- luacheck: ignore 113
+			C_Timer.After(1, function()
+				ScanGroup()
+				LayoutRows()
+			end)
+		end
 	end)
 
 	if db.enable then StartTicker() end
