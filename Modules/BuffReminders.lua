@@ -218,10 +218,12 @@ local BUFF_DEFS = {
 		section = "group",
 	},
 	-- ── Personal buffs ────────────────────────────────────────────────
+	-- Show only when no paladin aura is active at all (not just Devotion).
+	-- Paladins may choose Concentration (19746), Crusader (32223), or Retribution (7294) instead.
 	{
 		key = "devotionAura",
-		name = "Devotion Aura",
-		spellID = { 465 },
+		name = "Paladin Aura",
+		spellID = { 465, 19746, 32223, 7294 },
 		class = "PALADIN",
 		checkSelf = true,
 		requireInstance = true,
@@ -852,8 +854,9 @@ local BUFF_BENEFICIARIES = {
 		SHAMAN = true,
 		MONK = true,
 		EVOKER = true,
-		PALADIN = true,
-		DEMONHUNTER = true,
+		-- PALADIN: only Holy benefits meaningfully; Prot/Ret are STR-based → excluded to avoid
+		--          false reminders to tank paladins.
+		-- DEMONHUNTER: AGI-based, does not benefit from Arcane Intellect.
 	},
 	attackPower = {
 		WARRIOR = true,

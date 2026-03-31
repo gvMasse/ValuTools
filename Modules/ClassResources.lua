@@ -699,9 +699,11 @@ local function UpdateSepPower(def, rdb)
 		local r, g, b = GetStaggerColorFromAura(rdb)
 		local filled = 0
 		if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+			-- Query all three tiers independently — avoids boolean operations on aura tables
+			-- which can be problematic in 12.x taint contexts.
 			local heavyA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_HEAVY)
-			local modA = not heavyA and C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_MOD)
-			local lightA = not heavyA and not modA and C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_LIGHT)
+			local modA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_MOD)
+			local lightA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_LIGHT)
 			local aura = heavyA or modA or lightA
 			if aura then
 				local pts = aura.points and aura.points[1]
@@ -899,8 +901,8 @@ UpdateMonkStagger = function()
 	local heavyA, modA, lightA
 	if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
 		heavyA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_HEAVY)
-		modA = not heavyA and C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_MOD)
-		lightA = not heavyA and not modA and C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_LIGHT)
+		modA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_MOD)
+		lightA = C_UnitAuras.GetPlayerAuraBySpellID(STAGGER_LIGHT)
 	end
 	local aura = heavyA or modA or lightA
 	if not aura then
