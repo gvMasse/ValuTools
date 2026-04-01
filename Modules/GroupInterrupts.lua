@@ -100,15 +100,6 @@ local giMembers = {}
 local giUnitMap = {} -- unit token → member table
 local giTicker
 
--- Time-window interrupt correlation (ExwindTools pattern).
--- Player spellID is plain (local events unencrypted); party member spellID is secret.
--- For party members: correlate UNIT_SPELLCAST_SUCCEEDED timestamps with
--- UNIT_SPELLCAST_INTERRUPTED on nameplate targets within a 50ms window.
-local giPartyLastCast = {} -- unit → GetTime() when they last cast anything
-local giPendingInterrupt = {} -- npUnit → GetTime() of UNIT_SPELLCAST_INTERRUPTED
-local giPendingAura = {} -- npUnit → GetTime() of UNIT_AURA (CC debuff filter)
-local giCorrelating = false
-
 -- Inspection queue: one party member inspected at a time
 local giInspectQueue = {}
 local giInspecting = false
@@ -230,8 +221,7 @@ local function ScanGroupBody()
 	for _, unit in ipairs(units) do
 		if not (unit == "player" and db and db.ignoreSelf) and UnitExists(unit) then
 			if not giUnitMap[unit] then
-				local name, realm = UnitName(unit)
-				if realm and realm ~= "" then name = (name or "?") .. "-" .. realm end
+				local name = UnitName(unit)
 				local _, classFile = UnitClass(unit)
 				local spellID, baseCooldown, iconID
 				local specID = GetUnitSpecID(unit)
@@ -385,54 +375,21 @@ local function LayoutRows()
 end
 
 ----------------------------------------------------------------
--- Spell cast / interrupt handlers
--- Player spellID is plain (local event, unencrypted) — compare directly.
--- Party member spellID is secret in 12.x — record timestamp only, then
--- correlate with UNIT_SPELLCAST_INTERRUPTED on nameplates (ExwindTools pattern).
+-- Spell cast handler
+-- Player spellID is plain. Party member spellID may be secret in competitive
+-- modes; use silent pcall so the lookup silently fails rather than erroring.
 ----------------------------------------------------------------
-local function ScheduleCorrelate()
-	if giCorrelating then return end
-	giCorrelating = true
-	C_Timer.After(0.03, function()
-		giCorrelating = false
-		local TIME_WINDOW = 0.050 -- 50ms: matches ExwindTools
-		local CC_WINDOW = 0.030 -- 30ms: if aura appeared on target → CC, not interrupt
-		for npUnit, iTime in pairs(giPendingInterrupt) do
-			local aTime = giPendingAura[npUnit]
-			if not (aTime and math.abs(iTime - aTime) <= CC_WINDOW) then
-				local bestUnit, bestDiff = nil, math.huge
-				for u, cTime in pairs(giPartyLastCast) do
-					local diff = math.abs(iTime - cTime)
-					if diff <= TIME_WINDOW and diff < bestDiff then
-						bestUnit, bestDiff = u, diff
-					end
-				end
-				if bestUnit and giUnitMap[bestUnit] then giUnitMap[bestUnit].startTime = GetTime() end
-			end
-		end
-		wipe(giPendingInterrupt)
-		wipe(giPartyLastCast)
-		wipe(giPendingAura)
-		if IsEnabled() then LayoutRows() end
-	end)
-end
-
 local function SpellCastBody(unit, spellID)
 	if not IsEnabled() then return end
-	if unit == "player" then
-		-- Player: spellID is plain — direct lookup
-		local cd = ALL_INTERRUPT_SPELLS[spellID]
-		if not cd then return end
-		local md = giUnitMap["player"]
-		if not md then return end
-		md.startTime = GetTime()
-		md.baseCooldown = cd
-		LayoutRows()
-	else
-		-- Party member: spellID is secret — record timestamp for correlation
-		giPartyLastCast[unit] = GetTime()
-		ScheduleCorrelate()
-	end
+	local ok, cd = pcall(function() return ALL_INTERRUPT_SPELLS[spellID] end)
+	if not ok or not cd then return end
+	-- If this unit isn't in our map yet, try a fresh scan (spec may have loaded late)
+	if not giUnitMap[unit] then ScanGroupBody() end
+	local md = giUnitMap[unit]
+	if not md then return end
+	md.startTime = GetTime()
+	md.baseCooldown = cd
+	LayoutRows()
 end
 
 ----------------------------------------------------------------
@@ -481,13 +438,7 @@ do
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 	ef:RegisterEvent("INSPECT_READY")
-	-- Player: RegisterUnitEvent so player spellID arrives plain (local, unencrypted).
-	-- Party members: spellID is secret — we only use the timestamp, not the ID.
 	ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "party1", "party2", "party3", "party4")
-	-- Detect when an enemy nameplate's cast is interrupted (time-window correlation).
-	ef:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-	-- CC filter: if the interrupted target also gained a new aura within 30ms → CC, skip.
-	ef:RegisterEvent("UNIT_AURA")
 	ef:SetScript("OnEvent", function(_, event, a1, _, a3)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
@@ -508,14 +459,7 @@ do
 					LayoutRows()
 				end)
 			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-				SpellCastBody(a1, a3) -- a1=unit, a3=spellID (plain for player only)
-			elseif event == "UNIT_SPELLCAST_INTERRUPTED" then
-				if IsEnabled() and a1 and type(a1) == "string" and a1:find("nameplate") then
-					giPendingInterrupt[a1] = GetTime()
-					ScheduleCorrelate()
-				end
-			elseif event == "UNIT_AURA" then
-				if IsEnabled() and a1 and type(a1) == "string" and a1:find("nameplate") then giPendingAura[a1] = GetTime() end
+				SpellCastBody(a1, a3) -- a1=unit, a3=spellID
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end

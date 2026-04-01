@@ -229,6 +229,20 @@ local BUFF_DEFS = {
 		checkSelf = true,
 		requireInstance = true,
 		section = "personal",
+		-- In TWW, Paladin auras are passive talents (always active when known).
+		-- They may not show as a buff icon on the caster's own bar, so fall back
+		-- to IsPlayerSpell to detect if the Paladin is providing an aura.
+		customCheck = function()
+			local ids = { 465, 19746, 32223, 7294 }
+			for _, id in ipairs(ids) do
+				if C_UnitAuras then
+					local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", id)
+					if ok and data ~= nil then return false end -- buff visible → no reminder
+				end
+				if IsPlayerSpell(id) then return false end -- passive talent → always active
+			end
+			return true -- no aura known or active → show reminder
+		end,
 	},
 	-- Rogue poisons: lethal (Amplifying, Deadly, Instant, Wound) + non-lethal (Atrophic, Numbing, Crippling)
 	-- With Dragon-Tempered Blades (381801): need 2 of each; without: 1 of each
