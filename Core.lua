@@ -895,8 +895,6 @@ end
 SLASH_VTPC1 = "/vtpc" -- luacheck: ignore 111
 SlashCmdList["VTPC"] = function()
 	print("=== VT PartyCooldowns Debug ===")
-	local db = E.db.ValuTools and E.db.ValuTools.partyCooldowns
-	print("  db.enable=" .. tostring(db and db.enable))
 	-- Check direct global names
 	local frameNames = { player = "ElvUF_Player", party1 = "ElvUF_Party1", party2 = "ElvUF_Party2", party3 = "ElvUF_Party3", party4 = "ElvUF_Party4" }
 	local units = { "player", "party1", "party2", "party3", "party4" }
@@ -904,7 +902,6 @@ SlashCmdList["VTPC"] = function()
 		local pf = _G[frameNames[unit]]
 		print(string.format("  %s: direct=%s unitExists=%s", unit, tostring(pf ~= nil), tostring(UnitExists(unit))))
 	end
-	-- ElvUF_Party is a plain container; unit buttons are children of ElvUF_PartyGroup1
 	local party = _G["ElvUF_Party"]
 	local header = _G["ElvUF_PartyGroup1"]
 	print("  ElvUF_Party=" .. tostring(party ~= nil) .. "  ElvUF_PartyGroup1=" .. tostring(header ~= nil))
@@ -915,6 +912,8 @@ SlashCmdList["VTPC"] = function()
 			print(string.format("    child%d=%s unit=%s", i, tostring(child ~= nil), tostring(childUnit)))
 		end
 	end
+	-- Internal module state (containers, CD data)
+	if VT.PCDebug then VT.PCDebug() end
 end
 
 ----------------------------------------------------------------
