@@ -394,6 +394,8 @@ local function RefreshAll()
 	local db = GetDB()
 	if not db then return end
 	for _, unit in ipairs(PARTY_UNITS) do
+		-- Lazily create containers for frames that weren't ready at initial setup
+		if not pcContainers[unit] and UnitExists(unit) then SetupContainer(unit, db) end
 		local container = pcContainers[unit]
 		if container and container:IsShown() then RefreshContainerSlots(unit, db) end
 	end
