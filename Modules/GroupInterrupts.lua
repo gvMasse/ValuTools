@@ -379,17 +379,32 @@ end
 -- Player spellID is plain. Party member spellID may be secret in competitive
 -- modes; use silent pcall so the lookup silently fails rather than erroring.
 ----------------------------------------------------------------
+local giDebug = false
+
 local function SpellCastBody(unit, spellID)
 	if not IsEnabled() then return end
 	local ok, cd = pcall(function() return ALL_INTERRUPT_SPELLS[spellID] end)
+	if giDebug then E:Print(string.format("GI SpellCast unit=%s spellID=%s ok=%s cd=%s", tostring(unit), tostring(spellID), tostring(ok), tostring(cd))) end
 	if not ok or not cd then return end
 	-- If this unit isn't in our map yet, try a fresh scan (spec may have loaded late)
 	if not giUnitMap[unit] then ScanGroupBody() end
 	local md = giUnitMap[unit]
+	if giDebug then E:Print(string.format("GI md=%s members=%d", tostring(md ~= nil), #giMembers)) end
 	if not md then return end
 	md.startTime = GetTime()
 	md.baseCooldown = cd
 	LayoutRows()
+end
+
+function VT.GIDebugToggle()
+	giDebug = not giDebug
+	E:Print("GI debug: " .. tostring(giDebug))
+	if giDebug then
+		E:Print("Members:")
+		for _, md in ipairs(giMembers) do
+			E:Print(string.format("  unit=%s name=%s spellID=%s", md.unit, md.name, tostring(md.spellID)))
+		end
+	end
 end
 
 ----------------------------------------------------------------
@@ -431,6 +446,10 @@ end
 -- clean (non-tainted) context, before VT:Initialize() is ever called.
 -- (C_Timer.After callbacks inherit the taint of their creation context,
 --  so deferring from within VT:Initialize() does not help.)
+--
+-- NOTE: RegisterUnitEvent only accepts 2 unit args max; registering 5 units
+-- silently drops party2-4.  Use global RegisterEvent and filter in the handler
+-- instead — this matches ExwindTools' approach.
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
@@ -438,7 +457,7 @@ do
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 	ef:RegisterEvent("INSPECT_READY")
-	ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "party1", "party2", "party3", "party4")
+	ef:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED") -- global; filtered below
 	ef:SetScript("OnEvent", function(_, event, a1, _, a3)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
@@ -459,7 +478,11 @@ do
 					LayoutRows()
 				end)
 			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-				SpellCastBody(a1, a3) -- a1=unit, a3=spellID
+				-- a1=unit, a3=spellID.  Filter to party/player before any table ops
+				-- to avoid processing every NPC/enemy cast in the zone.
+				local unit = a1
+				if unit ~= "player" and unit ~= "party1" and unit ~= "party2" and unit ~= "party3" and unit ~= "party4" then return end
+				SpellCastBody(unit, a3)
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
