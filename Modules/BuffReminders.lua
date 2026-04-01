@@ -369,7 +369,7 @@ local BUFF_DEFS = {
 	{
 		key = "shamanShieldBasic",
 		name = "Shaman Shield",
-		spellID = { 974, 192106, 52127 },
+		spellID = { 974, 192106, 52127, 383648 }, -- 383648 = EO passive self-buff
 		class = "SHAMAN",
 		checkSelf = true,
 		excludeSpellID = { 383010 }, -- Hide when EO is talented (use EO variants above)
