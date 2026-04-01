@@ -330,44 +330,55 @@ local function HideAllContainers()
 end
 
 ----------------------------------------------------------------
--- Spell cast handler — player only (spellID is plain for local events).
--- Party member spellID is secret in 12.x; detected via UNIT_AURA instead.
+-- Spell cast handler.
+-- Player spellID is plain (local events are unencrypted).
+-- Party member spellID may be secret in 12.x M+/arena; use pcall so a secret
+-- key lookup silently fails rather than erroring.  UNIT_AURA is a secondary
+-- path for party members that catches buff-based defensives regardless.
 ----------------------------------------------------------------
 local function SpellCastBody(unit, spellID)
 	if not IsEnabled() then return end
-	if unit ~= "player" then return end -- party members handled by AuraBody
+	if not PARTY_UNIT_SET[unit] then return end
 	local db = GetDB()
 	if not db then return end
-	if db.ignoreSelf then return end
-	local cd = TRACKED_SPELLS[spellID]
+	if unit == "player" and db.ignoreSelf then return end
+	local cd
+	if unit == "player" then
+		cd = TRACKED_SPELLS[spellID]
+	else
+		-- spellID may be a secret value; pcall prevents taint errors
+		local ok, val = pcall(function() return TRACKED_SPELLS[spellID] end)
+		if ok then cd = val end
+	end
 	if not cd then return end
 	RecordCD(unit, spellID, cd)
 	local container = pcContainers[unit]
 	if container and container:IsShown() then RefreshContainerSlots(unit, db) end
 end
 
+local pcDebug = false
+
 -- Aura-based detection for party members.
--- aura.spellId from updateInfo is secret in 12.x (confirmed by MiniCC annotations).
--- Use aura.auraInstanceID (non-secret) to call GetAuraDataByAuraInstanceID,
--- which returns fresh plain data — same pattern used by oUF and Details.
 local function AuraBody(unit, updateInfo)
 	if not IsEnabled() then return end
 	if not PARTY_UNIT_SET[unit] then return end
-	if unit == "player" then return end -- player handled by SpellCastBody
+	if unit == "player" then return end
 	local db = GetDB()
 	if not db then return end
-	if not updateInfo or not updateInfo.addedAuras then return end
+	if not updateInfo or not updateInfo.addedAuras then
+		if pcDebug then E:Print("PC AuraBody " .. unit .. ": no addedAuras (updateInfo=" .. tostring(updateInfo ~= nil) .. ")") end
+		return
+	end
 	if not (C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID) then return end
 	for _, aura in ipairs(updateInfo.addedAuras) do
 		local instanceID = aura.auraInstanceID
 		if instanceID then
-			-- Skip non-HELPFUL auras using safe filter API (returns plain bool)
 			local notHelpful = C_UnitAuras.IsAuraFilteredOutByInstanceID and C_UnitAuras.IsAuraFilteredOutByInstanceID(unit, instanceID, "HELPFUL")
 			if not notHelpful then
-				-- Fresh query: spellId is plain since inputs are non-secret
 				local fresh = C_UnitAuras.GetAuraDataByAuraInstanceID(unit, instanceID)
 				if fresh then
 					local sid = fresh.spellId
+					if pcDebug then E:Print("PC AuraBody " .. unit .. " sid=" .. tostring(sid)) end
 					if sid and not (issecretvalue and issecretvalue(sid)) then -- luacheck: ignore 113
 						local cd = TRACKED_SPELLS[sid]
 						if cd then
@@ -380,6 +391,11 @@ local function AuraBody(unit, updateInfo)
 			end
 		end
 	end
+end
+
+function VT.PCDebugToggle()
+	pcDebug = not pcDebug
+	E:Print("PC debug: " .. tostring(pcDebug))
 end
 
 ----------------------------------------------------------------
@@ -495,15 +511,17 @@ end
 
 ----------------------------------------------------------------
 -- Event frame — created at FILE-LOAD SCOPE (same reasoning as GroupInterrupts).
+--
+-- NOTE: RegisterUnitEvent only accepts 2 unit args max; passing 5 silently
+-- drops party3-4.  Use global RegisterEvent for both UNIT_SPELLCAST_SUCCEEDED
+-- and UNIT_AURA, filtering to party units inside each handler.
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-	-- Player: spellID is plain (local event, unencrypted) — detect via UNIT_SPELLCAST_SUCCEEDED.
-	ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-	-- Party members: spellID is secret in 12.x — detect defensive buffs via UNIT_AURA instead.
-	ef:RegisterUnitEvent("UNIT_AURA", "party1", "party2", "party3", "party4")
+	ef:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED") -- global; filter in SpellCastBody
+	ef:RegisterEvent("UNIT_AURA") -- global; filter in AuraBody
 	ef:SetScript("OnEvent", function(_, event, a1, a2, a3)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
@@ -512,7 +530,7 @@ do
 				wipe(pcFrameCache) -- invalidate so FindPartyFrame rebuilds for new members
 				C_Timer.After(0.5, FullRebuild)
 			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-				SpellCastBody(a1, a3) -- a1=unit, a3=spellID (plain for player)
+				SpellCastBody(a1, a3) -- a1=unit, a3=spellID
 			elseif event == "UNIT_AURA" then
 				AuraBody(a1, a2) -- a1=unit, a2=updateInfo
 			end
