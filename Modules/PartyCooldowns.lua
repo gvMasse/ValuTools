@@ -62,6 +62,21 @@ local TRACKED_SPELLS = {
 	[12975] = 180, -- Last Stand
 	[97462] = 180, -- Rallying Cry
 	[118038] = 45, -- Die by the Sword
+	-- ── Interrupts (player only; party member spellID is secret in 12.x) ──
+	[47528] = 12, -- Mind Freeze (Death Knight)
+	[183752] = 15, -- Consume Magic (Demon Hunter)
+	[106839] = 15, -- Skull Bash (Druid Feral/Guardian)
+	[351338] = 20, -- Quell (Evoker)
+	[187707] = 15, -- Intimidation (Hunter Survival)
+	[147362] = 24, -- Counter Shot (Hunter BM/MM)
+	[2139] = 20, -- Counterspell (Mage)
+	[116705] = 15, -- Spear Hand Strike (Monk)
+	[96231] = 15, -- Rebuke (Paladin)
+	[15487] = 30, -- Silence (Priest Shadow)
+	[1766] = 15, -- Kick (Rogue)
+	[57994] = 12, -- Wind Shear (Shaman)
+	[19647] = 24, -- Spell Lock (Warlock)
+	[6552] = 15, -- Pummel (Warrior)
 }
 
 ----------------------------------------------------------------

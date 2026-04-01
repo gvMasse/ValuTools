@@ -59,6 +59,22 @@ for _, v in pairs(INTERRUPT_DATA) do
 	ALL_INTERRUPT_SPELLS[v[1]] = v[2]
 end
 
+-- Class-based fallback: used when spec inspection hasn't completed yet.
+-- Only includes classes where essentially all DPS/tank specs share the same interrupt.
+local CLASS_INTERRUPT_FALLBACK = {
+	DEATHKNIGHT = { 47528, 12 }, -- Mind Freeze (all specs)
+	DEMONHUNTER = { 183752, 15 }, -- Consume Magic (all specs)
+	EVOKER = { 351338, 20 }, -- Quell (all specs)
+	MAGE = { 2139, 20 }, -- Counterspell (all specs)
+	MONK = { 116705, 15 }, -- Spear Hand Strike (Brewmaster/Windwalker)
+	ROGUE = { 1766, 15 }, -- Kick (all specs)
+	WARLOCK = { 19647, 24 }, -- Spell Lock (all specs)
+	WARRIOR = { 6552, 15 }, -- Pummel (all specs)
+	SHAMAN = { 57994, 12 }, -- Wind Shear (Elemental/Enhancement)
+	PALADIN = { 96231, 15 }, -- Rebuke (Prot/Ret)
+	HUNTER = { 147362, 24 }, -- Counter Shot (BM/MM)
+}
+
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
@@ -219,14 +235,16 @@ local function ScanGroupBody()
 				local _, classFile = UnitClass(unit)
 				local spellID, baseCooldown, iconID
 				local specID = GetUnitSpecID(unit)
-				if specID then
-					local d = INTERRUPT_DATA[specID]
-					if d then
-						spellID, baseCooldown = d[1], d[2]
-						if C_Spell and C_Spell.GetSpellInfo then
-							local ok2, si = pcall(C_Spell.GetSpellInfo, spellID)
-							if ok2 and si then iconID = si.iconID end
-						end
+				local d = specID and INTERRUPT_DATA[specID]
+				if not d and classFile then
+					-- Spec not yet known (inspection pending) — use class fallback
+					d = CLASS_INTERRUPT_FALLBACK[classFile]
+				end
+				if d then
+					spellID, baseCooldown = d[1], d[2]
+					if C_Spell and C_Spell.GetSpellInfo then
+						local ok2, si = pcall(C_Spell.GetSpellInfo, spellID)
+						if ok2 and si then iconID = si.iconID end
 					end
 				end
 				if spellID then
