@@ -97,6 +97,28 @@ local PARTY_UNIT_SET = { player = true, party1 = true, party2 = true, party3 = t
 -- More robust than hardcoded global names that vary by ElvUI config.
 local pcFrameCache = {}
 
+-- Register a frame into the cache if its unit is one we track.
+-- Checks both the Lua .unit field and the secure GetAttribute("unit").
+local function TryCacheFrame(frame)
+	if not frame then return end
+	local unit = frame.unit
+	if not unit and frame.GetAttribute then
+		local ok, v = pcall(frame.GetAttribute, frame, "unit")
+		if ok then unit = v end
+	end
+	if unit and PARTY_UNIT_SET[unit] then pcFrameCache[unit] = frame end
+end
+
+-- Recurse into a frame via GetAttribute("child"..i) (SecureGroupHeaderTemplate).
+local function ScanHeaderChildren(header)
+	if not header or not header.GetAttribute then return end
+	for i = 1, 10 do
+		local ok, child = pcall(header.GetAttribute, header, "child" .. i)
+		if not ok or not child then break end
+		TryCacheFrame(child)
+	end
+end
+
 local function BuildFrameCache()
 	wipe(pcFrameCache)
 	local ok, UF = pcall(E.GetModule, E, "UnitFrames")
@@ -105,12 +127,11 @@ local function BuildFrameCache()
 			local group = UF[groupName]
 			if group and group.GetChildren then
 				for _, frame in ipairs({ group:GetChildren() }) do
-					if frame.unit then
-						pcFrameCache[frame.unit] = frame
-					elseif not frame.Health then
-						-- sub-group: check its children (e.g. ElvUI role-sorted containers)
+					TryCacheFrame(frame)
+					ScanHeaderChildren(frame)
+					if frame.GetChildren then
 						for _, child in ipairs({ frame:GetChildren() }) do
-							if child and child.unit then pcFrameCache[child.unit] = child end
+							TryCacheFrame(child)
 						end
 					end
 				end
@@ -448,8 +469,16 @@ function VT.PCDebug()
 	local db = GetDB()
 	print("=== VT PartyCooldowns Internal ===")
 	print("  enabled=" .. tostring(db and db.enable) .. "  ignoreSelf=" .. tostring(db and db.ignoreSelf))
-	local PARTY_UNITS2 = { "player", "party1", "party2", "party3", "party4" }
-	for _, unit in ipairs(PARTY_UNITS2) do
+	-- Show frame cache state (rebuild first so output is fresh)
+	BuildFrameCache()
+	print("  frame cache:")
+	local units = { "player", "party1", "party2", "party3", "party4" }
+	for _, unit in ipairs(units) do
+		local f = pcFrameCache[unit]
+		print(string.format("    %s → %s", unit, f and tostring(f) or "nil"))
+	end
+	-- Container / data state
+	for _, unit in ipairs(units) do
 		local c = pcContainers[unit]
 		local data = pcCDData[unit]
 		local cInfo = c and string.format("container:shown=%s size=%dx%d", tostring(c:IsShown()), c:GetWidth(), c:GetHeight()) or "no container"
