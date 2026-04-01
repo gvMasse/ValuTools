@@ -279,7 +279,8 @@ local function SortMembers()
 		local aR = a.startTime > 0 and math.max(0, a.startTime + a.baseCooldown - now) or 0
 		local bR = b.startTime > 0 and math.max(0, b.startTime + b.baseCooldown - now) or 0
 		if (aR == 0) ~= (bR == 0) then return aR == 0 end
-		return aR < bR
+		if aR ~= bR then return aR < bR end
+		return (a.name or "") < (b.name or "") -- stable tiebreaker
 	end)
 end
 

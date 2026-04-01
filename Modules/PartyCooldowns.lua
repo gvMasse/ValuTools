@@ -434,6 +434,27 @@ local function InitPartyCooldowns()
 	if db.enable then StartTicker() end
 end
 
+-- Exposed for /vtpc debug command in Core.lua
+function VT.PCDebug()
+	local db = GetDB()
+	print("=== VT PartyCooldowns Internal ===")
+	print("  enabled=" .. tostring(db and db.enable) .. "  ignoreSelf=" .. tostring(db and db.ignoreSelf))
+	local PARTY_UNITS2 = { "player", "party1", "party2", "party3", "party4" }
+	for _, unit in ipairs(PARTY_UNITS2) do
+		local c = pcContainers[unit]
+		local data = pcCDData[unit]
+		local cInfo = c and string.format("container:shown=%s size=%dx%d", tostring(c:IsShown()), c:GetWidth(), c:GetHeight()) or "no container"
+		local dInfo = data and ("#entries=" .. #data) or "no data"
+		print(string.format("  %s: %s  %s", unit, cInfo, dInfo))
+		if data then
+			for i, e in ipairs(data) do
+				local remain = math.max(0, e.startTime + e.duration - GetTime())
+				print(string.format("    [%d] spellID=%s remain=%.1f", i, tostring(e.spellID), remain))
+			end
+		end
+	end
+end
+
 ----------------------------------------------------------------
 -- Event frame — created at FILE-LOAD SCOPE (same reasoning as GroupInterrupts).
 ----------------------------------------------------------------
