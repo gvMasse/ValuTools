@@ -92,14 +92,40 @@ local RecordCD -- forward declaration (used in SpellCastBody before its definiti
 
 local PARTY_UNITS = { "player", "party1", "party2", "party3", "party4" }
 local PARTY_UNIT_SET = { player = true, party1 = true, party2 = true, party3 = true, party4 = true }
--- Direct global names (ElvUF_Party1 etc. exist in some ElvUI builds)
-local PARTY_FRAME_NAMES = {
-	player = "ElvUF_Player",
-	party1 = "ElvUF_Party1",
-	party2 = "ElvUF_Party2",
-	party3 = "ElvUF_Party3",
-	party4 = "ElvUF_Party4",
-}
+
+-- unit → ElvUI unit frame, built via UF.headers (MiniCC pattern).
+-- More robust than hardcoded global names that vary by ElvUI config.
+local pcFrameCache = {}
+
+local function BuildFrameCache()
+	wipe(pcFrameCache)
+	local ok, UF = pcall(E.GetModule, E, "UnitFrames")
+	if ok and UF and UF.headers then
+		for groupName in pairs(UF.headers) do
+			local group = UF[groupName]
+			if group and group.GetChildren then
+				for _, frame in ipairs({ group:GetChildren() }) do
+					if frame.unit then
+						pcFrameCache[frame.unit] = frame
+					elseif not frame.Health then
+						-- sub-group: check its children (e.g. ElvUI role-sorted containers)
+						for _, child in ipairs({ frame:GetChildren() }) do
+							if child and child.unit then pcFrameCache[child.unit] = child end
+						end
+					end
+				end
+			end
+		end
+	end
+	-- Player standalone frame is not always inside a header group
+	if not pcFrameCache["player"] then
+		if ok and UF and UF.units and UF.units["player"] then
+			pcFrameCache["player"] = UF.units["player"]
+		elseif _G["ElvUF_Player"] then
+			pcFrameCache["player"] = _G["ElvUF_Player"]
+		end
+	end
+end
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.partyCooldowns end
 
@@ -237,30 +263,11 @@ local function RefreshContainerSlots(unit, db)
 	end
 end
 
-----------------------------------------------------------------
--- Locate the ElvUI unit frame for a given unit token.
--- Direct globals (ElvUF_Party1 etc.) work in some builds; fall back to
--- iterating ElvUF_Party children via GetAttribute (ElvUI 15.x pattern).
--- Note: ElvUI party group header is named 'ElvUF_Party', NOT 'ElvUF_PartyGroup1'.
-----------------------------------------------------------------
 local function FindPartyFrame(unit)
-	local name = PARTY_FRAME_NAMES[unit]
-	if name then
-		local f = _G[name]
-		if f then return f end
-	end
-	-- ElvUF_Party is a plain container Frame; the actual SecureGroupHeaderTemplate
-	-- whose children are unit buttons is ElvUF_PartyGroup1.
-	local header = _G["ElvUF_PartyGroup1"]
-	if not header then return nil end
-	for i = 1, 5 do
-		local child = header:GetAttribute("child" .. i)
-		if child then
-			local childUnit = child:GetAttribute("unit")
-			if childUnit == unit then return child end
-		end
-	end
-	return nil
+	local f = pcFrameCache[unit]
+	if f then return f end
+	BuildFrameCache()
+	return pcFrameCache[unit]
 end
 
 ----------------------------------------------------------------
@@ -473,6 +480,7 @@ do
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(1, FullRebuild)
 			elseif event == "GROUP_ROSTER_UPDATE" then
+				wipe(pcFrameCache) -- invalidate so FindPartyFrame rebuilds for new members
 				C_Timer.After(0.5, FullRebuild)
 			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 				SpellCastBody(a1, a3) -- a1=unit, a3=spellID (plain for player)
@@ -503,7 +511,7 @@ VT:RegisterSubModule({
 					order = 1,
 					type = "description",
 					name = "Shows major defensive and utility cooldown icons next to each "
-						.. "party member's ElvUI unit frame. Supports ElvUF_Player and ElvUF_Party1-4.\n",
+						.. "party member's ElvUI unit frame. Frames are found via UF.headers API.\n",
 					fontSize = "small",
 				},
 				enable = {
