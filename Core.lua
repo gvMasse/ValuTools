@@ -895,21 +895,18 @@ end
 SLASH_VTPC1 = "/vtpc" -- luacheck: ignore 111
 SlashCmdList["VTPC"] = function()
 	print("=== VT PartyCooldowns Debug ===")
-	-- Check direct global names
-	local frameNames = { player = "ElvUF_Player", party1 = "ElvUF_Party1", party2 = "ElvUF_Party2", party3 = "ElvUF_Party3", party4 = "ElvUF_Party4" }
-	local units = { "player", "party1", "party2", "party3", "party4" }
-	for _, unit in ipairs(units) do
-		local pf = _G[frameNames[unit]]
-		print(string.format("  %s: direct=%s unitExists=%s", unit, tostring(pf ~= nil), tostring(UnitExists(unit))))
-	end
-	local party = _G["ElvUF_Party"]
-	local header = _G["ElvUF_PartyGroup1"]
-	print("  ElvUF_Party=" .. tostring(party ~= nil) .. "  ElvUF_PartyGroup1=" .. tostring(header ~= nil))
-	if header then
-		for i = 1, 5 do
-			local child = header:GetAttribute("child" .. i)
-			local childUnit = child and child:GetAttribute("unit")
-			print(string.format("    child%d=%s unit=%s", i, tostring(child ~= nil), tostring(childUnit)))
+	-- UF.headers dump
+	local ok, UF = pcall(E.GetModule, E, "UnitFrames")
+	print("  UF module: ok=" .. tostring(ok) .. "  headers=" .. tostring(ok and UF and UF.headers ~= nil))
+	if ok and UF and UF.headers then
+		for groupName in pairs(UF.headers) do
+			local group = UF[groupName]
+			print(string.format("  header '%s': frame=%s", groupName, tostring(group ~= nil)))
+			if group and group.GetChildren then
+				for _, child in ipairs({ group:GetChildren() }) do
+					print(string.format("    child unit=%s visible=%s", tostring(child.unit), tostring(child:IsVisible())))
+				end
+			end
 		end
 	end
 	-- Internal module state (containers, CD data)
