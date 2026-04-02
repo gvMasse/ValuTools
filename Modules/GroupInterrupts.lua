@@ -98,7 +98,7 @@ local giRows = {} -- pool of row frames
 -- giMembers: array of {unit,name,classFile,spellID,baseCooldown,iconID,startTime}
 local giMembers = {}
 local giUnitMap = {} -- unit token → member table
-local giGUIDMap = {} -- GUID → unit token (for CLUE source matching)
+local giCastFrames = {} -- unit → frame (one per unit, RegisterUnitEvent pattern)
 local giTicker
 
 -- Inspection queue: one party member inspected at a time
@@ -213,16 +213,6 @@ end
 ----------------------------------------------------------------
 -- Scan group members
 ----------------------------------------------------------------
-local function RebuildGUIDMap()
-	wipe(giGUIDMap)
-	for _, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
-		if UnitExists(unit) then
-			local ok, guid = pcall(UnitGUID, unit)
-			if ok and guid then giGUIDMap[guid] = unit end
-		end
-	end
-end
-
 local function ScanGroupBody()
 	wipe(giMembers)
 	wipe(giUnitMap)
@@ -264,7 +254,6 @@ local function ScanGroupBody()
 			end
 		end
 	end
-	RebuildGUIDMap()
 end
 
 local function ScanGroup()
@@ -442,8 +431,28 @@ local function StopTicker()
 	end
 end
 
+-- Create one frame per unit with a single RegisterUnitEvent call — the only
+-- reliable way to receive UNIT_SPELLCAST_SUCCEEDED in WoW 12.x (confirmed by
+-- MiniCC source: FriendlyCooldownTrackerModule.lua line 1262).
+-- Global RegisterEvent and multi-unit RegisterUnitEvent both silently fail.
+local function SetupCastFrames()
+	for _, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
+		local u = unit
+		if not giCastFrames[u] then
+			local f = CreateFrame("Frame")
+			f:SetScript("OnEvent", function(_, _, a1, _, a3)
+				-- a1=unit, _=castGUID, a3=spellID
+				local ok, err = pcall(SpellCastBody, a1, a3)
+				if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+			end)
+			giCastFrames[u] = f
+		end
+		giCastFrames[u]:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+	end
+end
+
 ----------------------------------------------------------------
--- Initialize (UI only — event registration is at file-load scope below)
+-- Initialize
 ----------------------------------------------------------------
 local function InitGroupInterrupts()
 	local db = GetDB()
@@ -456,6 +465,8 @@ local function InitGroupInterrupts()
 
 	E:CreateMover(giAnchor, "VTGroupInterruptsMover", "ValuTools: Group Interrupts", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
+	SetupCastFrames()
+
 	if db.enable then StartTicker() end
 end
 
@@ -465,10 +476,8 @@ end
 -- (C_Timer.After callbacks inherit the taint of their creation context,
 --  so deferring from within VT:Initialize() does not help.)
 --
--- UNIT_SPELLCAST_SUCCEEDED is restricted in 12.x (spellIDs encrypted for others,
--- global registration silently ignored).  Use COMBAT_LOG_EVENT_UNFILTERED instead:
--- SPELL_CAST_SUCCESS fires for all casts in range; sourceGUID identifies the caster.
--- Player sourceGUID always matches plain UnitGUID("player"); party members via GUID map.
+-- Roster/spec events only — spell cast detection is handled by per-unit frames
+-- created in SetupCastFrames() (called from InitGroupInterrupts).
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
@@ -476,7 +485,6 @@ do
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 	ef:RegisterEvent("INSPECT_READY")
-	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
@@ -496,13 +504,6 @@ do
 					ScanGroup()
 					LayoutRows()
 				end)
-			elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-				local _, subevent, _, sourceGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-				if subevent ~= "SPELL_CAST_SUCCESS" then return end
-				-- Match sourceGUID to a tracked unit (pcall handles secret GUIDs)
-				local ok2, unit = pcall(function() return giGUIDMap[sourceGUID] end)
-				if not ok2 or not unit then return end
-				SpellCastBody(unit, spellID)
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
