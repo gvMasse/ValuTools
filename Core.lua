@@ -937,8 +937,9 @@ SlashCmdList["VTLHP"] = function()
 	end
 	local hp = UnitHealth("player")
 	local maxHp = UnitHealthMax("player")
-	local pct = (maxHp and maxHp > 0) and (hp / maxHp * 100) or 0
-	print(string.format("  current HP: %d/%d (%.1f%%)", hp or 0, maxHp or 0, pct))
+	local pctOk, pct = pcall(function() return hp / maxHp * 100 end)
+	local pctStr = pctOk and string.format("%.1f%%", pct) or "tainted"
+	print("  current HP: " .. tostring(hp) .. "/" .. tostring(maxHp) .. " (" .. pctStr .. ")")
 	-- Print the resolved sound path
 	if VT.GetLowHPSoundPath then print("  resolved path=" .. tostring(VT.GetLowHPSoundPath())) end
 	-- Force play the sound immediately
