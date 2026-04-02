@@ -17,8 +17,7 @@ P.ValuTools.detachedPortraits = {
 		bgB = 0,
 		bgAlpha = 0.8,
 		showCastIcon = true, -- overlay spell icon while casting
-		useClassIcon = true, -- show spec icon when not casting (stance takes priority)
-		showStanceIcon = true, -- show form/stance icon when active (overrides spec)
+		showStanceIcon = true, -- show form/stance icon when active (overrides cast)
 	},
 	target = {
 		enable = false,
@@ -30,7 +29,6 @@ P.ValuTools.detachedPortraits = {
 		bgB = 0,
 		bgAlpha = 0.8,
 		showCastIcon = true, -- overlay spell icon while casting
-		useClassIcon = true, -- class icon for player targets; normal portrait for NPCs
 	},
 }
 
@@ -54,7 +52,6 @@ local function GetDB(unit)
 	local db = E.db.ValuTools and E.db.ValuTools.detachedPortraits and E.db.ValuTools.detachedPortraits[unit]
 	if not db then return nil end
 	if db.showCastIcon == nil then db.showCastIcon = true end
-	if db.useClassIcon == nil then db.useClassIcon = (unit == "target") end
 	if db.showStanceIcon == nil then db.showStanceIcon = (unit == "player") end
 	return db
 end
@@ -81,29 +78,6 @@ local function GetFormIcon()
 	local ok, _, _, _, spellID = pcall(GetShapeshiftFormInfo, form)
 	if not ok or not spellID then return nil end
 	return GetSpellIconTexByID(spellID)
-end
-
-local function GetPlayerSpecIcon()
-	local specIndex = GetSpecialization()
-	if not specIndex then return nil end
-	local _, _, _, icon = GetSpecializationInfo(specIndex)
-	return icon -- numeric fileID
-end
-
-local function GetTargetSpecIcon()
-	if not UnitIsPlayer("target") then return nil end
-	local ok, specID = pcall(GetInspectSpecialization, "target")
-	if ok and specID and specID > 0 then
-		local ok2, _, _, _, icon = pcall(GetSpecializationInfoByID, specID)
-		if ok2 and icon then return icon end
-	end
-	return nil
-end
-
-local function GetClassAtlas(unit)
-	local _, classFile = UnitClass(unit)
-	if not classFile then return nil end
-	return "classicon-" .. classFile
 end
 
 ----------------------------------------------------------------
@@ -181,39 +155,14 @@ local function RefreshOverlay(unit)
 				return
 			end
 		end
-		-- Priority 2: spec icon (fallback: class atlas)
-		if db.useClassIcon then
-			local specIcon = GetPlayerSpecIcon()
-			if specIcon ~= nil then
-				ShowOverlay(unit, specIcon, false)
-				return
-			end
-			local atlas = GetClassAtlas("player")
-			if atlas ~= nil then
-				ShowOverlay(unit, atlas, true)
-				return
-			end
-		end
+		-- No overlay: 3D portrait shows through
 		HideOverlay(unit)
 	elseif unit == "target" then
 		if not UnitExists("target") then
 			HideOverlay(unit)
 			return
 		end
-		if db.useClassIcon and UnitIsPlayer("target") then
-			-- Try spec icon first (requires prior inspection), fallback class atlas
-			local specIcon = GetTargetSpecIcon()
-			if specIcon ~= nil then
-				ShowOverlay(unit, specIcon, false)
-				return
-			end
-			local atlas = GetClassAtlas("target")
-			if atlas ~= nil then
-				ShowOverlay(unit, atlas, true)
-				return
-			end
-		end
-		-- NPC or useClassIcon off: hide overlay so portrait shows through
+		-- No overlay: 3D portrait shows through
 		HideOverlay(unit)
 	end
 end
@@ -356,8 +305,6 @@ VT:RegisterSubModule({
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_TARGET_CHANGED")
 		ef:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
-		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-		ef:RegisterEvent("INSPECT_READY")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", "player", "target")
 		ef:RegisterUnitEvent("UNIT_MODEL_CHANGED", "player", "target")
@@ -384,10 +331,6 @@ VT:RegisterSubModule({
 					Update("target")
 				elseif event == "UPDATE_SHAPESHIFT_FORM" then
 					RefreshOverlay("player")
-				elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
-					RefreshOverlay("player")
-				elseif event == "INSPECT_READY" then
-					RefreshOverlay("target")
 				elseif event == "PLAYER_ENTERING_WORLD" then
 					UpdateAll()
 				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
@@ -541,23 +484,6 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = udb()
 							if d then d.showCastIcon = v end
-						end,
-					},
-					useClassIcon = {
-						order = 12,
-						type = "toggle",
-						name = "Class / Spec Icon",
-						desc = u == "target" and "Show the target's class icon when they are a player. NPCs use the normal portrait."
-							or "Show your class icon when not casting.",
-						disabled = dis,
-						get = function()
-							local d = udb()
-							return d and d.useClassIcon
-						end,
-						set = function(_, v)
-							local d = udb()
-							if d then d.useClassIcon = v end
-							RefreshOverlay(u)
 						end,
 					},
 				},

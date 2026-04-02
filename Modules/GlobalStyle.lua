@@ -432,6 +432,23 @@ VT:RegisterSubModule({
 						VT:RefreshAllStyles()
 					end,
 				},
+				bgOpacity = {
+					order = 4.5,
+					type = "range",
+					name = "Background Opacity",
+					min = 0,
+					max = 1,
+					step = 0.1,
+					get = function()
+						local db = E.db.ValuTools.globalStyle
+						return db.bgA or 0.5
+					end,
+					set = function(_, v)
+						local db = E.db.ValuTools.globalStyle
+						db.bgA = v
+						VT:RefreshAllStyles()
+					end,
+				},
 				applyBgToUF = {
 					order = 5,
 					type = "toggle",
