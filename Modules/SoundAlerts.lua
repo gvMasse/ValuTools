@@ -316,10 +316,8 @@ local function LowHPCheckBody()
 	local hp = UnitHealth("player")
 	local maxHp = UnitHealthMax("player")
 	if not maxHp or maxHp == 0 then return end
-	-- hp may be tainted in event/slash contexts; pcall so arithmetic failures
-	-- are silent — the OnUpdate poll (clean C context) retries every 2 seconds.
-	local ok, curIsLow = pcall(function() return (hp / maxHp * 100) < (db.lowHP.threshold or 30) end)
-	if not ok then return end
+	local pct = hp / maxHp * 100
+	local curIsLow = pct < (db.lowHP.threshold or 30)
 	if curIsLow and not lowHPPrevIsLow then
 		local now = GetTime()
 		if now - lastLowHPTime >= LOW_HP_COOLDOWN then
@@ -330,9 +328,8 @@ local function LowHPCheckBody()
 	lowHPPrevIsLow = curIsLow
 end
 
--- OnUpdate-based poll: fires every frame from the C render loop — guaranteed
--- clean execution context, UnitHealth always returns a plain (untainted) value.
--- Throttled to once per 2 seconds to avoid per-frame overhead.
+-- OnUpdate-based poll: fires from the C render loop, throttled to 2 s.
+-- Wrapped in pcall so any taint error is printed rather than silently dropped.
 do
 	local elapsed = 0
 	local lhpPollFrame = CreateFrame("Frame")
@@ -341,7 +338,8 @@ do
 		if elapsed < 2 then return end
 		elapsed = 0
 		lowHPTickCount = lowHPTickCount + 1
-		LowHPCheckBody()
+		local ok, err = pcall(LowHPCheckBody)
+		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
 end
 
