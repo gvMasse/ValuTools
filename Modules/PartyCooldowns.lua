@@ -97,8 +97,8 @@ local PARTY_UNIT_SET = { player = true, party1 = true, party2 = true, party3 = t
 -- More robust than hardcoded global names that vary by ElvUI config.
 local pcFrameCache = {}
 
--- GUID → unit token; rebuilt on roster changes for CLUE source matching.
-local pcGUIDMap = {}
+-- unit → frame for UNIT_SPELLCAST_SUCCEEDED (one frame per unit, MiniCC pattern)
+local pcCastFrames = {}
 
 -- Register a frame into the cache if its unit is one we track.
 -- Checks both the Lua .unit field and the secure GetAttribute("unit").
@@ -147,16 +147,6 @@ local function BuildFrameCache()
 			pcFrameCache["player"] = UF.units["player"]
 		elseif _G["ElvUF_Player"] then
 			pcFrameCache["player"] = _G["ElvUF_Player"]
-		end
-	end
-end
-
-local function RebuildPCGUIDMap()
-	wipe(pcGUIDMap)
-	for _, unit in ipairs(PARTY_UNITS) do
-		if UnitExists(unit) then
-			local ok, guid = pcall(UnitGUID, unit)
-			if ok and guid then pcGUIDMap[guid] = unit end
 		end
 	end
 end
@@ -465,7 +455,6 @@ local function FullRebuild()
 		return
 	end
 	SetupAllContainers()
-	RebuildPCGUIDMap()
 end
 
 ----------------------------------------------------------------
@@ -486,11 +475,31 @@ local function StopTicker()
 end
 
 ----------------------------------------------------------------
--- Initialize (UI only — event registration is at file-load scope below)
+-- One frame per unit with a single RegisterUnitEvent — the only reliable pattern
+-- in WoW 12.x (mirroring MiniCC FriendlyCooldownTrackerModule.lua:1262).
+local function SetupPCCastFrames()
+	for _, unit in ipairs(PARTY_UNITS) do
+		local u = unit
+		if not pcCastFrames[u] then
+			local f = CreateFrame("Frame")
+			f:SetScript("OnEvent", function(_, _, a1, _, a3)
+				-- a1=unit, _=castGUID, a3=spellID
+				local ok, err = pcall(SpellCastBody, a1, a3)
+				if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
+			end)
+			pcCastFrames[u] = f
+		end
+		pcCastFrames[u]:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+	end
+end
+
+----------------------------------------------------------------
+-- Initialize
 ----------------------------------------------------------------
 local function InitPartyCooldowns()
 	local db = GetDB()
 	if not db then return end
+	SetupPCCastFrames()
 	if db.enable then StartTicker() end
 end
 
@@ -526,30 +535,22 @@ end
 ----------------------------------------------------------------
 -- Event frame — created at FILE-LOAD SCOPE (same reasoning as GroupInterrupts).
 --
--- UNIT_SPELLCAST_SUCCEEDED is restricted in 12.x.  Use COMBAT_LOG_EVENT_UNFILTERED
--- (SPELL_CAST_SUCCESS) instead — sourceGUID identifies caster, always works.
--- UNIT_AURA remains the secondary path for party member buff-based defensives.
+-- Roster/container events only — spell cast detection uses per-unit frames
+-- created in SetupPCCastFrames() (called from InitPartyCooldowns).
+-- UNIT_AURA remains here as the secondary path for buff-based party defensives.
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-	ef:RegisterEvent("UNIT_AURA") -- secondary: catch buff-based defensives
+	ef:RegisterEvent("UNIT_AURA") -- secondary: catch buff-based defensives for party members
 	ef:SetScript("OnEvent", function(_, event, a1, a2)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(1, FullRebuild)
 			elseif event == "GROUP_ROSTER_UPDATE" then
 				wipe(pcFrameCache) -- invalidate so FindPartyFrame rebuilds for new members
-				wipe(pcGUIDMap)
 				C_Timer.After(0.5, FullRebuild)
-			elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-				local _, subevent, _, sourceGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-				if subevent ~= "SPELL_CAST_SUCCESS" then return end
-				local ok2, unit = pcall(function() return pcGUIDMap[sourceGUID] end)
-				if not ok2 or not unit then return end
-				SpellCastBody(unit, spellID)
 			elseif event == "UNIT_AURA" then
 				AuraBody(a1, a2) -- a1=unit, a2=updateInfo
 			end
