@@ -309,14 +309,26 @@ local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
 local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
 
+-- UnitHealth("player") returns a secret/tainted value from addon execution
+-- contexts in 12.x.  Reading the StatusBar value from the ElvUI player health
+-- bar is equivalent — GetValue/GetMinMaxValues return plain C floats regardless
+-- of how they were originally set.
+local function GetPlayerHealthPct()
+	local frame = _G["ElvUF_Player"]
+	local bar = frame and frame.Health
+	if not bar then return nil end
+	local hp = bar:GetValue()
+	local _, maxHp = bar:GetMinMaxValues()
+	if not maxHp or maxHp == 0 then return nil end
+	return hp / maxHp * 100
+end
+
 local function LowHPCheckBody()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	if not db or not db.lowHP or not db.lowHP.enable then return end
 	if UnitIsDeadOrGhost("player") then return end
-	local hp = UnitHealth("player")
-	local maxHp = UnitHealthMax("player")
-	if not maxHp or maxHp == 0 then return end
-	local pct = hp / maxHp * 100
+	local pct = GetPlayerHealthPct()
+	if not pct then return end
 	local curIsLow = pct < (db.lowHP.threshold or 30)
 	if curIsLow and not lowHPPrevIsLow then
 		local now = GetTime()
