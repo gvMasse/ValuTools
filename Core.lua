@@ -940,9 +940,11 @@ SlashCmdList["VTLHP"] = function()
 	local pctOk, pct = pcall(function() return hp / maxHp * 100 end)
 	local pctStr = pctOk and string.format("%.1f%%", pct) or "tainted"
 	print("  current HP: " .. tostring(hp) .. "/" .. tostring(maxHp) .. " (" .. pctStr .. ")")
-	-- Print the resolved sound path
 	if VT.GetLowHPSoundPath then print("  resolved path=" .. tostring(VT.GetLowHPSoundPath())) end
-	-- Force play the sound immediately
+	if VT.GetLowHPState then
+		local prevLow, ticks = VT.GetLowHPState()
+		print("  prevIsLow=" .. tostring(prevLow) .. "  pollTicks=" .. tostring(ticks))
+	end
 	if lhp then
 		print("  >> forcing sound now")
 		if VT.ForceLowHPSound then VT.ForceLowHPSound() end
