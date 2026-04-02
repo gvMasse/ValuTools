@@ -920,6 +920,31 @@ SlashCmdList["VTGI"] = function()
 end
 
 ----------------------------------------------------------------
+-- Debug: Low HP sound
+----------------------------------------------------------------
+SLASH_VTLHP1 = "/vtlhp" -- luacheck: ignore 111
+SlashCmdList["VTLHP"] = function()
+	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+	local lhp = db and db.lowHP
+	print("=== VT LowHP Debug ===")
+	print("  enable=" .. tostring(lhp and lhp.enable))
+	print("  threshold=" .. tostring(lhp and lhp.threshold))
+	print("  soundPreset=" .. tostring(lhp and lhp.soundPreset))
+	print("  channel=" .. tostring(lhp and lhp.channel))
+	local hp = UnitHealth("player")
+	local maxHp = UnitHealthMax("player")
+	local pct = (maxHp and maxHp > 0) and (hp / maxHp * 100) or 0
+	print(string.format("  current HP: %d/%d (%.1f%%)", hp or 0, maxHp or 0, pct))
+	-- Force play the sound immediately
+	if lhp and lhp.enable then
+		print("  >> forcing sound now")
+		if VT.ForceLowHPSound then VT.ForceLowHPSound() end
+	else
+		print("  >> lowHP.enable is OFF — enable it in ValuTools > Sound Alerts")
+	end
+end
+
+----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------
 function VT:InsertOptions()

@@ -322,19 +322,32 @@ local function LowHPCheckBody()
 	lowHPPrevIsLow = curIsLow
 end
 
--- Event frame at file-load scope so RegisterUnitEvent runs in a clean context.
-do
-	local ef = CreateFrame("Frame")
-	ef:RegisterUnitEvent("UNIT_HEALTH", "player")
-	ef:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
-	ef:SetScript("OnEvent", function(_, _, unit)
-		if unit ~= "player" then return end
+-- Low HP event frame — global UNIT_HEALTH (not RegisterUnitEvent) matches
+-- how oUF/ElvUI registers health events in Classic builds.
+-- A 2-second ticker runs as a reliable fallback in case UNIT_HEALTH fires
+-- infrequently at the exact moment the threshold is crossed.
+local lowHPEventFrame = CreateFrame("Frame")
+lowHPEventFrame:RegisterEvent("UNIT_HEALTH")
+lowHPEventFrame:RegisterEvent("UNIT_MAXHEALTH")
+lowHPEventFrame:SetScript("OnEvent", function(_, _, unit)
+	if unit ~= "player" then return end
+	local ok, err = pcall(LowHPCheckBody)
+	if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
+end)
+
+local function SetupLowHPAlert()
+	-- Ticker polls every 2 s so a missed event doesn't silently skip the alert.
+	C_Timer.NewTicker(2, function()
 		local ok, err = pcall(LowHPCheckBody)
 		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
 end
 
-local function SetupLowHPAlert() end -- registration moved to file-load scope above
+-- Force-play low HP sound (bypasses enable/threshold/rising-edge — for testing).
+function VT.ForceLowHPSound()
+	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+	PlaySoundID(GetSoundForAlert("lowHP"), (db and db.lowHP and db.lowHP.channel) or "Master")
+end
 
 ----------------------------------------------------------------
 -- Register
