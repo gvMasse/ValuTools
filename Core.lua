@@ -939,12 +939,12 @@ SlashCmdList["VTLHP"] = function()
 	local maxHp = UnitHealthMax("player")
 	local pct = (maxHp and maxHp > 0) and (hp / maxHp * 100) or 0
 	print(string.format("  current HP: %d/%d (%.1f%%)", hp or 0, maxHp or 0, pct))
+	-- Print the resolved sound path
+	if VT.GetLowHPSoundPath then print("  resolved path=" .. tostring(VT.GetLowHPSoundPath())) end
 	-- Force play the sound immediately
-	if lhp and lhp.enable then
+	if lhp then
 		print("  >> forcing sound now")
 		if VT.ForceLowHPSound then VT.ForceLowHPSound() end
-	else
-		print("  >> lowHP.enable is OFF — enable it in ValuTools > Sound Alerts")
 	end
 end
 

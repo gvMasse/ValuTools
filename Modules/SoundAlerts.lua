@@ -8,7 +8,8 @@ local function PlaySoundID(kitIDOrPath, channel)
 	channel = channel or "Master"
 	if not kitIDOrPath then return end
 	if type(kitIDOrPath) == "string" and kitIDOrPath ~= "" then
-		pcall(PlaySoundFile, kitIDOrPath, channel)
+		local ok, err = pcall(PlaySoundFile, kitIDOrPath, channel)
+		if not ok then E:Print("|cffff0000ValuTools Sound:|r PlaySoundFile failed: " .. tostring(err) .. " path=" .. tostring(kitIDOrPath)) end
 	else
 		local id = tonumber(kitIDOrPath)
 		if not id or id == 0 then return end
@@ -342,6 +343,9 @@ local function SetupLowHPAlert()
 		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
 end
+
+-- Returns the resolved sound value for lowHP (path string or kit ID number).
+function VT.GetLowHPSoundPath() return GetSoundForAlert("lowHP") end
 
 -- Force-play low HP sound (bypasses enable/threshold/rising-edge — for testing).
 function VT.ForceLowHPSound()
