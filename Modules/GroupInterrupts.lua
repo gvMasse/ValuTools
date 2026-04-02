@@ -98,6 +98,7 @@ local giRows = {} -- pool of row frames
 -- giMembers: array of {unit,name,classFile,spellID,baseCooldown,iconID,startTime}
 local giMembers = {}
 local giUnitMap = {} -- unit token → member table
+local giGUIDMap = {} -- GUID → unit token (for CLUE source matching)
 local giTicker
 
 -- Inspection queue: one party member inspected at a time
@@ -212,6 +213,16 @@ end
 ----------------------------------------------------------------
 -- Scan group members
 ----------------------------------------------------------------
+local function RebuildGUIDMap()
+	wipe(giGUIDMap)
+	for _, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
+		if UnitExists(unit) then
+			local ok, guid = pcall(UnitGUID, unit)
+			if ok and guid then giGUIDMap[guid] = unit end
+		end
+	end
+end
+
 local function ScanGroupBody()
 	wipe(giMembers)
 	wipe(giUnitMap)
@@ -253,6 +264,7 @@ local function ScanGroupBody()
 			end
 		end
 	end
+	RebuildGUIDMap()
 end
 
 local function ScanGroup()
@@ -375,17 +387,23 @@ local function LayoutRows()
 end
 
 ----------------------------------------------------------------
--- Spell cast handler
--- Player spellID is plain. Party member spellID may be secret in competitive
--- modes; use silent pcall so the lookup silently fails rather than erroring.
+-- Spell cast handler (called from CLUE SPELL_CAST_SUCCESS)
+-- For the player, spellID from CLUE is always plain.
+-- For party members it may be encrypted; pcall silently skips it.
 ----------------------------------------------------------------
 local giDebug = false
 
 local function SpellCastBody(unit, spellID)
 	if not IsEnabled() then return end
-	local ok, cd = pcall(function() return ALL_INTERRUPT_SPELLS[spellID] end)
-	if giDebug then E:Print(string.format("GI SpellCast unit=%s spellID=%s ok=%s cd=%s", tostring(unit), tostring(spellID), tostring(ok), tostring(cd))) end
-	if not ok or not cd then return end
+	local cd
+	if unit == "player" then
+		cd = ALL_INTERRUPT_SPELLS[spellID]
+	else
+		local ok, val = pcall(function() return ALL_INTERRUPT_SPELLS[spellID] end)
+		if ok then cd = val end
+	end
+	if giDebug then E:Print(string.format("GI SpellCast unit=%s spellID=%s cd=%s", tostring(unit), tostring(spellID), tostring(cd))) end
+	if not cd then return end
 	-- If this unit isn't in our map yet, try a fresh scan (spec may have loaded late)
 	if not giUnitMap[unit] then ScanGroupBody() end
 	local md = giUnitMap[unit]
@@ -447,9 +465,10 @@ end
 -- (C_Timer.After callbacks inherit the taint of their creation context,
 --  so deferring from within VT:Initialize() does not help.)
 --
--- NOTE: RegisterUnitEvent only accepts 2 unit args max; registering 5 units
--- silently drops party2-4.  Use global RegisterEvent and filter in the handler
--- instead — this matches ExwindTools' approach.
+-- UNIT_SPELLCAST_SUCCEEDED is restricted in 12.x (spellIDs encrypted for others,
+-- global registration silently ignored).  Use COMBAT_LOG_EVENT_UNFILTERED instead:
+-- SPELL_CAST_SUCCESS fires for all casts in range; sourceGUID identifies the caster.
+-- Player sourceGUID always matches plain UnitGUID("player"); party members via GUID map.
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
@@ -457,8 +476,8 @@ do
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 	ef:RegisterEvent("INSPECT_READY")
-	ef:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED") -- global; filtered below
-	ef:SetScript("OnEvent", function(_, event, a1, _, a3)
+	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(2, function()
@@ -477,12 +496,13 @@ do
 					ScanGroup()
 					LayoutRows()
 				end)
-			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-				-- a1=unit, a3=spellID.  Filter to party/player before any table ops
-				-- to avoid processing every NPC/enemy cast in the zone.
-				local unit = a1
-				if unit ~= "player" and unit ~= "party1" and unit ~= "party2" and unit ~= "party3" and unit ~= "party4" then return end
-				SpellCastBody(unit, a3)
+			elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+				local _, subevent, _, sourceGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+				if subevent ~= "SPELL_CAST_SUCCESS" then return end
+				-- Match sourceGUID to a tracked unit (pcall handles secret GUIDs)
+				local ok2, unit = pcall(function() return giGUIDMap[sourceGUID] end)
+				if not ok2 or not unit then return end
+				SpellCastBody(unit, spellID)
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
