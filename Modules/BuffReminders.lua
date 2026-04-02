@@ -973,7 +973,7 @@ local function CountMissingBuff(def, playerOnly)
 	end
 	for _, data in ipairs(currentValidUnits) do
 		if not beneficiaries or beneficiaries[data.class] then
-			local isCheckable = data.unit == "player" or (not UnitIsDeadOrGhost(data.unit) and UnitIsConnected(data.unit) and UnitIsVisible(data.unit))
+			local isCheckable = not UnitIsDeadOrGhost(data.unit) and (data.unit == "player" or (UnitIsConnected(data.unit) and UnitIsVisible(data.unit)))
 			if isCheckable and not HasBuff(data.unit, def) then missing = missing + 1 end
 		end
 	end
@@ -1085,7 +1085,7 @@ local function CheckBuff(def)
 		if not isProvider then return false, false end
 		local anyHas = false
 		for _, data in ipairs(currentValidUnits) do
-			local isCheckable = data.unit == "player" or (not UnitIsDeadOrGhost(data.unit) and UnitIsConnected(data.unit) and UnitIsVisible(data.unit))
+			local isCheckable = not UnitIsDeadOrGhost(data.unit) and (data.unit == "player" or (UnitIsConnected(data.unit) and UnitIsVisible(data.unit)))
 			if isCheckable and HasBuff(data.unit, def) then
 				anyHas = true
 				break
@@ -1484,6 +1484,9 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("READY_CHECK_CONFIRM")
 		ef:RegisterEvent("PLAYER_REGEN_DISABLED") -- combat start (after ENCOUNTER_START)
 		ef:RegisterEvent("PLAYER_REGEN_ENABLED") -- combat end
+		ef:RegisterEvent("PLAYER_DEAD")
+		ef:RegisterEvent("PLAYER_ALIVE")
+		ef:RegisterEvent("PLAYER_UNGHOST")
 		ef:SetScript("OnEvent", function(_, event)
 			local ok, err = pcall(function()
 				if event == "PLAYER_REGEN_DISABLED" then

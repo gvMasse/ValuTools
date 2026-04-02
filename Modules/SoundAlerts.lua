@@ -13,9 +13,9 @@ local function PlaySoundID(kitIDOrPath, channel)
 		local id = tonumber(kitIDOrPath)
 		if not id or id == 0 then return end
 		if PlaySoundKitID then
-			PlaySoundKitID(id, channel, false)
+			pcall(PlaySoundKitID, id, channel, false)
 		elseif PlaySound then
-			PlaySound(id, channel, false)
+			pcall(PlaySound, id, channel, false)
 		end
 	end
 end
@@ -323,10 +323,13 @@ local function LowHPCheckBody()
 end
 
 -- Event frame at file-load scope so RegisterUnitEvent runs in a clean context.
+-- UNIT_HEALTH_FREQUENT is also registered as a fallback: Classic builds sometimes
+-- ship UNIT_HEALTH infrequently while UNIT_HEALTH_FREQUENT fires on every tick.
 do
 	local ef = CreateFrame("Frame")
 	ef:RegisterUnitEvent("UNIT_HEALTH", "player")
 	ef:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
+	ef:RegisterUnitEvent("UNIT_HEALTH_FREQUENT", "player")
 	ef:SetScript("OnEvent", function(_, _, unit)
 		if unit ~= "player" then return end
 		local ok, err = pcall(LowHPCheckBody)
