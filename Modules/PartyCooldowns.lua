@@ -97,6 +97,9 @@ local PARTY_UNIT_SET = { player = true, party1 = true, party2 = true, party3 = t
 -- More robust than hardcoded global names that vary by ElvUI config.
 local pcFrameCache = {}
 
+-- GUID → unit token; rebuilt on roster changes for CLUE source matching.
+local pcGUIDMap = {}
+
 -- Register a frame into the cache if its unit is one we track.
 -- Checks both the Lua .unit field and the secure GetAttribute("unit").
 local function TryCacheFrame(frame)
@@ -144,6 +147,16 @@ local function BuildFrameCache()
 			pcFrameCache["player"] = UF.units["player"]
 		elseif _G["ElvUF_Player"] then
 			pcFrameCache["player"] = _G["ElvUF_Player"]
+		end
+	end
+end
+
+local function RebuildPCGUIDMap()
+	wipe(pcGUIDMap)
+	for _, unit in ipairs(PARTY_UNITS) do
+		if UnitExists(unit) then
+			local ok, guid = pcall(UnitGUID, unit)
+			if ok and guid then pcGUIDMap[guid] = unit end
 		end
 	end
 end
@@ -452,6 +465,7 @@ local function FullRebuild()
 		return
 	end
 	SetupAllContainers()
+	RebuildPCGUIDMap()
 end
 
 ----------------------------------------------------------------
@@ -512,25 +526,30 @@ end
 ----------------------------------------------------------------
 -- Event frame — created at FILE-LOAD SCOPE (same reasoning as GroupInterrupts).
 --
--- NOTE: RegisterUnitEvent only accepts 2 unit args max; passing 5 silently
--- drops party3-4.  Use global RegisterEvent for both UNIT_SPELLCAST_SUCCEEDED
--- and UNIT_AURA, filtering to party units inside each handler.
+-- UNIT_SPELLCAST_SUCCEEDED is restricted in 12.x.  Use COMBAT_LOG_EVENT_UNFILTERED
+-- (SPELL_CAST_SUCCESS) instead — sourceGUID identifies caster, always works.
+-- UNIT_AURA remains the secondary path for party member buff-based defensives.
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-	ef:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED") -- global; filter in SpellCastBody
-	ef:RegisterEvent("UNIT_AURA") -- global; filter in AuraBody
-	ef:SetScript("OnEvent", function(_, event, a1, a2, a3)
+	ef:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+	ef:RegisterEvent("UNIT_AURA") -- secondary: catch buff-based defensives
+	ef:SetScript("OnEvent", function(_, event, a1, a2)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(1, FullRebuild)
 			elseif event == "GROUP_ROSTER_UPDATE" then
 				wipe(pcFrameCache) -- invalidate so FindPartyFrame rebuilds for new members
+				wipe(pcGUIDMap)
 				C_Timer.After(0.5, FullRebuild)
-			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-				SpellCastBody(a1, a3) -- a1=unit, a3=spellID
+			elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+				local _, subevent, _, sourceGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+				if subevent ~= "SPELL_CAST_SUCCESS" then return end
+				local ok2, unit = pcall(function() return pcGUIDMap[sourceGUID] end)
+				if not ok2 or not unit then return end
+				SpellCastBody(unit, spellID)
 			elseif event == "UNIT_AURA" then
 				AuraBody(a1, a2) -- a1=unit, a2=updateInfo
 			end
