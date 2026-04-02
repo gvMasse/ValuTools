@@ -307,6 +307,7 @@ end
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
+local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
 
 local function LowHPCheckBody()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
@@ -315,8 +316,8 @@ local function LowHPCheckBody()
 	local hp = UnitHealth("player")
 	local maxHp = UnitHealthMax("player")
 	if not maxHp or maxHp == 0 then return end
-	-- hp/maxHp may be tainted when our addon is in the call stack.
-	-- Wrap arithmetic in pcall; the 2s ticker retries from a clean C context.
+	-- hp may be tainted in event/slash contexts; pcall so arithmetic failures
+	-- are silent — the OnUpdate poll (clean C context) retries every 2 seconds.
 	local ok, curIsLow = pcall(function() return (hp / maxHp * 100) < (db.lowHP.threshold or 30) end)
 	if not ok then return end
 	if curIsLow and not lowHPPrevIsLow then
@@ -329,29 +330,25 @@ local function LowHPCheckBody()
 	lowHPPrevIsLow = curIsLow
 end
 
--- Low HP event frame — global UNIT_HEALTH (not RegisterUnitEvent) matches
--- how oUF/ElvUI registers health events in Classic builds.
--- A 2-second ticker runs as a reliable fallback in case UNIT_HEALTH fires
--- infrequently at the exact moment the threshold is crossed.
-local lowHPEventFrame = CreateFrame("Frame")
-lowHPEventFrame:RegisterEvent("UNIT_HEALTH")
-lowHPEventFrame:RegisterEvent("UNIT_MAXHEALTH")
-lowHPEventFrame:SetScript("OnEvent", function(_, _, unit)
-	if unit ~= "player" then return end
-	local ok, err = pcall(LowHPCheckBody)
-	if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
-end)
-
-local function SetupLowHPAlert()
-	-- Ticker polls every 2 s so a missed event doesn't silently skip the alert.
-	C_Timer.NewTicker(2, function()
-		local ok, err = pcall(LowHPCheckBody)
-		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
+-- OnUpdate-based poll: fires every frame from the C render loop — guaranteed
+-- clean execution context, UnitHealth always returns a plain (untainted) value.
+-- Throttled to once per 2 seconds to avoid per-frame overhead.
+do
+	local elapsed = 0
+	local lhpPollFrame = CreateFrame("Frame")
+	lhpPollFrame:SetScript("OnUpdate", function(_, dt)
+		elapsed = elapsed + dt
+		if elapsed < 2 then return end
+		elapsed = 0
+		lowHPTickCount = lowHPTickCount + 1
+		LowHPCheckBody()
 	end)
 end
 
--- Returns the resolved sound value for lowHP (path string or kit ID number).
+local function SetupLowHPAlert() end -- detection runs via OnUpdate above
+
 function VT.GetLowHPSoundPath() return GetSoundForAlert("lowHP") end
+function VT.GetLowHPState() return lowHPPrevIsLow, lowHPTickCount end
 
 -- Force-play low HP sound (bypasses enable/threshold/rising-edge — for testing).
 function VT.ForceLowHPSound()
