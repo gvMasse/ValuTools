@@ -78,10 +78,17 @@ local function GetSoundForAlert(alertKey)
 	if sub.soundPreset == "custom" then return sub.customSoundID or 0 end
 	if sub.soundPreset == "media" then
 		-- soundMedia stores the LSM name (key); fetch the actual file path.
+		-- Strip WoW color codes (|cXXXXXXXX...text...|r) before lookup since LSM
+		-- keys are plain text even when the picker displays a colored name.
 		local name = sub.soundMedia or ""
 		if name ~= "" then
 			local LSM = E.Libs and E.Libs.LSM
-			return (LSM and LSM:Fetch("sound", name)) or name
+			local path = LSM and LSM:Fetch("sound", name)
+			if not path then
+				local plain = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+				path = LSM and LSM:Fetch("sound", plain)
+			end
+			return path or ""
 		end
 		return ""
 	end
@@ -301,18 +308,17 @@ local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
 
--- Named body avoids closure allocation; runs from a UNIT_HEALTH event
--- (C-dispatched so values are plain, never secret).
 local function LowHPCheckBody()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	if not db or not db.lowHP or not db.lowHP.enable then return end
 	if UnitIsDeadOrGhost("player") then return end
 	local hp = UnitHealth("player")
 	local maxHp = UnitHealthMax("player")
-	if not hp or not maxHp or maxHp == 0 then return end
-	-- Guard: if engine somehow returns a secret value, skip rather than throw.
-	if issecretvalue and (issecretvalue(hp) or issecretvalue(maxHp)) then return end -- luacheck: ignore 113
-	local curIsLow = (hp / maxHp * 100) < (db.lowHP.threshold or 30)
+	if not maxHp or maxHp == 0 then return end
+	-- hp/maxHp may be tainted when our addon is in the call stack.
+	-- Wrap arithmetic in pcall; the 2s ticker retries from a clean C context.
+	local ok, curIsLow = pcall(function() return (hp / maxHp * 100) < (db.lowHP.threshold or 30) end)
+	if not ok then return end
 	if curIsLow and not lowHPPrevIsLow then
 		local now = GetTime()
 		if now - lastLowHPTime >= LOW_HP_COOLDOWN then
