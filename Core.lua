@@ -930,7 +930,11 @@ SlashCmdList["VTLHP"] = function()
 	print("  enable=" .. tostring(lhp and lhp.enable))
 	print("  threshold=" .. tostring(lhp and lhp.threshold))
 	print("  soundPreset=" .. tostring(lhp and lhp.soundPreset))
+	print("  soundMedia=" .. tostring(lhp and lhp.soundMedia))
 	print("  channel=" .. tostring(lhp and lhp.channel))
+	if lhp and lhp.soundPreset == "media" and (not lhp.soundMedia or lhp.soundMedia == "") then
+		print("  !! soundPreset=media but no media file selected — pick a sound in the options or change preset")
+	end
 	local hp = UnitHealth("player")
 	local maxHp = UnitHealthMax("player")
 	local pct = (maxHp and maxHp > 0) and (hp / maxHp * 100) or 0
