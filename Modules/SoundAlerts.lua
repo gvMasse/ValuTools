@@ -309,16 +309,18 @@ local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
 local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
 
--- UnitHealthPercent("player") returns a plain float (0-100) in Retail 12.x.
--- UnitHealth/UnitHealthMax and StatusBar:GetValue/GetMinMaxValues all return
--- secret/tainted values from addon contexts — avoid them entirely.
+-- UnitHealthPercent("player", true, ScaleTo100) returns a plain float in 12.x.
+-- Passing `true` + the ScaleTo100 curve forces C-side evaluation — the result is
+-- NOT tainted, unlike UnitHealth/UnitHealthMax/StatusBar:GetValue/GetMinMaxValues
+-- which all return secret values. issecretvalue guard is a belt-and-suspenders check.
 local function GetPlayerHealthPct()
 	local fn = _G.UnitHealthPercent -- luacheck: ignore 113
-	if fn then
-		local pct = fn("player")
-		return (type(pct) == "number") and pct or nil
-	end
-	return nil
+	if not fn then return nil end
+	local curveConst = _G.CurveConstants -- luacheck: ignore 113
+	local pct = fn("player", true, curveConst and curveConst.ScaleTo100)
+	local isv = _G.issecretvalue -- luacheck: ignore 113
+	if isv and isv(pct) then return nil end
+	return (type(pct) == "number") and pct or nil
 end
 
 local function LowHPCheckBody()
