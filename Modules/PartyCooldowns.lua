@@ -98,7 +98,6 @@ local PARTY_UNIT_SET = { player = true, party1 = true, party2 = true, party3 = t
 local pcFrameCache = {}
 
 -- unit → frame for UNIT_SPELLCAST_SUCCEEDED (one frame per unit, MiniCC pattern)
-local pcCastFrames = {}
 
 -- Register a frame into the cache if its unit is one we track.
 -- Checks both the Lua .unit field and the secure GetAttribute("unit").
@@ -333,6 +332,19 @@ local function HideAllContainers()
 end
 
 ----------------------------------------------------------------
+-- External spells: cast on OTHER players, so UNIT_AURA fires on the recipient,
+-- not the caster. Skip these in AuraBody (only UNIT_SPELLCAST_SUCCEEDED has the
+-- caster's unit token and can record them on the right frame).
+----------------------------------------------------------------
+local EXTERNAL_SPELLS = {
+	[47788] = true, -- Guardian Spirit (Holy Priest)
+	[33206] = true, -- Pain Suppression (Disc Priest)
+	[1022] = true, -- Blessing of Protection (Paladin)
+	[6940] = true, -- Blessing of Sacrifice (Paladin)
+	[116849] = true, -- Life Cocoon (Mistweaver Monk)
+}
+
+----------------------------------------------------------------
 -- Spell cast handler.
 -- Player spellID is plain (local events are unencrypted).
 -- Party member spellID may be secret in 12.x M+/arena; use pcall so a secret
@@ -384,7 +396,7 @@ local function AuraBody(unit, updateInfo)
 					if pcDebug then E:Print("PC AuraBody " .. unit .. " sid=" .. tostring(sid)) end
 					if sid and not (issecretvalue and issecretvalue(sid)) then -- luacheck: ignore 113
 						local cd = TRACKED_SPELLS[sid]
-						if cd then
+						if cd and not EXTERNAL_SPELLS[sid] then
 							RecordCD(unit, sid, cd)
 							local container = pcContainers[unit]
 							if container and container:IsShown() then RefreshContainerSlots(unit, db) end
@@ -474,22 +486,19 @@ local function StopTicker()
 	end
 end
 
-----------------------------------------------------------------
 -- One frame per unit with a single RegisterUnitEvent — the only reliable pattern
 -- in WoW 12.x (mirroring MiniCC FriendlyCooldownTrackerModule.lua:1262).
-local function SetupPCCastFrames()
+-- Registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize().
+do
 	for _, unit in ipairs(PARTY_UNITS) do
 		local u = unit
-		if not pcCastFrames[u] then
-			local f = CreateFrame("Frame")
-			f:SetScript("OnEvent", function(_, _, a1, _, a3)
-				-- a1=unit, _=castGUID, a3=spellID
-				local ok, err = pcall(SpellCastBody, a1, a3)
-				if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
-			end)
-			pcCastFrames[u] = f
-		end
-		pcCastFrames[u]:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+		local f = CreateFrame("Frame")
+		f:SetScript("OnEvent", function(_, _, a1, _, a3)
+			-- a1=unit, _=castGUID, a3=spellID
+			local ok, err = pcall(SpellCastBody, a1, a3)
+			if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
+		end)
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
 	end
 end
 
@@ -499,7 +508,6 @@ end
 local function InitPartyCooldowns()
 	local db = GetDB()
 	if not db then return end
-	SetupPCCastFrames()
 	if db.enable then StartTicker() end
 end
 

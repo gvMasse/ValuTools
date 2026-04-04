@@ -98,7 +98,6 @@ local giRows = {} -- pool of row frames
 -- giMembers: array of {unit,name,classFile,spellID,baseCooldown,iconID,startTime}
 local giMembers = {}
 local giUnitMap = {} -- unit token → member table
-local giCastFrames = {} -- unit → frame (one per unit, RegisterUnitEvent pattern)
 local giTicker
 
 -- Inspection queue: one party member inspected at a time
@@ -435,19 +434,17 @@ end
 -- reliable way to receive UNIT_SPELLCAST_SUCCEEDED in WoW 12.x (confirmed by
 -- MiniCC source: FriendlyCooldownTrackerModule.lua line 1262).
 -- Global RegisterEvent and multi-unit RegisterUnitEvent both silently fail.
-local function SetupCastFrames()
+-- Registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize().
+do
 	for _, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
 		local u = unit
-		if not giCastFrames[u] then
-			local f = CreateFrame("Frame")
-			f:SetScript("OnEvent", function(_, _, a1, _, a3)
-				-- a1=unit, _=castGUID, a3=spellID
-				local ok, err = pcall(SpellCastBody, a1, a3)
-				if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
-			end)
-			giCastFrames[u] = f
-		end
-		giCastFrames[u]:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+		local f = CreateFrame("Frame")
+		f:SetScript("OnEvent", function(_, _, a1, _, a3)
+			-- a1=unit, _=castGUID, a3=spellID
+			local ok, err = pcall(SpellCastBody, a1, a3)
+			if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+		end)
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
 	end
 end
 
@@ -464,8 +461,6 @@ local function InitGroupInterrupts()
 	giAnchor:Hide()
 
 	E:CreateMover(giAnchor, "VTGroupInterruptsMover", "ValuTools: Group Interrupts", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
-
-	SetupCastFrames()
 
 	if db.enable then StartTicker() end
 end
