@@ -9,30 +9,75 @@ P.ValuTools.lootRollHistory = {
 }
 
 ----------------------------------------------------------------
--- Known frame names for the loot roll history across WoW versions
+-- Known frame names for the loot roll history across WoW versions.
+-- GroupLootHistoryFrame lives in the lazy addon Blizzard_GroupLootHistoryFrame
+-- and does not exist at addon load time — we hook it on ADDON_LOADED.
 ----------------------------------------------------------------
 local HISTORY_FRAMES = {
 	"LootHistoryFrame",
 	"GroupLootHistoryFrame",
 	"LootRollHistoryFrame",
 }
+local LAZY_ADDON = "Blizzard_GroupLootHistoryFrame"
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.lootRollHistory end
 
--- Set after ENCOUNTER_END so the first automatic appearance is suppressed.
--- Cleared once the frame is auto-hidden; subsequent shows (user manually opening) pass through.
-local suppressNextShow = false
+-- When true the next Show() call is allowed through (set by OpenLootHistory).
+-- Reverts to false automatically so subsequent auto-shows are blocked again.
+local allowShow = false
+local hooked = {} -- frameName → true once HookScript is installed
 
 local function HookHistoryFrame(frameName)
+	if hooked[frameName] then return end
 	local frame = _G[frameName]
 	if not frame then return end
+	hooked[frameName] = true
 	frame:HookScript("OnShow", function(self)
 		local db = GetDB()
-		if db and db.enable and suppressNextShow then
-			suppressNextShow = false
+		if not (db and db.enable) then return end
+		if allowShow then
+			allowShow = false -- consume the one-time allow
+		else
 			self:Hide()
 		end
 	end)
+end
+
+----------------------------------------------------------------
+-- Public: open the loot history frame, bypassing the block.
+-- Loads the lazy addon if needed, then shows whichever frame exists.
+-- Called by /vtloot in Core.lua.
+----------------------------------------------------------------
+function VT.OpenLootHistory()
+	local db = GetDB()
+	if not (db and db.enable) then
+		-- Module disabled — just try to show normally.
+		for _, name in ipairs(HISTORY_FRAMES) do
+			local f = _G[name]
+			if f then
+				pcall(f.Show, f)
+				return
+			end
+		end
+		return
+	end
+
+	-- Ensure the lazy addon is loaded so GroupLootHistoryFrame exists.
+	if not _G["GroupLootHistoryFrame"] then
+		local ok = pcall(_G.LoadAddOn, LAZY_ADDON) -- luacheck: ignore 113
+		if ok then HookHistoryFrame("GroupLootHistoryFrame") end
+	end
+
+	allowShow = true
+	for _, name in ipairs(HISTORY_FRAMES) do
+		local f = _G[name]
+		if f then
+			pcall(f.Show, f)
+			return
+		end
+	end
+	-- If nothing found, reset the flag.
+	allowShow = false
 end
 
 ----------------------------------------------------------------
@@ -40,20 +85,16 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
+		-- Hook any frames already present (LootHistoryFrame, LootRollHistoryFrame).
 		for _, name in ipairs(HISTORY_FRAMES) do
 			pcall(HookHistoryFrame, name)
 		end
 
-		-- Suppress only the first auto-show after each encounter ends.
-		-- Auto-clear after 10 s so the user can manually reopen the frame later.
+		-- Hook GroupLootHistoryFrame once its lazy addon loads.
 		local ef = CreateFrame("Frame")
-		ef:RegisterEvent("ENCOUNTER_END")
-		ef:SetScript("OnEvent", function()
-			local db = GetDB()
-			if db and db.enable then
-				suppressNextShow = true
-				C_Timer.After(10, function() suppressNextShow = false end)
-			end
+		ef:RegisterEvent("ADDON_LOADED")
+		ef:SetScript("OnEvent", function(_, _, addonName)
+			if addonName == LAZY_ADDON then pcall(HookHistoryFrame, "GroupLootHistoryFrame") end
 		end)
 	end,
 
@@ -67,7 +108,7 @@ VT:RegisterSubModule({
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Automatically close the loot roll history frame that opens after a boss fight.\n",
+					name = "Block the loot roll history frame from opening automatically.\n" .. "Use /vtloot to open it manually.\n",
 				},
 				enable = {
 					order = 2,
