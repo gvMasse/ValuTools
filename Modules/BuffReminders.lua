@@ -127,6 +127,7 @@ local BUFF_DEFS = {
 			262,
 			264, -- Shaman: Elemental, Restoration (INT)
 			270, -- Monk: Mistweaver (INT)
+			1480, -- Demon Hunter: Devourer (INT)
 		},
 	},
 	{
