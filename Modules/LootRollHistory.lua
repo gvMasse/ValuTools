@@ -96,6 +96,18 @@ VT:RegisterSubModule({
 		ef:SetScript("OnEvent", function(_, _, addonName)
 			if addonName == LAZY_ADDON then pcall(HookHistoryFrame, "GroupLootHistoryFrame") end
 		end)
+
+		-- Intercept [Loot] chat hyperlink clicks.
+		-- SetItemRef is a post-hook: our OnShow already hid the frame by the time
+		-- this fires, so we just re-open it via OpenLootHistory().
+		-- Link type is "loot" or "grouploot" depending on WoW version — handle both.
+		hooksecurefunc("SetItemRef", function(link) -- luacheck: ignore 113
+			local db = GetDB()
+			if not (db and db.enable) then return end
+			if not link then return end
+			local ok, t = pcall(string.match, link, "^([^:]+)")
+			if ok and (t == "loot" or t == "grouploot") then VT.OpenLootHistory() end
+		end)
 	end,
 
 	options = function(args)
