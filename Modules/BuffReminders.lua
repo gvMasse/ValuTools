@@ -364,7 +364,7 @@ local BUFF_DEFS = {
 		key = "earthShieldSelfEO",
 		name = "Earth Shield (Self)",
 		spellID = { 974 },
-		buffIdOverride = { 383648 }, -- Passive self-buff from EO Earth Shield
+		buffIdOverride = { 383648, 974 }, -- 383648 = EO passive (pre-TWW); 974 = self-copy of ES in TWW
 		class = "SHAMAN",
 		checkSelf = true,
 		requiresSpellID = 383010, -- Only if EO is talented
