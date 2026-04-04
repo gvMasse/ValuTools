@@ -759,13 +759,9 @@ SlashCmdList["VTWQ"] = function()
 	print("Total visible:", count)
 end
 
-SLASH_VTLOOT1 = "/vtloot"
+SLASH_VTLOOT1 = "/vtloot" -- luacheck: ignore 111
 SlashCmdList["VTLOOT"] = function()
-	local names = { "LootHistoryFrame", "GroupLootHistoryFrame", "LootRollHistoryFrame" }
-	for _, name in ipairs(names) do
-		local f = _G[name]
-		if f and not f:IsShown() then pcall(f.Show, f) end
-	end
+	if VT.OpenLootHistory then VT.OpenLootHistory() end
 end
 
 SLASH_VTBUFF1 = "/vtbuff" -- luacheck: ignore 111
