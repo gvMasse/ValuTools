@@ -119,6 +119,15 @@ local BUFF_DEFS = {
 		class = "WARRIOR",
 		levelRequired = 10,
 		section = "raid",
+		-- Exclude INT specs of mixed-primary classes; pure-INT classes not in beneficiaries.
+		receiverSpecExclude = {
+			65, -- Paladin: Holy (INT)
+			102,
+			105, -- Druid: Balance, Restoration (INT)
+			262,
+			264, -- Shaman: Elemental, Restoration (INT)
+			270, -- Monk: Mistweaver (INT)
+		},
 	},
 	{
 		key = "intellect",
@@ -127,7 +136,20 @@ local BUFF_DEFS = {
 		class = "MAGE",
 		levelRequired = 8,
 		section = "raid",
-		receiverSpecExclude = { 66, 70, 263, 581 }, -- Prot Paladin, Ret Paladin, Enhancement Shaman, Vengeance DH
+		-- Exclude every non-INT spec from mixed-primary classes.
+		-- Pure-INT classes (Mage, Priest, Warlock, Evoker) filtered at BUFF_BENEFICIARIES level.
+		-- AGI/STR-only classes (Warrior, DK, Rogue, Hunter) not in beneficiaries, handled there.
+		receiverSpecExclude = {
+			66,
+			70, -- Paladin: Prot, Ret (STR)
+			103,
+			104, -- Druid: Feral, Guardian (AGI)
+			263, -- Shaman: Enhancement (AGI)
+			268,
+			269, -- Monk: Brewmaster, Windwalker (AGI)
+			577,
+			581, -- Demon Hunter: Havoc, Vengeance (AGI — both specs)
+		},
 	},
 	{
 		key = "versatility",
@@ -871,8 +893,8 @@ local BUFF_BENEFICIARIES = {
 		SHAMAN = true,
 		MONK = true,
 		EVOKER = true,
-		PALADIN = true, -- Holy (65) benefits; Prot (66) and Ret (70) excluded via receiverSpecExclude on def
-		DEMONHUNTER = true, -- Havoc (577) benefits; Vengeance (581) excluded via receiverSpecExclude on def
+		PALADIN = true, -- Holy (65) benefits; Prot (66) and Ret (70) excluded via receiverSpecExclude
+		DEMONHUNTER = true, -- Both specs use AGI; all excluded via receiverSpecExclude (kept for group-scan completeness)
 	},
 	attackPower = {
 		WARRIOR = true,
