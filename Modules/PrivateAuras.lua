@@ -102,7 +102,7 @@ local function FindAllTankUnits()
 	local inRaid = IsInRaid()
 	for i = 1, inRaid and n or 4 do
 		local unit = (inRaid and "raid" or "party") .. i
-		if UnitExists(unit) and not UnitIsUnit(unit, "player") then
+		if UnitExists(unit) and E:UnitNotUnit(unit, "player") then -- luacheck: ignore 113
 			if UnitGroupRolesAssigned(unit) == "TANK" then tanks[#tanks + 1] = unit end
 		end
 	end
