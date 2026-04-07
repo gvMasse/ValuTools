@@ -9,6 +9,7 @@ P.ValuTools.blizzardTweaks = {
 	wqPopup = false,
 	eventToast = false,
 	blockFCT = false,
+	infoPanelAbove = false,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
@@ -378,6 +379,28 @@ VT:RegisterSubModule({
 		end)
 		C_Timer.After(3, function() pcall(ApplyFCT, IsBlockFCTEnabled()) end)
 
+		-- ── InfoPanel Above ──────────────────────────────────────────
+		do
+			local UF = E:GetModule("UnitFrames")
+			hooksecurefunc(UF, "Configure_InfoPanel", function(self, frame)
+				if not frame.USE_INFO_PANEL then return end
+				local db = GetDB()
+				if not (db and db.infoPanelAbove) then return end
+				local TRIPLE_SPACING = UF.SPACING * 3
+				local hasPower = frame.USE_POWERBAR and not frame.USE_INSET_POWERBAR and not frame.POWERBAR_DETACHED and frame.POWERBAR_SHOWN
+				local refBar = (hasPower and frame.Power and frame.Power.backdrop) or (frame.Health and frame.Health.backdrop) or frame
+				local h = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
+				frame.InfoPanel:ClearAllPoints()
+				if frame.ORIENTATION == "RIGHT" and frame.unitframeType ~= "arena" then
+					frame.InfoPanel:SetPoint("BOTTOMRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING)
+					frame.InfoPanel:SetPoint("TOPLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING + h)
+				else
+					frame.InfoPanel:SetPoint("BOTTOMLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING)
+					frame.InfoPanel:SetPoint("TOPRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING + h)
+				end
+			end)
+		end
+
 		-- ── Late-bind: re-hook frames that may be lazy-loaded ────────
 		local lateFrame = CreateFrame("Frame")
 		lateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -477,6 +500,27 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.blizzardTweaks.blockFCT = v
 						pcall(ApplyFCT, v)
+					end,
+				},
+
+				-- ── InfoPanel Above ──────────────────────────────────────
+				infoPanelHeader = { order = 50, type = "header", name = "Unit Frame Info Panel" },
+				infoPanelDesc = {
+					order = 51,
+					type = "description",
+					name = "Reanchor the Info Panel above the health bar instead of below it. "
+						.. "Applies to all unit frames that have Info Panel enabled. Requires /reload to take effect.\n",
+				},
+				infoPanelAbove = {
+					order = 52,
+					type = "toggle",
+					name = "Info Panel Above Frame",
+					desc = "Move the Info Panel to sit above the health bar instead of below.",
+					get = function() return E.db.ValuTools.blizzardTweaks.infoPanelAbove end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.infoPanelAbove = v
+						local UF = E:GetModule("UnitFrames")
+						C_Timer.After(0, function() pcall(UF.Update_AllFrames, UF) end)
 					end,
 				},
 			},
