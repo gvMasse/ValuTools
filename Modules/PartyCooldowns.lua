@@ -65,6 +65,21 @@ local TRACKED_SPELLS = {
 	[118038] = 45, -- Die by the Sword
 }
 
+-- Reverse map: spellName → spellID for UNIT_SPELLCAST_SENT lookup (party members).
+-- WoW 12.x restricts UNIT_SPELLCAST_SUCCEEDED spellIDs to player/pet — party spellIDs
+-- are tainted/not delivered. UNIT_SPELLCAST_SENT carries an untainted spell name.
+-- Populated after PLAYER_LOGIN when spell data is available.
+local TRACKED_SPELL_NAMES = {} -- spellName → spellID
+
+local function BuildTrackedNameMap()
+	wipe(TRACKED_SPELL_NAMES)
+	if not (C_Spell and C_Spell.GetSpellInfo) then return end
+	for spellID in pairs(TRACKED_SPELLS) do
+		local ok, si = pcall(C_Spell.GetSpellInfo, spellID)
+		if ok and si and si.name and si.name ~= "" then TRACKED_SPELL_NAMES[si.name] = spellID end
+	end
+end
+
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
@@ -267,9 +282,11 @@ local function RefreshContainerSlots(unit, db)
 			if entry.iconID then slot.vtTex:SetTexture(entry.iconID) end
 			local remain = math.max(0, entry.startTime + entry.duration - now)
 			if remain > 0 then
-				slot.vtTex:SetVertexColor(0.4, 0.4, 0.4, 1)
+				slot.vtTex:SetDesaturated(true)
+				slot.vtTex:SetVertexColor(0.6, 0.6, 0.6, 1)
 				slot.vtCD:SetCooldown(entry.startTime, entry.duration)
 			else
+				slot.vtTex:SetDesaturated(false)
 				slot.vtTex:SetVertexColor(1, 1, 1, 1)
 				slot.vtCD:SetCooldown(0, 0)
 			end
@@ -486,19 +503,38 @@ local function StopTicker()
 	end
 end
 
--- One frame per unit with a single RegisterUnitEvent — the only reliable pattern
--- in WoW 12.x (mirroring MiniCC FriendlyCooldownTrackerModule.lua:1262).
--- Registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize().
-do
-	for _, unit in ipairs(PARTY_UNITS) do
+-- WoW 12.x (Midnight): UNIT_SPELLCAST_SUCCEEDED spellIDs restricted to player/pet.
+-- Player: UNIT_SPELLCAST_SUCCEEDED (plain spellID).
+-- Party1-4: UNIT_SPELLCAST_SENT (untainted spell name matched via TRACKED_SPELL_NAMES).
+-- All frames registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN.
+
+do -- player: UNIT_SPELLCAST_SUCCEEDED, plain spellID
+	local f = CreateFrame("Frame")
+	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
+		local ok, err = pcall(SpellCastBody, unit, spellID)
+		if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
+	end)
+	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+end
+
+do -- party members: UNIT_SPELLCAST_SENT, untainted spell name
+	for _, unit in ipairs({ "party1", "party2", "party3", "party4" }) do
 		local u = unit
 		local f = CreateFrame("Frame")
-		f:SetScript("OnEvent", function(_, _, a1, _, a3)
-			-- a1=unit, _=castGUID, a3=spellID
-			local ok, err = pcall(SpellCastBody, a1, a3)
-			if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
+		f:SetScript("OnEvent", function(_, _, _, spellName)
+			if not IsEnabled() then return end
+			local db = GetDB()
+			if not db then return end
+			if not spellName then return end
+			local sid = TRACKED_SPELL_NAMES[spellName]
+			if not sid then return end
+			local cd = TRACKED_SPELLS[sid]
+			if not cd then return end
+			RecordCD(u, sid, cd)
+			local container = pcContainers[u]
+			if container and container:IsShown() then RefreshContainerSlots(u, db) end
 		end)
-		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SENT", u)
 	end
 end
 
@@ -555,7 +591,10 @@ do
 	ef:SetScript("OnEvent", function(_, event, a1, a2)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
-				C_Timer.After(1, FullRebuild)
+				C_Timer.After(1, function()
+					BuildTrackedNameMap()
+					FullRebuild()
+				end)
 			elseif event == "GROUP_ROSTER_UPDATE" then
 				wipe(pcFrameCache) -- invalidate so FindPartyFrame rebuilds for new members
 				C_Timer.After(0.5, FullRebuild)
