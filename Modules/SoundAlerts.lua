@@ -309,19 +309,14 @@ local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
 local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
 
--- UnitHealthPercent("player", true, ScaleTo100) may return a Blizzard-restricted
--- secret number (confirmed by EllesmereUI: "value that may be secret").
--- Do NOT guard with issecretvalue → return nil — that silently prevents comparison.
--- Instead use EvalBool (C_CurveUtil.EvaluateColorValueFromBoolean) to convert the
--- secret comparison result to a plain bool, same as the castbar CD check pattern.
+-- UnitHealth/UnitHealthMax return plain numbers (not secret) — safe for direct
+-- arithmetic and comparison. UnitHealthPercent can return Blizzard-restricted secrets
+-- so we use the basic health ratio instead.
 local function GetPlayerHealthPct()
-	local fn = _G.UnitHealthPercent -- luacheck: ignore 113
-	if not fn then return nil end
-	local curveConst = _G.CurveConstants -- luacheck: ignore 113
-	local ok, pct = pcall(fn, "player", true, curveConst and curveConst.ScaleTo100)
-	-- pct may be Blizzard-restricted secret — caller uses EvalBool for comparison
-	if not ok or pct == nil then return nil end
-	return pct
+	local hp = UnitHealth("player")
+	local hpMax = UnitHealthMax("player")
+	if not hp or not hpMax or hpMax <= 0 then return nil end
+	return hp / hpMax * 100
 end
 
 local function LowHPCheckBody()
@@ -331,19 +326,7 @@ local function LowHPCheckBody()
 	local pct = GetPlayerHealthPct()
 	if pct == nil then return end
 	local threshold = db.lowHP.threshold or 30
-	-- pct may be Blizzard-restricted secret → comparison yields secret bool.
-	-- EvaluateColorValueFromBoolean converts it to a safe plain float (0 or 1).
-	local EvalBool = _G.C_CurveUtil and _G.C_CurveUtil.EvaluateColorValueFromBoolean -- luacheck: ignore 113
-	local curIsLow
-	if EvalBool then
-		local okCmp, secretCmp = pcall(function() return pct < threshold end)
-		if not okCmp then return end
-		curIsLow = EvalBool(secretCmp, 1, 0) > 0
-	else
-		local okCmp, result = pcall(function() return pct < threshold end)
-		if not okCmp then return end
-		curIsLow = result == true
-	end
+	local curIsLow = pct < threshold
 	if curIsLow and not lowHPPrevIsLow then
 		local now = GetTime()
 		if now - lastLowHPTime >= LOW_HP_COOLDOWN then
