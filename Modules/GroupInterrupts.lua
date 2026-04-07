@@ -53,10 +53,25 @@ local INTERRUPT_DATA = {
 	[73] = { 6552, 15 },
 }
 
--- Reverse map: spellID → baseCooldown for UNIT_SPELLCAST_SUCCEEDED lookup
+-- Reverse map: spellID → baseCooldown for UNIT_SPELLCAST_SUCCEEDED lookup (player only)
 local ALL_INTERRUPT_SPELLS = {}
 for _, v in pairs(INTERRUPT_DATA) do
 	ALL_INTERRUPT_SPELLS[v[1]] = v[2]
+end
+
+-- Reverse map: spellName → baseCooldown for UNIT_SPELLCAST_SENT lookup (party members).
+-- WoW 12.x restricts UNIT_SPELLCAST_SUCCEEDED spellIDs to player/pet — party spellIDs
+-- are tainted/not delivered.  UNIT_SPELLCAST_SENT carries an untainted spell name.
+-- Populated after PLAYER_LOGIN when spell data is available.
+local ALL_INTERRUPT_SPELL_NAMES = {}
+
+local function BuildInterruptNameMap()
+	wipe(ALL_INTERRUPT_SPELL_NAMES)
+	if not (C_Spell and C_Spell.GetSpellInfo) then return end
+	for spellID, cd in pairs(ALL_INTERRUPT_SPELLS) do
+		local ok, si = pcall(C_Spell.GetSpellInfo, spellID)
+		if ok and si and si.name and si.name ~= "" then ALL_INTERRUPT_SPELL_NAMES[si.name] = cd end
+	end
 end
 
 -- Class-based fallback: used when spec inspection hasn't completed yet.
@@ -318,10 +333,12 @@ local function LayoutRowsBody()
 			if md.iconID then row.vtIconTex:SetTexture(md.iconID) end
 
 			if isReady then
+				row.vtIconTex:SetDesaturated(false)
 				row.vtIconTex:SetVertexColor(1, 1, 1, 1)
 				row.vtCD:SetCooldown(0, 0)
 			else
-				row.vtIconTex:SetVertexColor(0.4, 0.4, 0.4, 1)
+				row.vtIconTex:SetDesaturated(true)
+				row.vtIconTex:SetVertexColor(0.6, 0.6, 0.6, 1)
 				row.vtCD:SetHideCountdownNumbers(not db.showTimer)
 				row.vtCD:SetCooldown(md.startTime, md.baseCooldown)
 			end
@@ -430,21 +447,37 @@ local function StopTicker()
 	end
 end
 
--- Create one frame per unit with a single RegisterUnitEvent call — the only
--- reliable way to receive UNIT_SPELLCAST_SUCCEEDED in WoW 12.x (confirmed by
--- MiniCC source: FriendlyCooldownTrackerModule.lua line 1262).
--- Global RegisterEvent and multi-unit RegisterUnitEvent both silently fail.
--- Registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize().
-do
-	for _, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
+-- WoW 12.x (Midnight): UNIT_SPELLCAST_SUCCEEDED spellIDs are restricted to player/pet —
+-- party member spellIDs are tainted and not delivered (confirmed by BliZzi_Interrupts).
+-- Strategy: player uses UNIT_SPELLCAST_SUCCEEDED (plain spellID); party1-4 use
+-- UNIT_SPELLCAST_SENT (untainted spell name, matched via ALL_INTERRUPT_SPELL_NAMES).
+-- All frames registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize().
+
+do -- player: UNIT_SPELLCAST_SUCCEEDED, plain spellID
+	local f = CreateFrame("Frame")
+	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
+		local ok, err = pcall(SpellCastBody, unit, spellID)
+		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+	end)
+	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+end
+
+do -- party members: UNIT_SPELLCAST_SENT, untainted spell name
+	for _, unit in ipairs({ "party1", "party2", "party3", "party4" }) do
 		local u = unit
 		local f = CreateFrame("Frame")
-		f:SetScript("OnEvent", function(_, _, a1, _, a3)
-			-- a1=unit, _=castGUID, a3=spellID
-			local ok, err = pcall(SpellCastBody, a1, a3)
-			if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+		f:SetScript("OnEvent", function(_, _, _, spellName)
+			if not IsEnabled() then return end
+			local cd = ALL_INTERRUPT_SPELL_NAMES[spellName]
+			if not cd then return end
+			if not giUnitMap[u] then pcall(ScanGroupBody) end
+			local md = giUnitMap[u]
+			if not md then return end
+			md.startTime = GetTime()
+			md.baseCooldown = cd
+			LayoutRows()
 		end)
-		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SENT", u)
 	end
 end
 
@@ -484,6 +517,7 @@ do
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(2, function()
+					BuildInterruptNameMap()
 					ScanGroup()
 					LayoutRows()
 				end)
