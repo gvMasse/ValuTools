@@ -194,6 +194,8 @@ local BUFF_DEFS = {
 		spellID = { 974 },
 		class = "SHAMAN",
 		checkAny = true,
+		requiresGroup = true, -- no allies to buff when solo
+		labelDefault = "Ally",
 		section = "group",
 	},
 	{
@@ -391,6 +393,7 @@ local BUFF_DEFS = {
 		class = "SHAMAN",
 		checkSelf = true,
 		requiresSpellID = 383010, -- Only if EO is talented
+		labelDefault = "Me",
 		section = "personal",
 	},
 	{
@@ -643,6 +646,8 @@ P.ValuTools.buffReminders = {
 		brStackOffsetX = -1,
 		brStackOffsetY = 1,
 	},
+	-- Optional label text per buff key (overrides def.labelDefault when set)
+	buffLabels = {},
 }
 
 ----------------------------------------------------------------
@@ -1013,6 +1018,9 @@ local function CheckBuff(def)
 		if instanceType == "none" then return false, false end
 	end
 
+	-- Group gate: hide when solo (no group members present)
+	if def.requiresGroup and GetNumGroupMembers() < 1 then return false, false end
+
 	-- Spec gate
 	if def.requireSpec then
 		local specID = GetPlayerSpecID()
@@ -1311,6 +1319,14 @@ local function CreateIconFrame(parent)
 	st:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
 	f.stackText = st
 
+	-- Label text: small identifying text shown at the top of the icon (e.g. "Me" / "Ally")
+	local lt = stHolder:CreateFontString(nil, "OVERLAY")
+	lt:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", 9, "OUTLINE")
+	lt:SetPoint("TOP", f, "TOP", 0, -1)
+	lt:SetTextColor(1, 1, 1, 1)
+	lt:Hide()
+	f.labelText = lt
+
 	SkinIcon(f)
 	return f
 end
@@ -1428,6 +1444,15 @@ local function UpdateAllIcons()
 						slot.frame.cooldown:SetCooldown(0, 0)
 						slot.frame.stackText:Hide()
 						slot.frame:SetSize(sz, sz)
+						-- Label text
+						local lbl = db.buffLabels and db.buffLabels[slot.key]
+						if lbl == nil then lbl = def.labelDefault end
+						if lbl and lbl ~= "" then
+							slot.frame.labelText:SetText(lbl)
+							slot.frame.labelText:Show()
+						else
+							slot.frame.labelText:Hide()
+						end
 						slot.frame:Show()
 						anyVisible = true
 					else
@@ -1868,13 +1893,13 @@ VT:RegisterSubModule({
 			},
 		}
 
-		-- Build per-section toggle args
+		-- Build per-section toggle args (and optional label inputs for defs with labelDefault)
 		local orders = { raid = 32, group = 52, personal = 72, pet = 92, consumable = 112 }
 		for _, def in ipairs(BUFF_DEFS) do
 			local k = def.key
 			local sect = def.section or "raid"
 			local ord = orders[sect] or 200
-			orders[sect] = ord + 1
+			orders[sect] = ord + 2 -- reserve 2 slots (toggle + optional label)
 
 			args.buffReminders.args[k] = {
 				order = ord,
@@ -1884,6 +1909,31 @@ VT:RegisterSubModule({
 				get = buffGet(k),
 				set = buffSet(k),
 			}
+
+			if def.labelDefault ~= nil then
+				local lk = k -- capture
+				local ld = def.labelDefault -- capture default
+				args.buffReminders.args[k .. "_label"] = {
+					order = ord + 1,
+					type = "input",
+					name = def.name .. " Label",
+					desc = "Short text shown on the icon. Leave blank to hide.",
+					disabled = isOff,
+					get = function()
+						local d = GetDB()
+						if not d then return ld or "" end
+						local v = d.buffLabels and d.buffLabels[lk]
+						return v ~= nil and v or (ld or "")
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if not d then return end
+						if not d.buffLabels then d.buffLabels = {} end
+						d.buffLabels[lk] = v or ""
+						RefreshAll()
+					end,
+				}
+			end
 		end
 	end,
 })
