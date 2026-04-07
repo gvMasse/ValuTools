@@ -309,18 +309,19 @@ local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
 local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
 
--- UnitHealthPercent("player", true, ScaleTo100) returns a plain float in 12.x.
--- Passing `true` + the ScaleTo100 curve forces C-side evaluation — the result is
--- NOT tainted, unlike UnitHealth/UnitHealthMax/StatusBar:GetValue/GetMinMaxValues
--- which all return secret values. issecretvalue guard is a belt-and-suspenders check.
+-- UnitHealthPercent("player", true, ScaleTo100) may return a Blizzard-restricted
+-- secret number (confirmed by EllesmereUI: "value that may be secret").
+-- Do NOT guard with issecretvalue → return nil — that silently prevents comparison.
+-- Instead use EvalBool (C_CurveUtil.EvaluateColorValueFromBoolean) to convert the
+-- secret comparison result to a plain bool, same as the castbar CD check pattern.
 local function GetPlayerHealthPct()
 	local fn = _G.UnitHealthPercent -- luacheck: ignore 113
 	if not fn then return nil end
 	local curveConst = _G.CurveConstants -- luacheck: ignore 113
-	local pct = fn("player", true, curveConst and curveConst.ScaleTo100)
-	local isv = _G.issecretvalue -- luacheck: ignore 113
-	if isv and isv(pct) then return nil end
-	return (type(pct) == "number") and pct or nil
+	local ok, pct = pcall(fn, "player", true, curveConst and curveConst.ScaleTo100)
+	-- pct may be Blizzard-restricted secret — caller uses EvalBool for comparison
+	if not ok or pct == nil then return nil end
+	return pct
 end
 
 local function LowHPCheckBody()
@@ -328,8 +329,21 @@ local function LowHPCheckBody()
 	if not db or not db.lowHP or not db.lowHP.enable then return end
 	if UnitIsDeadOrGhost("player") then return end
 	local pct = GetPlayerHealthPct()
-	if not pct then return end
-	local curIsLow = pct < (db.lowHP.threshold or 30)
+	if pct == nil then return end
+	local threshold = db.lowHP.threshold or 30
+	-- pct may be Blizzard-restricted secret → comparison yields secret bool.
+	-- EvaluateColorValueFromBoolean converts it to a safe plain float (0 or 1).
+	local EvalBool = _G.C_CurveUtil and _G.C_CurveUtil.EvaluateColorValueFromBoolean -- luacheck: ignore 113
+	local curIsLow
+	if EvalBool then
+		local okCmp, secretCmp = pcall(function() return pct < threshold end)
+		if not okCmp then return end
+		curIsLow = EvalBool(secretCmp, 1, 0) > 0
+	else
+		local okCmp, result = pcall(function() return pct < threshold end)
+		if not okCmp then return end
+		curIsLow = result == true
+	end
 	if curIsLow and not lowHPPrevIsLow then
 		local now = GetTime()
 		if now - lastLowHPTime >= LOW_HP_COOLDOWN then
