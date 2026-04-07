@@ -513,6 +513,7 @@ do
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 	ef:RegisterEvent("INSPECT_READY")
+	ef:RegisterEvent("SPELLS_CHANGED") -- rebuild name map when spell data updates
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
@@ -521,6 +522,8 @@ do
 					ScanGroup()
 					LayoutRows()
 				end)
+			elseif event == "SPELLS_CHANGED" then
+				BuildInterruptNameMap()
 			elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_SPECIALIZATION_CHANGED" then
 				C_Timer.After(0.5, function()
 					ScanGroup()

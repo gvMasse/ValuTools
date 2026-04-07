@@ -126,10 +126,11 @@ local function TryCacheFrame(frame)
 	if unit and PARTY_UNIT_SET[unit] then pcFrameCache[unit] = frame end
 end
 
--- Recurse into a frame via GetAttribute("child"..i) (SecureGroupHeaderTemplate).
+-- Scan GetAttribute("child"..i) on a SecureGroupHeaderTemplate.
+-- Limit 20 covers all party slots (members + pets + targets).
 local function ScanHeaderChildren(header)
 	if not header or not header.GetAttribute then return end
-	for i = 1, 10 do
+	for i = 1, 20 do
 		local ok, child = pcall(header.GetAttribute, header, "child" .. i)
 		if not ok or not child then break end
 		TryCacheFrame(child)
@@ -142,7 +143,12 @@ local function BuildFrameCache()
 	if ok and UF and UF.headers then
 		for groupName in pairs(UF.headers) do
 			local group = UF[groupName]
-			if group and group.GetChildren then
+			if not group then break end
+			-- Primary: GetAttribute("child"+i) directly on the group header.
+			-- SecureGroupHeaderTemplate stores member frames here.
+			ScanHeaderChildren(group)
+			-- Secondary: iterate GetChildren() as a fallback (catches non-header children).
+			if group.GetChildren then
 				for _, frame in ipairs({ group:GetChildren() }) do
 					TryCacheFrame(frame)
 					ScanHeaderChildren(frame)

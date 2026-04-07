@@ -10,6 +10,8 @@ P.ValuTools.blizzardTweaks = {
 	eventToast = false,
 	blockFCT = false,
 	infoPanelAbove = false,
+	nameplateNTEnable = false,
+	nameplateNTAlpha = 0.6,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
@@ -256,18 +258,25 @@ end
 
 ----------------------------------------------------------------
 -- Floating Combat Text (FCT)
--- Primary: SHOW_COMBAT_TEXT CVar. Fallback: alpha=0 on CombatText frames
--- and a no-op hook on CombatText_AddMessage.
+-- Multi-layer suppression:
+--   1. CVar SHOW_COMBAT_TEXT (plus alternate names used in some 12.x builds)
+--   2. alpha=0 on CombatText root and scroll frames
+--   3. Replace CombatText_OnEvent (the main dispatch function — most reliable)
+--   4. Replace CombatText_AddMessage as belt-and-suspenders
 ----------------------------------------------------------------
 local _vtOrigAddMsg = nil
+local _vtOrigCTOnEvent = nil
 
 local function ApplyFCT(enable)
+	-- CVars (try multiple names; some builds renamed these)
 	local showCT = enable and "0" or "1"
-	if C_CVar and C_CVar.SetCVar then
-		pcall(C_CVar.SetCVar, "SHOW_COMBAT_TEXT", showCT)
-	elseif _G.SetCVar then -- luacheck: ignore 113
-		pcall(_G.SetCVar, "SHOW_COMBAT_TEXT", showCT) -- luacheck: ignore 113
+	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar -- luacheck: ignore 113
+	if setCVar then
+		for _, cv in ipairs({ "SHOW_COMBAT_TEXT", "floatingCombatText", "enableCombatText" }) do
+			pcall(setCVar, cv, showCT)
+		end
 	end
+	-- Frame alpha
 	local alpha = enable and 0 or 1
 	local ct = _G.CombatText -- luacheck: ignore 113
 	if ct then pcall(ct.SetAlpha, ct, alpha) end
@@ -275,12 +284,21 @@ local function ApplyFCT(enable)
 		local f = _G[n] -- luacheck: ignore 113
 		if f then pcall(f.SetAlpha, f, alpha) end
 	end
+	-- Replace CombatText_OnEvent (primary dispatcher — stops all FCT at the source)
 	if enable then
+		if _G.CombatText_OnEvent and not _vtOrigCTOnEvent then -- luacheck: ignore 113
+			_vtOrigCTOnEvent = _G.CombatText_OnEvent -- luacheck: ignore 113
+			_G.CombatText_OnEvent = function() end -- luacheck: ignore 122 113
+		end
 		if _G.CombatText_AddMessage and not _vtOrigAddMsg then -- luacheck: ignore 113
 			_vtOrigAddMsg = _G.CombatText_AddMessage -- luacheck: ignore 113
 			_G.CombatText_AddMessage = function() end -- luacheck: ignore 122 113
 		end
 	else
+		if _vtOrigCTOnEvent then
+			_G.CombatText_OnEvent = _vtOrigCTOnEvent -- luacheck: ignore 122 113
+			_vtOrigCTOnEvent = nil
+		end
 		if _vtOrigAddMsg then
 			_G.CombatText_AddMessage = _vtOrigAddMsg -- luacheck: ignore 122 113
 			_vtOrigAddMsg = nil
@@ -370,9 +388,9 @@ VT:RegisterSubModule({
 		fctFrame:SetScript("OnEvent", function(_, event, arg1)
 			if event == "ADDON_LOADED" and arg1 ~= "Blizzard_CombatText" then return end
 			if event == "ADDON_LOADED" then
-				-- Blizzard_CombatText reloaded and redefined CombatText_AddMessage.
-				-- Clear saved ref so ApplyFCT can re-hook the new function.
+				-- Blizzard_CombatText reloaded — clear saved refs so ApplyFCT re-hooks.
 				_vtOrigAddMsg = nil
+				_vtOrigCTOnEvent = nil
 			end
 			local ok, err = pcall(ApplyFCT, IsBlockFCTEnabled())
 			if not ok then E:Print("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
@@ -398,6 +416,61 @@ VT:RegisterSubModule({
 					frame.InfoPanel:SetPoint("BOTTOMLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING)
 					frame.InfoPanel:SetPoint("TOPRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING + h)
 				end
+				-- Raise frame level so panel sits above health bar backdrop when moved above.
+				-- ElvUI creates InfoPanel at level 8; health bar backdrop is at level 10.
+				frame.InfoPanel:SetFrameLevel(frame:GetFrameLevel() + 15)
+			end)
+		end
+
+		-- ── Nameplate non-target alpha ────────────────────────────────
+		do
+			local npEventFrame = CreateFrame("Frame")
+			local function UpdateNameplateAlpha()
+				local db = GetDB()
+				if not (db and db.nameplateNTEnable) then return end
+				if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end -- luacheck: ignore 113
+				local alpha = db.nameplateNTAlpha or 0.6
+				for _, plate in ipairs(C_NamePlate.GetNamePlates()) do -- luacheck: ignore 113
+					pcall(function()
+						local unit = plate.namePlateUnitToken
+						if not unit then return end
+						local uf = plate.UnitFrame
+						if not uf then return end
+						-- GUID comparison: plain strings, no taint issues
+						local uGUID = UnitGUID(unit)
+						local tGUID = UnitGUID("target")
+						local isTarget = uGUID ~= nil and tGUID ~= nil and uGUID == tGUID
+						-- ~= nil existence checks are safe even for secret values
+						local isCasting = UnitCastingInfo(unit) ~= nil or UnitChannelInfo(unit) ~= nil
+						if isTarget or isCasting then
+							uf:SetAlpha(1.0)
+						else
+							uf:SetAlpha(alpha)
+						end
+					end)
+				end
+			end
+			local function ResetNameplateAlpha()
+				if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end -- luacheck: ignore 113
+				for _, plate in ipairs(C_NamePlate.GetNamePlates()) do -- luacheck: ignore 113
+					pcall(function()
+						local uf = plate.UnitFrame
+						if uf then uf:SetAlpha(1.0) end
+					end)
+				end
+			end
+			VT._NPUpdateAlpha = UpdateNameplateAlpha
+			VT._NPResetAlpha = ResetNameplateAlpha
+			npEventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+			npEventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+			npEventFrame:SetScript("OnEvent", function()
+				local ok, err = pcall(UpdateNameplateAlpha)
+				if not ok then E:Print("|cffff0000ValuTools NP:|r " .. tostring(err)) end
+			end)
+			-- Ticker: catches cast start/stop changes every 0.5s
+			C_Timer.NewTicker(0.5, function()
+				local db = GetDB()
+				if db and db.nameplateNTEnable then pcall(UpdateNameplateAlpha) end
 			end)
 		end
 
@@ -521,6 +594,43 @@ VT:RegisterSubModule({
 						E.db.ValuTools.blizzardTweaks.infoPanelAbove = v
 						local UF = E:GetModule("UnitFrames")
 						C_Timer.After(0, function() pcall(UF.Update_AllFrames, UF) end)
+					end,
+				},
+
+				-- ── Nameplate Non-Target Alpha ───────────────────────────
+				npHeader = { order = 60, type = "header", name = "Enemy Nameplates" },
+				npDesc = {
+					order = 61,
+					type = "description",
+					name = "Reduce opacity of non-targeted enemy nameplates. " .. "Target and casting enemies remain at full opacity.\n",
+				},
+				nameplateNTEnable = {
+					order = 62,
+					type = "toggle",
+					name = "Non-Target Transparency",
+					desc = "Dim non-targeted enemy nameplates.",
+					get = function() return E.db.ValuTools.blizzardTweaks.nameplateNTEnable end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.nameplateNTEnable = v
+						if v then
+							pcall(VT._NPUpdateAlpha)
+						else
+							pcall(VT._NPResetAlpha)
+						end
+					end,
+				},
+				nameplateNTAlpha = {
+					order = 63,
+					type = "range",
+					name = "Non-Target Alpha",
+					desc = "Opacity for non-targeted enemy nameplates (0 = invisible, 1 = full).",
+					min = 0.1,
+					max = 0.95,
+					step = 0.05,
+					get = function() return E.db.ValuTools.blizzardTweaks.nameplateNTAlpha or 0.6 end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.nameplateNTAlpha = v
+						pcall(VT._NPUpdateAlpha)
 					end,
 				},
 			},
