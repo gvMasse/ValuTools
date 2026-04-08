@@ -75,19 +75,21 @@ local function BuildInterruptNameMap()
 end
 
 -- Class-based fallback: used when spec inspection hasn't completed yet.
--- Only includes classes where essentially all DPS/tank specs share the same interrupt.
+-- Only includes classes where ALL specs have the same interrupt — avoids
+-- showing healer specs (Holy Paladin, Resto Shaman, Mistweaver) as having kicks.
 local CLASS_INTERRUPT_FALLBACK = {
 	DEATHKNIGHT = { 47528, 12 }, -- Mind Freeze (all specs)
 	DEMONHUNTER = { 183752, 15 }, -- Consume Magic (all specs)
 	EVOKER = { 351338, 20 }, -- Quell (all specs)
 	MAGE = { 2139, 20 }, -- Counterspell (all specs)
-	MONK = { 116705, 15 }, -- Spear Hand Strike (Brewmaster/Windwalker)
 	ROGUE = { 1766, 15 }, -- Kick (all specs)
 	WARLOCK = { 19647, 24 }, -- Spell Lock (all specs)
 	WARRIOR = { 6552, 15 }, -- Pummel (all specs)
-	SHAMAN = { 57994, 12 }, -- Wind Shear (Elemental/Enhancement)
-	PALADIN = { 96231, 15 }, -- Rebuke (Prot/Ret)
-	HUNTER = { 147362, 24 }, -- Counter Shot (BM/MM)
+	HUNTER = { 147362, 24 }, -- Counter Shot (BM/MM) — all specs have some interrupt
+	-- SHAMAN omitted: Resto Shaman has no interrupt
+	-- PALADIN omitted: Holy Paladin has no interrupt
+	-- MONK omitted: Mistweaver has no interrupt
+	-- DRUID omitted: Balance/Resto have no interrupt (already not in list)
 }
 
 ----------------------------------------------------------------
@@ -453,23 +455,47 @@ end
 -- UNIT_SPELLCAST_SENT (untainted spell name, matched via ALL_INTERRUPT_SPELL_NAMES).
 -- All frames registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize().
 
-do -- player: UNIT_SPELLCAST_SUCCEEDED, plain spellID
+-- Player interrupt: UNIT_SPELLCAST_SUCCEEDED (plain spellID, confirmed reliable).
+-- Also UNIT_SPELLCAST_SENT for player as name-based fallback in case spellID variant differs.
+do
 	local f = CreateFrame("Frame")
-	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
-		local ok, err = pcall(SpellCastBody, unit, spellID)
-		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+	f:SetScript("OnEvent", function(_, event, unit, arg2, arg3)
+		if event == "UNIT_SPELLCAST_SUCCEEDED" then
+			-- arg2=castGUID, arg3=spellID (plain for player)
+			local ok, err = pcall(SpellCastBody, unit, arg3)
+			if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+		elseif event == "UNIT_SPELLCAST_SENT" then
+			-- arg2=spellName (untainted), name-based fallback if SUCCEEDED spellID variant differs.
+			-- SENT fires before SUCCEEDED; both may set startTime — the ~1ms difference is harmless.
+			if not IsEnabled() then return end
+			local spellName = arg2
+			local cd = ALL_INTERRUPT_SPELL_NAMES[spellName]
+			if not cd then return end
+			if not giUnitMap[unit] then pcall(ScanGroupBody) end
+			local md = giUnitMap[unit]
+			if not md then return end
+			md.startTime = GetTime()
+			md.baseCooldown = cd
+			LayoutRows()
+		end
 	end)
 	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+	f:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
 end
 
-do -- party members: UNIT_SPELLCAST_SENT, untainted spell name
-	for _, unit in ipairs({ "party1", "party2", "party3", "party4" }) do
-		local u = unit
+-- Party members: UNIT_SPELLCAST_SENT with dynamic registration (BliZzi pattern).
+-- Frames at file-load scope; events registered on GROUP_ROSTER_UPDATE when UnitExists.
+local giSentFrames = {}
+local giSentActive = {}
+do
+	for i = 1, 4 do
+		local idx = i
 		local f = CreateFrame("Frame")
 		f:SetScript("OnEvent", function(_, _, _, spellName)
 			if not IsEnabled() then return end
 			local cd = ALL_INTERRUPT_SPELL_NAMES[spellName]
 			if not cd then return end
+			local u = "party" .. idx
 			if not giUnitMap[u] then pcall(ScanGroupBody) end
 			local md = giUnitMap[u]
 			if not md then return end
@@ -477,7 +503,25 @@ do -- party members: UNIT_SPELLCAST_SENT, untainted spell name
 			md.baseCooldown = cd
 			LayoutRows()
 		end)
-		f:RegisterUnitEvent("UNIT_SPELLCAST_SENT", u)
+		giSentFrames[i] = f
+	end
+end
+
+local function RegisterGISentWatchers()
+	for i = 1, 4 do
+		local unit = "party" .. i
+		if UnitExists(unit) then
+			if not giSentActive[unit] then
+				giSentFrames[i]:UnregisterAllEvents()
+				giSentFrames[i]:RegisterUnitEvent("UNIT_SPELLCAST_SENT", unit)
+				giSentActive[unit] = true
+			end
+		else
+			if giSentActive[unit] then
+				giSentFrames[i]:UnregisterAllEvents()
+				giSentActive[unit] = false
+			end
+		end
 	end
 end
 
@@ -504,8 +548,7 @@ end
 -- (C_Timer.After callbacks inherit the taint of their creation context,
 --  so deferring from within VT:Initialize() does not help.)
 --
--- Roster/spec events only — spell cast detection is handled by per-unit frames
--- created in SetupCastFrames() (called from InitGroupInterrupts).
+-- Roster/spec events only — spell cast detection uses the player/party frames above.
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
@@ -519,12 +562,19 @@ do
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(2, function()
 					BuildInterruptNameMap()
+					RegisterGISentWatchers()
 					ScanGroup()
 					LayoutRows()
 				end)
 			elseif event == "SPELLS_CHANGED" then
 				BuildInterruptNameMap()
-			elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_SPECIALIZATION_CHANGED" then
+			elseif event == "GROUP_ROSTER_UPDATE" then
+				RegisterGISentWatchers()
+				C_Timer.After(0.5, function()
+					ScanGroup()
+					LayoutRows()
+				end)
+			elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
 				C_Timer.After(0.5, function()
 					ScanGroup()
 					LayoutRows()

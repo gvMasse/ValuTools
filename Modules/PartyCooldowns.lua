@@ -104,77 +104,52 @@ local pcCDData = {}
 local pcContainers = {} -- unit → container frame
 local pcTicker
 local RecordCD -- forward declaration (used in SpellCastBody before its definition)
+local prevActiveBuffs = {} -- unit → { [spellID] = true } for AuraBody change detection
 
 local PARTY_UNITS = { "player", "party1", "party2", "party3", "party4" }
 local PARTY_UNIT_SET = { player = true, party1 = true, party2 = true, party3 = true, party4 = true }
 
--- unit → ElvUI unit frame, built via UF.headers (MiniCC pattern).
--- More robust than hardcoded global names that vary by ElvUI config.
-local pcFrameCache = {}
+local pcFrameCache = {} -- unit → ElvUI unit frame, rebuilt on GROUP_ROSTER_UPDATE
 
--- unit → frame for UNIT_SPELLCAST_SUCCEEDED (one frame per unit, MiniCC pattern)
-
--- Register a frame into the cache if its unit is one we track.
--- Checks both the Lua .unit field and the secure GetAttribute("unit").
-local function TryCacheFrame(frame)
-	if not frame then return end
-	local unit = frame.unit
-	if not unit and frame.GetAttribute then
-		local ok, v = pcall(frame.GetAttribute, frame, "unit")
-		if ok then unit = v end
+-- BliZzi-confirmed approach: scan ElvUF_PartyGroup1 children and match by UnitIsUnit.
+-- E.oUF.objects has party frames with unit="party" (initial value), not "party1" etc.
+local function FindPartyFrameForUnit(unit)
+	if unit == "player" then
+		local pf = _G["ElvUF_Player"]
+		if pf and pf:IsVisible() then return pf end
+		local ok, UF = pcall(E.GetModule, E, "UnitFrames")
+		if ok and UF and UF.units and UF.units["player"] then return UF.units["player"] end
+		return nil
 	end
-	if unit and PARTY_UNIT_SET[unit] then pcFrameCache[unit] = frame end
-end
-
--- Scan GetAttribute("child"..i) on a SecureGroupHeaderTemplate.
--- Limit 20 covers all party slots (members + pets + targets).
-local function ScanHeaderChildren(header)
-	if not header or not header.GetAttribute then return end
-	for i = 1, 20 do
-		local ok, child = pcall(header.GetAttribute, header, "child" .. i)
-		if not ok or not child then break end
-		TryCacheFrame(child)
+	-- Party members: iterate ElvUF_PartyGroup1 children (SecureGroupHeaderTemplate)
+	local group = _G["ElvUF_PartyGroup1"]
+	if group then
+		local n = group:GetNumChildren()
+		for i = 1, n do
+			local child = select(i, group:GetChildren())
+			if child and child:IsVisible() and child.unit then
+				local ok2, same = pcall(UnitIsUnit, child.unit, unit)
+				if ok2 and same then return child end
+			end
+		end
 	end
+	-- Fallback: numbered global unit button names
+	for i = 1, 5 do
+		local btn = _G["ElvUF_PartyGroup1UnitButton" .. i]
+		if btn and btn.unit then
+			local ok2, same = pcall(UnitIsUnit, btn.unit, unit)
+			if ok2 and same then return btn end
+		end
+	end
+	return nil
 end
 
 local function BuildFrameCache()
 	wipe(pcFrameCache)
-
-	-- Primary: E.oUF.objects contains every oUF-spawned unit frame including
-	-- party member frames created inside SecureGroupHeaderTemplate sub-groups.
-	-- This is more reliable than attribute/child iteration because:
-	--   ElvUF_Party is a SecureHandlerStateTemplate (no child1..N attributes).
-	--   Member frames live on ElvUF_PartyGroup1 (SecureGroupHeaderTemplate child).
-	if E.oUF and E.oUF.objects then
-		for _, frame in ipairs(E.oUF.objects) do
-			TryCacheFrame(frame)
-		end
-	end
-
-	-- Secondary: UF.headers sub-group scan as fallback.
-	-- Covers ElvUF_PartyGroup1 (group.groups[1]) whose children are member frames.
-	local ok, UF = pcall(E.GetModule, E, "UnitFrames")
-	if ok and UF and UF.headers then
-		for groupName in pairs(UF.headers) do
-			local group = UF[groupName]
-			if group then
-				ScanHeaderChildren(group)
-				-- party/raid: member frames are on Header.groups[i] sub-headers
-				if group.groups then
-					for _, subGroup in ipairs(group.groups) do
-						ScanHeaderChildren(subGroup)
-					end
-				end
-			end
-		end
-	end
-
-	-- Player standalone frame is not always inside a header group
-	if not pcFrameCache["player"] then
-		if ok and UF and UF.units and UF.units["player"] then
-			pcFrameCache["player"] = UF.units["player"]
-		elseif _G["ElvUF_Player"] then
-			pcFrameCache["player"] = _G["ElvUF_Player"]
+	for _, unit in ipairs(PARTY_UNITS) do
+		if UnitExists(unit) then
+			local f = FindPartyFrameForUnit(unit)
+			if f then pcFrameCache[unit] = f end
 		end
 	end
 end
@@ -405,37 +380,40 @@ end
 local pcDebug = false
 
 -- Aura-based detection for party members.
-local function AuraBody(unit, updateInfo)
+-- Uses per-spell GetAuraDataBySpellID scan (MiniCC/BliZzi pattern) instead of reading
+-- addedAuras.spellId, which is tainted in WoW 12.x for party members.
+local function AuraBody(unit, _updateInfo) -- luacheck: ignore 212
 	if not IsEnabled() then return end
 	if not PARTY_UNIT_SET[unit] then return end
 	if unit == "player" then return end
 	local db = GetDB()
 	if not db then return end
-	if not updateInfo or not updateInfo.addedAuras then
-		if pcDebug then E:Print("PC AuraBody " .. unit .. ": no addedAuras (updateInfo=" .. tostring(updateInfo ~= nil) .. ")") end
-		return
-	end
-	if not (C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID) then return end
-	for _, aura in ipairs(updateInfo.addedAuras) do
-		local instanceID = aura.auraInstanceID
-		if instanceID then
-			local notHelpful = C_UnitAuras.IsAuraFilteredOutByInstanceID and C_UnitAuras.IsAuraFilteredOutByInstanceID(unit, instanceID, "HELPFUL")
-			if not notHelpful then
-				local fresh = C_UnitAuras.GetAuraDataByAuraInstanceID(unit, instanceID)
-				if fresh then
-					local sid = fresh.spellId
-					if pcDebug then E:Print("PC AuraBody " .. unit .. " sid=" .. tostring(sid)) end
-					if sid and not (issecretvalue and issecretvalue(sid)) then -- luacheck: ignore 113
-						local cd = TRACKED_SPELLS[sid]
-						if cd and not EXTERNAL_SPELLS[sid] then
-							RecordCD(unit, sid, cd)
-							local container = pcContainers[unit]
-							if container and container:IsShown() then RefreshContainerSlots(unit, db) end
-						end
-					end
+	if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellID) then return end
+
+	if not prevActiveBuffs[unit] then prevActiveBuffs[unit] = {} end
+	local changed = false
+
+	for sid, cd in pairs(TRACKED_SPELLS) do
+		if not EXTERNAL_SPELLS[sid] then
+			local wasActive = prevActiveBuffs[unit][sid]
+			local ok, auraData = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, sid, "HELPFUL")
+			local nowActive = ok and auraData ~= nil
+			if pcDebug then
+				E:Print("PC AuraBody " .. unit .. " sid=" .. tostring(sid) .. " now=" .. tostring(nowActive) .. " was=" .. tostring(wasActive ~= nil))
+			end
+			if nowActive ~= (wasActive == true) then
+				prevActiveBuffs[unit][sid] = nowActive or nil
+				if nowActive then
+					RecordCD(unit, sid, cd)
+					changed = true
 				end
 			end
 		end
+	end
+
+	if changed then
+		local container = pcContainers[unit]
+		if container and container:IsShown() then RefreshContainerSlots(unit, db) end
 	end
 end
 
@@ -518,9 +496,9 @@ local function StopTicker()
 end
 
 -- WoW 12.x (Midnight): UNIT_SPELLCAST_SUCCEEDED spellIDs restricted to player/pet.
--- Player: UNIT_SPELLCAST_SUCCEEDED (plain spellID).
--- Party1-4: UNIT_SPELLCAST_SENT (untainted spell name matched via TRACKED_SPELL_NAMES).
--- All frames registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN.
+-- Player: UNIT_SPELLCAST_SUCCEEDED (plain spellID, primary detection).
+-- Party1-4: UNIT_SPELLCAST_SENT (untainted spell name) + UNIT_AURA (buff detection).
+-- Frames created at FILE-LOAD SCOPE; party events registered dynamically (BliZzi pattern).
 
 do -- player: UNIT_SPELLCAST_SUCCEEDED, plain spellID
 	local f = CreateFrame("Frame")
@@ -531,15 +509,21 @@ do -- player: UNIT_SPELLCAST_SUCCEEDED, plain spellID
 	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 end
 
-do -- party members: UNIT_SPELLCAST_SENT, untainted spell name
-	for _, unit in ipairs({ "party1", "party2", "party3", "party4" }) do
-		local u = unit
+-- party members: UNIT_SPELLCAST_SENT with dynamic registration (BliZzi pattern).
+-- Frames created at file-load scope; events registered on GROUP_ROSTER_UPDATE
+-- when UnitExists — avoids stale registrations and ensures correct unit binding.
+local pcSentFrames = {}
+local pcSentActive = {}
+do
+	for i = 1, 4 do
+		local idx = i
 		local f = CreateFrame("Frame")
 		f:SetScript("OnEvent", function(_, _, _, spellName)
 			if not IsEnabled() then return end
 			local db = GetDB()
 			if not db then return end
 			if not spellName then return end
+			local u = "party" .. idx
 			local sid = TRACKED_SPELL_NAMES[spellName]
 			if not sid then return end
 			local cd = TRACKED_SPELLS[sid]
@@ -548,7 +532,25 @@ do -- party members: UNIT_SPELLCAST_SENT, untainted spell name
 			local container = pcContainers[u]
 			if container and container:IsShown() then RefreshContainerSlots(u, db) end
 		end)
-		f:RegisterUnitEvent("UNIT_SPELLCAST_SENT", u)
+		pcSentFrames[i] = f
+	end
+end
+
+local function RegisterPCSentWatchers()
+	for i = 1, 4 do
+		local unit = "party" .. i
+		if UnitExists(unit) then
+			if not pcSentActive[unit] then
+				pcSentFrames[i]:UnregisterAllEvents()
+				pcSentFrames[i]:RegisterUnitEvent("UNIT_SPELLCAST_SENT", unit)
+				pcSentActive[unit] = true
+			end
+		else
+			if pcSentActive[unit] then
+				pcSentFrames[i]:UnregisterAllEvents()
+				pcSentActive[unit] = false
+			end
+		end
 	end
 end
 
@@ -591,11 +593,9 @@ function VT.PCDebug()
 end
 
 ----------------------------------------------------------------
--- Event frame — created at FILE-LOAD SCOPE (same reasoning as GroupInterrupts).
---
--- Roster/container events only — spell cast detection uses per-unit frames
--- created in SetupPCCastFrames() (called from InitPartyCooldowns).
--- UNIT_AURA remains here as the secondary path for buff-based party defensives.
+-- Event frame — created at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN.
+-- UNIT_AURA is the primary detection path for buff-based party defensives.
+-- Spell cast frames (player SUCCEEDED, party SENT) are created separately above.
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
@@ -607,10 +607,13 @@ do
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(1, function()
 					BuildTrackedNameMap()
+					RegisterPCSentWatchers()
 					FullRebuild()
 				end)
 			elseif event == "GROUP_ROSTER_UPDATE" then
 				wipe(pcFrameCache) -- invalidate so FindPartyFrame rebuilds for new members
+				wipe(prevActiveBuffs) -- reset per-member aura state for new roster
+				RegisterPCSentWatchers()
 				C_Timer.After(0.5, FullRebuild)
 			elseif event == "UNIT_AURA" then
 				AuraBody(a1, a2) -- a1=unit, a2=updateInfo
