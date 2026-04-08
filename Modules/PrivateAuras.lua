@@ -243,8 +243,9 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			auraIndex = i,
 			parent = slot,
 			showCountdownFrame = db.showCountdownFrame ~= false,
-			-- Always false: we render our own timer FontString so font size is configurable.
-			showCountdownNumbers = false,
+			-- Blizzard renders the timer via the anchor; private aura expiry is not
+			-- accessible via GetAuraDataByIndex so our custom vtTimerText can't drive it.
+			showCountdownNumbers = db.showCountdownNumbers ~= false,
 			iconInfo = {
 				borderScale = -10000,
 				iconWidth = sz,
@@ -282,13 +283,28 @@ local function UpdateSlotOverlays(rootFrame, unit, showTimer)
 	wipe(slotStacks)
 	wipe(slotExpiry)
 	if GetAuraDataByIndex then
+		local isPlayer = (unit == "player")
 		local i = 1
 		while i <= 40 do
 			local aura = GetAuraDataByIndex(unit, i, "HARMFUL")
 			if not aura then break end
-			local isBoss = aura.isBossDebuff
-			-- issecretvalue check must come first so we never test the secret bool itself
-			if not (issecretvalue and issecretvalue(isBoss)) and isBoss then -- luacheck: ignore 113
+
+			-- For the player's own unit, isBossDebuff is readable — filter to boss debuffs
+			-- (which are the private auras AddPrivateAuraAnchor slots correspond to).
+			-- For co-tank units, isBossDebuff is a secret boolean in WoW 12.x; fall back to
+			-- checking for a recognized dispel type as a proxy for "relevant debuff".
+			local shouldProcess
+			if isPlayer then
+				local isBoss = aura.isBossDebuff
+				shouldProcess = not (issecretvalue and issecretvalue(isBoss)) and isBoss -- luacheck: ignore 113
+			else
+				local dn = aura.dispelName
+				shouldProcess = dn ~= nil
+					and not (issecretvalue and issecretvalue(dn)) -- luacheck: ignore 113
+					and DISPEL_COLOR[dn] ~= nil
+			end
+
+			if shouldProcess then
 				local dn = aura.dispelName
 				slotDispel[#slotDispel + 1] = (dn and not (issecretvalue and issecretvalue(dn))) and dn or false -- luacheck: ignore 113
 
