@@ -243,16 +243,9 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			auraIndex = i,
 			parent = slot,
 			showCountdownFrame = db.showCountdownFrame ~= false,
-			showCountdownNumbers = db.showCountdownNumbers ~= false,
-			-- Explicit durationAnchor: positions Blizzard's countdown text directly on the slot
-			-- frame, bypassing any FrameLevel layering from vtDispelHolder (slot+100).
-			durationAnchor = {
-				relativeTo = slot,
-				point = "CENTER",
-				relativePoint = "CENTER",
-				offsetX = 0,
-				offsetY = 0,
-			},
+			-- Disabled: we render our own vtTimerText with configurable font size.
+			-- Blizzard's text and ours would overlap since both default to CENTER.
+			showCountdownNumbers = false,
 			iconInfo = {
 				borderScale = -10000,
 				iconWidth = sz,
