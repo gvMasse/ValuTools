@@ -267,16 +267,32 @@ end
 local _vtOrigAddMsg = nil
 local _vtOrigCTOnEvent = nil
 
+-- WoW 12.x V2 FCT CVars — each controls a separate category.
+-- Old CVars (SHOW_COMBAT_TEXT etc.) and CombatText_OnEvent are legacy and
+-- do NOT affect the V2 system; setting these to "0" is still attempted for
+-- older build compat, but the V2 list is what actually works in 12.x.
+local FCT_V2_CVARS = {
+	"floatingCombatTextCombatDamage_v2",
+	"floatingCombatTextCombatHealing_v2",
+	"floatingCombatTextCombatLogPeriodicSpells_v2",
+	"floatingCombatTextPetMeleeDamage_v2",
+	"floatingCombatTextPetSpellDamage_v2",
+}
+
 local function ApplyFCT(enable)
-	-- CVars (try multiple names; some builds renamed these)
-	local showCT = enable and "0" or "1"
+	local val = enable and "0" or "1"
 	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar -- luacheck: ignore 113
 	if setCVar then
+		-- Legacy CVars (pre-12.x builds)
 		for _, cv in ipairs({ "SHOW_COMBAT_TEXT", "floatingCombatText", "enableCombatText" }) do
-			pcall(setCVar, cv, showCT)
+			pcall(setCVar, cv, val)
+		end
+		-- WoW 12.x V2 CVars — primary suppression path
+		for _, cv in ipairs(FCT_V2_CVARS) do
+			pcall(setCVar, cv, val)
 		end
 	end
-	-- Frame alpha
+	-- Frame alpha (belt-and-suspenders for old FCT system)
 	local alpha = enable and 0 or 1
 	local ct = _G.CombatText -- luacheck: ignore 113
 	if ct then pcall(ct.SetAlpha, ct, alpha) end
@@ -284,7 +300,7 @@ local function ApplyFCT(enable)
 		local f = _G[n] -- luacheck: ignore 113
 		if f then pcall(f.SetAlpha, f, alpha) end
 	end
-	-- Replace CombatText_OnEvent (primary dispatcher — stops all FCT at the source)
+	-- Replace CombatText_OnEvent (legacy system dispatcher)
 	if enable then
 		if _G.CombatText_OnEvent and not _vtOrigCTOnEvent then -- luacheck: ignore 113
 			_vtOrigCTOnEvent = _G.CombatText_OnEvent -- luacheck: ignore 113
@@ -434,18 +450,17 @@ VT:RegisterSubModule({
 					pcall(function()
 						local unit = plate.namePlateUnitToken
 						if not unit then return end
-						local uf = plate.UnitFrame
-						if not uf then return end
 						-- GUID comparison: plain strings, no taint issues
 						local uGUID = UnitGUID(unit)
 						local tGUID = UnitGUID("target")
 						local isTarget = uGUID ~= nil and tGUID ~= nil and uGUID == tGUID
 						-- ~= nil existence checks are safe even for secret values
 						local isCasting = UnitCastingInfo(unit) ~= nil or UnitChannelInfo(unit) ~= nil
+						-- Set alpha on the nameplate frame itself (not just the UnitFrame child)
 						if isTarget or isCasting then
-							uf:SetAlpha(1.0)
+							plate:SetAlpha(1.0)
 						else
-							uf:SetAlpha(alpha)
+							plate:SetAlpha(alpha)
 						end
 					end)
 				end
@@ -453,10 +468,7 @@ VT:RegisterSubModule({
 			local function ResetNameplateAlpha()
 				if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end -- luacheck: ignore 113
 				for _, plate in ipairs(C_NamePlate.GetNamePlates()) do -- luacheck: ignore 113
-					pcall(function()
-						local uf = plate.UnitFrame
-						if uf then uf:SetAlpha(1.0) end
-					end)
+					pcall(function() plate:SetAlpha(1.0) end)
 				end
 			end
 			VT._NPUpdateAlpha = UpdateNameplateAlpha
