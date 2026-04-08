@@ -139,28 +139,36 @@ end
 
 local function BuildFrameCache()
 	wipe(pcFrameCache)
+
+	-- Primary: E.oUF.objects contains every oUF-spawned unit frame including
+	-- party member frames created inside SecureGroupHeaderTemplate sub-groups.
+	-- This is more reliable than attribute/child iteration because:
+	--   ElvUF_Party is a SecureHandlerStateTemplate (no child1..N attributes).
+	--   Member frames live on ElvUF_PartyGroup1 (SecureGroupHeaderTemplate child).
+	if E.oUF and E.oUF.objects then
+		for _, frame in ipairs(E.oUF.objects) do
+			TryCacheFrame(frame)
+		end
+	end
+
+	-- Secondary: UF.headers sub-group scan as fallback.
+	-- Covers ElvUF_PartyGroup1 (group.groups[1]) whose children are member frames.
 	local ok, UF = pcall(E.GetModule, E, "UnitFrames")
 	if ok and UF and UF.headers then
 		for groupName in pairs(UF.headers) do
 			local group = UF[groupName]
-			if not group then break end
-			-- Primary: GetAttribute("child"+i) directly on the group header.
-			-- SecureGroupHeaderTemplate stores member frames here.
-			ScanHeaderChildren(group)
-			-- Secondary: iterate GetChildren() as a fallback (catches non-header children).
-			if group.GetChildren then
-				for _, frame in ipairs({ group:GetChildren() }) do
-					TryCacheFrame(frame)
-					ScanHeaderChildren(frame)
-					if frame.GetChildren then
-						for _, child in ipairs({ frame:GetChildren() }) do
-							TryCacheFrame(child)
-						end
+			if group then
+				ScanHeaderChildren(group)
+				-- party/raid: member frames are on Header.groups[i] sub-headers
+				if group.groups then
+					for _, subGroup in ipairs(group.groups) do
+						ScanHeaderChildren(subGroup)
 					end
 				end
 			end
 		end
 	end
+
 	-- Player standalone frame is not always inside a header group
 	if not pcFrameCache["player"] then
 		if ok and UF and UF.units and UF.units["player"] then
