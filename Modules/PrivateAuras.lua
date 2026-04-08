@@ -243,9 +243,16 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			auraIndex = i,
 			parent = slot,
 			showCountdownFrame = db.showCountdownFrame ~= false,
-			-- Blizzard renders the timer via the anchor; private aura expiry is not
-			-- accessible via GetAuraDataByIndex so our custom vtTimerText can't drive it.
 			showCountdownNumbers = db.showCountdownNumbers ~= false,
+			-- Explicit durationAnchor: positions Blizzard's countdown text directly on the slot
+			-- frame, bypassing any FrameLevel layering from vtDispelHolder (slot+100).
+			durationAnchor = {
+				relativeTo = slot,
+				point = "CENTER",
+				relativePoint = "CENTER",
+				offsetX = 0,
+				offsetY = 0,
+			},
 			iconInfo = {
 				borderScale = -10000,
 				iconWidth = sz,
