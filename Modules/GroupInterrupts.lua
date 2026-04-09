@@ -97,17 +97,7 @@ local giRows = {} -- display row pool (index → frame)
 -- GUID-keyed for incremental add/remove (ExwindTools pattern).
 local activeBars = {}
 
--- Temporal-inference buffers (ExwindTools pattern).
--- Party detection: buffer UNIT_SPELLCAST_SUCCEEDED for party1-4 (any cast) +
--- UNIT_SPELLCAST_INTERRUPTED on nameplates.  After a 30ms delay, match by time
--- within a 50ms window.  If a UNIT_AURA fired on the target within 30ms, it's
--- a CC spell — skip the kick attribution.
-local pendingCasts = {} -- partyUnit → { time }
-local pendingInterrupts = {} -- nameplateUnit → { time }
-local pendingAuras = {} -- nameplateUnit → { time }
-local processingScheduled = false
-local TIME_WINDOW = 0.050 -- 50ms cast↔interrupt match window
-local CC_WINDOW = 0.030 -- 30ms UNIT_AURA = CC filter
+-- No temporal inference buffers needed — CLUE SPELL_INTERRUPT gives direct attribution.
 
 local giTicker
 
@@ -421,100 +411,6 @@ local function UpdateLayout()
 end
 
 ----------------------------------------------------------------
--- Trigger a cooldown on a unit (by unit token).
--- Called after temporal inference confirms the kick.
-----------------------------------------------------------------
-local function TriggerCooldown(unit)
-	if not UnitExists(unit) then return end
-	local guid = UnitGUID(unit)
-	if not guid then return end
-	local data = activeBars[guid]
-	if not data then return end
-	data.startTime = GetTime()
-	LayoutRows()
-end
-
-----------------------------------------------------------------
--- Temporal-inference engine (ExwindTools pattern)
--- Buffers cast / interrupt / aura events then flushes after 30ms.
--- Rules:
---   • >1 interrupted nameplate → CC chain, skip
---   • UNIT_AURA on target within 30ms of interrupt → CC, skip
---   • Best cast↔interrupt match within 50ms → that unit kicked
-----------------------------------------------------------------
-local function ProcessPendingBody()
-	processingScheduled = false
-	local now = GetTime()
-
-	-- Expire stale aura records (> 40ms old)
-	for unit, d in pairs(pendingAuras) do
-		if now - d.time > 0.04 then pendingAuras[unit] = nil end
-	end
-
-	local interruptCount = 0
-	local targetUnit = nil
-	for unit in pairs(pendingInterrupts) do
-		interruptCount = interruptCount + 1
-		targetUnit = unit
-	end
-
-	if interruptCount == 0 then
-		wipe(pendingInterrupts)
-		wipe(pendingCasts)
-		wipe(pendingAuras)
-		return
-	end
-
-	if interruptCount > 1 then
-		-- Multiple nameplates interrupted simultaneously = AOE CC, not individual kicks
-		wipe(pendingInterrupts)
-		wipe(pendingCasts)
-		wipe(pendingAuras)
-		return
-	end
-
-	local interruptTime = pendingInterrupts[targetUnit].time
-
-	-- CC filter: aura appeared on same target within 30ms
-	if pendingAuras[targetUnit] then
-		if math.abs(interruptTime - pendingAuras[targetUnit].time) <= CC_WINDOW then
-			wipe(pendingInterrupts)
-			wipe(pendingCasts)
-			wipe(pendingAuras)
-			return
-		end
-	end
-
-	-- Find the party member whose cast is closest in time to the interrupt
-	local caster = nil
-	local bestDiff = math.huge
-	for unit, d in pairs(pendingCasts) do
-		local diff = math.abs(interruptTime - d.time)
-		if diff <= TIME_WINDOW and diff < bestDiff then
-			caster = unit
-			bestDiff = diff
-		end
-	end
-
-	if caster then TriggerCooldown(caster) end
-
-	wipe(pendingInterrupts)
-	wipe(pendingCasts)
-	wipe(pendingAuras)
-end
-
-local function ProcessPending()
-	local ok, err = pcall(ProcessPendingBody)
-	if not ok then E:Print("|cffff0000ValuTools GI ProcessPending:|r " .. tostring(err)) end
-end
-
-local function ScheduleProcessing()
-	if processingScheduled then return end
-	processingScheduled = true
-	C_Timer.After(0.03, ProcessPending)
-end
-
-----------------------------------------------------------------
 -- Ticker (periodic layout refresh for smooth CD countdown)
 ----------------------------------------------------------------
 local function StartTicker()
@@ -566,47 +462,28 @@ do
 	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 end
 
--- Party members: UNIT_SPELLCAST_SUCCEEDED → buffer cast time.
--- We don't check the spellID (may be tainted in 12.x) — the temporal
--- inference in ProcessPendingBody handles attribution via timing.
+-- COMBAT_LOG_EVENT_UNFILTERED: SPELL_INTERRUPT fires only when a cast is
+-- actually interrupted (kicked).  CC spells (Polymorph, Kidney Shot, etc.)
+-- do NOT produce SPELL_INTERRUPT — they produce SPELL_AURA_APPLIED.
+-- sourceGUID directly identifies the kicker — no temporal inference needed,
+-- no nameplate visibility requirement.
 do
 	local f = CreateFrame("Frame")
-	f:SetScript("OnEvent", function(_, _, unit)
+	f:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+	f:SetScript("OnEvent", function()
 		if not IsEnabled() then return end
-		if not string.find(unit, "^party%d") then return end -- luacheck: ignore 122
-		pendingCasts[unit] = { time = GetTime() }
-		ScheduleProcessing()
-	end)
-	-- Generic (not unit-specific): receives events for all registered unit tokens.
-	-- We filter to party1-4 in the handler.
-	for i = 1, 4 do
-		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "party" .. i)
-	end
-end
-
--- Nameplates: UNIT_SPELLCAST_INTERRUPTED fires when a cast is interrupted.
--- Combined with the pending cast above → identifies the kicker.
-do
-	local f = CreateFrame("Frame")
-	f:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-	f:SetScript("OnEvent", function(_, _, unit)
-		if not IsEnabled() then return end
-		if not string.find(unit, "nameplate") then return end -- luacheck: ignore 122
-		pendingInterrupts[unit] = { time = GetTime() }
-		ScheduleProcessing()
-	end)
-end
-
--- Nameplates: UNIT_AURA fires when a CC debuff lands on the target.
--- If it arrives within 30ms of the interrupt → the "interrupt" was a CC, not a kick.
-do
-	local f = CreateFrame("Frame")
-	f:RegisterEvent("UNIT_AURA")
-	f:SetScript("OnEvent", function(_, _, unit)
-		if not IsEnabled() then return end
-		if not string.find(unit, "nameplate") then return end -- luacheck: ignore 122
-		pendingAuras[unit] = { time = GetTime() }
-		-- No need to ScheduleProcessing here — the INTERRUPTED event already scheduled it.
+		local ok, err = pcall(function()
+			local _, subEvent, _, sourceGUID = CombatLogGetCurrentEventInfo() -- luacheck: ignore 113
+			if subEvent ~= "SPELL_INTERRUPT" then return end
+			-- Player kicks are already handled by the UNIT_SPELLCAST_SUCCEEDED frame above.
+			if sourceGUID == UnitGUID("player") then return end
+			local data = activeBars[sourceGUID]
+			if data then
+				data.startTime = GetTime()
+				LayoutRows()
+			end
+		end)
+		if not ok then E:Print("|cffff0000ValuTools GI (CLUE):|r " .. tostring(err)) end
 	end)
 end
 
