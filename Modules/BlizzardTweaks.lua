@@ -176,40 +176,12 @@ local function WQStartTicker()
 	end)
 end
 
-local function SuppressWQBanner(banner)
-	if not banner then return end
-	if banner.PlayBanner then
-		hooksecurefunc(banner, "PlayBanner", function(self)
-			if IsWQPopupEnabled() then
-				if self.StopBanner then self:StopBanner() end
-				self:Hide()
-				WQStartTicker()
-			end
-		end)
-	end
-	if banner.Show then hooksecurefunc(banner, "Show", function(self)
-		if IsWQPopupEnabled() then
-			self:Hide()
-			WQStartTicker()
-		end
-	end) end
-	pcall(banner.HookScript, banner, "OnShow", function(self)
-		if IsWQPopupEnabled() then
-			self:Hide()
-			WQStartTicker()
-		end
-	end)
-end
-
-local function HookWQBannerFrames()
-	SuppressWQBanner(_G["ObjectiveTrackerTopBannerFrame"])
-	SuppressWQBanner(_G["ObjectiveTrackerBonusBannerFrame"])
-	SuppressWQBanner(_G["BonusObjectiveBannerFrame"])
-	SuppressWQBanner(_G["QuestBonusObjectiveFrame"])
-	SuppressWQBanner(_G["BonusObjectiveTrackerProgressBar"])
-	SuppressWQBanner(_G["ContentToastManagerFrame"])
-	SuppressWQBanner(_G["ContentToastFrame"])
-end
+-- NOTE: SuppressWQBanner (hooksecurefunc on "Show"/"PlayBanner"/HookScript "OnShow") was
+-- removed because these frames are shown inside MapCanvas secureexecuterange when quest
+-- tracking changes.  Any addon hook that fires inside secureexecuterange taints the
+-- execution context, causing cascading errors: GameTooltip frameWidth becomes a secret
+-- number, LayoutFrame comparisons fail (600+ errors), and MoneyFrame arithmetic throws.
+-- The event+ticker approach below catches banners within ≤100 ms — imperceptible to users.
 
 local function PurgeWQWatches()
 	if not IsWQPopupEnabled() then return end
@@ -349,8 +321,6 @@ VT:RegisterSubModule({
 		-- UIWidget textHeight, LayoutFrame comparison errors).
 		-- The event-based approach below handles all the same triggers safely,
 		-- since event handlers fire in a separate processing pass.
-		HookWQBannerFrames()
-
 		local wqEventFrame = CreateFrame("Frame")
 		wqEventFrame:RegisterEvent("ZONE_CHANGED")
 		wqEventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
@@ -486,19 +456,10 @@ VT:RegisterSubModule({
 			end)
 		end
 
-		-- ── Late-bind: re-hook frames that may be lazy-loaded ────────
+		-- ── Late-bind: run an initial purge after world enters ───────
 		local lateFrame = CreateFrame("Frame")
 		lateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		lateFrame:SetScript("OnEvent", function()
-			HookWQBannerFrames()
-			local ctm = _G["ContentToastManagerFrame"]
-			if ctm then
-				for _, child in ipairs({ ctm:GetChildren() }) do
-					pcall(child.HookScript, child, "OnShow", function(self)
-						if IsWQPopupEnabled() then self:Hide() end
-					end)
-				end
-			end
 			if IsWQPopupEnabled() then C_Timer.After(2, PurgeWQWatches) end
 		end)
 	end,
