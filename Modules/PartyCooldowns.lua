@@ -204,8 +204,14 @@ local function GetOrCreateSlot(container, idx)
 		cd:SetDrawSwipe(true)
 		cd:SetDrawEdge(false)
 		cd:SetDrawBling(false)
-		cd:SetHideCountdownNumbers(false)
+		cd:SetHideCountdownNumbers(true) -- we render vtTimerFS instead
 		s.vtCD = cd
+
+		local timerText = s:CreateFontString(nil, "OVERLAY")
+		timerText:SetFont(E.media.normFont, 10, "OUTLINE")
+		timerText:SetPoint("CENTER", s, "CENTER", 0, 0)
+		timerText:Hide()
+		s.vtTimerFS = timerText
 
 		s:Hide()
 		container.slots[idx] = s
@@ -289,14 +295,26 @@ local function RefreshContainerSlots(unit, db)
 				slot.vtTex:SetDesaturated(true)
 				slot.vtTex:SetVertexColor(0.6, 0.6, 0.6, 1)
 				slot.vtCD:SetCooldown(entry.startTime, entry.duration)
+				if slot.vtTimerFS then
+					if remain > 60 then
+						slot.vtTimerFS:SetText(string.format("%dm", math.floor(remain / 60)))
+					elseif remain > 3 then
+						slot.vtTimerFS:SetText(string.format("%d", math.ceil(remain)))
+					else
+						slot.vtTimerFS:SetText(string.format("%.1f", remain))
+					end
+					slot.vtTimerFS:Show()
+				end
 			else
 				slot.vtTex:SetDesaturated(false)
 				slot.vtTex:SetVertexColor(1, 1, 1, 1)
 				slot.vtCD:SetCooldown(0, 0)
+				if slot.vtTimerFS then slot.vtTimerFS:Hide() end
 			end
 			slot:Show()
 		else
 			slot:Hide()
+			if slot.vtTimerFS then slot.vtTimerFS:Hide() end
 		end
 	end
 
@@ -468,9 +486,10 @@ local function AuraBody(unit, updateInfo)
 		PurgeRemovedInstances(unit, nil) -- full rebuild
 	end
 
-	-- Detect added auras (on full update or when addedAuras is non-empty)
-	local hasAdded = not updateInfo or updateInfo.isFullUpdate or (updateInfo.addedAuras and #updateInfo.addedAuras > 0)
-	if hasAdded then ScanUnitAuras(unit, now, db) end
+	-- Always scan — instance IDs in trackedInstances prevent double-recording.
+	-- addedAuras may be nil even when new auras are present; scanning every time
+	-- ensures we don't miss a defensive cast.
+	ScanUnitAuras(unit, now, db)
 end
 
 ----------------------------------------------------------------
@@ -517,7 +536,7 @@ end
 ----------------------------------------------------------------
 local function StartTicker()
 	if pcTicker then return end
-	pcTicker = C_Timer.NewTicker(0.5, function()
+	pcTicker = C_Timer.NewTicker(0.2, function()
 		if IsEnabled() then RefreshAll() end
 	end)
 end

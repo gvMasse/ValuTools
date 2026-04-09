@@ -154,6 +154,18 @@ local function GrowOffset(dir, sp)
 	return 0, -sp -- BOTTOM
 end
 
+-- Recursively hide Blizzard's built-in countdown numbers on a private-aura slot.
+-- AddPrivateAuraAnchor's showCountdownNumbers=false may not persist across
+-- Blizzard's internal aura refreshes; force it off each time.
+local function HideBlizzardCountdownOnSlot(slot)
+	for _, child in ipairs({ slot:GetChildren() }) do
+		if child.SetHideCountdownNumbers then child:SetHideCountdownNumbers(true) end
+		for _, gc in ipairs({ child:GetChildren() }) do
+			if gc.SetHideCountdownNumbers then gc:SetHideCountdownNumbers(true) end
+		end
+	end
+end
+
 local function SetupSlotOverlays(slot, db)
 	-- The Blizzard private-aura anchor is a child frame of slot, so it renders
 	-- above all textures on slot itself.  We put all overlays on a holder frame
@@ -262,6 +274,16 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		if ok and id then ids[#ids + 1] = id end
 		prev = slot
 	end
+
+	-- Deferred: Blizzard may create countdown sub-frames asynchronously after
+	-- AddPrivateAuraAnchor returns, so hide their numbers on the next frame.
+	C_Timer.After(0, function()
+		if rootFrame.vtSlots then
+			for _, s in ipairs(rootFrame.vtSlots) do
+				if s:IsShown() then HideBlizzardCountdownOnSlot(s) end
+			end
+		end
+	end)
 end
 
 ----------------------------------------------------------------
@@ -329,6 +351,10 @@ local function UpdateSlotOverlays(rootFrame, unit, showTimer)
 	end
 
 	for idx, slot in ipairs(rootFrame.vtSlots) do
+		-- Re-suppress Blizzard's countdown numbers on each UNIT_AURA; Blizzard may
+		-- re-enable them internally when an aura updates.
+		HideBlizzardCountdownOnSlot(slot)
+
 		-- Dispel icon
 		if slot.vtDispelIcon then
 			local dispelName = slotDispel[idx]
