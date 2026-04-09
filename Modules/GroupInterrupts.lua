@@ -53,43 +53,23 @@ local INTERRUPT_DATA = {
 	[73] = { 6552, 15 },
 }
 
--- Reverse map: spellID → baseCooldown for UNIT_SPELLCAST_SUCCEEDED lookup (player only)
+-- Reverse map: spellID → baseCooldown (for player direct detection)
 local ALL_INTERRUPT_SPELLS = {}
 for _, v in pairs(INTERRUPT_DATA) do
 	ALL_INTERRUPT_SPELLS[v[1]] = v[2]
 end
 
--- Reverse map: spellName → baseCooldown for UNIT_SPELLCAST_SENT lookup (party members).
--- WoW 12.x restricts UNIT_SPELLCAST_SUCCEEDED spellIDs to player/pet — party spellIDs
--- are tainted/not delivered.  UNIT_SPELLCAST_SENT carries an untainted spell name.
--- Populated after PLAYER_LOGIN when spell data is available.
-local ALL_INTERRUPT_SPELL_NAMES = {}
-
-local function BuildInterruptNameMap()
-	wipe(ALL_INTERRUPT_SPELL_NAMES)
-	if not (C_Spell and C_Spell.GetSpellInfo) then return end
-	for spellID, cd in pairs(ALL_INTERRUPT_SPELLS) do
-		local ok, si = pcall(C_Spell.GetSpellInfo, spellID)
-		if ok and si and si.name and si.name ~= "" then ALL_INTERRUPT_SPELL_NAMES[si.name] = cd end
-	end
-end
-
--- Class-based fallback: used when spec inspection hasn't completed yet.
--- Only includes classes where ALL specs have the same interrupt — avoids
--- showing healer specs (Holy Paladin, Resto Shaman, Mistweaver) as having kicks.
+-- Class-based fallback for spec-unknown members.
+-- Only classes where all specs share the same interrupt.
 local CLASS_INTERRUPT_FALLBACK = {
-	DEATHKNIGHT = { 47528, 12 }, -- Mind Freeze (all specs)
-	DEMONHUNTER = { 183752, 15 }, -- Consume Magic (all specs)
-	EVOKER = { 351338, 20 }, -- Quell (all specs)
-	MAGE = { 2139, 20 }, -- Counterspell (all specs)
-	ROGUE = { 1766, 15 }, -- Kick (all specs)
-	WARLOCK = { 19647, 24 }, -- Spell Lock (all specs)
-	WARRIOR = { 6552, 15 }, -- Pummel (all specs)
-	HUNTER = { 147362, 24 }, -- Counter Shot (BM/MM) — all specs have some interrupt
-	-- SHAMAN omitted: Resto Shaman has no interrupt
-	-- PALADIN omitted: Holy Paladin has no interrupt
-	-- MONK omitted: Mistweaver has no interrupt
-	-- DRUID omitted: Balance/Resto have no interrupt (already not in list)
+	DEATHKNIGHT = { 47528, 12 },
+	DEMONHUNTER = { 183752, 15 },
+	EVOKER = { 351338, 20 },
+	MAGE = { 2139, 20 },
+	ROGUE = { 1766, 15 },
+	WARLOCK = { 19647, 24 },
+	WARRIOR = { 6552, 15 },
+	HUNTER = { 147362, 24 },
 }
 
 ----------------------------------------------------------------
@@ -110,14 +90,28 @@ P.ValuTools.groupInterrupts = {
 ----------------------------------------------------------------
 -- Module state
 ----------------------------------------------------------------
-local giAnchor -- mover target frame
-local giRows = {} -- pool of row frames
--- giMembers: array of {unit,name,classFile,spellID,baseCooldown,iconID,startTime}
-local giMembers = {}
-local giUnitMap = {} -- unit token → member table
+local giAnchor
+local giRows = {} -- display row pool (index → frame)
+
+-- activeBars[guid] = {spellID, cd, iconID, startTime, unit, name, classFile}
+-- GUID-keyed for incremental add/remove (ExwindTools pattern).
+local activeBars = {}
+
+-- Temporal-inference buffers (ExwindTools pattern).
+-- Party detection: buffer UNIT_SPELLCAST_SUCCEEDED for party1-4 (any cast) +
+-- UNIT_SPELLCAST_INTERRUPTED on nameplates.  After a 30ms delay, match by time
+-- within a 50ms window.  If a UNIT_AURA fired on the target within 30ms, it's
+-- a CC spell — skip the kick attribution.
+local pendingCasts = {} -- partyUnit → { time }
+local pendingInterrupts = {} -- nameplateUnit → { time }
+local pendingAuras = {} -- nameplateUnit → { time }
+local processingScheduled = false
+local TIME_WINDOW = 0.050 -- 50ms cast↔interrupt match window
+local CC_WINDOW = 0.030 -- 30ms UNIT_AURA = CC filter
+
 local giTicker
 
--- Inspection queue: one party member inspected at a time
+-- Inspection queue for spec resolution.
 local giInspectQueue = {}
 local giInspecting = false
 
@@ -129,7 +123,69 @@ local function IsEnabled()
 end
 
 ----------------------------------------------------------------
--- Row frame pool
+-- Spec detection
+----------------------------------------------------------------
+local function TryNextInspect()
+	if giInspecting or #giInspectQueue == 0 then return end
+	local unit = table.remove(giInspectQueue, 1)
+	if not UnitExists(unit) then
+		TryNextInspect()
+		return
+	end
+	local canInspect = _G.CanInspect -- luacheck: ignore 113
+	if canInspect and not canInspect(unit) then
+		TryNextInspect()
+		return
+	end
+	local ok = pcall(_G.NotifyInspect, unit) -- luacheck: ignore 113
+	if ok then
+		giInspecting = true
+		C_Timer.After(3, function()
+			if giInspecting then
+				giInspecting = false
+				TryNextInspect()
+			end
+		end)
+	end
+end
+
+local function QueueInspect(unit)
+	for _, u in ipairs(giInspectQueue) do
+		if u == unit then return end
+	end
+	giInspectQueue[#giInspectQueue + 1] = unit
+	TryNextInspect()
+end
+
+local function GetUnitSpecID(unit)
+	if unit == "player" then
+		local idx = _G.GetSpecialization and _G.GetSpecialization() -- luacheck: ignore 113
+		if idx and idx > 0 then
+			return _G.GetSpecializationInfo and _G.GetSpecializationInfo(idx) -- luacheck: ignore 113
+		end
+		return nil
+	end
+	local CSI = _G.C_SpecializationInfo -- luacheck: ignore 113
+	if CSI and CSI.GetSpecIDForUnit then
+		local ok, sid = pcall(CSI.GetSpecIDForUnit, unit)
+		if ok and sid and sid > 0 then return sid end
+	end
+	if UnitExists(unit) then QueueInspect(unit) end
+	return nil
+end
+
+local function GetInterruptDataForUnit(unit)
+	local specID = GetUnitSpecID(unit)
+	local d = specID and INTERRUPT_DATA[specID]
+	if not d then
+		local _, classFile = UnitClass(unit)
+		d = classFile and CLASS_INTERRUPT_FALLBACK[classFile]
+	end
+	return d
+end
+
+----------------------------------------------------------------
+-- Row frame pool (display — unchanged from previous version)
 ----------------------------------------------------------------
 local function CreateRow(parent)
 	local f = CreateFrame("Frame", nil, parent)
@@ -169,130 +225,7 @@ local function CreateRow(parent)
 end
 
 ----------------------------------------------------------------
--- Spec detection helpers
--- GetSpecIDForUnit does not work for non-player units in 12.x without prior
--- inspection. Use GetSpecialization() for the player; queue NotifyInspect one
--- at a time for party members — INSPECT_READY triggers a re-scan.
-----------------------------------------------------------------
-local function TryNextInspect()
-	if giInspecting or #giInspectQueue == 0 then return end
-	local unit = table.remove(giInspectQueue, 1)
-	if not UnitExists(unit) then
-		TryNextInspect() -- skip and try the next one
-		return
-	end
-	local canInspect = _G.CanInspect -- luacheck: ignore 113
-	if canInspect and not canInspect(unit) then
-		TryNextInspect()
-		return
-	end
-	local ok = pcall(_G.NotifyInspect, unit) -- luacheck: ignore 113
-	if ok then
-		giInspecting = true
-		-- Safety timeout: if INSPECT_READY never fires, move on after 3s
-		C_Timer.After(3, function()
-			if giInspecting then
-				giInspecting = false
-				TryNextInspect()
-			end
-		end)
-	end
-end
-
-local function QueueInspect(unit)
-	for _, u in ipairs(giInspectQueue) do
-		if u == unit then return end -- already queued
-	end
-	giInspectQueue[#giInspectQueue + 1] = unit
-	TryNextInspect()
-end
-
-local function GetUnitSpecID(unit)
-	if unit == "player" then
-		local idx = _G.GetSpecialization and _G.GetSpecialization() -- luacheck: ignore 113
-		if idx and idx > 0 then
-			return _G.GetSpecializationInfo and _G.GetSpecializationInfo(idx) -- luacheck: ignore 113
-		end
-		return nil
-	end
-	-- Try GetSpecIDForUnit (works only after inspection in 12.x)
-	local CSI = _G.C_SpecializationInfo -- luacheck: ignore 113
-	if CSI and CSI.GetSpecIDForUnit then
-		local ok, sid = pcall(CSI.GetSpecIDForUnit, unit)
-		if ok and sid and sid > 0 then return sid end
-	end
-	-- Queue inspection; INSPECT_READY fires later and triggers re-scan
-	if UnitExists(unit) then QueueInspect(unit) end
-	return nil
-end
-
-----------------------------------------------------------------
--- Scan group members
-----------------------------------------------------------------
-local function ScanGroupBody()
-	wipe(giMembers)
-	wipe(giUnitMap)
-	if IsInRaid() then return end -- party (5-man) only
-	local db = GetDB()
-	local units = { "player", "party1", "party2", "party3", "party4" }
-	for _, unit in ipairs(units) do
-		if not (unit == "player" and db and db.ignoreSelf) and UnitExists(unit) then
-			if not giUnitMap[unit] then
-				local name = UnitName(unit)
-				local _, classFile = UnitClass(unit)
-				local spellID, baseCooldown, iconID
-				local specID = GetUnitSpecID(unit)
-				local d = specID and INTERRUPT_DATA[specID]
-				if not d and classFile then
-					-- Spec not yet known (inspection pending) — use class fallback
-					d = CLASS_INTERRUPT_FALLBACK[classFile]
-				end
-				if d then
-					spellID, baseCooldown = d[1], d[2]
-					if C_Spell and C_Spell.GetSpellInfo then
-						local ok2, si = pcall(C_Spell.GetSpellInfo, spellID)
-						if ok2 and si then iconID = si.iconID end
-					end
-				end
-				if spellID then
-					local md = {
-						unit = unit,
-						name = name or "?",
-						classFile = classFile,
-						spellID = spellID,
-						baseCooldown = baseCooldown,
-						iconID = iconID,
-						startTime = 0,
-					}
-					giMembers[#giMembers + 1] = md
-					giUnitMap[unit] = md
-				end
-			end
-		end
-	end
-end
-
-local function ScanGroup()
-	local ok, err = pcall(ScanGroupBody)
-	if not ok then E:Print("|cffff0000ValuTools GI ScanGroup:|r " .. tostring(err)) end
-end
-
-----------------------------------------------------------------
--- Sort: ready first, then by shortest remaining CD
-----------------------------------------------------------------
-local function SortMembers()
-	local now = GetTime()
-	table.sort(giMembers, function(a, b)
-		local aR = a.startTime > 0 and math.max(0, a.startTime + a.baseCooldown - now) or 0
-		local bR = b.startTime > 0 and math.max(0, b.startTime + b.baseCooldown - now) or 0
-		if (aR == 0) ~= (bR == 0) then return aR == 0 end
-		if aR ~= bR then return aR < bR end
-		return (a.name or "") < (b.name or "") -- stable tiebreaker
-	end)
-end
-
-----------------------------------------------------------------
--- Layout rows
+-- Layout (display — adapts activeBars to sorted row list)
 ----------------------------------------------------------------
 local function LayoutRowsBody()
 	if not giAnchor then return end
@@ -307,19 +240,33 @@ local function LayoutRowsBody()
 		return
 	end
 
-	SortMembers()
+	-- Build sorted list from activeBars
+	local now = GetTime()
+	local list = {}
+	for _, data in pairs(activeBars) do
+		list[#list + 1] = data
+	end
+
+	-- Sort: ready first, then by shortest remaining CD; tiebreak by name
+	table.sort(list, function(a, b)
+		local aR = a.startTime > 0 and math.max(0, a.startTime + a.cd - now) or 0
+		local bR = b.startTime > 0 and math.max(0, b.startTime + b.cd - now) or 0
+		if (aR == 0) ~= (bR == 0) then return aR == 0 end
+		if aR ~= bR then return aR < bR end
+		return (a.name or "") < (b.name or "")
+	end)
 
 	local sz = math.max(8, db.iconSize or 24)
 	local gap = math.max(0, db.gap or 4)
 	local dir = db.direction or "DOWN"
 	local fsz = math.max(6, db.nameFontSize or 11)
 	local rw = math.max(60, db.rowWidth or 160)
-	local now = GetTime()
+
 	local prev = nil
 	local shown = 0
 
-	for i, md in ipairs(giMembers) do
-		local remain = md.startTime > 0 and math.max(0, md.startTime + md.baseCooldown - now) or 0
+	for i, data in ipairs(list) do
+		local remain = data.startTime > 0 and math.max(0, data.startTime + data.cd - now) or 0
 		local isReady = remain == 0
 
 		if not db.showReady and isReady then
@@ -332,7 +279,7 @@ local function LayoutRowsBody()
 			row:SetWidth(rw)
 			row.vtIconF:SetSize(sz, sz)
 
-			if md.iconID then row.vtIconTex:SetTexture(md.iconID) end
+			if data.iconID then row.vtIconTex:SetTexture(data.iconID) end
 
 			if isReady then
 				row.vtIconTex:SetDesaturated(false)
@@ -342,17 +289,17 @@ local function LayoutRowsBody()
 				row.vtIconTex:SetDesaturated(true)
 				row.vtIconTex:SetVertexColor(0.6, 0.6, 0.6, 1)
 				row.vtCD:SetHideCountdownNumbers(not db.showTimer)
-				row.vtCD:SetCooldown(md.startTime, md.baseCooldown)
+				row.vtCD:SetCooldown(data.startTime, data.cd)
 			end
 
-			local cc = _G.RAID_CLASS_COLORS and md.classFile and _G.RAID_CLASS_COLORS[md.classFile]
+			local cc = _G.RAID_CLASS_COLORS and data.classFile and _G.RAID_CLASS_COLORS[data.classFile]
 			row.vtNameFS:SetFont(E.media.normFont, fsz, "OUTLINE")
 			if cc then
 				row.vtNameFS:SetTextColor(cc.r, cc.g, cc.b, 1)
 			else
 				row.vtNameFS:SetTextColor(1, 1, 1, 1)
 			end
-			row.vtNameFS:SetText(md.name)
+			row.vtNameFS:SetText(data.name)
 			row.vtNameFS:SetWidth(math.max(20, rw - sz - 8))
 
 			row:ClearAllPoints()
@@ -394,46 +341,181 @@ local function LayoutRows()
 end
 
 ----------------------------------------------------------------
--- Spell cast handler (called from CLUE SPELL_CAST_SUCCESS)
--- For the player, spellID from CLUE is always plain.
--- For party members it may be encrypted; pcall silently skips it.
+-- UpdateLayout — incremental GUID-based roster sync (ExwindTools pattern)
+-- Adds new members, removes departed ones, preserves cooldown state.
 ----------------------------------------------------------------
-local giDebug = false
-
-local function SpellCastBody(unit, spellID)
-	if not IsEnabled() then return end
-	local cd
-	if unit == "player" then
-		cd = ALL_INTERRUPT_SPELLS[spellID]
-	else
-		local ok, val = pcall(function() return ALL_INTERRUPT_SPELLS[spellID] end)
-		if ok then cd = val end
+local function UpdateLayoutBody()
+	if not IsEnabled() then
+		if giAnchor then giAnchor:Hide() end
+		for _, row in ipairs(giRows) do
+			row:Hide()
+		end
+		return
 	end
-	if giDebug then E:Print(string.format("GI SpellCast unit=%s spellID=%s cd=%s", tostring(unit), tostring(spellID), tostring(cd))) end
-	if not cd then return end
-	-- If this unit isn't in our map yet, try a fresh scan (spec may have loaded late)
-	if not giUnitMap[unit] then ScanGroupBody() end
-	local md = giUnitMap[unit]
-	if giDebug then E:Print(string.format("GI md=%s members=%d", tostring(md ~= nil), #giMembers)) end
-	if not md then return end
-	md.startTime = GetTime()
-	md.baseCooldown = cd
+	if IsInRaid() then return end
+
+	local db = GetDB()
+	local currentGuids = {}
+	local units = { "player", "party1", "party2", "party3", "party4" }
+
+	for _, unit in ipairs(units) do
+		if not (unit == "player" and db and db.ignoreSelf) and UnitExists(unit) then
+			local guid = UnitGUID(unit)
+			if guid then currentGuids[guid] = unit end
+		end
+	end
+
+	-- Remove departed members
+	for guid in pairs(activeBars) do
+		if not currentGuids[guid] then activeBars[guid] = nil end
+	end
+
+	-- Add newly joined members
+	for guid, unit in pairs(currentGuids) do
+		if not activeBars[guid] then
+			local name = UnitName(unit)
+			local _, classFile = UnitClass(unit)
+			local d = GetInterruptDataForUnit(unit)
+			if d then
+				local spellID, cd = d[1], d[2]
+				local iconID
+				if C_Spell and C_Spell.GetSpellInfo then
+					local ok, si = pcall(C_Spell.GetSpellInfo, spellID)
+					if ok and si then iconID = si.iconID end
+				end
+				activeBars[guid] = {
+					spellID = spellID,
+					cd = cd,
+					iconID = iconID,
+					startTime = 0,
+					unit = unit,
+					name = name or "?",
+					classFile = classFile,
+				}
+			end
+		else
+			-- Update mutable fields (unit token can change on roster shuffle)
+			activeBars[guid].unit = unit
+			local nm = UnitName(unit)
+			if nm then activeBars[guid].name = nm end
+			-- Refresh spell data if spec resolved since last scan
+			local d = GetInterruptDataForUnit(unit)
+			if d then
+				local spellID, cd = d[1], d[2]
+				activeBars[guid].spellID = spellID
+				activeBars[guid].cd = cd
+				if not activeBars[guid].iconID and C_Spell and C_Spell.GetSpellInfo then
+					local ok, si = pcall(C_Spell.GetSpellInfo, spellID)
+					if ok and si then activeBars[guid].iconID = si.iconID end
+				end
+			end
+		end
+	end
+
 	LayoutRows()
 end
 
-function VT.GIDebugToggle()
-	giDebug = not giDebug
-	E:Print("GI debug: " .. tostring(giDebug))
-	if giDebug then
-		E:Print("Members:")
-		for _, md in ipairs(giMembers) do
-			E:Print(string.format("  unit=%s name=%s spellID=%s", md.unit, md.name, tostring(md.spellID)))
-		end
-	end
+local function UpdateLayout()
+	local ok, err = pcall(UpdateLayoutBody)
+	if not ok then E:Print("|cffff0000ValuTools GI UpdateLayout:|r " .. tostring(err)) end
 end
 
 ----------------------------------------------------------------
--- Ticker
+-- Trigger a cooldown on a unit (by unit token).
+-- Called after temporal inference confirms the kick.
+----------------------------------------------------------------
+local function TriggerCooldown(unit)
+	if not UnitExists(unit) then return end
+	local guid = UnitGUID(unit)
+	if not guid then return end
+	local data = activeBars[guid]
+	if not data then return end
+	data.startTime = GetTime()
+	LayoutRows()
+end
+
+----------------------------------------------------------------
+-- Temporal-inference engine (ExwindTools pattern)
+-- Buffers cast / interrupt / aura events then flushes after 30ms.
+-- Rules:
+--   • >1 interrupted nameplate → CC chain, skip
+--   • UNIT_AURA on target within 30ms of interrupt → CC, skip
+--   • Best cast↔interrupt match within 50ms → that unit kicked
+----------------------------------------------------------------
+local function ProcessPendingBody()
+	processingScheduled = false
+	local now = GetTime()
+
+	-- Expire stale aura records (> 40ms old)
+	for unit, d in pairs(pendingAuras) do
+		if now - d.time > 0.04 then pendingAuras[unit] = nil end
+	end
+
+	local interruptCount = 0
+	local targetUnit = nil
+	for unit in pairs(pendingInterrupts) do
+		interruptCount = interruptCount + 1
+		targetUnit = unit
+	end
+
+	if interruptCount == 0 then
+		wipe(pendingInterrupts)
+		wipe(pendingCasts)
+		wipe(pendingAuras)
+		return
+	end
+
+	if interruptCount > 1 then
+		-- Multiple nameplates interrupted simultaneously = AOE CC, not individual kicks
+		wipe(pendingInterrupts)
+		wipe(pendingCasts)
+		wipe(pendingAuras)
+		return
+	end
+
+	local interruptTime = pendingInterrupts[targetUnit].time
+
+	-- CC filter: aura appeared on same target within 30ms
+	if pendingAuras[targetUnit] then
+		if math.abs(interruptTime - pendingAuras[targetUnit].time) <= CC_WINDOW then
+			wipe(pendingInterrupts)
+			wipe(pendingCasts)
+			wipe(pendingAuras)
+			return
+		end
+	end
+
+	-- Find the party member whose cast is closest in time to the interrupt
+	local caster = nil
+	local bestDiff = math.huge
+	for unit, d in pairs(pendingCasts) do
+		local diff = math.abs(interruptTime - d.time)
+		if diff <= TIME_WINDOW and diff < bestDiff then
+			caster = unit
+			bestDiff = diff
+		end
+	end
+
+	if caster then TriggerCooldown(caster) end
+
+	wipe(pendingInterrupts)
+	wipe(pendingCasts)
+	wipe(pendingAuras)
+end
+
+local function ProcessPending()
+	local ok, err = pcall(ProcessPendingBody)
+	if not ok then E:Print("|cffff0000ValuTools GI ProcessPending:|r " .. tostring(err)) end
+end
+
+local function ScheduleProcessing()
+	if processingScheduled then return end
+	processingScheduled = true
+	C_Timer.After(0.03, ProcessPending)
+end
+
+----------------------------------------------------------------
+-- Ticker (periodic layout refresh for smooth CD countdown)
 ----------------------------------------------------------------
 local function StartTicker()
 	if giTicker then return end
@@ -449,80 +531,83 @@ local function StopTicker()
 	end
 end
 
--- WoW 12.x (Midnight): UNIT_SPELLCAST_SUCCEEDED spellIDs are restricted to player/pet —
--- party member spellIDs are tainted and not delivered (confirmed by BliZzi_Interrupts).
--- Strategy: player uses UNIT_SPELLCAST_SUCCEEDED (plain spellID); party1-4 use
--- UNIT_SPELLCAST_SENT (untainted spell name, matched via ALL_INTERRUPT_SPELL_NAMES).
--- All frames registered at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize().
+----------------------------------------------------------------
+-- Event frames — created at FILE-LOAD SCOPE to avoid
+-- ADDON_ACTION_FORBIDDEN inside VT:Initialize().
+----------------------------------------------------------------
 
--- Player interrupt: UNIT_SPELLCAST_SUCCEEDED (plain spellID, confirmed reliable).
--- Also UNIT_SPELLCAST_SENT for player as name-based fallback in case spellID variant differs.
+-- Player: UNIT_SPELLCAST_SUCCEEDED — spellID is plain for local events.
+-- Direct match against interrupt spell → trigger CD immediately.
 do
 	local f = CreateFrame("Frame")
-	f:SetScript("OnEvent", function(_, event, unit, arg2, arg3)
-		if event == "UNIT_SPELLCAST_SUCCEEDED" then
-			-- arg2=castGUID, arg3=spellID (plain for player)
-			local ok, err = pcall(SpellCastBody, unit, arg3)
-			if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
-		elseif event == "UNIT_SPELLCAST_SENT" then
-			-- arg2=spellName (untainted), name-based fallback if SUCCEEDED spellID variant differs.
-			-- SENT fires before SUCCEEDED; both may set startTime — the ~1ms difference is harmless.
+	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
+		local ok, err = pcall(function()
 			if not IsEnabled() then return end
-			local spellName = arg2
-			local cd = ALL_INTERRUPT_SPELL_NAMES[spellName]
+			if unit ~= "player" then return end
+			local cd = ALL_INTERRUPT_SPELLS[spellID]
 			if not cd then return end
-			if not giUnitMap[unit] then pcall(ScanGroupBody) end
-			local md = giUnitMap[unit]
-			if not md then return end
-			md.startTime = GetTime()
-			md.baseCooldown = cd
-			LayoutRows()
-		end
-	end)
-	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-	f:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
-end
-
--- Party members: UNIT_SPELLCAST_SENT with dynamic registration (BliZzi pattern).
--- Frames at file-load scope; events registered on GROUP_ROSTER_UPDATE when UnitExists.
-local giSentFrames = {}
-local giSentActive = {}
-do
-	for i = 1, 4 do
-		local idx = i
-		local f = CreateFrame("Frame")
-		f:SetScript("OnEvent", function(_, _, _, spellName)
-			if not IsEnabled() then return end
-			local cd = ALL_INTERRUPT_SPELL_NAMES[spellName]
-			if not cd then return end
-			local u = "party" .. idx
-			if not giUnitMap[u] then pcall(ScanGroupBody) end
-			local md = giUnitMap[u]
-			if not md then return end
-			md.startTime = GetTime()
-			md.baseCooldown = cd
+			local db = GetDB()
+			if db and db.ignoreSelf then return end
+			local guid = UnitGUID("player")
+			if not guid then return end
+			local data = activeBars[guid]
+			if not data then
+				-- Player not in bar yet (spec loaded late), rebuild first
+				UpdateLayoutBody()
+				data = activeBars[guid]
+			end
+			if not data then return end
+			data.startTime = GetTime()
+			data.cd = cd
 			LayoutRows()
 		end)
-		giSentFrames[i] = f
+		if not ok then E:Print("|cffff0000ValuTools GI (player):|r " .. tostring(err)) end
+	end)
+	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+end
+
+-- Party members: UNIT_SPELLCAST_SUCCEEDED → buffer cast time.
+-- We don't check the spellID (may be tainted in 12.x) — the temporal
+-- inference in ProcessPendingBody handles attribution via timing.
+do
+	local f = CreateFrame("Frame")
+	f:SetScript("OnEvent", function(_, _, unit)
+		if not IsEnabled() then return end
+		if not string.find(unit, "^party%d") then return end -- luacheck: ignore 122
+		pendingCasts[unit] = { time = GetTime() }
+		ScheduleProcessing()
+	end)
+	-- Generic (not unit-specific): receives events for all registered unit tokens.
+	-- We filter to party1-4 in the handler.
+	for i = 1, 4 do
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "party" .. i)
 	end
 end
 
-local function RegisterGISentWatchers()
-	for i = 1, 4 do
-		local unit = "party" .. i
-		if UnitExists(unit) then
-			if not giSentActive[unit] then
-				giSentFrames[i]:UnregisterAllEvents()
-				giSentFrames[i]:RegisterUnitEvent("UNIT_SPELLCAST_SENT", unit)
-				giSentActive[unit] = true
-			end
-		else
-			if giSentActive[unit] then
-				giSentFrames[i]:UnregisterAllEvents()
-				giSentActive[unit] = false
-			end
-		end
-	end
+-- Nameplates: UNIT_SPELLCAST_INTERRUPTED fires when a cast is interrupted.
+-- Combined with the pending cast above → identifies the kicker.
+do
+	local f = CreateFrame("Frame")
+	f:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
+	f:SetScript("OnEvent", function(_, _, unit)
+		if not IsEnabled() then return end
+		if not string.find(unit, "nameplate") then return end -- luacheck: ignore 122
+		pendingInterrupts[unit] = { time = GetTime() }
+		ScheduleProcessing()
+	end)
+end
+
+-- Nameplates: UNIT_AURA fires when a CC debuff lands on the target.
+-- If it arrives within 30ms of the interrupt → the "interrupt" was a CC, not a kick.
+do
+	local f = CreateFrame("Frame")
+	f:RegisterEvent("UNIT_AURA")
+	f:SetScript("OnEvent", function(_, _, unit)
+		if not IsEnabled() then return end
+		if not string.find(unit, "nameplate") then return end -- luacheck: ignore 122
+		pendingAuras[unit] = { time = GetTime() }
+		-- No need to ScheduleProcessing here — the INTERRUPTED event already scheduled it.
+	end)
 end
 
 ----------------------------------------------------------------
@@ -543,12 +628,7 @@ local function InitGroupInterrupts()
 end
 
 ----------------------------------------------------------------
--- Event frame — created at FILE-LOAD SCOPE so RegisterEvent runs in a
--- clean (non-tainted) context, before VT:Initialize() is ever called.
--- (C_Timer.After callbacks inherit the taint of their creation context,
---  so deferring from within VT:Initialize() does not help.)
---
--- Roster/spec events only — spell cast detection uses the player/party frames above.
+-- Roster / spec events — FILE-LOAD SCOPE
 ----------------------------------------------------------------
 do
 	local ef = CreateFrame("Frame")
@@ -556,36 +636,18 @@ do
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 	ef:RegisterEvent("INSPECT_READY")
-	ef:RegisterEvent("SPELLS_CHANGED") -- rebuild name map when spell data updates
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
-				C_Timer.After(2, function()
-					BuildInterruptNameMap()
-					RegisterGISentWatchers()
-					ScanGroup()
-					LayoutRows()
-				end)
-			elseif event == "SPELLS_CHANGED" then
-				BuildInterruptNameMap()
+				C_Timer.After(2, function() UpdateLayout() end)
 			elseif event == "GROUP_ROSTER_UPDATE" then
-				RegisterGISentWatchers()
-				C_Timer.After(0.5, function()
-					ScanGroup()
-					LayoutRows()
-				end)
+				C_Timer.After(0.5, UpdateLayout)
 			elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
-				C_Timer.After(0.5, function()
-					ScanGroup()
-					LayoutRows()
-				end)
+				C_Timer.After(0.5, UpdateLayout)
 			elseif event == "INSPECT_READY" then
 				giInspecting = false
 				TryNextInspect()
-				C_Timer.After(0, function()
-					ScanGroup()
-					LayoutRows()
-				end)
+				C_Timer.After(0, UpdateLayout)
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
@@ -611,7 +673,9 @@ VT:RegisterSubModule({
 					order = 1,
 					type = "description",
 					name = "Shows interrupt spell cooldowns for all group members. "
-						.. "One row per member: icon (grey = on CD, colored = ready) + player name.\n",
+						.. "One row per member: icon (grey = on CD, colored = ready) + player name.\n"
+						.. "Detection uses temporal inference (ExwindTools method): matches party casts "
+						.. "to nameplate interrupt events by timing, filtering out CC spells.\n",
 					fontSize = "small",
 				},
 				enable = {
@@ -628,8 +692,7 @@ VT:RegisterSubModule({
 						db.enable = v
 						if v then
 							StartTicker()
-							ScanGroup()
-							LayoutRows()
+							UpdateLayout()
 						else
 							StopTicker()
 							if giAnchor then giAnchor:Hide() end
@@ -778,8 +841,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local db = GetDB()
 						if db then db.ignoreSelf = v end
-						ScanGroup()
-						LayoutRows()
+						UpdateLayout()
 					end,
 				},
 			},

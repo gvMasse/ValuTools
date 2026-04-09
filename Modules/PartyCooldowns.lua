@@ -30,20 +30,20 @@ local TRACKED_SPELLS = {
 	[110959] = 240, -- Greater Invisibility
 	-- ── Monk ──────────────────────────────────────────────────
 	[115203] = 120, -- Fortifying Brew
-	[116849] = 120, -- Life Cocoon
+	[116849] = 120, -- Life Cocoon        (external: cast on target)
 	[122278] = 90, -- Dampen Harm
 	[122783] = 90, -- Diffuse Magic
 	-- ── Paladin ───────────────────────────────────────────────
 	[642] = 300, -- Divine Shield
 	[498] = 60, -- Divine Protection
-	[1022] = 300, -- Blessing of Protection
+	[1022] = 300, -- Blessing of Protection (external: cast on target)
 	[633] = 600, -- Lay on Hands
 	[31821] = 180, -- Aura Mastery
-	[6940] = 120, -- Blessing of Sacrifice
+	[6940] = 120, -- Blessing of Sacrifice (external: cast on target)
 	[31850] = 60, -- Ardent Defender
 	-- ── Priest ────────────────────────────────────────────────
-	[33206] = 180, -- Pain Suppression
-	[47788] = 480, -- Guardian Spirit
+	[33206] = 180, -- Pain Suppression       (external: cast on target)
+	[47788] = 480, -- Guardian Spirit        (external: cast on target)
 	[62618] = 180, -- Power Word: Barrier
 	[64843] = 180, -- Divine Hymn
 	[19236] = 90, -- Desperate Prayer
@@ -51,7 +51,7 @@ local TRACKED_SPELLS = {
 	[31224] = 90, -- Cloak of Shadows
 	[5277] = 120, -- Evasion
 	-- ── Shaman ────────────────────────────────────────────────
-	[108271] = 90, -- Astral Shift (Elemental/Enhancement personal defensive)
+	[108271] = 90, -- Astral Shift
 	[108281] = 120, -- Ancestral Guidance
 	[98008] = 180, -- Spirit Link Totem
 	[207399] = 120, -- Ancestral Protection Totem
@@ -65,10 +65,18 @@ local TRACKED_SPELLS = {
 	[118038] = 45, -- Die by the Sword
 }
 
--- Reverse map: spellName → spellID for UNIT_SPELLCAST_SENT lookup (party members).
--- WoW 12.x restricts UNIT_SPELLCAST_SUCCEEDED spellIDs to player/pet — party spellIDs
--- are tainted/not delivered. UNIT_SPELLCAST_SENT carries an untainted spell name.
--- Populated after PLAYER_LOGIN when spell data is available.
+-- Spells cast on OTHER players (aura appears on recipient, not the caster).
+-- When detected, we attribute the CD to the caster via lastCastTime evidence.
+local EXTERNAL_SPELLS = {
+	[47788] = true, -- Guardian Spirit  (Holy Priest)
+	[33206] = true, -- Pain Suppression (Disc Priest)
+	[1022] = true, -- Blessing of Protection (Paladin)
+	[6940] = true, -- Blessing of Sacrifice  (Paladin)
+	[116849] = true, -- Life Cocoon (Mistweaver Monk)
+}
+
+-- Reverse map: spellName → spellID for name-based identification.
+-- Used when auraData.spellId is tainted for party member auras in 12.x.
 local TRACKED_SPELL_NAMES = {} -- spellName → spellID
 
 local function BuildTrackedNameMap()
@@ -103,16 +111,34 @@ P.ValuTools.partyCooldowns = {
 local pcCDData = {}
 local pcContainers = {} -- unit → container frame
 local pcTicker
-local RecordCD -- forward declaration (used in SpellCastBody before its definition)
-local prevActiveBuffs = {} -- unit → { [spellID] = true } for AuraBody change detection
+local RecordCD -- forward declaration
 
 local PARTY_UNITS = { "player", "party1", "party2", "party3", "party4" }
 local PARTY_UNIT_SET = { player = true, party1 = true, party2 = true, party3 = true, party4 = true }
 
-local pcFrameCache = {} -- unit → ElvUI unit frame, rebuilt on GROUP_ROSTER_UPDATE
+local pcFrameCache = {} -- unit → ElvUI unit frame
 
--- BliZzi-confirmed approach: scan ElvUF_PartyGroup1 children and match by UnitIsUnit.
--- E.oUF.objects has party frames with unit="party" (initial value), not "party1" etc.
+-- Aura-instance tracking (MiniCC pattern).
+-- Prevents re-recording the same active buff on repeated UNIT_AURA fires.
+-- trackedInstances[unit][instanceID] = spellID
+local trackedInstances = {}
+
+-- Evidence timestamps for external-spell caster attribution.
+-- lastCastTime[unit] = timestamp of the most recent UNIT_SPELLCAST_SUCCEEDED.
+local lastCastTime = {}
+
+local EVIDENCE_WINDOW = 0.15 -- 150ms window (matches MiniCC castWindow)
+
+local function GetDB() return E.db.ValuTools and E.db.ValuTools.partyCooldowns end
+
+local function IsEnabled()
+	local db = GetDB()
+	return db and db.enable
+end
+
+----------------------------------------------------------------
+-- Frame cache helpers (unchanged from previous version)
+----------------------------------------------------------------
 local function FindPartyFrameForUnit(unit)
 	if unit == "player" then
 		local pf = _G["ElvUF_Player"]
@@ -121,7 +147,6 @@ local function FindPartyFrameForUnit(unit)
 		if ok and UF and UF.units and UF.units["player"] then return UF.units["player"] end
 		return nil
 	end
-	-- Party members: iterate ElvUF_PartyGroup1 children (SecureGroupHeaderTemplate)
 	local group = _G["ElvUF_PartyGroup1"]
 	if group then
 		local n = group:GetNumChildren()
@@ -133,7 +158,6 @@ local function FindPartyFrameForUnit(unit)
 			end
 		end
 	end
-	-- Fallback: numbered global unit button names
 	for i = 1, 5 do
 		local btn = _G["ElvUF_PartyGroup1UnitButton" .. i]
 		if btn and btn.unit then
@@ -154,17 +178,10 @@ local function BuildFrameCache()
 	end
 end
 
-local function GetDB() return E.db.ValuTools and E.db.ValuTools.partyCooldowns end
-
-local function IsEnabled()
-	local db = GetDB()
-	return db and db.enable
-end
-
 ----------------------------------------------------------------
--- Icon slot helpers
+-- Icon slot helpers (unchanged)
 ----------------------------------------------------------------
-local MAX_SLOTS = 10 -- hard upper limit for pool
+local MAX_SLOTS = 10
 
 local function GetOrCreateSlot(container, idx)
 	if not container.slots[idx] then
@@ -197,7 +214,7 @@ local function GetOrCreateSlot(container, idx)
 end
 
 ----------------------------------------------------------------
--- Position / resize a container relative to its party frame
+-- Container positioning (unchanged)
 ----------------------------------------------------------------
 local function PositionContainer(container, db, partyFrame)
 	local side = db.attachSide or "RIGHT"
@@ -208,7 +225,6 @@ local function PositionContainer(container, db, partyFrame)
 	local n = math.max(1, math.min(MAX_SLOTS, db.numIcons or 3))
 	local dir = db.direction or "DOWN"
 
-	-- Container size
 	local cw, ch
 	if dir == "RIGHT" or dir == "LEFT" then
 		cw = n * sz + (n - 1) * gap
@@ -219,7 +235,6 @@ local function PositionContainer(container, db, partyFrame)
 	end
 	container:SetSize(cw, ch)
 
-	-- Anchor container to party frame
 	container:ClearAllPoints()
 	if side == "RIGHT" then
 		container:SetPoint("LEFT", partyFrame, "RIGHT", xOff, yOff)
@@ -233,7 +248,7 @@ local function PositionContainer(container, db, partyFrame)
 end
 
 ----------------------------------------------------------------
--- Layout icon slots within a container for a given unit
+-- Slot layout (unchanged)
 ----------------------------------------------------------------
 local function RefreshContainerSlots(unit, db)
 	local container = pcContainers[unit]
@@ -285,7 +300,6 @@ local function RefreshContainerSlots(unit, db)
 		end
 	end
 
-	-- Hide any extra slots beyond current numIcons
 	for i = n + 1, MAX_SLOTS do
 		local slot = container.slots[i]
 		if slot then slot:Hide() end
@@ -299,19 +313,14 @@ local function FindPartyFrame(unit)
 	return pcFrameCache[unit]
 end
 
-----------------------------------------------------------------
--- Create or update a container for a party unit
-----------------------------------------------------------------
 local function SetupContainer(unit, db)
 	local partyFrame = FindPartyFrame(unit)
 	if not partyFrame then return end
-
 	if not pcContainers[unit] then
 		local c = CreateFrame("Frame", nil, partyFrame)
 		c.slots = {}
 		pcContainers[unit] = c
 	end
-
 	local container = pcContainers[unit]
 	PositionContainer(container, db, partyFrame)
 	RefreshContainerSlots(unit, db)
@@ -338,92 +347,7 @@ local function HideAllContainers()
 end
 
 ----------------------------------------------------------------
--- External spells: cast on OTHER players, so UNIT_AURA fires on the recipient,
--- not the caster. Skip these in AuraBody (only UNIT_SPELLCAST_SUCCEEDED has the
--- caster's unit token and can record them on the right frame).
-----------------------------------------------------------------
-local EXTERNAL_SPELLS = {
-	[47788] = true, -- Guardian Spirit (Holy Priest)
-	[33206] = true, -- Pain Suppression (Disc Priest)
-	[1022] = true, -- Blessing of Protection (Paladin)
-	[6940] = true, -- Blessing of Sacrifice (Paladin)
-	[116849] = true, -- Life Cocoon (Mistweaver Monk)
-}
-
-----------------------------------------------------------------
--- Spell cast handler.
--- Player spellID is plain (local events are unencrypted).
--- Party member spellID may be secret in 12.x M+/arena; use pcall so a secret
--- key lookup silently fails rather than erroring.  UNIT_AURA is a secondary
--- path for party members that catches buff-based defensives regardless.
-----------------------------------------------------------------
-local function SpellCastBody(unit, spellID)
-	if not IsEnabled() then return end
-	if not PARTY_UNIT_SET[unit] then return end
-	local db = GetDB()
-	if not db then return end
-	if unit == "player" and db.ignoreSelf then return end
-	local cd
-	if unit == "player" then
-		cd = TRACKED_SPELLS[spellID]
-	else
-		-- spellID may be a secret value; pcall prevents taint errors
-		local ok, val = pcall(function() return TRACKED_SPELLS[spellID] end)
-		if ok then cd = val end
-	end
-	if not cd then return end
-	RecordCD(unit, spellID, cd)
-	local container = pcContainers[unit]
-	if container and container:IsShown() then RefreshContainerSlots(unit, db) end
-end
-
-local pcDebug = false
-
--- Aura-based detection for party members.
--- Uses per-spell GetAuraDataBySpellID scan (MiniCC/BliZzi pattern) instead of reading
--- addedAuras.spellId, which is tainted in WoW 12.x for party members.
-local function AuraBody(unit, _updateInfo) -- luacheck: ignore 212
-	if not IsEnabled() then return end
-	if not PARTY_UNIT_SET[unit] then return end
-	if unit == "player" then return end
-	local db = GetDB()
-	if not db then return end
-	if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellID) then return end
-
-	if not prevActiveBuffs[unit] then prevActiveBuffs[unit] = {} end
-	local changed = false
-
-	for sid, cd in pairs(TRACKED_SPELLS) do
-		if not EXTERNAL_SPELLS[sid] then
-			local wasActive = prevActiveBuffs[unit][sid]
-			local ok, auraData = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, sid, "HELPFUL")
-			local nowActive = ok and auraData ~= nil
-			if pcDebug then
-				E:Print("PC AuraBody " .. unit .. " sid=" .. tostring(sid) .. " now=" .. tostring(nowActive) .. " was=" .. tostring(wasActive ~= nil))
-			end
-			if nowActive ~= (wasActive == true) then
-				prevActiveBuffs[unit][sid] = nowActive or nil
-				if nowActive then
-					RecordCD(unit, sid, cd)
-					changed = true
-				end
-			end
-		end
-	end
-
-	if changed then
-		local container = pcContainers[unit]
-		if container and container:IsShown() then RefreshContainerSlots(unit, db) end
-	end
-end
-
-function VT.PCDebugToggle()
-	pcDebug = not pcDebug
-	E:Print("PC debug: " .. tostring(pcDebug))
-end
-
-----------------------------------------------------------------
--- Record a new CD for a unit
+-- RecordCD — start / refresh a cooldown entry for a unit
 ----------------------------------------------------------------
 RecordCD = function(unit, spellID, duration)
 	if not pcCDData[unit] then pcCDData[unit] = {} end
@@ -434,7 +358,7 @@ RecordCD = function(unit, spellID, duration)
 		if ok and si then iconID = si.iconID end
 	end
 
-	-- If already tracked (same spell used again), update in-place and move to front
+	-- Update existing entry in-place and move to front
 	for i, entry in ipairs(data) do
 		if entry.spellID == spellID then
 			entry.startTime = GetTime()
@@ -447,7 +371,6 @@ RecordCD = function(unit, spellID, duration)
 
 	table.insert(data, 1, { spellID = spellID, startTime = GetTime(), duration = duration, iconID = iconID })
 
-	-- Trim to numIcons
 	local db = GetDB()
 	local n = db and math.max(1, math.min(MAX_SLOTS, db.numIcons or 3)) or 3
 	while #data > n do
@@ -456,13 +379,124 @@ RecordCD = function(unit, spellID, duration)
 end
 
 ----------------------------------------------------------------
--- Full refresh (for ticker and option changes)
+-- Aura identification helpers (MiniCC-inspired)
+----------------------------------------------------------------
+
+-- Find which party unit most recently cast a spell, within EVIDENCE_WINDOW.
+-- Used to attribute external defensive CDs (Pain Suppression, BoP, etc.)
+-- to the caster rather than the recipient.
+local function FindCasterUnit(recipientUnit, detectionTime)
+	local bestUnit = nil
+	local bestDiff = math.huge
+	for _, u in ipairs(PARTY_UNITS) do
+		if u ~= recipientUnit and lastCastTime[u] then
+			local diff = math.abs(lastCastTime[u] - detectionTime)
+			if diff <= EVIDENCE_WINDOW and diff < bestDiff then
+				bestUnit = u
+				bestDiff = diff
+			end
+		end
+	end
+	return bestUnit
+end
+
+----------------------------------------------------------------
+-- Core aura scan (MiniCC instance-ID pattern)
+-- Scans the unit's HELPFUL auras for tracked spells.
+-- Records instance IDs to avoid double-counting repeated UNIT_AURA fires.
+-- Calls RecordCD immediately when a new tracked aura appears.
+----------------------------------------------------------------
+local function ScanUnitAuras(unit, now, db)
+	if not trackedInstances[unit] then trackedInstances[unit] = {} end
+	if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellID) then return end
+
+	for spellID, cd in pairs(TRACKED_SPELLS) do
+		local ok, aura = pcall(C_UnitAuras.GetAuraDataBySpellID, unit, spellID, "HELPFUL")
+		if ok and aura and aura.auraInstanceID then
+			local id = aura.auraInstanceID
+			if not trackedInstances[unit][id] then
+				trackedInstances[unit][id] = spellID
+				if EXTERNAL_SPELLS[spellID] then
+					-- Attribute to the caster, not the recipient
+					local caster = FindCasterUnit(unit, now) or unit
+					RecordCD(caster, spellID, cd)
+					local container = pcContainers[caster]
+					if container and container:IsShown() then RefreshContainerSlots(caster, db) end
+				else
+					RecordCD(unit, spellID, cd)
+					local container = pcContainers[unit]
+					if container and container:IsShown() then RefreshContainerSlots(unit, db) end
+				end
+			end
+		end
+	end
+end
+
+-- Purge instance IDs that are no longer active (called on full updates
+-- or when an instance ID disappears from removedAuraInstanceIDs).
+local function PurgeRemovedInstances(unit, removedIds)
+	if not trackedInstances[unit] then return end
+	if removedIds then
+		for _, id in ipairs(removedIds) do
+			trackedInstances[unit][id] = nil
+		end
+	else
+		-- Full rebuild: clear all and let ScanUnitAuras re-populate
+		wipe(trackedInstances[unit])
+	end
+end
+
+----------------------------------------------------------------
+-- AuraBody — UNIT_AURA handler (MiniCC pattern)
+-- Uses updateInfo for efficient incremental processing:
+--   • removedAuraInstanceIDs → evicts stale instance-ID records
+--   • addedAuras / full update → triggers ScanUnitAuras to discover new buffs
+----------------------------------------------------------------
+local function AuraBody(unit, updateInfo)
+	if not IsEnabled() then return end
+	if not PARTY_UNIT_SET[unit] then return end
+	local db = GetDB()
+	if not db then return end
+	if unit == "player" and db.ignoreSelf then return end
+
+	local now = GetTime()
+
+	-- Evict removed instance IDs so ScanUnitAuras will re-detect on re-cast
+	if updateInfo and not updateInfo.isFullUpdate and updateInfo.removedAuraInstanceIDs then
+		PurgeRemovedInstances(unit, updateInfo.removedAuraInstanceIDs)
+	elseif not updateInfo or updateInfo.isFullUpdate then
+		PurgeRemovedInstances(unit, nil) -- full rebuild
+	end
+
+	-- Detect added auras (on full update or when addedAuras is non-empty)
+	local hasAdded = not updateInfo or updateInfo.isFullUpdate or (updateInfo.addedAuras and #updateInfo.addedAuras > 0)
+	if hasAdded then ScanUnitAuras(unit, now, db) end
+end
+
+----------------------------------------------------------------
+-- Player: direct UNIT_SPELLCAST_SUCCEEDED detection (reliable, untainted)
+-- Party: aura-based detection via AuraBody above
+----------------------------------------------------------------
+local function SpellCastBody(unit, spellID)
+	if not IsEnabled() then return end
+	if unit ~= "player" then return end
+	local db = GetDB()
+	if not db then return end
+	if db.ignoreSelf then return end
+	local cd = TRACKED_SPELLS[spellID]
+	if not cd then return end
+	RecordCD("player", spellID, cd)
+	local container = pcContainers["player"]
+	if container and container:IsShown() then RefreshContainerSlots("player", db) end
+end
+
+----------------------------------------------------------------
+-- Full refresh / rebuild helpers
 ----------------------------------------------------------------
 local function RefreshAll()
 	local db = GetDB()
 	if not db then return end
 	for _, unit in ipairs(PARTY_UNITS) do
-		-- Lazily create containers for frames that weren't ready at initial setup
 		if not pcContainers[unit] and UnitExists(unit) then SetupContainer(unit, db) end
 		local container = pcContainers[unit]
 		if container and container:IsShown() then RefreshContainerSlots(unit, db) end
@@ -495,12 +529,12 @@ local function StopTicker()
 	end
 end
 
--- WoW 12.x (Midnight): UNIT_SPELLCAST_SUCCEEDED spellIDs restricted to player/pet.
--- Player: UNIT_SPELLCAST_SUCCEEDED (plain spellID, primary detection).
--- Party1-4: UNIT_SPELLCAST_SENT (untainted spell name) + UNIT_AURA (buff detection).
--- Frames created at FILE-LOAD SCOPE; party events registered dynamically (BliZzi pattern).
+----------------------------------------------------------------
+-- Event frames — FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN.
+----------------------------------------------------------------
 
-do -- player: UNIT_SPELLCAST_SUCCEEDED, plain spellID
+-- Player: UNIT_SPELLCAST_SUCCEEDED — spellID is plain for player.
+do
 	local f = CreateFrame("Frame")
 	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
 		local ok, err = pcall(SpellCastBody, unit, spellID)
@@ -509,48 +543,17 @@ do -- player: UNIT_SPELLCAST_SUCCEEDED, plain spellID
 	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 end
 
--- party members: UNIT_SPELLCAST_SENT with dynamic registration (BliZzi pattern).
--- Frames created at file-load scope; events registered on GROUP_ROSTER_UPDATE
--- when UnitExists — avoids stale registrations and ensures correct unit binding.
-local pcSentFrames = {}
-local pcSentActive = {}
+-- All party units: UNIT_SPELLCAST_SUCCEEDED → record lastCastTime for
+-- external-spell caster attribution (MiniCC castEventFrame pattern).
+-- We do NOT try to decode the spellID (may be tainted for party) — we only
+-- need the timestamp for evidence matching.
 do
-	for i = 1, 4 do
-		local idx = i
-		local f = CreateFrame("Frame")
-		f:SetScript("OnEvent", function(_, _, _, spellName)
-			if not IsEnabled() then return end
-			local db = GetDB()
-			if not db then return end
-			if not spellName then return end
-			local u = "party" .. idx
-			local sid = TRACKED_SPELL_NAMES[spellName]
-			if not sid then return end
-			local cd = TRACKED_SPELLS[sid]
-			if not cd then return end
-			RecordCD(u, sid, cd)
-			local container = pcContainers[u]
-			if container and container:IsShown() then RefreshContainerSlots(u, db) end
-		end)
-		pcSentFrames[i] = f
-	end
-end
-
-local function RegisterPCSentWatchers()
-	for i = 1, 4 do
-		local unit = "party" .. i
-		if UnitExists(unit) then
-			if not pcSentActive[unit] then
-				pcSentFrames[i]:UnregisterAllEvents()
-				pcSentFrames[i]:RegisterUnitEvent("UNIT_SPELLCAST_SENT", unit)
-				pcSentActive[unit] = true
-			end
-		else
-			if pcSentActive[unit] then
-				pcSentFrames[i]:UnregisterAllEvents()
-				pcSentActive[unit] = false
-			end
-		end
+	local f = CreateFrame("Frame")
+	f:SetScript("OnEvent", function(_, _, unit)
+		if PARTY_UNIT_SET[unit] then lastCastTime[unit] = GetTime() end
+	end)
+	for _, unit in ipairs(PARTY_UNITS) do
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", unit)
 	end
 end
 
@@ -563,26 +566,23 @@ local function InitPartyCooldowns()
 	if db.enable then StartTicker() end
 end
 
--- Exposed for /vtpc debug command in Core.lua
+-- Debug command (exposed to Core.lua's /vtpc)
 function VT.PCDebug()
 	local db = GetDB()
 	print("=== VT PartyCooldowns Internal ===")
 	print("  enabled=" .. tostring(db and db.enable) .. "  ignoreSelf=" .. tostring(db and db.ignoreSelf))
-	-- Show frame cache state (rebuild first so output is fresh)
 	BuildFrameCache()
 	print("  frame cache:")
-	local units = { "player", "party1", "party2", "party3", "party4" }
-	for _, unit in ipairs(units) do
+	for _, unit in ipairs(PARTY_UNITS) do
 		local f = pcFrameCache[unit]
 		print(string.format("    %s → %s", unit, f and tostring(f) or "nil"))
 	end
-	-- Container / data state
-	for _, unit in ipairs(units) do
+	for _, unit in ipairs(PARTY_UNITS) do
 		local c = pcContainers[unit]
 		local data = pcCDData[unit]
-		local cInfo = c and string.format("container:shown=%s size=%dx%d", tostring(c:IsShown()), c:GetWidth(), c:GetHeight()) or "no container"
-		local dInfo = data and ("#entries=" .. #data) or "no data"
-		print(string.format("  %s: %s  %s", unit, cInfo, dInfo))
+		local ci = c and string.format("container:shown=%s", tostring(c:IsShown())) or "no container"
+		local di = data and ("#entries=" .. #data) or "no data"
+		print(string.format("  %s: %s  %s", unit, ci, di))
 		if data then
 			for i, e in ipairs(data) do
 				local remain = math.max(0, e.startTime + e.duration - GetTime())
@@ -590,30 +590,34 @@ function VT.PCDebug()
 			end
 		end
 	end
+	-- Show tracked instances
+	print("  tracked instances:")
+	for unit, ids in pairs(trackedInstances) do
+		local count = 0
+		for _ in pairs(ids) do
+			count = count + 1
+		end
+		if count > 0 then print(string.format("    %s: %d active instance(s)", unit, count)) end
+	end
 end
 
-----------------------------------------------------------------
--- Event frame — created at FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN.
--- UNIT_AURA is the primary detection path for buff-based party defensives.
--- Spell cast frames (player SUCCEEDED, party SENT) are created separately above.
-----------------------------------------------------------------
+-- Roster / aura / spell events — FILE-LOAD SCOPE
 do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
-	ef:RegisterEvent("UNIT_AURA") -- secondary: catch buff-based defensives for party members
+	ef:RegisterEvent("UNIT_AURA")
 	ef:SetScript("OnEvent", function(_, event, a1, a2)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
 				C_Timer.After(1, function()
 					BuildTrackedNameMap()
-					RegisterPCSentWatchers()
 					FullRebuild()
 				end)
 			elseif event == "GROUP_ROSTER_UPDATE" then
-				wipe(pcFrameCache) -- invalidate so FindPartyFrame rebuilds for new members
-				wipe(prevActiveBuffs) -- reset per-member aura state for new roster
-				RegisterPCSentWatchers()
+				wipe(pcFrameCache)
+				wipe(trackedInstances)
+				wipe(lastCastTime)
 				C_Timer.After(0.5, FullRebuild)
 			elseif event == "UNIT_AURA" then
 				AuraBody(a1, a2) -- a1=unit, a2=updateInfo
@@ -624,7 +628,7 @@ do
 end
 
 ----------------------------------------------------------------
--- Options
+-- Options (unchanged)
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = InitPartyCooldowns,
@@ -642,7 +646,10 @@ VT:RegisterSubModule({
 					order = 1,
 					type = "description",
 					name = "Shows major defensive and utility cooldown icons next to each "
-						.. "party member's ElvUI unit frame. Frames are found via UF.headers API.\n",
+						.. "party member's ElvUI unit frame.\n"
+						.. "Detection: aura instance IDs track when each buff appears/expires "
+						.. "(MiniCC method). External spells (BoP, Pain Suppression, etc.) are "
+						.. "attributed to the caster via cast-time evidence.\n",
 					fontSize = "small",
 				},
 				enable = {
