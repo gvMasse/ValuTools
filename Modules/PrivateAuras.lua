@@ -171,8 +171,11 @@ local function SetupSlotOverlays(slot, db)
 	-- above all textures on slot itself.  We put all overlays on a holder frame
 	-- whose FrameLevel is set above whatever Blizzard creates.
 	if not slot.vtDispelHolder then
+		-- HIGH strata guarantees rendering above Blizzard's MEDIUM-strata private-aura
+		-- anchor frames regardless of frame levels.
 		local h = CreateFrame("Frame", nil, slot)
 		h:SetAllPoints(slot)
+		h:SetFrameStrata("HIGH")
 		slot.vtDispelHolder = h
 
 		local dispelTex = h:CreateTexture(nil, "OVERLAY", nil, 7)
@@ -187,8 +190,6 @@ local function SetupSlotOverlays(slot, db)
 		timerText:Hide()
 		slot.vtTimerText = timerText
 	end
-	-- Raise above private-aura anchor content each call since slot level may change.
-	slot.vtDispelHolder:SetFrameLevel(slot:GetFrameLevel() + 100)
 
 	-- Dispel icon
 	local sz = math_max(6, db.dispelIconSize or 14)
@@ -351,10 +352,6 @@ local function UpdateSlotOverlays(rootFrame, unit, showTimer)
 	end
 
 	for idx, slot in ipairs(rootFrame.vtSlots) do
-		-- Re-suppress Blizzard's countdown numbers on each UNIT_AURA; Blizzard may
-		-- re-enable them internally when an aura updates.
-		HideBlizzardCountdownOnSlot(slot)
-
 		-- Dispel icon
 		if slot.vtDispelIcon then
 			local dispelName = slotDispel[idx]
