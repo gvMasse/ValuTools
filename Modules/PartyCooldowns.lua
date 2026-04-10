@@ -140,31 +140,51 @@ end
 -- Frame cache helpers (unchanged from previous version)
 ----------------------------------------------------------------
 local function FindPartyFrameForUnit(unit)
-	if unit == "player" then
-		local pf = _G["ElvUF_Player"]
-		if pf and pf:IsVisible() then return pf end
-		local ok, UF = pcall(E.GetModule, E, "UnitFrames")
-		if ok and UF and UF.units and UF.units["player"] then return UF.units["player"] end
-		return nil
-	end
-	local group = _G["ElvUF_PartyGroup1"]
-	if group then
-		local n = group:GetNumChildren()
-		for i = 1, n do
-			local child = select(i, group:GetChildren())
-			if child and child:IsVisible() and child.unit then
+	-- Search a header's direct children for a button whose unit token matches.
+	-- Does NOT check IsVisible() — party buttons may be hidden when the slot is empty.
+	local function searchHeader(header)
+		if not header then return nil end
+		for _, child in ipairs({ header:GetChildren() }) do
+			if child and child.unit and UnitExists(child.unit) then
 				local ok2, same = pcall(UnitIsUnit, child.unit, unit)
 				if ok2 and same then return child end
 			end
 		end
+		return nil
 	end
+
+	-- Primary: ElvUI UF module's direct unit reference (player/target/focus frames).
+	local ok, UF = pcall(E.GetModule, E, "UnitFrames")
+	if ok and UF and UF.units and UF.units[unit] then return UF.units[unit] end
+
+	-- Party group (handles party1-4 and player-in-party when ElvUF_Player is hidden).
+	local found = searchHeader(_G["ElvUF_PartyGroup1"])
+	if found then return found end
+
+	-- Raid-wide-sorting fallback: ElvUI may use groups[1] directly from the header.
+	if ok and UF and UF.headers and UF.headers["party"] then
+		local hdr = UF.headers["party"]
+		-- Try direct children of the header itself
+		local hFound = searchHeader(hdr)
+		if hFound then return hFound end
+		-- Try header.groups[] sub-headers
+		if hdr.groups then
+			for _, grp in ipairs(hdr.groups) do
+				local gFound = searchHeader(grp)
+				if gFound then return gFound end
+			end
+		end
+	end
+
+	-- Last-resort: named buttons from SecureGroupHeaderTemplate
 	for i = 1, 5 do
 		local btn = _G["ElvUF_PartyGroup1UnitButton" .. i]
-		if btn and btn.unit then
+		if btn and btn.unit and UnitExists(btn.unit) then
 			local ok2, same = pcall(UnitIsUnit, btn.unit, unit)
 			if ok2 and same then return btn end
 		end
 	end
+
 	return nil
 end
 
@@ -340,6 +360,8 @@ local function SetupContainer(unit, db)
 		pcContainers[unit] = c
 	end
 	local container = pcContainers[unit]
+	-- Reparent if the unit frame changed (roster shuffle / frame recreation)
+	if container:GetParent() ~= partyFrame then container:SetParent(partyFrame) end
 	PositionContainer(container, db, partyFrame)
 	RefreshContainerSlots(unit, db)
 	container:Show()

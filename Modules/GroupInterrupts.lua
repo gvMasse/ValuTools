@@ -222,7 +222,7 @@ local function LayoutRowsBody()
 		local remain = data.startTime > 0 and math.max(0, data.startTime + data.cd - now) or 0
 		local isReady = remain == 0
 
-		if not db.showReady and isReady then
+		if db.showReady == false and isReady then
 			if giRows[i] then giRows[i]:Hide() end
 		else
 			if not giRows[i] then giRows[i] = CreateRow(giAnchor) end
@@ -241,7 +241,7 @@ local function LayoutRowsBody()
 			else
 				row.vtIconTex:SetDesaturated(true)
 				row.vtIconTex:SetVertexColor(0.6, 0.6, 0.6, 1)
-				row.vtCD:SetHideCountdownNumbers(not db.showTimer)
+				row.vtCD:SetHideCountdownNumbers(db.showTimer == false)
 				row.vtCD:SetCooldown(data.startTime, data.cd)
 			end
 
@@ -475,6 +475,13 @@ local function InitGroupInterrupts()
 	E:CreateMover(giAnchor, "VTGroupInterruptsMover", "ValuTools: Group Interrupts", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 	if db.enable then StartTicker() end
+
+	-- Ensure the initial roster is populated. The file-load scope event frame also
+	-- queues UpdateLayout on PLAYER_LOGIN/PLAYER_ENTERING_WORLD, but if init runs
+	-- after those timers fire (edge case), this acts as the authoritative initial load.
+	C_Timer.After(3, function()
+		if IsEnabled() then UpdateLayout() end
+	end)
 end
 
 ----------------------------------------------------------------
