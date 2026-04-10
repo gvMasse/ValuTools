@@ -151,34 +151,6 @@ local function GrowOffset(dir, sp)
 	return 0, -sp -- BOTTOM
 end
 
--- Apply countdown style to Blizzard's CooldownFrame children of a slot.
--- showNumbers=true  → resize FontStrings to db.timerFontSize and show
--- showNumbers=false → hide via SetHideCountdownNumbers
--- Called deferred after BuildSlots (Blizzard creates children async) and on UNIT_AURA.
-local function ApplyCountdownStyleOnSlot(slot, db)
-	if not slot then return end
-	local showNumbers = db.showCountdownNumbers ~= false
-	local fontSize = math_max(6, db.timerFontSize or 12)
-
-	local function processCD(cd)
-		cd:SetHideCountdownNumbers(not showNumbers)
-		if showNumbers then
-			-- Resize Blizzard's timer FontString(s) within this CooldownFrame.
-			for i = 1, cd:GetNumRegions() do
-				local r = select(i, cd:GetRegions())
-				if r and r.SetFont then r:SetFont(E.media.normFont, fontSize, "OUTLINE") end
-			end
-		end
-	end
-
-	for _, child in ipairs({ slot:GetChildren() }) do
-		if child.SetHideCountdownNumbers then processCD(child) end
-		for _, gc in ipairs({ child:GetChildren() }) do
-			if gc.SetHideCountdownNumbers then processCD(gc) end
-		end
-	end
-end
-
 local function SetupSlotOverlays(slot, db)
 	-- The Blizzard private-aura anchor is a child frame of slot, so it renders
 	-- above all textures on slot itself.  We put all overlays on a holder frame
@@ -259,9 +231,7 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			auraIndex = i,
 			parent = slot,
 			showCountdownFrame = db.showCountdownFrame ~= false,
-			-- Always true so Blizzard creates the timer FontString; we resize it
-			-- to db.timerFontSize and control visibility via SetHideCountdownNumbers.
-			showCountdownNumbers = true,
+			showCountdownNumbers = db.showCountdownNumbers ~= false,
 			iconInfo = {
 				borderScale = -10000,
 				iconWidth = sz,
@@ -278,17 +248,6 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		if ok and id then ids[#ids + 1] = id end
 		prev = slot
 	end
-
-	-- Deferred: Blizzard creates CooldownFrame children after AddPrivateAuraAnchor
-	-- returns, so resize their timer FontStrings on the next frame.
-	local dbRef = db
-	C_Timer.After(0, function()
-		if rootFrame.vtSlots then
-			for _, s in ipairs(rootFrame.vtSlots) do
-				if s:IsShown() then ApplyCountdownStyleOnSlot(s, dbRef) end
-			end
-		end
-	end)
 end
 
 ----------------------------------------------------------------
@@ -347,9 +306,6 @@ local function UpdateSlotOverlays(rootFrame, unit, db)
 				slot.vtStacksText:Hide()
 			end
 		end
-
-		-- Re-apply timer font/visibility in case Blizzard reset it on aura refresh.
-		ApplyCountdownStyleOnSlot(slot, db)
 	end
 end
 

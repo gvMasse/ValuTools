@@ -909,12 +909,6 @@ SlashCmdList["VTPC"] = function()
 	if VT.PCDebug then VT.PCDebug() end
 end
 
-SLASH_VTGI1 = "/vtgi" -- luacheck: ignore 111
-SlashCmdList["VTGI"] = function()
-	if VT.GIDebugToggle then VT.GIDebugToggle() end
-	if VT.PCDebugToggle then VT.PCDebugToggle() end
-end
-
 ----------------------------------------------------------------
 -- Debug: Low HP sound
 ----------------------------------------------------------------
