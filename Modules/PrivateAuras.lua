@@ -187,6 +187,29 @@ local function SetupSlotOverlays(slot, db)
 	slot.vtStacksText:SetPoint(sPoint, slot, sPoint, 0, 0)
 end
 
+-- Resize the timer font on Blizzard's private-aura CooldownFrame.
+-- Called deferred after AddPrivateAuraAnchor so the Blizzard frame exists.
+-- CRITICAL: Never call SetHideCountdownNumbers — it breaks the timer in 12.x.
+-- Only SetFont on FontStrings is safe.
+local function ApplyFontToSlotCooldown(slot, fsz)
+	local function tryFont(f)
+		if not f then return end
+		if f.SetCooldown then -- looks like a CooldownFrame
+			for _, r in ipairs({ f:GetRegions() }) do
+				if r and r.SetFont then pcall(r.SetFont, r, E.media.normFont, fsz, "OUTLINE") end
+			end
+		end
+		if f.GetChildren then
+			for _, child in ipairs({ f:GetChildren() }) do
+				tryFont(child)
+			end
+		end
+	end
+	for _, child in ipairs({ slot:GetChildren() }) do
+		tryFont(child)
+	end
+end
+
 local function BuildSlots(rootFrame, unit, db, ids)
 	if not AddPrivateAuraAnchor then return end
 	ClearAnchors(ids)
@@ -245,7 +268,17 @@ local function BuildSlots(rootFrame, unit, db, ids)
 				},
 			},
 		})
-		if ok and id then ids[#ids + 1] = id end
+		if ok and id then
+			ids[#ids + 1] = id
+			-- Defer font resize: Blizzard creates the CooldownFrame child async,
+			-- so we need to wait one frame before we can find and resize it.
+			-- Only attempt when countdown numbers are enabled.
+			if db.showCountdownNumbers ~= false and db.timerFontSize then
+				local fsz = math_max(6, db.timerFontSize or 12)
+				local s = slot -- capture for closure
+				C_Timer.After(0.2, function() pcall(ApplyFontToSlotCooldown, s, fsz) end)
+			end
+		end
 		prev = slot
 	end
 end
