@@ -463,10 +463,10 @@ do
 end
 
 -- COMBAT_LOG_EVENT_UNFILTERED: SPELL_INTERRUPT fires only when a cast is
--- actually interrupted (kicked).  CC spells (Polymorph, Kidney Shot, etc.)
--- do NOT produce SPELL_INTERRUPT — they produce SPELL_AURA_APPLIED.
--- sourceGUID directly identifies the kicker — no temporal inference needed,
--- no nameplate visibility requirement.
+-- actually interrupted (kicked).  CC spells do NOT produce SPELL_INTERRUPT.
+-- sourceGUID directly identifies the kicker — no nameplate visibility needed.
+-- Taint guard: CombatLogGetCurrentEventInfo may return secret values in some
+-- contexts. Use issecretvalue to skip comparisons on tainted strings/GUIDs.
 do
 	local f = CreateFrame("Frame")
 	f:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
@@ -474,8 +474,10 @@ do
 		if not IsEnabled() then return end
 		local ok, err = pcall(function()
 			local _, subEvent, _, sourceGUID = CombatLogGetCurrentEventInfo() -- luacheck: ignore 113
+			-- Guard string comparison against potential taint.
+			if issecretvalue and (issecretvalue(subEvent) or issecretvalue(sourceGUID)) then return end -- luacheck: ignore 113
 			if subEvent ~= "SPELL_INTERRUPT" then return end
-			-- Player kicks are already handled by the UNIT_SPELLCAST_SUCCEEDED frame above.
+			-- Player kicks handled by UNIT_SPELLCAST_SUCCEEDED above.
 			if sourceGUID == UnitGUID("player") then return end
 			local data = activeBars[sourceGUID]
 			if data then
@@ -510,12 +512,15 @@ end
 do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
+	ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 	ef:RegisterEvent("INSPECT_READY")
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
+				C_Timer.After(2, function() UpdateLayout() end)
+			elseif event == "PLAYER_ENTERING_WORLD" then
 				C_Timer.After(2, function() UpdateLayout() end)
 			elseif event == "GROUP_ROSTER_UPDATE" then
 				C_Timer.After(0.5, UpdateLayout)

@@ -562,17 +562,33 @@ do
 	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 end
 
--- All party units: UNIT_SPELLCAST_SUCCEEDED → record lastCastTime for
--- external-spell caster attribution (MiniCC castEventFrame pattern).
--- We do NOT try to decode the spellID (may be tainted for party) — we only
--- need the timestamp for evidence matching.
+-- Party members: UNIT_SPELLCAST_SUCCEEDED.
+-- Primary path: direct spell detection when spellID is plain (not tainted).
+-- Fallback: lastCastTime for external-spell attribution via FindCasterUnit.
+-- GetAuraDataBySpellID is restricted inside encounters so this cast-based path
+-- is critical for detecting defensive CDs during actual M+ play.
 do
 	local f = CreateFrame("Frame")
-	f:SetScript("OnEvent", function(_, _, unit)
-		if PARTY_UNIT_SET[unit] then lastCastTime[unit] = GetTime() end
+	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
+		local ok, err = pcall(function()
+			if not IsEnabled() then return end
+			if not PARTY_UNIT_SET[unit] or unit == "player" then return end
+			local db = GetDB()
+			if not db then return end
+			-- Always record evidence timestamp (used by FindCasterUnit for externals).
+			lastCastTime[unit] = GetTime()
+			-- Direct detection: guard in case spellID is tainted for party in 12.x.
+			if issecretvalue and issecretvalue(spellID) then return end -- luacheck: ignore 113
+			local cd = TRACKED_SPELLS[spellID]
+			if not cd then return end
+			RecordCD(unit, spellID, cd)
+			local container = pcContainers[unit]
+			if container and container:IsShown() then RefreshContainerSlots(unit, db) end
+		end)
+		if not ok then E:Print("|cffff0000ValuTools PC (party cast):|r " .. tostring(err)) end
 	end)
-	for _, unit in ipairs(PARTY_UNITS) do
-		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", unit)
+	for i = 1, 4 do
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "party" .. i)
 	end
 end
 
