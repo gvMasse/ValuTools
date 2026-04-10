@@ -224,12 +224,16 @@ local function GetOrCreateSlot(container, idx)
 		cd:SetDrawSwipe(true)
 		cd:SetDrawEdge(false)
 		cd:SetDrawBling(false)
-		cd:SetHideCountdownNumbers(true) -- we render vtTimerFS instead
+		cd:SetHideCountdownNumbers(true) -- suppress Blizzard's built-in "21 s" text
+		cd.noOCC = true -- prevent OmniCC / third-party cooldown text addons
 		s.vtCD = cd
 
-		local timerText = s:CreateFontString(nil, "OVERLAY")
+		-- Parent vtTimerFS to cd, not s.  cd (CooldownFrame) is a child of s and
+		-- renders on top of s's own layers, so a FontString on s's OVERLAY would be
+		-- hidden behind cd.  Parenting to cd places it in cd's OVERLAY, above the swipe.
+		local timerText = cd:CreateFontString(nil, "OVERLAY")
 		timerText:SetFont(E.media.normFont, 10, "OUTLINE")
-		timerText:SetPoint("CENTER", s, "CENTER", 0, 0)
+		timerText:SetPoint("CENTER", cd, "CENTER", 0, 0)
 		timerText:Hide()
 		s.vtTimerFS = timerText
 
