@@ -414,42 +414,52 @@ VT:RegisterSubModule({
 			local function UpdateNameplateAlpha()
 				local db = GetDB()
 				if not (db and db.nameplateNTEnable) then return end
-				if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end -- luacheck: ignore 113
+				if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end -- luacheck: ignore 113
 				local alpha = db.nameplateNTAlpha or 0.6
-				for _, plate in ipairs(C_NamePlate.GetNamePlates()) do -- luacheck: ignore 113
-					pcall(function()
-						local unit = plate.namePlateUnitToken
-						if not unit then return end
-						-- GUID comparison: plain strings, no taint issues
-						local uGUID = UnitGUID(unit)
-						local tGUID = UnitGUID("target")
-						local isTarget = uGUID ~= nil and tGUID ~= nil and uGUID == tGUID
-						-- ~= nil existence checks are safe even for secret values
-						local isCasting = UnitCastingInfo(unit) ~= nil or UnitChannelInfo(unit) ~= nil
-						-- Set alpha on the nameplate frame itself (not just the UnitFrame child)
-						if isTarget or isCasting then
-							plate:SetAlpha(1.0)
-						else
-							plate:SetAlpha(alpha)
+				local tGUID = UnitGUID("target")
+				for i = 1, 40 do
+					local unit = "nameplate" .. i
+					if UnitExists(unit) then
+						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
+						if ok and plate then
+							local uGUID = UnitGUID(unit)
+							local isTarget = tGUID ~= nil and uGUID ~= nil and uGUID == tGUID
+							local isCasting = UnitCastingInfo(unit) ~= nil or UnitChannelInfo(unit) ~= nil
+							pcall(plate.SetAlpha, plate, (isTarget or isCasting) and 1.0 or alpha)
 						end
-					end)
+					end
 				end
 			end
 			local function ResetNameplateAlpha()
-				if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end -- luacheck: ignore 113
-				for _, plate in ipairs(C_NamePlate.GetNamePlates()) do -- luacheck: ignore 113
-					pcall(function() plate:SetAlpha(1.0) end)
+				if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end -- luacheck: ignore 113
+				for i = 1, 40 do
+					local unit = "nameplate" .. i
+					if UnitExists(unit) then
+						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
+						if ok and plate then pcall(plate.SetAlpha, plate, 1.0) end
+					end
 				end
 			end
 			VT._NPUpdateAlpha = UpdateNameplateAlpha
 			VT._NPResetAlpha = ResetNameplateAlpha
 			npEventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 			npEventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-			npEventFrame:SetScript("OnEvent", function()
-				local ok, err = pcall(UpdateNameplateAlpha)
-				if not ok then E:Print("|cffff0000ValuTools NP:|r " .. tostring(err)) end
+			npEventFrame:RegisterEvent("UNIT_SPELLCAST_START")
+			npEventFrame:RegisterEvent("UNIT_SPELLCAST_STOP")
+			npEventFrame:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
+			npEventFrame:SetScript("OnEvent", function(_, event, unit)
+				if event == "NAME_PLATE_UNIT_ADDED" then
+					-- Defer one frame — the plate may not be fully ready on the event itself.
+					C_Timer.After(0, function()
+						local ok, err = pcall(UpdateNameplateAlpha)
+						if not ok then E:Print("|cffff0000ValuTools NP:|r " .. tostring(err)) end
+					end)
+				elseif not unit or string.find(unit, "^nameplate") then -- luacheck: ignore 122
+					local ok, err = pcall(UpdateNameplateAlpha)
+					if not ok then E:Print("|cffff0000ValuTools NP:|r " .. tostring(err)) end
+				end
 			end)
-			-- Ticker: catches cast start/stop changes every 0.5s
+			-- Ticker: safety net for cast start/stop changes that slip through events
 			C_Timer.NewTicker(0.5, function()
 				local db = GetDB()
 				if db and db.nameplateNTEnable then pcall(UpdateNameplateAlpha) end
