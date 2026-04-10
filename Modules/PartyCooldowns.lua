@@ -153,21 +153,17 @@ local function FindPartyFrameForUnit(unit)
 		return nil
 	end
 
-	-- Primary: ElvUI UF module's direct unit reference (player/target/focus frames).
-	local ok, UF = pcall(E.GetModule, E, "UnitFrames")
-	if ok and UF and UF.units and UF.units[unit] then return UF.units[unit] end
-
-	-- Party group (handles party1-4 and player-in-party when ElvUF_Player is hidden).
+	-- 1. Party group header first: handles party1-4 AND player-in-party (most common
+	--    ElvUI party-mode setup where ElvUF_Player is hidden inside the group).
 	local found = searchHeader(_G["ElvUF_PartyGroup1"])
 	if found then return found end
 
-	-- Raid-wide-sorting fallback: ElvUI may use groups[1] directly from the header.
+	-- 2. All UF.headers groups (handles raid-wide-sorting and multi-group configs).
+	local ok, UF = pcall(E.GetModule, E, "UnitFrames")
 	if ok and UF and UF.headers and UF.headers["party"] then
 		local hdr = UF.headers["party"]
-		-- Try direct children of the header itself
 		local hFound = searchHeader(hdr)
 		if hFound then return hFound end
-		-- Try header.groups[] sub-headers
 		if hdr.groups then
 			for _, grp in ipairs(hdr.groups) do
 				local gFound = searchHeader(grp)
@@ -176,7 +172,7 @@ local function FindPartyFrameForUnit(unit)
 		end
 	end
 
-	-- Last-resort: named buttons from SecureGroupHeaderTemplate
+	-- 3. Named buttons (SecureGroupHeaderTemplate fallback).
 	for i = 1, 5 do
 		local btn = _G["ElvUF_PartyGroup1UnitButton" .. i]
 		if btn and btn.unit and UnitExists(btn.unit) then
@@ -184,6 +180,10 @@ local function FindPartyFrameForUnit(unit)
 			if ok2 and same then return btn end
 		end
 	end
+
+	-- 4. Last resort: ElvUI UF module's direct unit reference (ElvUF_Player etc.).
+	--    Only used when the unit isn't in a party group (e.g. solo testing).
+	if ok and UF and UF.units and UF.units[unit] then return UF.units[unit] end
 
 	return nil
 end
@@ -666,12 +666,13 @@ end
 do
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_LOGIN")
+	ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("UNIT_AURA")
 	ef:SetScript("OnEvent", function(_, event, a1, a2)
 		local ok, err = pcall(function()
-			if event == "PLAYER_LOGIN" then
-				C_Timer.After(1, function()
+			if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+				C_Timer.After(2, function()
 					BuildTrackedNameMap()
 					FullRebuild()
 				end)
