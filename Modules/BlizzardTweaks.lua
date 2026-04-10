@@ -409,60 +409,33 @@ VT:RegisterSubModule({
 		end
 
 		-- ── Nameplate non-target alpha ────────────────────────────────
+		-- WoW 12.x has a built-in CVar `nameplateNotSelectedAlpha` that dims all
+		-- non-targeted nameplates.  Per-frame SetAlpha() is overridden by the game
+		-- engine's CVar-based alpha system, so we set the CVar directly instead.
 		do
-			local npEventFrame = CreateFrame("Frame")
-			local function UpdateNameplateAlpha()
+			local function ApplyNameplateCVar()
 				local db = GetDB()
 				if not (db and db.nameplateNTEnable) then return end
-				if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end -- luacheck: ignore 113
 				local alpha = db.nameplateNTAlpha or 0.6
-				local tGUID = UnitGUID("target")
-				for i = 1, 40 do
-					local unit = "nameplate" .. i
-					if UnitExists(unit) then
-						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
-						if ok and plate then
-							local uGUID = UnitGUID(unit)
-							local isTarget = tGUID ~= nil and uGUID ~= nil and uGUID == tGUID
-							local isCasting = UnitCastingInfo(unit) ~= nil or UnitChannelInfo(unit) ~= nil
-							pcall(plate.SetAlpha, plate, (isTarget or isCasting) and 1.0 or alpha)
-						end
-					end
+				if C_CVar and C_CVar.SetCVar then -- luacheck: ignore 113
+					pcall(C_CVar.SetCVar, "nameplateNotSelectedAlpha", tostring(alpha)) -- luacheck: ignore 113
 				end
 			end
-			local function ResetNameplateAlpha()
-				if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end -- luacheck: ignore 113
-				for i = 1, 40 do
-					local unit = "nameplate" .. i
-					if UnitExists(unit) then
-						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
-						if ok and plate then pcall(plate.SetAlpha, plate, 1.0) end
-					end
+			local function ResetNameplateCVar()
+				if C_CVar and C_CVar.SetCVar then -- luacheck: ignore 113
+					pcall(C_CVar.SetCVar, "nameplateNotSelectedAlpha", "1") -- luacheck: ignore 113
 				end
 			end
-			VT._NPUpdateAlpha = UpdateNameplateAlpha
-			VT._NPResetAlpha = ResetNameplateAlpha
-			npEventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
-			npEventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-			npEventFrame:RegisterEvent("UNIT_SPELLCAST_START")
-			npEventFrame:RegisterEvent("UNIT_SPELLCAST_STOP")
-			npEventFrame:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-			npEventFrame:SetScript("OnEvent", function(_, event, unit)
-				if event == "NAME_PLATE_UNIT_ADDED" then
-					-- Defer one frame — the plate may not be fully ready on the event itself.
-					C_Timer.After(0, function()
-						local ok, err = pcall(UpdateNameplateAlpha)
-						if not ok then E:Print("|cffff0000ValuTools NP:|r " .. tostring(err)) end
-					end)
-				elseif not unit or string.find(unit, "^nameplate") then -- luacheck: ignore 122
-					local ok, err = pcall(UpdateNameplateAlpha)
-					if not ok then E:Print("|cffff0000ValuTools NP:|r " .. tostring(err)) end
-				end
-			end)
-			-- Ticker: safety net for cast start/stop changes that slip through events
-			C_Timer.NewTicker(0.5, function()
-				local db = GetDB()
-				if db and db.nameplateNTEnable then pcall(UpdateNameplateAlpha) end
+			VT._NPUpdateAlpha = ApplyNameplateCVar
+			VT._NPResetAlpha = ResetNameplateCVar
+			-- Re-apply after zone transitions in case ElvUI or the game resets the CVar.
+			local npEventFrame = CreateFrame("Frame")
+			npEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+			npEventFrame:SetScript("OnEvent", function()
+				C_Timer.After(1, function()
+					local db = GetDB()
+					if db and db.nameplateNTEnable then ApplyNameplateCVar() end
+				end)
 			end)
 		end
 
@@ -585,7 +558,8 @@ VT:RegisterSubModule({
 				npDesc = {
 					order = 61,
 					type = "description",
-					name = "Reduce opacity of non-targeted enemy nameplates. " .. "Target and casting enemies remain at full opacity.\n",
+					name = "Reduce opacity of non-targeted nameplates when you have a target selected. "
+						.. "Uses the game's built-in nameplateNotSelectedAlpha CVar.\n",
 				},
 				nameplateNTEnable = {
 					order = 62,
