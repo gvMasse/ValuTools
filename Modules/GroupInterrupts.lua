@@ -101,10 +101,6 @@ local activeBars = {}
 
 local giTicker
 
--- Inspection queue for spec resolution.
-local giInspectQueue = {}
-local giInspecting = false
-
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.groupInterrupts end
 
 local function IsEnabled()
@@ -115,38 +111,6 @@ end
 ----------------------------------------------------------------
 -- Spec detection
 ----------------------------------------------------------------
-local function TryNextInspect()
-	if giInspecting or #giInspectQueue == 0 then return end
-	local unit = table.remove(giInspectQueue, 1)
-	if not UnitExists(unit) then
-		TryNextInspect()
-		return
-	end
-	local canInspect = _G.CanInspect -- luacheck: ignore 113
-	if canInspect and not canInspect(unit) then
-		TryNextInspect()
-		return
-	end
-	local ok = pcall(_G.NotifyInspect, unit) -- luacheck: ignore 113
-	if ok then
-		giInspecting = true
-		C_Timer.After(3, function()
-			if giInspecting then
-				giInspecting = false
-				TryNextInspect()
-			end
-		end)
-	end
-end
-
-local function QueueInspect(unit)
-	for _, u in ipairs(giInspectQueue) do
-		if u == unit then return end
-	end
-	giInspectQueue[#giInspectQueue + 1] = unit
-	TryNextInspect()
-end
-
 local function GetUnitSpecID(unit)
 	if unit == "player" then
 		local idx = _G.GetSpecialization and _G.GetSpecialization() -- luacheck: ignore 113
@@ -160,7 +124,6 @@ local function GetUnitSpecID(unit)
 		local ok, sid = pcall(CSI.GetSpecIDForUnit, unit)
 		if ok and sid and sid > 0 then return sid end
 	end
-	if UnitExists(unit) then QueueInspect(unit) end
 	return nil
 end
 
@@ -462,31 +425,39 @@ do
 	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 end
 
--- COMBAT_LOG_EVENT_UNFILTERED: SPELL_INTERRUPT fires only when a cast is
--- actually interrupted (kicked).  CC spells do NOT produce SPELL_INTERRUPT.
--- sourceGUID directly identifies the kicker — no nameplate visibility needed.
--- Taint guard: CombatLogGetCurrentEventInfo may return secret values in some
--- contexts. Use issecretvalue to skip comparisons on tainted strings/GUIDs.
+-- UNIT_SPELLCAST_SUCCEEDED for party members: fires when a party member lands
+-- an interrupt (or any spell).  We check ALL_INTERRUPT_SPELLS to filter.
+-- COMBAT_LOG_EVENT_UNFILTERED is blocked via Frame:RegisterEvent() in WoW 12.x.
+-- Taint guard: spellID from party events may be secret in 12.x.
 do
 	local f = CreateFrame("Frame")
-	f:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-	f:SetScript("OnEvent", function()
-		if not IsEnabled() then return end
+	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
 		local ok, err = pcall(function()
-			local _, subEvent, _, sourceGUID = CombatLogGetCurrentEventInfo() -- luacheck: ignore 113
-			-- Guard string comparison against potential taint.
-			if issecretvalue and (issecretvalue(subEvent) or issecretvalue(sourceGUID)) then return end -- luacheck: ignore 113
-			if subEvent ~= "SPELL_INTERRUPT" then return end
-			-- Player kicks handled by UNIT_SPELLCAST_SUCCEEDED above.
-			if sourceGUID == UnitGUID("player") then return end
-			local data = activeBars[sourceGUID]
-			if data then
-				data.startTime = GetTime()
-				LayoutRows()
+			if not IsEnabled() then return end
+			local db = GetDB()
+			if not db then return end
+			if db.ignoreSelf and unit == "player" then return end
+			-- Party spellIDs may be tainted in 12.x — skip comparison if so.
+			if issecretvalue and issecretvalue(spellID) then return end -- luacheck: ignore 113
+			local cd = ALL_INTERRUPT_SPELLS[spellID]
+			if not cd then return end
+			local guid = UnitGUID(unit)
+			if not guid then return end
+			local data = activeBars[guid]
+			if not data then
+				UpdateLayoutBody()
+				data = activeBars[guid]
 			end
+			if not data then return end
+			data.startTime = GetTime()
+			data.cd = cd
+			LayoutRows()
 		end)
-		if not ok then E:Print("|cffff0000ValuTools GI (CLUE):|r " .. tostring(err)) end
+		if not ok then E:Print("|cffff0000ValuTools GI (party cast):|r " .. tostring(err)) end
 	end)
+	for _, u in ipairs({ "party1", "party2", "party3", "party4" }) do
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+	end
 end
 
 ----------------------------------------------------------------
@@ -515,7 +486,6 @@ do
 	ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 	ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 	ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-	ef:RegisterEvent("INSPECT_READY")
 	ef:SetScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "PLAYER_LOGIN" then
@@ -526,10 +496,6 @@ do
 				C_Timer.After(0.5, UpdateLayout)
 			elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
 				C_Timer.After(0.5, UpdateLayout)
-			elseif event == "INSPECT_READY" then
-				giInspecting = false
-				TryNextInspect()
-				C_Timer.After(0, UpdateLayout)
 			end
 		end)
 		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
