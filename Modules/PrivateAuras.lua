@@ -315,6 +315,11 @@ local function UpdateSlotOverlays(rootFrame, unit, db)
 		end
 	end
 
+	-- Re-apply timer font on every aura update: Blizzard resets the CooldownFrame
+	-- font each time a new aura populates a slot, overriding our one-time SetFont call.
+	local applyFont = db.showCountdownNumbers ~= false and db.timerFontSize
+	local fsz = applyFont and math_max(6, db.timerFontSize or 12) or nil
+
 	for idx, slot in ipairs(rootFrame.vtSlots) do
 		-- Dispel icon
 		if slot.vtDispelIcon then
@@ -339,6 +344,9 @@ local function UpdateSlotOverlays(rootFrame, unit, db)
 				slot.vtStacksText:Hide()
 			end
 		end
+
+		-- Timer font (re-apply each update so Blizzard's slot-populate reset is undone)
+		if fsz then pcall(ApplyFontToSlotCooldown, slot, fsz) end
 	end
 end
 
