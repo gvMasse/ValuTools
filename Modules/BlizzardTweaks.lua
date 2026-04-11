@@ -409,34 +409,49 @@ VT:RegisterSubModule({
 		end
 
 		-- ── Nameplate non-target alpha ────────────────────────────────
-		-- In Retail WoW 12.x, `nameplateNotSelectedAlpha` is a Classic-only CVar
-		-- and has no effect.  ElvUI also forces `nameplateMinAlpha = 1`, blocking
-		-- any CVar-based dimming.  The game engine's CVar alpha system only overrides
-		-- the root click frame (plate), NOT child frames.
-		-- plate.unitFrame (ElvUI's oUF frame) is a direct child of plate, so calling
-		-- plate.unitFrame:SetAlpha() persists and gives the desired visible dimming.
+		-- Root cause of previous failure: ElvUI's UIFrameFade_OnUpdate runs every
+		-- frame and continuously calls plate.unitFrame:SetAlpha(endAlpha) for ~1s
+		-- on NAME_PLATE_UNIT_ADDED (fade-in animation).  Any SetAlpha we call is
+		-- immediately overridden.
+		-- Fix: hook NP:PlateFade (called in NAME_PLATE_UNIT_ADDED) and change
+		-- FadeObject.endAlpha to our dim value for non-target plates BEFORE the
+		-- animation converges.  For PLAYER_TARGET_CHANGED, set SetAlpha directly
+		-- AND patch FadeObject.endAlpha in case a fade is still in progress.
+		-- Frame-reference comparison (uf == targetUF) avoids all tainted-value issues.
 		do
-			local function SetPlateAlpha(plate, alpha)
-				if not plate then return end
-				local uf = plate.unitFrame
-				if uf then pcall(uf.SetAlpha, uf, alpha) end
+			local function GetTargetUF()
+				if not UnitExists("target") then return nil end
+				local ok, tp = pcall(C_NamePlate.GetNamePlateForUnit, "target") -- luacheck: ignore 113
+				return ok and tp and tp.unitFrame or nil
 			end
 
-			local function GetDesiredAlpha(unit)
+			local function GetDesiredAlphaForUF(uf)
 				local db = GetDB()
 				if not (db and db.nameplateNTEnable) then return 1 end
 				if not UnitExists("target") then return 1 end
-				local ok, isTarget = pcall(UnitIsUnit, unit, "target")
-				if ok and isTarget then return 1 end
+				local targetUF = GetTargetUF()
+				if not targetUF or uf == targetUF then return 1 end
 				return db.nameplateNTAlpha or 0.6
+			end
+
+			-- Set alpha on the oUF frame and patch any active FadeObject
+			-- so ElvUI's fade animation also converges to our value.
+			local function ApplyAlphaToUF(uf, alpha)
+				if not uf then return end
+				pcall(uf.SetAlpha, uf, alpha)
+				local fo = uf.FadeObject
+				if fo and fo.endAlpha and fo.endAlpha ~= alpha then
+					fo.endAlpha = alpha
+					fo.diffAlpha = alpha - (fo.startAlpha or 0)
+				end
 			end
 
 			local function UpdateAllNameplates()
 				for i = 1, 40 do
 					local unit = "nameplate" .. i
 					if UnitExists(unit) then
-						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-						if ok and plate then SetPlateAlpha(plate, GetDesiredAlpha(unit)) end
+						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
+						if ok and plate and plate.unitFrame then ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame)) end
 					end
 				end
 			end
@@ -445,8 +460,8 @@ VT:RegisterSubModule({
 				for i = 1, 40 do
 					local unit = "nameplate" .. i
 					if UnitExists(unit) then
-						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-						if ok and plate and plate.unitFrame then pcall(plate.unitFrame.SetAlpha, plate.unitFrame, 1) end
+						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
+						if ok and plate and plate.unitFrame then ApplyAlphaToUF(plate.unitFrame, 1) end
 					end
 				end
 			end
@@ -454,6 +469,29 @@ VT:RegisterSubModule({
 			VT._NPUpdateAlpha = UpdateAllNameplates
 			VT._NPResetAlpha = ResetAllNameplates
 
+			-- Hook ElvUI's PlateFade so the fade-in animation converges to our alpha
+			-- instead of always converging to 1.  Installed deferred so ElvUI's NP
+			-- module is fully initialized.
+			C_Timer.After(3, function()
+				local ok, NP = pcall(E.GetModule, E, "Nameplates") -- luacheck: ignore 113
+				if not ok or not (NP and NP.PlateFade) then return end
+				hooksecurefunc(NP, "PlateFade", function(_, nameplate, _, _, endAlpha)
+					local db = GetDB()
+					if not (db and db.nameplateNTEnable) then return end
+					if endAlpha ~= 1 then return end -- only intercept fade-in to full
+					if not (nameplate and nameplate.FadeObject) then return end
+					local targetUF = GetTargetUF()
+					if not targetUF or nameplate ~= targetUF then
+						local alpha = db.nameplateNTAlpha or 0.6
+						nameplate.FadeObject.endAlpha = alpha
+						nameplate.FadeObject.diffAlpha = alpha - (nameplate.FadeObject.startAlpha or 0)
+					end
+				end)
+			end)
+
+			-- PLAYER_TARGET_CHANGED: update all plates immediately.
+			-- NAME_PLATE_UNIT_ADDED: handled by PlateFade hook above, but also apply
+			-- directly in case ElvUI's fadeIn setting is off.
 			local npEventFrame = CreateFrame("Frame")
 			npEventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 			npEventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
@@ -462,11 +500,11 @@ VT:RegisterSubModule({
 				local db = GetDB()
 				if not (db and db.nameplateNTEnable) then return end
 				if event == "NAME_PLATE_UNIT_ADDED" then
-					-- Small defer so ElvUI finishes styling the plate first
+					-- Defer past ElvUI's own NAME_PLATE_UNIT_ADDED processing
 					C_Timer.After(0, function()
-						if not UnitExists(unit) then return end
-						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-						if ok and plate then SetPlateAlpha(plate, GetDesiredAlpha(unit)) end
+						if not UnitExists(unit) then return end -- luacheck: ignore 113
+						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
+						if ok and plate and plate.unitFrame then ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame)) end
 					end)
 				else
 					C_Timer.After(0, UpdateAllNameplates)
