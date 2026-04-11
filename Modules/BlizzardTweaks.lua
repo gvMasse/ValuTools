@@ -409,20 +409,29 @@ VT:RegisterSubModule({
 		end
 
 		-- ── Nameplate non-target alpha ────────────────────────────────
-		-- Root cause of previous failure: ElvUI's UIFrameFade_OnUpdate runs every
-		-- frame and continuously calls plate.unitFrame:SetAlpha(endAlpha) for ~1s
-		-- on NAME_PLATE_UNIT_ADDED (fade-in animation).  Any SetAlpha we call is
-		-- immediately overridden.
-		-- Fix: hook NP:PlateFade (called in NAME_PLATE_UNIT_ADDED) and change
-		-- FadeObject.endAlpha to our dim value for non-target plates BEFORE the
-		-- animation converges.  For PLAYER_TARGET_CHANGED, set SetAlpha directly
-		-- AND patch FadeObject.endAlpha in case a fade is still in progress.
-		-- Frame-reference comparison (uf == targetUF) avoids all tainted-value issues.
+		-- Non-targeted nameplates are dimmed.  Exception: any non-targeted NPC
+		-- that is currently casting (UnitCastingInfo / UnitChannelInfo ~= nil)
+		-- is shown at full opacity and dims again when the cast finishes.
+		--
+		-- Root cause of previous failure: ElvUI UIFrameFade_OnUpdate continuously
+		-- calls plate.unitFrame:SetAlpha(endAlpha) for ~1s on NAME_PLATE_UNIT_ADDED.
+		-- Fix: hook NP:PlateFade and patch FadeObject.endAlpha before convergence.
+		-- Frame-reference equality avoids all tainted-value comparisons.
+		-- Cast ~= nil checks use the safe "existence only" form.
 		do
 			local function GetTargetUF()
 				if not UnitExists("target") then return nil end
 				local ok, tp = pcall(C_NamePlate.GetNamePlateForUnit, "target") -- luacheck: ignore 113
 				return ok and tp and tp.unitFrame or nil
+			end
+
+			local function IsUnitCasting(unit)
+				if not unit then return false end
+				local ok1, name1 = pcall(UnitCastingInfo, unit)
+				if ok1 and name1 ~= nil then return true end
+				local ok2, name2 = pcall(UnitChannelInfo, unit)
+				if ok2 and name2 ~= nil then return true end
+				return false
 			end
 
 			local function GetDesiredAlphaForUF(uf)
@@ -431,6 +440,8 @@ VT:RegisterSubModule({
 				if not UnitExists("target") then return 1 end
 				local targetUF = GetTargetUF()
 				if not targetUF or uf == targetUF then return 1 end
+				-- Exception: non-targeted NPC that is currently casting → full alpha
+				if IsUnitCasting(uf.unit) then return 1 end
 				return db.nameplateNTAlpha or 0.6
 			end
 
@@ -469,29 +480,27 @@ VT:RegisterSubModule({
 			VT._NPUpdateAlpha = UpdateAllNameplates
 			VT._NPResetAlpha = ResetAllNameplates
 
-			-- Hook ElvUI's PlateFade so the fade-in animation converges to our alpha
-			-- instead of always converging to 1.  Installed deferred so ElvUI's NP
-			-- module is fully initialized.
+			-- Hook ElvUI's PlateFade so the fade-in animation converges to our alpha.
 			C_Timer.After(3, function()
 				local ok, NP = pcall(E.GetModule, E, "Nameplates") -- luacheck: ignore 113
 				if not ok or not (NP and NP.PlateFade) then return end
 				hooksecurefunc(NP, "PlateFade", function(_, nameplate, _, _, endAlpha)
 					local db = GetDB()
 					if not (db and db.nameplateNTEnable) then return end
-					if endAlpha ~= 1 then return end -- only intercept fade-in to full
+					if endAlpha ~= 1 then return end
 					if not (nameplate and nameplate.FadeObject) then return end
 					local targetUF = GetTargetUF()
 					if not targetUF or nameplate ~= targetUF then
-						local alpha = db.nameplateNTAlpha or 0.6
-						nameplate.FadeObject.endAlpha = alpha
-						nameplate.FadeObject.diffAlpha = alpha - (nameplate.FadeObject.startAlpha or 0)
+						-- Respect the casting exception even during fade-in
+						if not IsUnitCasting(nameplate.unit) then
+							local alpha = db.nameplateNTAlpha or 0.6
+							nameplate.FadeObject.endAlpha = alpha
+							nameplate.FadeObject.diffAlpha = alpha - (nameplate.FadeObject.startAlpha or 0)
+						end
 					end
 				end)
 			end)
 
-			-- PLAYER_TARGET_CHANGED: update all plates immediately.
-			-- NAME_PLATE_UNIT_ADDED: handled by PlateFade hook above, but also apply
-			-- directly in case ElvUI's fadeIn setting is off.
 			local npEventFrame = CreateFrame("Frame")
 			npEventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 			npEventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
@@ -500,7 +509,6 @@ VT:RegisterSubModule({
 				local db = GetDB()
 				if not (db and db.nameplateNTEnable) then return end
 				if event == "NAME_PLATE_UNIT_ADDED" then
-					-- Defer past ElvUI's own NAME_PLATE_UNIT_ADDED processing
 					C_Timer.After(0, function()
 						if not UnitExists(unit) then return end -- luacheck: ignore 113
 						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
@@ -510,6 +518,32 @@ VT:RegisterSubModule({
 					C_Timer.After(0, UpdateAllNameplates)
 				end
 			end)
+
+			-- Cast start/stop events for nameplate units so dimming updates
+			-- immediately when an NPC begins or finishes casting.
+			do
+				local castFrame = CreateFrame("Frame")
+				local CAST_EVENTS = {
+					"UNIT_SPELLCAST_START",
+					"UNIT_SPELLCAST_STOP",
+					"UNIT_SPELLCAST_FAILED",
+					"UNIT_SPELLCAST_INTERRUPTED",
+					"UNIT_SPELLCAST_CHANNEL_START",
+					"UNIT_SPELLCAST_CHANNEL_STOP",
+				}
+				for _, ev in ipairs(CAST_EVENTS) do
+					for i = 1, 40 do
+						castFrame:RegisterUnitEvent(ev, "nameplate" .. i)
+					end
+				end
+				castFrame:SetScript("OnEvent", function(_, _, unit)
+					local db = GetDB()
+					if not (db and db.nameplateNTEnable) then return end
+					if not UnitExists(unit) then return end -- luacheck: ignore 113
+					local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
+					if ok and plate and plate.unitFrame then ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame)) end
+				end)
+			end
 		end
 
 		-- ── Late-bind: run an initial purge after world enters ───────
