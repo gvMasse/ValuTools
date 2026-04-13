@@ -236,47 +236,13 @@ end
 -- already restored by then.
 ----------------------------------------------------------------
 local function SuppressNativeSoundsSetup()
-	local getCVar = (C_CVar and C_CVar.GetCVar) or _G.GetCVar
-	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
-	if not getCVar or not setCVar then return end
-
-	-- Returns true if the wrap was successfully installed.
-	-- In 12.x some frames set their OnEvent handler lazily (after PLAYER_LOGIN),
-	-- so we retry once at login when the initial attempt finds no handler.
-	local function wrapFrame(frameName, targetEvent, alertKey)
-		local frame = _G[frameName]
-		if not frame or not frame.GetScript then return false end
-		local orig = frame:GetScript("OnEvent")
-		if not orig then return false end
-		local ok = pcall(frame.SetScript, frame, "OnEvent", function(self, event, ...)
-			if event == targetEvent then
-				local sub = E.db.ValuTools and E.db.ValuTools.soundAlerts and E.db.ValuTools.soundAlerts[alertKey]
-				if sub and sub.suppressNative then
-					local sfx = getCVar("Sound_EnableSFX") or "1"
-					setCVar("Sound_EnableSFX", "0")
-					orig(self, event, ...)
-					setCVar("Sound_EnableSFX", sfx)
-					return
-				end
-			end
-			orig(self, event, ...)
-		end)
-		return ok
-	end
-
-	local doneRC = wrapFrame("ReadyCheckListenerFrame", "READY_CHECK", "readyCheck")
-	local doneLFG = wrapFrame("LFGDungeonReadyDialog", "LFG_PROPOSAL_SHOW", "queuePop")
-
-	-- Retry at PLAYER_LOGIN for any frame whose handler wasn't set yet at addon load
-	if not doneRC or not doneLFG then
-		local retryF = CreateFrame("Frame")
-		retryF:RegisterEvent("PLAYER_LOGIN")
-		retryF:SetScript("OnEvent", function(self)
-			self:UnregisterAllEvents()
-			if not doneRC then doneRC = wrapFrame("ReadyCheckListenerFrame", "READY_CHECK", "readyCheck") end
-			if not doneLFG then doneLFG = wrapFrame("LFGDungeonReadyDialog", "LFG_PROPOSAL_SHOW", "queuePop") end
-		end)
-	end
+	-- In WoW 12.x, calling SetScript on Blizzard frames (ReadyCheckListenerFrame,
+	-- LFGDungeonReadyDialog) to wrap their OnEvent is ADDON_ACTION_FORBIDDEN.
+	-- Even a pcall-caught attempt permanently taints the execution context, which
+	-- causes all subsequent UnitHealth/UnitHealthMax calls to return tainted secret
+	-- values (preventing arithmetic and breaking the low-HP alert).
+	-- The suppressNative toggle is therefore non-functional in 12.x and the
+	-- implementation has been removed to preserve a clean execution context.
 end
 
 ----------------------------------------------------------------
