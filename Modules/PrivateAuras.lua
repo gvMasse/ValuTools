@@ -359,57 +359,73 @@ local function UpdateSlotOverlays(rootFrame, unit, db)
 		local ok, aura = pcall(GetAuraDataByIndex, unit, auraIdx, "HARMFUL")
 		local a = ok and aura or nil
 
-		-- Dispel icon
-		if slot.vtDispelIcon then
-			local color
-			if a and a.dispelName ~= nil then
-				local isSecret = issecretvalue and issecretvalue(a.dispelName) -- luacheck: ignore 113
-				if not isSecret then color = DISPEL_COLOR[a.dispelName] end
-			end
-			if color then
-				slot.vtDispelIcon:SetTexture(E.media.blankTex)
-				slot.vtDispelIcon:SetVertexColor(color[1], color[2], color[3], 0.9)
-				slot.vtDispelIcon:Show()
-			else
-				slot.vtDispelIcon:Hide()
-			end
-		end
+		-- Hide the entire slot (including the Blizzard private-aura anchor child) if the
+		-- aura is in the filter list (e.g. Sated/Exhaustion from Bloodlust).
+		-- This covers the in-combat case where BuildSlots cannot be re-run.
+		local isFiltered = a
+			and a.spellId
+			and not (issecretvalue and issecretvalue(a.spellId)) -- luacheck: ignore 113
+			and PRIVATE_AURA_FILTER[a.spellId]
+		if isFiltered then
+			slot:Hide()
+			if slot.vtDispelIcon then slot.vtDispelIcon:Hide() end
+			if slot.vtStacksText then slot.vtStacksText:Hide() end
+			if slot.vtCdText then slot.vtCdText:Hide() end
+		else
+			slot:Show()
 
-		-- Stacks text
-		if slot.vtStacksText then
-			local stacks = 0
-			if a and a.applications ~= nil then
-				local appsOk = not (issecretvalue and issecretvalue(a.applications)) -- luacheck: ignore 113
-				if appsOk then stacks = a.applications end
-			end
-			if stacks > 1 then
-				slot.vtStacksText:SetText(stacks)
-				slot.vtStacksText:Show()
-			else
-				slot.vtStacksText:Hide()
-			end
-		end
-
-		-- Custom countdown timer (vtCdText) — updated here for immediate response on
-		-- aura changes; the per-0.1s ticker keeps it current between UNIT_AURA events.
-		if slot.vtCdText then
-			local text = ""
-			if a and showTimer and a.expirationTime ~= nil then
-				local ok2, exp = pcall(function()
-					if issecretvalue and issecretvalue(a.expirationTime) then return nil end -- luacheck: ignore 113
-					return a.expirationTime
-				end)
-				if ok2 and type(exp) == "number" and exp > 0 then
-					local remaining = exp - GetTime()
-					if remaining > 0 then text = FormatPrivateAuraTimer(remaining) end
+			-- Dispel icon
+			if slot.vtDispelIcon then
+				local color
+				if a and a.dispelName ~= nil then
+					local isSecret = issecretvalue and issecretvalue(a.dispelName) -- luacheck: ignore 113
+					if not isSecret then color = DISPEL_COLOR[a.dispelName] end
+				end
+				if color then
+					slot.vtDispelIcon:SetTexture(E.media.blankTex)
+					slot.vtDispelIcon:SetVertexColor(color[1], color[2], color[3], 0.9)
+					slot.vtDispelIcon:Show()
+				else
+					slot.vtDispelIcon:Hide()
 				end
 			end
-			if text ~= "" then
-				slot.vtCdText:SetText(text)
-				slot.vtCdText:Show()
-			else
-				slot.vtCdText:SetText("")
-				slot.vtCdText:Hide()
+
+			-- Stacks text
+			if slot.vtStacksText then
+				local stacks = 0
+				if a and a.applications ~= nil then
+					local appsOk = not (issecretvalue and issecretvalue(a.applications)) -- luacheck: ignore 113
+					if appsOk then stacks = a.applications end
+				end
+				if stacks > 1 then
+					slot.vtStacksText:SetText(stacks)
+					slot.vtStacksText:Show()
+				else
+					slot.vtStacksText:Hide()
+				end
+			end
+
+			-- Custom countdown timer (vtCdText) — updated here for immediate response on
+			-- aura changes; the per-0.1s ticker keeps it current between UNIT_AURA events.
+			if slot.vtCdText then
+				local text = ""
+				if a and showTimer and a.expirationTime ~= nil then
+					local ok2, exp = pcall(function()
+						if issecretvalue and issecretvalue(a.expirationTime) then return nil end -- luacheck: ignore 113
+						return a.expirationTime
+					end)
+					if ok2 and type(exp) == "number" and exp > 0 then
+						local remaining = exp - GetTime()
+						if remaining > 0 then text = FormatPrivateAuraTimer(remaining) end
+					end
+				end
+				if text ~= "" then
+					slot.vtCdText:SetText(text)
+					slot.vtCdText:Show()
+				else
+					slot.vtCdText:SetText("")
+					slot.vtCdText:Hide()
+				end
 			end
 		end
 	end
@@ -551,7 +567,7 @@ do
 			local showTimer = pdb.showCountdownNumbers ~= false
 			for idx, slot in ipairs(playerFrame.vtSlots) do
 				HideBlizzardSlotNumbers(slot)
-				if slot.vtCdText then
+				if slot.vtCdText and slot:IsShown() then
 					if showTimer then
 						local auraIdx = playerFrame.vtAuraIndices and playerFrame.vtAuraIndices[idx] or idx
 						local ok, aura = pcall(GetAuraDataByIndex, "player", auraIdx, "HARMFUL")
@@ -589,7 +605,7 @@ do
 					local showTimer = tdb.showCountdownNumbers ~= false
 					for idx, slot in ipairs(rf.vtSlots) do
 						HideBlizzardSlotNumbers(slot)
-						if slot.vtCdText then
+						if slot.vtCdText and slot:IsShown() then
 							if showTimer then
 								local auraIdx = rf.vtAuraIndices and rf.vtAuraIndices[idx] or idx
 								local ok, aura = pcall(GetAuraDataByIndex, unit, auraIdx, "HARMFUL")
