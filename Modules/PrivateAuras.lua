@@ -134,13 +134,14 @@ local function ClearAllTankAnchors()
 	wipe(currentTankUnits)
 end
 
--- BL/Heroism exhaustion debuffs — hidden from private aura display by default.
--- These 10-min lockout debuffs add no per-encounter value to the tank HUD.
+-- Auras hidden from private aura display — informational-only states with
+-- no per-cast actionable value for tank tracking.
 local PRIVATE_AURA_FILTER = {
 	[57723] = true, -- Exhaustion (Horde — Bloodlust)
 	[57724] = true, -- Sated (Alliance — Heroism)
 	[264689] = true, -- Primal Exhaustion (Hunter BL)
 	[390435] = true, -- Exhaustion (Evoker — Fury of the Aspects)
+	[97821] = true, -- Corpse Touched (DK Raise Ally bres debuff)
 }
 
 -- Returns an ordered list of HARMFUL aura indices (positions in the aura list) for the
