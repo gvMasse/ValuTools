@@ -406,6 +406,11 @@ VT:RegisterSubModule({
 				-- Raise frame level so panel sits above health bar backdrop when moved above.
 				-- ElvUI creates InfoPanel at level 8; health bar backdrop is at level 10.
 				frame.InfoPanel:SetFrameLevel(frame:GetFrameLevel() + 15)
+				-- Extend the mover upward so it covers the InfoPanel in /moveui mode.
+				-- Unit frames are anchored at BOTTOM, so increasing height extends upward.
+				-- frame:GetHeight() = db.height + h (ElvUI includes infoPanel.height in UNIT_HEIGHT).
+				-- We add h + TRIPLE_SPACING so the mover top reaches the InfoPanel top.
+				if frame.mover then frame.mover:SetHeight(frame:GetHeight() + h + TRIPLE_SPACING) end
 			end)
 		end
 

@@ -860,7 +860,7 @@ SlashCmdList["VTLHP"] = function()
 	if VT.GetLowHPSoundPath then print("  resolved path=" .. tostring(VT.GetLowHPSoundPath())) end
 	if VT.GetLowHPState then
 		local prevLow, ticks, triggered = VT.GetLowHPState()
-		print("  prevIsLow=" .. tostring(prevLow) .. "  pollTicks=" .. tostring(ticks) .. "  triggered=" .. tostring(triggered))
+		print("  prevIsLow=" .. tostring(prevLow) .. "  events=" .. tostring(ticks) .. "  triggered=" .. tostring(triggered))
 	end
 	if lhp then
 		print("  >> forcing sound now")

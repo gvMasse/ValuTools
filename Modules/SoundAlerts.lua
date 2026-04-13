@@ -307,11 +307,11 @@ end
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
-local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
+local lowHPEventCount = 0 -- debug: incremented each UNIT_HEALTH event
 local lowHPTriggeredCount = 0 -- debug: incremented each time sound fires
 
--- OnUpdate context is a clean Lua execution frame; UnitHealth/UnitHealthMax/
--- UnitIsDeadOrGhost return plain values here.  No inner pcall — errors propagate
+-- UNIT_HEALTH event context is Blizzard-initiated; UnitHealth/UnitHealthMax return
+-- plain (non-secret) values here.  No pcall needed for arithmetic — errors propagate
 -- to the outer pcall so they print to chat instead of being swallowed silently.
 local function LowHPCheckBody()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
@@ -322,8 +322,6 @@ local function LowHPCheckBody()
 	local hp = UnitHealth("player")
 	local hpMax = UnitHealthMax("player")
 	if not hp or not hpMax or hpMax == 0 then return end
-	-- UnitHealth can return a secret number in 12.x; arithmetic on secret values throws.
-	if issecretvalue and issecretvalue(hp) then return end -- luacheck: ignore 113
 
 	local curIsLow = (hp * 100) < (hpMax * threshold)
 	if curIsLow and not lowHPPrevIsLow then
@@ -337,25 +335,19 @@ local function LowHPCheckBody()
 	lowHPPrevIsLow = curIsLow
 end
 
--- OnUpdate-based poll: fires from the C render loop, throttled to 2 s.
--- Wrapped in pcall so any taint error is printed rather than silently dropped.
-do
-	local elapsed = 0
-	local lhpPollFrame = CreateFrame("Frame")
-	lhpPollFrame:SetScript("OnUpdate", function(_, dt)
-		elapsed = elapsed + dt
-		if elapsed < 2 then return end
-		elapsed = 0
-		lowHPTickCount = lowHPTickCount + 1
+local function SetupLowHPAlert()
+	local ef = CreateFrame("Frame")
+	ef:RegisterUnitEvent("UNIT_HEALTH", "player")
+	ef:SetScript("OnEvent", function(_, event, unit)
+		if unit ~= "player" then return end
+		lowHPEventCount = lowHPEventCount + 1
 		local ok, err = pcall(LowHPCheckBody)
 		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
 	end)
 end
 
-local function SetupLowHPAlert() end -- detection runs via OnUpdate above
-
 function VT.GetLowHPSoundPath() return GetSoundForAlert("lowHP") end
-function VT.GetLowHPState() return lowHPPrevIsLow, lowHPTickCount, lowHPTriggeredCount end
+function VT.GetLowHPState() return lowHPPrevIsLow, lowHPEventCount, lowHPTriggeredCount end
 
 -- Force-play low HP sound (bypasses enable/threshold/rising-edge — for testing).
 function VT.ForceLowHPSound()
