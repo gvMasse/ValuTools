@@ -317,12 +317,15 @@ local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
 local function LowHPCheckBody()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	if not db or not db.lowHP or not db.lowHP.enable then return end
-	if UnitIsDeadOrGhost("player") then return end
 	local threshold = db.lowHP.threshold or 30
 
 	-- Multiply instead of divide to avoid hpMax == 0 edge case.
-	-- Returns 1 (below threshold) or 0 (above/at); nil on any error.
+	-- Returns 1 (below threshold) or 0 (above/at); nil on any error or dead.
+	-- UnitIsDeadOrGhost is inside pcall because it may return a secret bool in 12.x.
 	local ok, sentinel = pcall(function()
+		local dead = UnitIsDeadOrGhost("player") -- luacheck: ignore 113
+		if issecretvalue and issecretvalue(dead) then return nil end -- luacheck: ignore 113
+		if dead then return nil end
 		local hp = UnitHealth("player")
 		local hpMax = UnitHealthMax("player")
 		if not hp or not hpMax or hpMax == 0 then return nil end
