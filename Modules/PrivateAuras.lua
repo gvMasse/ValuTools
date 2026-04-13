@@ -207,8 +207,19 @@ end
 -- We always pass true and suppress Blizzard's timer text post-creation via SetHideCountdownNumbers,
 -- which is accessible by walking slot:GetChildren() to find the Blizzard anchor frame.
 local function HideBlizzardSlotNumbers(slot)
-	for _, child in ipairs({ slot:GetChildren() }) do
-		if child.SetHideCountdownNumbers then pcall(child.SetHideCountdownNumbers, child, true) end
+	for _, anchor in ipairs({ slot:GetChildren() }) do
+		-- Official API: tell the anchor to stop showing countdown numbers.
+		if anchor.SetHideCountdownNumbers then pcall(anchor.SetHideCountdownNumbers, anchor, true) end
+		-- Belt-and-suspenders: walk into the anchor's children (CooldownFrame etc.) and
+		-- set alpha=0 on any FontStrings found there (the timer text).
+		for _, child in ipairs({ anchor:GetChildren() }) do
+			if child.GetNumRegions then
+				for i = 1, child:GetNumRegions() do
+					local region = select(i, child:GetRegions())
+					if region and region.IsObjectType and region:IsObjectType("FontString") then pcall(region.SetAlpha, region, 0) end
+				end
+			end
+		end
 	end
 end
 
