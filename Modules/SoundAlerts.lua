@@ -309,55 +309,29 @@ local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
 local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
 
--- WoW 12.x health APIs return secret/tainted numbers when called from addon code.
--- Arithmetic on them throws. We use two pcall-protected paths and EvalBool so the
--- check works in both clean and tainted contexts without erroring.
+-- OnUpdate context is a clean Lua execution frame, so UnitHealth/UnitHealthMax
+-- return plain numbers.  We avoid EvaluateColorValueFromBoolean here: that API
+-- was designed for secret booleans and may error when passed a plain Lua bool.
+-- Instead we return explicit numeric sentinels (1 = below threshold, 0 = above)
+-- inside the pcall so the outer comparison is always plain-number-safe.
 local function LowHPCheckBody()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	if not db or not db.lowHP or not db.lowHP.enable then return end
 	if UnitIsDeadOrGhost("player") then return end
 	local threshold = db.lowHP.threshold or 30
-	local EvalBool = _G.C_CurveUtil and _G.C_CurveUtil.EvaluateColorValueFromBoolean -- luacheck: ignore 113
 
-	local curIsLow
-
-	-- Path 1: plain UnitHealth ratio (works when execution context is untainted)
-	local ok1, cmp1 = pcall(function()
+	-- Multiply instead of divide to avoid hpMax == 0 edge case.
+	-- Returns 1 (below threshold) or 0 (above/at); nil on any error.
+	local ok, sentinel = pcall(function()
 		local hp = UnitHealth("player")
 		local hpMax = UnitHealthMax("player")
-		if not hp or not hpMax or hpMax <= 0 then return nil end
-		return hp / hpMax * 100 < threshold
+		if not hp or not hpMax or hpMax == 0 then return nil end
+		if hp * 100 < hpMax * threshold then return 1 end
+		return 0
 	end)
-	if ok1 and cmp1 ~= nil then
-		if EvalBool then
-			local ok2, v = pcall(EvalBool, cmp1, 1, 0)
-			if ok2 then curIsLow = v > 0 end
-		else
-			if cmp1 == true then
-				curIsLow = true
-			else
-				curIsLow = false
-			end
-		end
-	end
+	if not ok or sentinel == nil then return end
 
-	-- Path 2: UnitHealthPercent + EvalBool (handles Blizzard-restricted secret)
-	if curIsLow == nil and EvalBool then
-		local fn = _G.UnitHealthPercent -- luacheck: ignore 113
-		if fn then
-			local curveConst = _G.CurveConstants -- luacheck: ignore 113
-			local ok3, pct = pcall(fn, "player", true, curveConst and curveConst.ScaleTo100)
-			if ok3 and pct ~= nil then
-				local ok4, secretCmp = pcall(function() return pct < threshold end)
-				if ok4 then
-					local ok5, v = pcall(EvalBool, secretCmp, 1, 0)
-					if ok5 then curIsLow = v > 0 end
-				end
-			end
-		end
-	end
-
-	if curIsLow == nil then return end
+	local curIsLow = sentinel == 1
 	if curIsLow and not lowHPPrevIsLow then
 		local now = GetTime()
 		if now - lastLowHPTime >= LOW_HP_COOLDOWN then

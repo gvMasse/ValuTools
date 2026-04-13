@@ -391,8 +391,9 @@ VT:RegisterSubModule({
 				local db = GetDB()
 				if not (db and db.infoPanelAbove) then return end
 				local TRIPLE_SPACING = UF.SPACING * 3
-				local hasPower = frame.USE_POWERBAR and not frame.USE_INSET_POWERBAR and not frame.POWERBAR_DETACHED and frame.POWERBAR_SHOWN
-				local refBar = (hasPower and frame.Power and frame.Power.backdrop) or (frame.Health and frame.Health.backdrop) or frame
+				-- Always anchor above the health bar (topmost bar) so the panel floats
+				-- above the entire unit frame regardless of whether a power bar is present.
+				local refBar = (frame.Health and frame.Health.backdrop) or frame
 				local h = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
 				frame.InfoPanel:ClearAllPoints()
 				if frame.ORIENTATION == "RIGHT" and frame.unitframeType ~= "arena" then
