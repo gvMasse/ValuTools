@@ -308,37 +308,27 @@ local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 local lowHPPrevIsLow = false
 local lowHPTickCount = 0 -- debug: incremented by OnUpdate poll
+local lowHPTriggeredCount = 0 -- debug: incremented each time sound fires
 
--- OnUpdate context is a clean Lua execution frame, so UnitHealth/UnitHealthMax
--- return plain numbers.  We avoid EvaluateColorValueFromBoolean here: that API
--- was designed for secret booleans and may error when passed a plain Lua bool.
--- Instead we return explicit numeric sentinels (1 = below threshold, 0 = above)
--- inside the pcall so the outer comparison is always plain-number-safe.
+-- OnUpdate context is a clean Lua execution frame; UnitHealth/UnitHealthMax/
+-- UnitIsDeadOrGhost return plain values here.  No inner pcall — errors propagate
+-- to the outer pcall so they print to chat instead of being swallowed silently.
 local function LowHPCheckBody()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	if not db or not db.lowHP or not db.lowHP.enable then return end
 	local threshold = db.lowHP.threshold or 30
 
-	-- Multiply instead of divide to avoid hpMax == 0 edge case.
-	-- Returns 1 (below threshold) or 0 (above/at); nil on any error or dead.
-	-- UnitIsDeadOrGhost is inside pcall because it may return a secret bool in 12.x.
-	local ok, sentinel = pcall(function()
-		local dead = UnitIsDeadOrGhost("player") -- luacheck: ignore 113
-		if issecretvalue and issecretvalue(dead) then return nil end -- luacheck: ignore 113
-		if dead then return nil end
-		local hp = UnitHealth("player")
-		local hpMax = UnitHealthMax("player")
-		if not hp or not hpMax or hpMax == 0 then return nil end
-		if hp * 100 < hpMax * threshold then return 1 end
-		return 0
-	end)
-	if not ok or sentinel == nil then return end
+	if UnitIsDeadOrGhost("player") then return end -- luacheck: ignore 113
+	local hp = UnitHealth("player")
+	local hpMax = UnitHealthMax("player")
+	if not hp or not hpMax or hpMax == 0 then return end
 
-	local curIsLow = sentinel == 1
+	local curIsLow = (hp * 100) < (hpMax * threshold)
 	if curIsLow and not lowHPPrevIsLow then
 		local now = GetTime()
 		if now - lastLowHPTime >= LOW_HP_COOLDOWN then
 			lastLowHPTime = now
+			lowHPTriggeredCount = lowHPTriggeredCount + 1
 			PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
 		end
 	end
@@ -363,7 +353,7 @@ end
 local function SetupLowHPAlert() end -- detection runs via OnUpdate above
 
 function VT.GetLowHPSoundPath() return GetSoundForAlert("lowHP") end
-function VT.GetLowHPState() return lowHPPrevIsLow, lowHPTickCount end
+function VT.GetLowHPState() return lowHPPrevIsLow, lowHPTickCount, lowHPTriggeredCount end
 
 -- Force-play low HP sound (bypasses enable/threshold/rising-edge — for testing).
 function VT.ForceLowHPSound()

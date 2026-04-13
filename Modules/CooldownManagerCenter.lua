@@ -117,6 +117,7 @@ local viewerAnchors = {} -- [defName] = anchor frame
 local extDefAnchor = nil -- mover anchor for ExternalDefensivesFrame
 local extDefHooked = false -- whether we've already hooked ExternalDefensivesFrame
 local extDefSkinned = {} -- buttons that have been skinned (for timer ticker)
+local extDefButtonInfo = {} -- button → expiration time (set by Update hook)
 
 -- Format remaining seconds as "M:SS" (>= 60 s) or "SS" (< 60 s).
 local function FormatExtDefTimer(remaining)
@@ -127,8 +128,7 @@ local function FormatExtDefTimer(remaining)
 end
 
 -- Update custom timer FontStrings on all skinned external defensive buttons.
--- Called from a 0.1s ticker; uses button.auraData.expirationTime (plain float
--- set by Blizzard when the button is populated, safe in clean Lua context).
+-- Expiration times are captured by the button.Update hook into extDefButtonInfo.
 local function UpdateExtDefTimers()
 	if not IsEnabled() then return end
 	for i = 1, #extDefSkinned do
@@ -136,16 +136,10 @@ local function UpdateExtDefTimers()
 		if button and button.vtTimer then
 			local text = ""
 			if button:IsShown() then
-				local ad = button.auraData
-				if ad and ad.expirationTime ~= nil then
-					local ok, exp = pcall(function()
-						if issecretvalue and issecretvalue(ad.expirationTime) then return nil end -- luacheck: ignore 113
-						return ad.expirationTime
-					end)
-					if ok and type(exp) == "number" and exp > 0 then
-						local remaining = exp - GetTime()
-						if remaining > 0 then text = FormatExtDefTimer(remaining) end
-					end
+				local exp = extDefButtonInfo[button]
+				if exp and type(exp) == "number" and exp > 0 then
+					local remaining = exp - GetTime()
+					if remaining > 0 then text = FormatExtDefTimer(remaining) end
 				end
 			end
 			button.vtTimer:SetText(text)
@@ -425,6 +419,27 @@ local function SkinExternalDef()
 				end)
 				button.Duration:Hide()
 				button.vtDurationHooked = true
+			end
+
+			-- Hook button.Update once to capture aura data for our timer ticker.
+			-- ExternalAuraAnchorMixin.Update(buttonInfo) carries the auraInstanceID;
+			-- we call GetAuraDuration to compute an expiration time and cache it.
+			if not button.vtUpdateHooked then
+				local btn = button
+				hooksecurefunc(button, "Update", function(self, buttonInfo)
+					if self.Duration then self.Duration:Hide() end
+					if buttonInfo and buttonInfo.auraInstanceID and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+						local ok, dur = pcall(C_UnitAuras.GetAuraDuration, "player", buttonInfo.auraInstanceID)
+						if ok and dur and dur.startTime and dur.duration then
+							extDefButtonInfo[btn] = dur.startTime + dur.duration
+						else
+							extDefButtonInfo[btn] = nil
+						end
+					else
+						extDefButtonInfo[btn] = nil
+					end
+				end)
+				button.vtUpdateHooked = true
 			end
 
 			-- Create our custom timer FontString the first time; re-style on subsequent calls.
