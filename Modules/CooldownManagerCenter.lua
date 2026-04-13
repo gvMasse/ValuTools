@@ -417,9 +417,12 @@ local function SkinExternalDef()
 			end
 
 			-- Hide Blizzard's native duration text so our vtTimer is the only timer shown.
-			-- We hook Show() once so Blizzard's layout updates can't un-hide it.
+			-- Blizzard calls SetShown(true), not Show(), when updating the timer text, so we
+			-- hook SetShown rather than Show to reliably intercept visibility restoration.
 			if button.Duration and not button.vtDurationHooked then
-				hooksecurefunc(button.Duration, "Show", function(self) self:Hide() end)
+				hooksecurefunc(button.Duration, "SetShown", function(self, show)
+					if show then self:Hide() end
+				end)
 				button.Duration:Hide()
 				button.vtDurationHooked = true
 			end

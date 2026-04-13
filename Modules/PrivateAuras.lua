@@ -174,7 +174,7 @@ local function SetupSlotOverlays(slot, db)
 		slot.vtStacksText = stacksText
 
 		-- Custom countdown timer text (replaces Blizzard's, which we suppress via
-		-- showCountdownNumbers=false so we get full control over font size).
+		-- SetHideCountdownNumbers post-creation so we get full control over font size).
 		local cdText = h:CreateFontString(nil, "OVERLAY")
 		cdText:Hide()
 		slot.vtCdText = cdText
@@ -203,10 +203,15 @@ local function SetupSlotOverlays(slot, db)
 	end
 end
 
--- Private-aura anchor frames are fully managed by Blizzard's protected C code and
--- their children are not accessible via GetChildren() in 12.x.  We therefore always
--- pass showCountdownNumbers=false to AddPrivateAuraAnchor and draw our own vtCdText
--- FontString — giving complete control over font size, format, and positioning.
+-- WoW 12.x: passing showCountdownNumbers=false to AddPrivateAuraAnchor breaks icon display.
+-- We always pass true and suppress Blizzard's timer text post-creation via SetHideCountdownNumbers,
+-- which is accessible by walking slot:GetChildren() to find the Blizzard anchor frame.
+local function HideBlizzardSlotNumbers(slot)
+	for _, child in ipairs({ slot:GetChildren() }) do
+		if child.SetHideCountdownNumbers then pcall(child.SetHideCountdownNumbers, child, true) end
+	end
+end
+
 local function FormatPrivateAuraTimer(remaining)
 	if remaining < 5 then return string_format("%.1f", remaining) end
 	local r = math_floor(remaining + 0.5)
@@ -258,11 +263,9 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			auraIndex = i,
 			parent = slot,
 			showCountdownFrame = db.showCountdownFrame ~= false,
-			-- Always suppress Blizzard's built-in timer numbers: private-aura anchor
-			-- frames are not accessible via GetChildren() so we cannot resize their
-			-- FontStrings.  vtCdText (created by SetupSlotOverlays) is our own timer
-			-- and respects the timerFontSize setting fully.
-			showCountdownNumbers = false,
+			-- Always true: passing false breaks icon display in WoW 12.x.
+			-- Blizzard's timer text is suppressed post-creation via HideBlizzardSlotNumbers.
+			showCountdownNumbers = true,
 			iconInfo = {
 				borderScale = -10000,
 				iconWidth = sz,
@@ -277,8 +280,18 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			},
 		})
 		if ok and id then ids[#ids + 1] = id end
+		HideBlizzardSlotNumbers(slot)
 		prev = slot
 	end
+	-- Deferred re-apply: Blizzard may reset countdown state during the same frame.
+	local capturedSlots = rootFrame.vtSlots
+	C_Timer.After(0, function()
+		if capturedSlots then
+			for _, s in ipairs(capturedSlots) do
+				HideBlizzardSlotNumbers(s)
+			end
+		end
+	end)
 end
 
 ----------------------------------------------------------------
@@ -485,24 +498,31 @@ do
 		if not GetAuraDataByIndex then return end
 
 		local pdb = GetPlayerDB()
-		if pdb and pdb.enabled and pdb.showCountdownNumbers ~= false and playerFrame and playerFrame.vtSlots then
+		if pdb and pdb.enabled and playerFrame and playerFrame.vtSlots then
+			local showTimer = pdb.showCountdownNumbers ~= false
 			for idx, slot in ipairs(playerFrame.vtSlots) do
+				HideBlizzardSlotNumbers(slot)
 				if slot.vtCdText then
-					local ok, aura = pcall(GetAuraDataByIndex, "player", idx, "HARMFUL")
-					local text = ""
-					if ok and aura and aura.expirationTime ~= nil then
-						local ok2, exp = pcall(function()
-							if issecretvalue and issecretvalue(aura.expirationTime) then return nil end -- luacheck: ignore 113
-							return aura.expirationTime
-						end)
-						if ok2 and type(exp) == "number" and exp > 0 then
-							local r = exp - GetTime()
-							if r > 0 then text = FormatPrivateAuraTimer(r) end
+					if showTimer then
+						local ok, aura = pcall(GetAuraDataByIndex, "player", idx, "HARMFUL")
+						local text = ""
+						if ok and aura and aura.expirationTime ~= nil then
+							local ok2, exp = pcall(function()
+								if issecretvalue and issecretvalue(aura.expirationTime) then return nil end -- luacheck: ignore 113
+								return aura.expirationTime
+							end)
+							if ok2 and type(exp) == "number" and exp > 0 then
+								local r = exp - GetTime()
+								if r > 0 then text = FormatPrivateAuraTimer(r) end
+							end
 						end
-					end
-					if text ~= "" then
-						slot.vtCdText:SetText(text)
-						slot.vtCdText:Show()
+						if text ~= "" then
+							slot.vtCdText:SetText(text)
+							slot.vtCdText:Show()
+						else
+							slot.vtCdText:SetText("")
+							slot.vtCdText:Hide()
+						end
 					else
 						slot.vtCdText:SetText("")
 						slot.vtCdText:Hide()
@@ -512,27 +532,34 @@ do
 		end
 
 		local tdb = GetTankDB()
-		if tdb and tdb.enabled and tdb.showCountdownNumbers ~= false then
+		if tdb and tdb.enabled then
 			for ri, rf in ipairs(tankRowFrames) do
 				local unit = currentTankUnits[ri]
 				if unit and rf and rf.vtSlots then
+					local showTimer = tdb.showCountdownNumbers ~= false
 					for idx, slot in ipairs(rf.vtSlots) do
+						HideBlizzardSlotNumbers(slot)
 						if slot.vtCdText then
-							local ok, aura = pcall(GetAuraDataByIndex, unit, idx, "HARMFUL")
-							local text = ""
-							if ok and aura and aura.expirationTime ~= nil then
-								local ok2, exp = pcall(function()
-									if issecretvalue and issecretvalue(aura.expirationTime) then return nil end -- luacheck: ignore 113
-									return aura.expirationTime
-								end)
-								if ok2 and type(exp) == "number" and exp > 0 then
-									local r = exp - GetTime()
-									if r > 0 then text = FormatPrivateAuraTimer(r) end
+							if showTimer then
+								local ok, aura = pcall(GetAuraDataByIndex, unit, idx, "HARMFUL")
+								local text = ""
+								if ok and aura and aura.expirationTime ~= nil then
+									local ok2, exp = pcall(function()
+										if issecretvalue and issecretvalue(aura.expirationTime) then return nil end -- luacheck: ignore 113
+										return aura.expirationTime
+									end)
+									if ok2 and type(exp) == "number" and exp > 0 then
+										local r = exp - GetTime()
+										if r > 0 then text = FormatPrivateAuraTimer(r) end
+									end
 								end
-							end
-							if text ~= "" then
-								slot.vtCdText:SetText(text)
-								slot.vtCdText:Show()
+								if text ~= "" then
+									slot.vtCdText:SetText(text)
+									slot.vtCdText:Show()
+								else
+									slot.vtCdText:SetText("")
+									slot.vtCdText:Hide()
+								end
 							else
 								slot.vtCdText:SetText("")
 								slot.vtCdText:Hide()
