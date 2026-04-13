@@ -6,8 +6,6 @@ local ipairs = ipairs
 local wipe = wipe
 local math_max = math.max
 local math_min = math.min
-local math_floor = math.floor
-local string_format = string.format
 local hooksecurefunc = hooksecurefunc
 
 local AddPrivateAuraAnchor = C_UnitAuras and C_UnitAuras.AddPrivateAuraAnchor
@@ -205,12 +203,6 @@ local function SetupSlotOverlays(slot, db)
 		local stacksText = h:CreateFontString(nil, "OVERLAY")
 		stacksText:Hide()
 		slot.vtStacksText = stacksText
-
-		-- Custom countdown timer text (replaces Blizzard's, which we suppress via
-		-- SetHideCountdownNumbers post-creation so we get full control over font size).
-		local cdText = h:CreateFontString(nil, "OVERLAY")
-		cdText:Hide()
-		slot.vtCdText = cdText
 	end
 
 	-- Dispel icon
@@ -226,14 +218,6 @@ local function SetupSlotOverlays(slot, db)
 	slot.vtStacksText:ClearAllPoints()
 	local sPoint = db.stacksPoint or "BOTTOMRIGHT"
 	slot.vtStacksText:SetPoint(sPoint, slot, sPoint, 0, 0)
-
-	-- Custom timer text — font size applied here; text content driven by ticker/UpdateSlotOverlays
-	if slot.vtCdText then
-		local cdFontSz = math_max(6, db.timerFontSize or 12)
-		slot.vtCdText:SetFont(E.media.normFont, cdFontSz, "OUTLINE")
-		slot.vtCdText:ClearAllPoints()
-		slot.vtCdText:SetPoint("CENTER", slot, "CENTER", 0, 0)
-	end
 end
 
 -- WoW 12.x: passing showCountdownNumbers=false to AddPrivateAuraAnchor breaks icon display.
@@ -256,11 +240,29 @@ local function HideBlizzardSlotNumbers(slot)
 	end
 end
 
-local function FormatPrivateAuraTimer(remaining)
-	if remaining < 5 then return string_format("%.1f", remaining) end
-	local r = math_floor(remaining + 0.5)
-	if r >= 60 then return string_format("%d:%02d", math_floor(r / 60), r % 60) end
-	return tostring(r)
+-- Walk the Blizzard-created private-aura anchor children to find the duration
+-- FontString (created when durationAnchor is passed to AddPrivateAuraAnchor)
+-- and apply our configured font/size to it.
+local function ApplyTimerFont(slot, db)
+	local sz = math_max(6, db.timerFontSize or 12)
+	for _, anchor in ipairs({ slot:GetChildren() }) do
+		if anchor.GetNumRegions then
+			for i = 1, anchor:GetNumRegions() do
+				local region = select(i, anchor:GetRegions())
+				if region and region.IsObjectType and region:IsObjectType("FontString") then pcall(region.SetFont, region, E.media.normFont, sz, "OUTLINE") end
+			end
+		end
+		for _, child in ipairs({ anchor:GetChildren() }) do
+			if child.GetNumRegions then
+				for i = 1, child:GetNumRegions() do
+					local region = select(i, child:GetRegions())
+					if region and region.IsObjectType and region:IsObjectType("FontString") then
+						pcall(region.SetFont, region, E.media.normFont, sz, "OUTLINE")
+					end
+				end
+			end
+		end
+	end
 end
 
 local function BuildSlots(rootFrame, unit, db, ids)
@@ -306,14 +308,28 @@ local function BuildSlots(rootFrame, unit, db, ids)
 
 		SetupSlotOverlays(slot, db)
 
+		-- durationAnchor: let Blizzard manage the timer text positioned at the
+		-- centre of the slot.  This works for ALL private aura types (harmful debuffs
+		-- like Sated AND helpful externals like BoP) because Blizzard reads its own
+		-- internal private-aura data, not our GetAuraDataByIndex HARMFUL query.
+		local showTimer = db.showCountdownNumbers ~= false
+		local durationAnchorData = showTimer and {
+			relativeTo = slot,
+			point = "CENTER",
+			relativePoint = "CENTER",
+			offsetX = 0,
+			offsetY = 0,
+		} or nil
+
 		local ok, id = pcall(AddPrivateAuraAnchor, {
 			unitToken = unit,
 			auraIndex = auraIndices[i] or i,
 			parent = slot,
 			showCountdownFrame = db.showCountdownFrame ~= false,
 			-- Always true: passing false breaks icon display in WoW 12.x.
-			-- Blizzard's timer text is suppressed post-creation via HideBlizzardSlotNumbers.
+			-- The in-ring countdown numbers are hidden post-creation by HideBlizzardSlotNumbers.
 			showCountdownNumbers = true,
+			durationAnchor = durationAnchorData,
 			iconInfo = {
 				borderScale = -10000,
 				iconWidth = sz,
@@ -329,14 +345,17 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		})
 		if ok and id then ids[#ids + 1] = id end
 		HideBlizzardSlotNumbers(slot)
+		if showTimer then ApplyTimerFont(slot, db) end
 		prev = slot
 	end
-	-- Deferred re-apply: Blizzard may reset countdown state during the same frame.
+	-- Deferred re-apply: Blizzard may reset countdown/font state during the same frame.
 	local capturedSlots = rootFrame.vtSlots
+	local capturedDb = db
 	C_Timer.After(0, function()
 		if capturedSlots then
 			for _, s in ipairs(capturedSlots) do
 				HideBlizzardSlotNumbers(s)
+				if capturedDb and capturedDb.showCountdownNumbers ~= false then ApplyTimerFont(s, capturedDb) end
 			end
 		end
 	end)
@@ -351,8 +370,6 @@ end
 local function UpdateSlotOverlays(rootFrame, unit, db)
 	if not (rootFrame and rootFrame.vtSlots) then return end
 	if not GetAuraDataByIndex then return end
-
-	local showTimer = db.showCountdownNumbers ~= false
 
 	for idx, slot in ipairs(rootFrame.vtSlots) do
 		local auraIdx = rootFrame.vtAuraIndices and rootFrame.vtAuraIndices[idx] or idx
@@ -370,7 +387,6 @@ local function UpdateSlotOverlays(rootFrame, unit, db)
 			slot:Hide()
 			if slot.vtDispelIcon then slot.vtDispelIcon:Hide() end
 			if slot.vtStacksText then slot.vtStacksText:Hide() end
-			if slot.vtCdText then slot.vtCdText:Hide() end
 		else
 			slot:Show()
 
@@ -402,29 +418,6 @@ local function UpdateSlotOverlays(rootFrame, unit, db)
 					slot.vtStacksText:Show()
 				else
 					slot.vtStacksText:Hide()
-				end
-			end
-
-			-- Custom countdown timer (vtCdText) — updated here for immediate response on
-			-- aura changes; the per-0.1s ticker keeps it current between UNIT_AURA events.
-			if slot.vtCdText then
-				local text = ""
-				if a and showTimer and a.expirationTime ~= nil then
-					local ok2, exp = pcall(function()
-						if issecretvalue and issecretvalue(a.expirationTime) then return nil end -- luacheck: ignore 113
-						return a.expirationTime
-					end)
-					if ok2 and type(exp) == "number" and exp > 0 then
-						local remaining = exp - GetTime()
-						if remaining > 0 then text = FormatPrivateAuraTimer(remaining) end
-					end
-				end
-				if text ~= "" then
-					slot.vtCdText:SetText(text)
-					slot.vtCdText:Show()
-				else
-					slot.vtCdText:SetText("")
-					slot.vtCdText:Hide()
 				end
 			end
 		end
@@ -547,96 +540,6 @@ local function OnEventBody(event, unit)
 	else
 		RefreshTank()
 	end
-end
-
-----------------------------------------------------------------
--- Smooth countdown ticker — updates vtCdText every 0.1s between UNIT_AURA events
--- so the timer counts down visually instead of freezing between aura updates.
-----------------------------------------------------------------
-do
-	local timerElapsed = 0
-	local timerFrame = CreateFrame("Frame")
-	timerFrame:SetScript("OnUpdate", function(_, dt)
-		timerElapsed = timerElapsed + dt
-		if timerElapsed < 0.1 then return end
-		timerElapsed = 0
-		if not GetAuraDataByIndex then return end
-
-		local pdb = GetPlayerDB()
-		if pdb and pdb.enabled and playerFrame and playerFrame.vtSlots then
-			local showTimer = pdb.showCountdownNumbers ~= false
-			for idx, slot in ipairs(playerFrame.vtSlots) do
-				HideBlizzardSlotNumbers(slot)
-				if slot.vtCdText and slot:IsShown() then
-					if showTimer then
-						local auraIdx = playerFrame.vtAuraIndices and playerFrame.vtAuraIndices[idx] or idx
-						local ok, aura = pcall(GetAuraDataByIndex, "player", auraIdx, "HARMFUL")
-						local text = ""
-						if ok and aura and aura.expirationTime ~= nil then
-							local ok2, exp = pcall(function()
-								if issecretvalue and issecretvalue(aura.expirationTime) then return nil end -- luacheck: ignore 113
-								return aura.expirationTime
-							end)
-							if ok2 and type(exp) == "number" and exp > 0 then
-								local r = exp - GetTime()
-								if r > 0 then text = FormatPrivateAuraTimer(r) end
-							end
-						end
-						if text ~= "" then
-							slot.vtCdText:SetText(text)
-							slot.vtCdText:Show()
-						else
-							slot.vtCdText:SetText("")
-							slot.vtCdText:Hide()
-						end
-					else
-						slot.vtCdText:SetText("")
-						slot.vtCdText:Hide()
-					end
-				end
-			end
-		end
-
-		local tdb = GetTankDB()
-		if tdb and tdb.enabled then
-			for ri, rf in ipairs(tankRowFrames) do
-				local unit = currentTankUnits[ri]
-				if unit and rf and rf.vtSlots then
-					local showTimer = tdb.showCountdownNumbers ~= false
-					for idx, slot in ipairs(rf.vtSlots) do
-						HideBlizzardSlotNumbers(slot)
-						if slot.vtCdText and slot:IsShown() then
-							if showTimer then
-								local auraIdx = rf.vtAuraIndices and rf.vtAuraIndices[idx] or idx
-								local ok, aura = pcall(GetAuraDataByIndex, unit, auraIdx, "HARMFUL")
-								local text = ""
-								if ok and aura and aura.expirationTime ~= nil then
-									local ok2, exp = pcall(function()
-										if issecretvalue and issecretvalue(aura.expirationTime) then return nil end -- luacheck: ignore 113
-										return aura.expirationTime
-									end)
-									if ok2 and type(exp) == "number" and exp > 0 then
-										local r = exp - GetTime()
-										if r > 0 then text = FormatPrivateAuraTimer(r) end
-									end
-								end
-								if text ~= "" then
-									slot.vtCdText:SetText(text)
-									slot.vtCdText:Show()
-								else
-									slot.vtCdText:SetText("")
-									slot.vtCdText:Hide()
-								end
-							else
-								slot.vtCdText:SetText("")
-								slot.vtCdText:Hide()
-							end
-						end
-					end
-				end
-			end
-		end
-	end)
 end
 
 ----------------------------------------------------------------
