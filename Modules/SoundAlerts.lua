@@ -322,6 +322,8 @@ local function LowHPCheckBody()
 	local hp = UnitHealth("player")
 	local hpMax = UnitHealthMax("player")
 	if not hp or not hpMax or hpMax == 0 then return end
+	-- UnitHealth can return a secret number in 12.x; arithmetic on secret values throws.
+	if issecretvalue and issecretvalue(hp) then return end -- luacheck: ignore 113
 
 	local curIsLow = (hp * 100) < (hpMax * threshold)
 	if curIsLow and not lowHPPrevIsLow then
