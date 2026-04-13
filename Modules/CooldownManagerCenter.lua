@@ -116,6 +116,59 @@ end
 local viewerAnchors = {} -- [defName] = anchor frame
 local extDefAnchor = nil -- mover anchor for ExternalDefensivesFrame
 local extDefHooked = false -- whether we've already hooked ExternalDefensivesFrame
+local extDefSkinned = {} -- buttons that have been skinned (for timer ticker)
+
+-- Format remaining seconds as "M:SS" (>= 60 s) or "SS" (< 60 s).
+local function FormatExtDefTimer(remaining)
+	if remaining <= 0 then return "" end
+	local r = math.floor(remaining + 0.5)
+	if r >= 60 then return string.format("%d:%02d", math.floor(r / 60), r % 60) end
+	return tostring(math.max(1, r))
+end
+
+-- Update custom timer FontStrings on all skinned external defensive buttons.
+-- Called from a 0.1s ticker; uses button.auraData.expirationTime (plain float
+-- set by Blizzard when the button is populated, safe in clean Lua context).
+local function UpdateExtDefTimers()
+	if not IsEnabled() then return end
+	for i = 1, #extDefSkinned do
+		local button = extDefSkinned[i]
+		if button and button.vtTimer then
+			local text = ""
+			if button:IsShown() then
+				local ad = button.auraData
+				if ad and ad.expirationTime ~= nil then
+					local ok, exp = pcall(function()
+						if issecretvalue and issecretvalue(ad.expirationTime) then return nil end -- luacheck: ignore 113
+						return ad.expirationTime
+					end)
+					if ok and type(exp) == "number" and exp > 0 then
+						local remaining = exp - GetTime()
+						if remaining > 0 then text = FormatExtDefTimer(remaining) end
+					end
+				end
+			end
+			button.vtTimer:SetText(text)
+		end
+	end
+end
+
+-- Ticker started lazily when the first external defensive button is skinned.
+local extDefTimerStarted = false
+local function EnsureExtDefTicker()
+	if extDefTimerStarted then return end
+	extDefTimerStarted = true
+	do
+		local elapsed = 0
+		local tickFrame = CreateFrame("Frame")
+		tickFrame:SetScript("OnUpdate", function(_, dt)
+			elapsed = elapsed + dt
+			if elapsed < 0.1 then return end
+			elapsed = 0
+			UpdateExtDefTimers()
+		end)
+	end
+end
 
 local function GetAnchorSize(def)
 	local db = GetViewerDB(def.dbKey)
@@ -359,15 +412,40 @@ local function SkinExternalDef()
 			if db.skinIcons then SkinIcon(button) end
 			if sz then
 				button:SetSize(sz, sz)
-				-- Also resize the Icon texture so it fills the resized button
 				button.Icon:ClearAllPoints()
 				button.Icon:SetAllPoints(button)
 			end
-			if button.Duration then
-				button.Duration:SetFont(font, timerSz, "OUTLINE")
-				if timerColor then button.Duration:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1) end
-				button.Duration:ClearAllPoints()
-				button.Duration:SetPoint(timerAnchor, button, timerAnchor, timerOffX, timerOffY)
+
+			-- Hide Blizzard's native duration text so our vtTimer is the only timer shown.
+			-- We hook Show() once so Blizzard's layout updates can't un-hide it.
+			if button.Duration and not button.vtDurationHooked then
+				hooksecurefunc(button.Duration, "Show", function(self) self:Hide() end)
+				button.Duration:Hide()
+				button.vtDurationHooked = true
+			end
+
+			-- Create our custom timer FontString the first time; re-style on subsequent calls.
+			if not button.vtTimer then
+				local fs = button:CreateFontString(nil, "OVERLAY")
+				fs:SetFont(font, timerSz, "OUTLINE")
+				if timerColor then fs:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1) end
+				fs:SetPoint(timerAnchor, button, timerAnchor, timerOffX, timerOffY)
+				button.vtTimer = fs
+				-- Register for ticker updates
+				local found = false
+				for _, b in ipairs(extDefSkinned) do
+					if b == button then
+						found = true
+						break
+					end
+				end
+				if not found then extDefSkinned[#extDefSkinned + 1] = button end
+				EnsureExtDefTicker()
+			else
+				button.vtTimer:SetFont(font, timerSz, "OUTLINE")
+				if timerColor then button.vtTimer:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1) end
+				button.vtTimer:ClearAllPoints()
+				button.vtTimer:SetPoint(timerAnchor, button, timerAnchor, timerOffX, timerOffY)
 			end
 		end
 	end
