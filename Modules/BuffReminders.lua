@@ -1474,7 +1474,9 @@ local function UpdateManaBar()
 
 	local power = UnitPower(unit, 0) -- 0 = Mana
 	local maxPower = UnitPowerMax(unit, 0)
-	if not maxPower or maxPower == 0 then
+	-- Both can be secret (tainted) from our addon's context — guard comparisons.
+	-- SetMinMaxValues/SetValue accept tainted args (Blizzard C calls); arithmetic does not.
+	if not maxPower or (not issecretvalue(maxPower) and maxPower == 0) then
 		manaBarFrame:Hide()
 		return
 	end
@@ -1482,7 +1484,7 @@ local function UpdateManaBar()
 	-- Background alpha
 	if manaBarBg then manaBarBg:SetColorTexture(0, 0, 0, mdb.bgAlpha or 0.5) end
 
-	-- Bar fill
+	-- Bar fill — Blizzard C calls accept tainted values
 	if manaBar then
 		local bc = mdb.barColor
 		manaBar:SetStatusBarColor(bc and bc.r or 0.0, bc and bc.g or 0.44, bc and bc.b or 0.87, bc and bc.a or 1.0)
@@ -1490,14 +1492,18 @@ local function UpdateManaBar()
 		manaBar:SetValue(power or 0)
 	end
 
-	-- Text: integer mana % without sign
+	-- Text: integer mana % without sign.
+	-- Arithmetic on a secret number throws; skip update when tainted.
+	-- The UNIT_POWER_UPDATE → C_Timer path runs clean and will refresh the text.
 	if manaText then
 		if mdb.showText ~= false then
 			local tc = mdb.textColor
 			manaText:SetTextColor(tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0)
 			manaText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", mdb.textSize or 11, "OUTLINE")
-			local pct = math.floor((power or 0) / maxPower * 100 + 0.5)
-			manaText:SetText(tostring(pct))
+			if not issecretvalue(power) and not issecretvalue(maxPower) then
+				local pct = math.floor((power or 0) / maxPower * 100 + 0.5)
+				manaText:SetText(tostring(pct))
+			end
 			manaText:Show()
 		else
 			manaText:Hide()
