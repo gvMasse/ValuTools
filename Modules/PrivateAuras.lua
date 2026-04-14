@@ -144,30 +144,6 @@ local PRIVATE_AURA_FILTER = {
 	[97821] = true, -- Corpse Touched (DK Raise Ally bres debuff)
 }
 
--- Returns an ordered list of HARMFUL aura indices (positions in the aura list) for the
--- given unit, skipping any aura whose spellId is in PRIVATE_AURA_FILTER.
--- Used so that BuildSlots passes the correct auraIndex to AddPrivateAuraAnchor.
-local function GetDisplayAuraIndices(unit, count)
-	local indices = {}
-	local scan = 1
-	while #indices < count and scan <= 40 do
-		local ok, aura = pcall(GetAuraDataByIndex, unit, scan, "HARMFUL")
-		if not ok or not aura then break end
-		local sid = aura.spellId
-		local filtered = sid
-			and not (issecretvalue and issecretvalue(sid)) -- luacheck: ignore 113
-			and PRIVATE_AURA_FILTER[sid]
-		if not filtered then indices[#indices + 1] = scan end
-		scan = scan + 1
-	end
-	-- Fill remaining with sequential indices (no more auras found to scan)
-	while #indices < count do
-		indices[#indices + 1] = scan
-		scan = scan + 1
-	end
-	return indices
-end
-
 -- Maps grow direction → opposite anchor point (for chaining slots)
 local GROW_INV = {
 	RIGHT = "LEFT",
@@ -286,10 +262,6 @@ local function BuildSlots(rootFrame, unit, db, ids)
 
 	rootFrame:SetSize(sz, sz)
 
-	-- Pre-scan aura list to skip filtered spell IDs (e.g. Sated/Exhaustion).
-	local auraIndices = GetDisplayAuraIndices(unit, n)
-	rootFrame.vtAuraIndices = auraIndices
-
 	local prev = nil
 	for i = 1, n do
 		local slot = rootFrame.vtSlots[i]
@@ -324,7 +296,7 @@ local function BuildSlots(rootFrame, unit, db, ids)
 
 		local ok, id = pcall(AddPrivateAuraAnchor, {
 			unitToken = unit,
-			auraIndex = auraIndices[i] or i,
+			auraIndex = i,
 			parent = slot,
 			showCountdownFrame = db.showCountdownFrame ~= false,
 			-- Always true: passing false breaks icon display in WoW 12.x.
@@ -373,8 +345,7 @@ local function UpdateSlotOverlays(rootFrame, unit, db)
 	if not GetAuraDataByIndex then return end
 
 	for idx, slot in ipairs(rootFrame.vtSlots) do
-		local auraIdx = rootFrame.vtAuraIndices and rootFrame.vtAuraIndices[idx] or idx
-		local ok, aura = pcall(GetAuraDataByIndex, unit, auraIdx, "HARMFUL")
+		local ok, aura = pcall(GetAuraDataByIndex, unit, idx, "HARMFUL")
 		local a = ok and aura or nil
 
 		-- Hide the entire slot (including the Blizzard private-aura anchor child) if the

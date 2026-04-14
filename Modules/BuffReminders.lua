@@ -1472,10 +1472,10 @@ local function UpdateManaBar()
 		return
 	end
 
-	local power = UnitPower(unit, 0) -- 0 = Mana
+	local power = UnitPower(unit, 0)
 	local maxPower = UnitPowerMax(unit, 0)
-	-- Both can be secret (tainted) from our addon's context — guard comparisons.
-	-- SetMinMaxValues/SetValue accept tainted args (Blizzard C calls); arithmetic does not.
+	-- Values may be tainted in our context. Guard comparisons with issecretvalue.
+	-- SetMinMaxValues/SetValue are Blizzard C calls and accept tainted args.
 	if not maxPower or (not issecretvalue(maxPower) and maxPower == 0) then
 		manaBarFrame:Hide()
 		return
@@ -1492,18 +1492,15 @@ local function UpdateManaBar()
 		manaBar:SetValue(power or 0)
 	end
 
-	-- Text: integer mana % without sign.
-	-- Arithmetic on a secret number throws; skip update when tainted.
-	-- The UNIT_POWER_UPDATE → C_Timer path runs clean and will refresh the text.
+	-- Text: UnitPowerPercent is a Blizzard C fn and returns a plain float even from
+	-- our addon's tainted context. Returns 0.0–1.0 in WoW 12.x; multiply by 100.
 	if manaText then
 		if mdb.showText ~= false then
 			local tc = mdb.textColor
 			manaText:SetTextColor(tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0)
 			manaText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", mdb.textSize or 11, "OUTLINE")
-			if not issecretvalue(power) and not issecretvalue(maxPower) then
-				local pct = math.floor((power or 0) / maxPower * 100 + 0.5)
-				manaText:SetText(tostring(pct))
-			end
+			local pctFrac = UnitPowerPercent(unit, 0)
+			if pctFrac ~= nil and not issecretvalue(pctFrac) then manaText:SetText(tostring(math.floor(pctFrac * 100 + 0.5))) end
 			manaText:Show()
 		else
 			manaText:Hide()
