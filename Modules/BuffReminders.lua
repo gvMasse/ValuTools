@@ -646,6 +646,18 @@ P.ValuTools.buffReminders = {
 		brStackOffsetX = -1,
 		brStackOffsetY = 1,
 	},
+	healerMana = {
+		enable = false,
+		barWidth = 150,
+		barHeight = 8,
+		barGap = 4,
+		position = "ABOVE",
+		barColor = { r = 0.0, g = 0.44, b = 0.87, a = 1.0 },
+		bgAlpha = 0.5,
+		showText = true,
+		textSize = 11,
+		textColor = { r = 1.0, g = 1.0, b = 1.0, a = 1.0 },
+	},
 	-- Optional label text per buff key (overrides def.labelDefault when set)
 	buffLabels = {},
 }
@@ -657,6 +669,11 @@ local function GetDB() return E.db.ValuTools and E.db.ValuTools.buffReminders en
 local function GetBRDB()
 	local db = GetDB()
 	return db and db.battleRes
+end
+
+local function GetHealerManaDB()
+	local db = GetDB()
+	return db and db.healerMana
 end
 
 local function GetPlayerSpecID()
@@ -1009,6 +1026,21 @@ local function CountMissingBuff(def, playerOnly)
 end
 
 ----------------------------------------------------------------
+-- FindHealer — find the healer unit in a party (dungeon) group.
+-- Returns the unit token ("party1"–"party4") or nil.
+-- Roles are assigned by LFG; returns nil for solo/raid/unassigned groups.
+----------------------------------------------------------------
+local function FindHealer()
+	if IsInRaid() then return nil end
+	if GetNumGroupMembers() < 1 then return nil end
+	for i = 1, 4 do
+		local unit = "party" .. i
+		if UnitExists(unit) and UnitGroupRolesAssigned(unit) == "HEALER" then return unit end
+	end
+	return nil
+end
+
+----------------------------------------------------------------
 -- CheckBuff — compute (providerInGroup, buffMissing) for a def
 ----------------------------------------------------------------
 local function CheckBuff(def)
@@ -1234,6 +1266,12 @@ local GROW_OFFSETS = {
 ----------------------------------------------------------------
 local anchorFrame
 local iconSlots = {}
+local manaBarFrame
+local manaBar
+local manaText
+local manaBarBg
+local healerUnit
+local manaUpdateTimer
 
 ----------------------------------------------------------------
 -- Icon skinning
@@ -1342,8 +1380,20 @@ local function LayoutVisible(slots)
 	local dir = db.growDirection or "RIGHT"
 	local fn = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
 	local idx = 0
+	-- BR slot always first: rightmost when growing left, start of strip in all directions.
+	-- When BR is hidden this pass is a no-op and regular icons fill from index 1 with no gap.
 	for _, slot in ipairs(slots) do
-		if slot.frame:IsShown() then
+		if slot.isBR and slot.frame:IsShown() then
+			idx = idx + 1
+			slot.frame:SetSize(sz, sz)
+			local ox, oy = fn(sz, sp, idx)
+			slot.frame:ClearAllPoints()
+			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy)
+		end
+	end
+	-- Regular buff slots positioned after BR
+	for _, slot in ipairs(slots) do
+		if not slot.isBR and slot.frame:IsShown() then
 			idx = idx + 1
 			slot.frame:SetSize(sz, sz)
 			local ox, oy = fn(sz, sp, idx)
@@ -1354,12 +1404,118 @@ local function LayoutVisible(slots)
 end
 
 ----------------------------------------------------------------
+-- PositionManaBar — anchor the bar relative to the first icon slot.
+-- The first icon center = anchorFrame center, so we offset from CENTER
+-- by half the icon size to land on the icon strip edge.
+----------------------------------------------------------------
+local function PositionManaBar()
+	local db = GetDB()
+	local mdb = GetHealerManaDB()
+	if not mdb or not manaBarFrame or not anchorFrame then return end
+	local barW = mdb.barWidth or 150
+	local barH = mdb.barHeight or 8
+	local gap = mdb.barGap or 4
+	local iconSz = db.iconSize or 36
+	local dir = db.growDirection or "RIGHT"
+	local pos = mdb.position or "ABOVE"
+	local half = iconSz / 2
+
+	manaBarFrame:SetSize(barW, barH)
+	manaBarFrame:ClearAllPoints()
+
+	-- Align the bar's "start" edge with the first icon's outer edge.
+	-- Growing LEFT: first icon is rightmost → bar right = anchor center + half
+	-- Growing RIGHT: first icon is leftmost → bar left = anchor center - half
+	-- Growing UP/DOWN: center the bar horizontally
+	if pos == "ABOVE" then
+		if dir == "LEFT" then
+			manaBarFrame:SetPoint("BOTTOMRIGHT", anchorFrame, "CENTER", half, half + gap)
+		elseif dir == "RIGHT" then
+			manaBarFrame:SetPoint("BOTTOMLEFT", anchorFrame, "CENTER", -half, half + gap)
+		else
+			manaBarFrame:SetPoint("BOTTOM", anchorFrame, "CENTER", 0, half + gap)
+		end
+	else
+		if dir == "LEFT" then
+			manaBarFrame:SetPoint("TOPRIGHT", anchorFrame, "CENTER", half, -(half + gap))
+		elseif dir == "RIGHT" then
+			manaBarFrame:SetPoint("TOPLEFT", anchorFrame, "CENTER", -half, -(half + gap))
+		else
+			manaBarFrame:SetPoint("TOP", anchorFrame, "CENTER", 0, -(half + gap))
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- UpdateManaBar — show/update the healer mana bar, or hide it
+----------------------------------------------------------------
+local function UpdateManaBar()
+	if not manaBarFrame then return end
+	local db = GetDB()
+	local mdb = GetHealerManaDB()
+	if not db or not db.enable or not mdb or not mdb.enable then
+		manaBarFrame:Hide()
+		return
+	end
+
+	-- Only show inside party instances (dungeons / M+)
+	local _, instanceType = IsInInstance()
+	if instanceType ~= "party" then
+		manaBarFrame:Hide()
+		return
+	end
+
+	local unit = FindHealer()
+	healerUnit = unit
+	if not unit then
+		manaBarFrame:Hide()
+		return
+	end
+
+	local power = UnitPower(unit, 0) -- 0 = Mana
+	local maxPower = UnitPowerMax(unit, 0)
+	if not maxPower or maxPower == 0 then
+		manaBarFrame:Hide()
+		return
+	end
+
+	-- Background alpha
+	if manaBarBg then manaBarBg:SetColorTexture(0, 0, 0, mdb.bgAlpha or 0.5) end
+
+	-- Bar fill
+	if manaBar then
+		local bc = mdb.barColor
+		manaBar:SetStatusBarColor(bc and bc.r or 0.0, bc and bc.g or 0.44, bc and bc.b or 0.87, bc and bc.a or 1.0)
+		manaBar:SetMinMaxValues(0, maxPower)
+		manaBar:SetValue(power or 0)
+	end
+
+	-- Text: integer mana % without sign
+	if manaText then
+		if mdb.showText ~= false then
+			local tc = mdb.textColor
+			manaText:SetTextColor(tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0)
+			manaText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", mdb.textSize or 11, "OUTLINE")
+			local pct = math.floor((power or 0) / maxPower * 100 + 0.5)
+			manaText:SetText(tostring(pct))
+			manaText:Show()
+		else
+			manaText:Hide()
+		end
+	end
+
+	PositionManaBar()
+	manaBarFrame:Show()
+end
+
+----------------------------------------------------------------
 -- UpdateAllIcons
 ----------------------------------------------------------------
 local function UpdateAllIcons()
 	local db = GetDB()
 	if not db or not db.enable or not anchorFrame then
 		if anchorFrame then anchorFrame:Hide() end
+		if manaBarFrame then manaBarFrame:Hide() end
 		return
 	end
 	anchorFrame:Show()
@@ -1467,6 +1623,7 @@ local function UpdateAllIcons()
 
 	LayoutVisible(iconSlots)
 	if not anyVisible then anchorFrame:Hide() end
+	UpdateManaBar()
 end
 
 ----------------------------------------------------------------
@@ -1506,6 +1663,29 @@ VT:RegisterSubModule({
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 		anchorFrame:Hide()
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover", "ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+
+		-- Healer mana bar
+		manaBarFrame = CreateFrame("Frame", "VT_HealerManaBar", E.UIParent)
+		manaBarFrame:Hide()
+
+		manaBarBg = manaBarFrame:CreateTexture(nil, "BACKGROUND")
+		manaBarBg:SetAllPoints()
+		manaBarBg:SetColorTexture(0, 0, 0, 0.5)
+
+		manaBar = CreateFrame("StatusBar", nil, manaBarFrame)
+		manaBar:SetAllPoints()
+		manaBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+		manaBar:SetStatusBarColor(0.0, 0.44, 0.87, 1.0)
+		manaBar:SetMinMaxValues(0, 100)
+		manaBar:SetValue(100)
+
+		local manaTextHolder = CreateFrame("Frame", nil, manaBarFrame)
+		manaTextHolder:SetAllPoints()
+		manaTextHolder:SetFrameLevel(manaBar:GetFrameLevel() + 2)
+		manaText = manaTextHolder:CreateFontString(nil, "OVERLAY")
+		manaText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
+		manaText:SetPoint("CENTER", manaBarFrame, "CENTER", 0, 0)
+		manaText:SetTextColor(1, 1, 1, 1)
 
 		-- One slot per buff def
 		for _, def in ipairs(BUFF_DEFS) do
@@ -1563,6 +1743,26 @@ VT:RegisterSubModule({
 			end) end
 		end)
 
+		-- Healer mana: update on UNIT_POWER_UPDATE only for our tracked healer's mana.
+		-- All other triggers (GROUP_ROSTER_UPDATE, PLAYER_ENTERING_WORLD) already reach
+		-- UpdateManaBar via UpdateAllIcons from the main event frame above.
+		local manaEf = CreateFrame("Frame")
+		manaEf:RegisterEvent("UNIT_POWER_UPDATE")
+		manaEf:SetScript("OnEvent", function(_, event, arg1, arg2)
+			local ok, err = pcall(function()
+				if arg2 ~= "MANA" then return end
+				if arg1 ~= healerUnit then return end
+				if not manaUpdateTimer then
+					manaUpdateTimer = C_Timer.After(0.15, function()
+						manaUpdateTimer = nil
+						local ok2, err2 = pcall(UpdateManaBar)
+						if not ok2 then E:Print("|cffff0000VT HealerMana:|r " .. tostring(err2)) end
+					end)
+				end
+			end)
+			if not ok then E:Print("|cffff0000VT HealerMana:|r " .. tostring(err)) end
+		end)
+
 		C_Timer.After(1, RefreshAll)
 	end,
 
@@ -1570,6 +1770,7 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		local function isOff() return not (GetDB() and GetDB().enable) end
+		local function isHealerManaOff() return isOff() or not (GetHealerManaDB() and GetHealerManaDB().enable) end
 
 		local ANCHORS9 = {
 			TOPLEFT = "Top Left",
@@ -1889,6 +2090,199 @@ VT:RegisterSubModule({
 					name = "Show when you are missing flasks, food, runes, or weapon buffs.\n"
 						.. "Weapon Buff hides for classes with their own imbues/rites.\n"
 						.. "Healthstone only appears during a ready check when a Warlock is in group.\n",
+				},
+				-- ── Healer Mana Bar ─────────────────────────────────────
+				healerManaHeader = { order = 130, type = "header", name = "Healer Mana Bar" },
+				healerManaDesc = {
+					order = 131,
+					type = "description",
+					name = "Shows the healer's mana % in your dungeon group.\n"
+						.. "Only visible inside party instances when a healer is present.\n"
+						.. "Position aligns with the buff icons grow direction.\n",
+				},
+				healerManaEnable = {
+					order = 132,
+					type = "toggle",
+					name = "Enable",
+					disabled = isOff,
+					get = function()
+						local d = GetHealerManaDB()
+						return d and d.enable
+					end,
+					set = function(_, v)
+						local d = GetHealerManaDB()
+						if d then d.enable = v end
+						UpdateManaBar()
+					end,
+				},
+				healerManaPosition = {
+					order = 133,
+					type = "select",
+					name = "Position",
+					values = { ABOVE = "Above Buffs", BELOW = "Below Buffs" },
+					disabled = isHealerManaOff,
+					get = function()
+						local d = GetHealerManaDB()
+						return (d and d.position) or "ABOVE"
+					end,
+					set = function(_, v)
+						local d = GetHealerManaDB()
+						if d then d.position = v end
+						UpdateManaBar()
+					end,
+				},
+				healerManaBarWidth = {
+					order = 134,
+					type = "range",
+					name = "Bar Width",
+					min = 30,
+					max = 400,
+					step = 1,
+					disabled = isHealerManaOff,
+					get = function()
+						local d = GetHealerManaDB()
+						return (d and d.barWidth) or 150
+					end,
+					set = function(_, v)
+						local d = GetHealerManaDB()
+						if d then d.barWidth = v end
+						UpdateManaBar()
+					end,
+				},
+				healerManaBarHeight = {
+					order = 135,
+					type = "range",
+					name = "Bar Height",
+					min = 4,
+					max = 40,
+					step = 1,
+					disabled = isHealerManaOff,
+					get = function()
+						local d = GetHealerManaDB()
+						return (d and d.barHeight) or 8
+					end,
+					set = function(_, v)
+						local d = GetHealerManaDB()
+						if d then d.barHeight = v end
+						UpdateManaBar()
+					end,
+				},
+				healerManaBarGap = {
+					order = 136,
+					type = "range",
+					name = "Gap",
+					min = 0,
+					max = 30,
+					step = 1,
+					disabled = isHealerManaOff,
+					get = function()
+						local d = GetHealerManaDB()
+						return (d and d.barGap) or 4
+					end,
+					set = function(_, v)
+						local d = GetHealerManaDB()
+						if d then d.barGap = v end
+						UpdateManaBar()
+					end,
+				},
+				healerManaBarColor = {
+					order = 137,
+					type = "color",
+					name = "Bar Color",
+					hasAlpha = true,
+					disabled = isHealerManaOff,
+					get = function()
+						local d = GetHealerManaDB()
+						local c = d and d.barColor
+						if c then return c.r, c.g, c.b, c.a end
+						return 0.0, 0.44, 0.87, 1.0
+					end,
+					set = function(_, r, g, b, a)
+						local d = GetHealerManaDB()
+						if d then
+							if not d.barColor then d.barColor = {} end
+							d.barColor.r, d.barColor.g, d.barColor.b, d.barColor.a = r, g, b, a
+						end
+						UpdateManaBar()
+					end,
+				},
+				healerManaBgAlpha = {
+					order = 138,
+					type = "range",
+					name = "Background Alpha",
+					min = 0.0,
+					max = 1.0,
+					step = 0.01,
+					disabled = isHealerManaOff,
+					get = function()
+						local d = GetHealerManaDB()
+						return (d and d.bgAlpha) or 0.5
+					end,
+					set = function(_, v)
+						local d = GetHealerManaDB()
+						if d then d.bgAlpha = v end
+						UpdateManaBar()
+					end,
+				},
+				healerManaShowText = {
+					order = 139,
+					type = "toggle",
+					name = "Show Text",
+					disabled = isHealerManaOff,
+					get = function()
+						local d = GetHealerManaDB()
+						return d == nil or d.showText ~= false
+					end,
+					set = function(_, v)
+						local d = GetHealerManaDB()
+						if d then d.showText = v end
+						UpdateManaBar()
+					end,
+				},
+				healerManaTextSize = {
+					order = 140,
+					type = "range",
+					name = "Text Size",
+					min = 8,
+					max = 24,
+					step = 1,
+					disabled = function()
+						local d = GetHealerManaDB()
+						return isHealerManaOff() or not d or d.showText == false
+					end,
+					get = function()
+						local d = GetHealerManaDB()
+						return (d and d.textSize) or 11
+					end,
+					set = function(_, v)
+						local d = GetHealerManaDB()
+						if d then d.textSize = v end
+						UpdateManaBar()
+					end,
+				},
+				healerManaTextColor = {
+					order = 141,
+					type = "color",
+					name = "Text Color",
+					hasAlpha = true,
+					disabled = function()
+						local d = GetHealerManaDB()
+						return isHealerManaOff() or not d or d.showText == false
+					end,
+					get = function()
+						local d = GetHealerManaDB()
+						local c = d and d.textColor
+						if c then return c.r, c.g, c.b, c.a end
+						return 1.0, 1.0, 1.0, 1.0
+					end,
+					set = function(_, r, g, b, a)
+						local d = GetHealerManaDB()
+						if d then
+							if not d.textColor then d.textColor = {} end
+							d.textColor.r, d.textColor.g, d.textColor.b, d.textColor.a = r, g, b, a
+						end
+						UpdateManaBar()
+					end,
 				},
 			},
 		}
