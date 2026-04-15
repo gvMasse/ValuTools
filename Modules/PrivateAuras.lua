@@ -27,6 +27,7 @@ P.ValuTools.privateAuras = {
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
 		timerFontSize = 12,
+		showDispelBorder = true,
 	},
 	tank = {
 		enabled = false,
@@ -39,6 +40,7 @@ P.ValuTools.privateAuras = {
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
 		timerFontSize = 12,
+		showDispelBorder = true,
 	},
 }
 
@@ -194,7 +196,7 @@ local function BuildSlots(rootFrame, unit, db, ids)
 	local dir = db.growDirection or "RIGHT"
 	local inv = GROW_INV[dir] or "LEFT"
 	-- Blizzard's native dispel-type border; formula matches ElvUI, BigWigs, DBM.
-	local borderScale = sz / 32 * 2
+	local borderScale = (db.showDispelBorder ~= false) and (sz / 32 * 2) or -10000
 
 	rootFrame:SetSize(sz, sz)
 
@@ -537,6 +539,21 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = getDbFn()
 							if d then d.showCountdownNumbers = v end
+							refreshFn()
+						end,
+					},
+					showDispelBorder = {
+						order = 7.5,
+						type = "toggle",
+						name = "Dispel Border",
+						desc = "Show Blizzard's colored border indicating dispel type (Magic, Curse, Poison, Disease).",
+						get = function()
+							local d = getDbFn()
+							return d and d.showDispelBorder ~= false
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.showDispelBorder = v end
 							refreshFn()
 						end,
 					},
