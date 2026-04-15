@@ -9,6 +9,7 @@ local UnitIsVisible = UnitIsVisible -- luacheck: ignore 113
 local IsInRaid = IsInRaid
 local IsSpellKnown = IsSpellKnown
 local IsPlayerSpell = IsPlayerSpell
+local GetSpellCooldown = GetSpellCooldown
 local GetSpecialization = GetSpecialization
 local GetSpecializationInfo = GetSpecializationInfo
 local GetWeaponEnchantInfo = GetWeaponEnchantInfo
@@ -1605,7 +1606,15 @@ local function UpdateAllIcons()
 						else
 							slot.frame.tex:SetTexCoord(unpack(tc))
 						end
-						slot.frame.cooldown:SetCooldown(0, 0)
+						local cdStart, cdDur = 0, 0
+						local castID = def.castSpellID or def.castID or (def.spellID and def.spellID[1])
+						if castID and IsSpellKnown(castID) then
+							local cdOk, s, d = pcall(GetSpellCooldown, castID)
+							if cdOk then
+								cdStart, cdDur = s or 0, d or 0
+							end
+						end
+						slot.frame.cooldown:SetCooldown(cdStart, cdDur)
 						slot.frame.stackText:Hide()
 						slot.frame:SetSize(sz, sz)
 						-- Label text

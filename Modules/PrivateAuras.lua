@@ -218,17 +218,6 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		end
 		slot:Show()
 
-		-- durationAnchor: Blizzard manages the timer text at the centre of the slot.
-		-- Works for ALL private aura types (harmful debuffs AND helpful externals)
-		-- because Blizzard reads its own internal private-aura data.
-		local durationAnchorData = showTimer and {
-			relativeTo = slot,
-			point = "CENTER",
-			relativePoint = "CENTER",
-			offsetX = 0,
-			offsetY = 0,
-		} or nil
-
 		local ok, id = pcall(AddPrivateAuraAnchor, {
 			unitToken = unit,
 			auraIndex = i,
@@ -237,7 +226,6 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			-- Always true: passing false breaks icon display in WoW 12.x.
 			-- Countdown numbers are hidden post-creation via HideSlotNumbers below.
 			showCountdownNumbers = true,
-			durationAnchor = durationAnchorData,
 			iconInfo = {
 				borderScale = borderScale,
 				iconWidth = sz,
