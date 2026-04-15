@@ -10,18 +10,9 @@ local hooksecurefunc = hooksecurefunc
 
 local AddPrivateAuraAnchor = C_UnitAuras and C_UnitAuras.AddPrivateAuraAnchor
 local RemovePrivateAuraAnchor = C_UnitAuras and C_UnitAuras.RemovePrivateAuraAnchor
-local GetAuraDataByIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
 local InCombatLockdown = InCombatLockdown -- luacheck: ignore 113
 
 local pendingRefresh = false
-
--- Dispel type corner indicator colors
-local DISPEL_COLOR = {
-	Magic = { 0.20, 0.60, 1.00 },
-	Curse = { 0.60, 0.00, 1.00 },
-	Poison = { 0.00, 0.65, 0.15 },
-	Disease = { 0.60, 0.40, 0.00 },
-}
 
 ----------------------------------------------------------------
 -- Defaults
@@ -36,10 +27,6 @@ P.ValuTools.privateAuras = {
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
 		timerFontSize = 12,
-		stacksFontSize = 12,
-		stacksPoint = "BOTTOMRIGHT",
-		dispelIconSize = 14,
-		dispelIconPoint = "TOPRIGHT",
 	},
 	tank = {
 		enabled = false,
@@ -52,10 +39,6 @@ P.ValuTools.privateAuras = {
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
 		timerFontSize = 12,
-		stacksFontSize = 12,
-		stacksPoint = "BOTTOMRIGHT",
-		dispelIconSize = 14,
-		dispelIconPoint = "TOPRIGHT",
 	},
 }
 
@@ -134,16 +117,6 @@ local function ClearAllTankAnchors()
 	wipe(currentTankUnits)
 end
 
--- Auras hidden from private aura display — informational-only states with
--- no per-cast actionable value for tank tracking.
-local PRIVATE_AURA_FILTER = {
-	[57723] = true, -- Exhaustion (Horde — Bloodlust)
-	[57724] = true, -- Sated (Alliance — Heroism)
-	[264689] = true, -- Primal Exhaustion (Hunter BL)
-	[390435] = true, -- Exhaustion (Evoker — Fury of the Aspects)
-	[97821] = true, -- Corpse Touched (DK Raise Ally bres debuff)
-}
-
 -- Maps grow direction → opposite anchor point (for chaining slots)
 local GROW_INV = {
 	RIGHT = "LEFT",
@@ -161,51 +134,12 @@ local function GrowOffset(dir, sp)
 	return 0, -sp -- BOTTOM
 end
 
-local function SetupSlotOverlays(slot, db)
-	-- The Blizzard private-aura anchor is a child frame of slot, so it renders
-	-- above all textures on slot itself.  We put all overlays on a holder frame
-	-- whose FrameLevel is set above whatever Blizzard creates.
-	if not slot.vtDispelHolder then
-		-- HIGH strata guarantees rendering above Blizzard's MEDIUM-strata private-aura
-		-- anchor frames regardless of frame levels.
-		local h = CreateFrame("Frame", nil, slot)
-		h:SetAllPoints(slot)
-		h:SetFrameStrata("HIGH")
-		slot.vtDispelHolder = h
-
-		local dispelTex = h:CreateTexture(nil, "OVERLAY", nil, 7)
-		dispelTex:Hide()
-		slot.vtDispelIcon = dispelTex
-
-		local stacksText = h:CreateFontString(nil, "OVERLAY")
-		stacksText:Hide()
-		slot.vtStacksText = stacksText
-	end
-
-	-- Dispel icon
-	local sz = math_max(6, db.dispelIconSize or 14)
-	local dpoint = db.dispelIconPoint or "TOPRIGHT"
-	slot.vtDispelIcon:SetSize(sz, sz)
-	slot.vtDispelIcon:ClearAllPoints()
-	slot.vtDispelIcon:SetPoint("CENTER", slot, dpoint, 0, 0)
-
-	-- Stacks text
-	local sFontSz = math_max(6, db.stacksFontSize or 12)
-	slot.vtStacksText:SetFont(E.media.normFont, sFontSz, "OUTLINE")
-	slot.vtStacksText:ClearAllPoints()
-	local sPoint = db.stacksPoint or "BOTTOMRIGHT"
-	slot.vtStacksText:SetPoint(sPoint, slot, sPoint, 0, 0)
-end
-
 -- WoW 12.x: passing showCountdownNumbers=false to AddPrivateAuraAnchor breaks icon display.
 -- We always pass true and suppress Blizzard's timer text post-creation via SetHideCountdownNumbers,
 -- which is accessible by walking slot:GetChildren() to find the Blizzard anchor frame.
-local function HideBlizzardSlotNumbers(slot)
+local function HideSlotNumbers(slot)
 	for _, anchor in ipairs({ slot:GetChildren() }) do
-		-- Official API: tell the anchor to stop showing countdown numbers.
 		if anchor.SetHideCountdownNumbers then pcall(anchor.SetHideCountdownNumbers, anchor, true) end
-		-- Belt-and-suspenders: walk into the anchor's children (CooldownFrame etc.) and
-		-- set alpha=0 on any FontStrings found there (the timer text).
 		for _, child in ipairs({ anchor:GetChildren() }) do
 			if child.GetNumRegions then
 				for i = 1, child:GetNumRegions() do
@@ -259,9 +193,12 @@ local function BuildSlots(rootFrame, unit, db, ids)
 	local n = math_max(1, math_min(10, db.maxIcons or 5))
 	local dir = db.growDirection or "RIGHT"
 	local inv = GROW_INV[dir] or "LEFT"
+	-- Blizzard's native dispel-type border; formula matches ElvUI, BigWigs, DBM.
+	local borderScale = sz / 32 * 2
 
 	rootFrame:SetSize(sz, sz)
 
+	local showTimer = db.showCountdownNumbers ~= false
 	local prev = nil
 	for i = 1, n do
 		local slot = rootFrame.vtSlots[i]
@@ -279,13 +216,9 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		end
 		slot:Show()
 
-		SetupSlotOverlays(slot, db)
-
-		-- durationAnchor: let Blizzard manage the timer text positioned at the
-		-- centre of the slot.  This works for ALL private aura types (harmful debuffs
-		-- like Sated AND helpful externals like BoP) because Blizzard reads its own
-		-- internal private-aura data, not our GetAuraDataByIndex HARMFUL query.
-		local showTimer = db.showCountdownNumbers ~= false
+		-- durationAnchor: Blizzard manages the timer text at the centre of the slot.
+		-- Works for ALL private aura types (harmful debuffs AND helpful externals)
+		-- because Blizzard reads its own internal private-aura data.
 		local durationAnchorData = showTimer and {
 			relativeTo = slot,
 			point = "CENTER",
@@ -300,11 +233,11 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			parent = slot,
 			showCountdownFrame = db.showCountdownFrame ~= false,
 			-- Always true: passing false breaks icon display in WoW 12.x.
-			-- The in-ring countdown numbers are hidden post-creation by HideBlizzardSlotNumbers.
+			-- Countdown numbers are hidden post-creation via HideSlotNumbers below.
 			showCountdownNumbers = true,
 			durationAnchor = durationAnchorData,
 			iconInfo = {
-				borderScale = -10000,
+				borderScale = borderScale,
 				iconWidth = sz,
 				iconHeight = sz,
 				iconAnchor = {
@@ -317,83 +250,23 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			},
 		})
 		if ok and id then ids[#ids + 1] = id end
-		HideBlizzardSlotNumbers(slot)
+
+		if not showTimer then HideSlotNumbers(slot) end
 		if showTimer then ApplyTimerFont(slot, db) end
 		prev = slot
 	end
+
 	-- Deferred re-apply: Blizzard may reset countdown/font state during the same frame.
 	local capturedSlots = rootFrame.vtSlots
 	local capturedDb = db
 	C_Timer.After(0, function()
 		if capturedSlots then
 			for _, s in ipairs(capturedSlots) do
-				HideBlizzardSlotNumbers(s)
-				if capturedDb and capturedDb.showCountdownNumbers ~= false then ApplyTimerFont(s, capturedDb) end
+				if not showTimer then HideSlotNumbers(s) end
+				if showTimer and capturedDb then ApplyTimerFont(s, capturedDb) end
 			end
 		end
 	end)
-end
-
-----------------------------------------------------------------
--- Slot overlays: dispel icon, stacks text, timer text
-----------------------------------------------------------------
--- Reads the aura at slot index `idx` for the given unit and updates dispel/stacks/timer
--- overlays directly — one GetAuraDataByIndex call per slot, correctly aligned with the
--- auraIndex used when the private-aura anchor was registered.
-local function UpdateSlotOverlays(rootFrame, unit, db)
-	if not (rootFrame and rootFrame.vtSlots) then return end
-	if not GetAuraDataByIndex then return end
-
-	for idx, slot in ipairs(rootFrame.vtSlots) do
-		local ok, aura = pcall(GetAuraDataByIndex, unit, idx, "HARMFUL")
-		local a = ok and aura or nil
-
-		-- Hide the entire slot (including the Blizzard private-aura anchor child) if the
-		-- aura is in the filter list (e.g. Sated/Exhaustion from Bloodlust).
-		-- This covers the in-combat case where BuildSlots cannot be re-run.
-		local isFiltered = a
-			and a.spellId
-			and not (issecretvalue and issecretvalue(a.spellId)) -- luacheck: ignore 113
-			and PRIVATE_AURA_FILTER[a.spellId]
-		if isFiltered then
-			slot:Hide()
-			if slot.vtDispelIcon then slot.vtDispelIcon:Hide() end
-			if slot.vtStacksText then slot.vtStacksText:Hide() end
-		else
-			slot:Show()
-
-			-- Dispel icon
-			if slot.vtDispelIcon then
-				local color
-				if a and a.dispelName ~= nil then
-					local isSecret = issecretvalue and issecretvalue(a.dispelName) -- luacheck: ignore 113
-					if not isSecret then color = DISPEL_COLOR[a.dispelName] end
-				end
-				if color then
-					slot.vtDispelIcon:SetTexture(E.media.blankTex)
-					slot.vtDispelIcon:SetVertexColor(color[1], color[2], color[3], 0.9)
-					slot.vtDispelIcon:Show()
-				else
-					slot.vtDispelIcon:Hide()
-				end
-			end
-
-			-- Stacks text
-			if slot.vtStacksText then
-				local stacks = 0
-				if a and a.applications ~= nil then
-					local appsOk = not (issecretvalue and issecretvalue(a.applications)) -- luacheck: ignore 113
-					if appsOk then stacks = a.applications end
-				end
-				if stacks > 1 then
-					slot.vtStacksText:SetText(stacks)
-					slot.vtStacksText:Show()
-				else
-					slot.vtStacksText:Hide()
-				end
-			end
-		end
-	end
 end
 
 ----------------------------------------------------------------
@@ -404,7 +277,6 @@ local function RefreshPlayer()
 	if not db or not playerFrame then return end
 	if db.enabled then
 		BuildSlots(playerFrame, "player", db, playerAnchorIDs)
-		UpdateSlotOverlays(playerFrame, "player", db)
 		SuppressElvUIAnchors()
 		playerFrame:Show()
 		if playerFrame.mover then E:EnableMover(playerFrame.mover.name) end
@@ -459,7 +331,6 @@ local function RefreshTank()
 			tankAnchorIDsList[i] = {}
 			currentTankUnits[i] = unit
 			BuildSlots(rf, unit, db, tankAnchorIDsList[i])
-			UpdateSlotOverlays(rf, unit, db)
 			rf:Show()
 		end
 
@@ -495,20 +366,9 @@ local function SafeRefreshAll()
 	if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
 end
 
--- Named event body — avoids the closure allocation that pcall(function()…end) creates.
--- UNIT_AURA fires for every unit every time any aura changes; the closure overhead adds up.
-local function OnEventBody(event, unit)
+local function OnEventBody(event)
 	if event == "PLAYER_REGEN_ENABLED" then
 		if pendingRefresh then SafeRefreshAll() end
-	elseif event == "UNIT_AURA" then
-		local pdb = GetPlayerDB()
-		if pdb and pdb.enabled and unit == "player" then UpdateSlotOverlays(playerFrame, "player", pdb) end
-		local tdb = GetTankDB()
-		if tdb and tdb.enabled then
-			for i, tankUnit in ipairs(currentTankUnits) do
-				if unit == tankUnit then UpdateSlotOverlays(tankRowFrames[i], tankUnit, tdb) end
-			end
-		end
 	else
 		RefreshTank()
 	end
@@ -540,14 +400,13 @@ VT:RegisterSubModule({
 			end)
 		end
 
-		-- Roster + aura events
+		-- Roster events
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:RegisterEvent("PLAYER_ROLES_ASSIGNED")
-		ef:RegisterEvent("UNIT_AURA")
 		ef:RegisterEvent("PLAYER_REGEN_ENABLED")
-		ef:SetScript("OnEvent", function(_, event, unit)
-			local ok, err = pcall(OnEventBody, event, unit)
+		ef:SetScript("OnEvent", function(_, event)
+			local ok, err = pcall(OnEventBody, event)
 			if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
 		end)
 
@@ -681,91 +540,11 @@ VT:RegisterSubModule({
 							refreshFn()
 						end,
 					},
-					dispelIconSize = {
+					timerFontSize = {
 						order = 8,
 						type = "range",
-						name = "Dispel Icon Size",
-						desc = "Size of the dispel type indicator shown in the corner of each icon.",
-						min = 6,
-						max = 32,
-						step = 0.1,
-						get = function()
-							local d = getDbFn()
-							return d and d.dispelIconSize or 14
-						end,
-						set = function(_, v)
-							local d = getDbFn()
-							if d then d.dispelIconSize = v end
-							refreshFn()
-						end,
-					},
-					dispelIconPoint = {
-						order = 9,
-						type = "select",
-						name = "Dispel Icon Corner",
-						desc = "Which corner of the icon the dispel indicator appears on.",
-						values = {
-							TOPRIGHT = "Top Right",
-							TOPLEFT = "Top Left",
-							BOTTOMRIGHT = "Bottom Right",
-							BOTTOMLEFT = "Bottom Left",
-						},
-						get = function()
-							local d = getDbFn()
-							return d and d.dispelIconPoint or "TOPRIGHT"
-						end,
-						set = function(_, v)
-							local d = getDbFn()
-							if d then d.dispelIconPoint = v end
-							refreshFn()
-						end,
-					},
-
-					stacksHeader = { order = 9.5, type = "header", name = "Stacks & Timer" },
-					stacksPoint = {
-						order = 10,
-						type = "select",
-						name = "Stacks Position",
-						desc = "Corner of the icon where the stack count is displayed.",
-						values = {
-							BOTTOMRIGHT = "Bottom Right",
-							BOTTOMLEFT = "Bottom Left",
-							TOPRIGHT = "Top Right",
-							TOPLEFT = "Top Left",
-							CENTER = "Center",
-						},
-						get = function()
-							local d = getDbFn()
-							return d and d.stacksPoint or "BOTTOMRIGHT"
-						end,
-						set = function(_, v)
-							local d = getDbFn()
-							if d then d.stacksPoint = v end
-							refreshFn()
-						end,
-					},
-					stacksFontSize = {
-						order = 11,
-						type = "range",
-						name = "Stacks Font Size",
-						min = 6,
-						max = 32,
-						step = 0.5,
-						get = function()
-							local d = getDbFn()
-							return d and d.stacksFontSize or 12
-						end,
-						set = function(_, v)
-							local d = getDbFn()
-							if d then d.stacksFontSize = v end
-							refreshFn()
-						end,
-					},
-					timerFontSize = {
-						order = 12,
-						type = "range",
 						name = "Timer Font Size",
-						desc = "Font size of the custom countdown timer. Blizzard's built-in timer numbers are disabled so this value fully controls timer text size.",
+						desc = "Font size of the countdown timer text.",
 						min = 6,
 						max = 32,
 						step = 0.5,
