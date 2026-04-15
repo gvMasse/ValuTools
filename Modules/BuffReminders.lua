@@ -1269,7 +1269,6 @@ local iconSlots = {}
 local manaBarFrame
 local manaBar
 local manaText
-local manaBarBg
 local healerUnit
 local manaUpdateTimer
 
@@ -1372,13 +1371,14 @@ end
 ----------------------------------------------------------------
 -- Layout
 ----------------------------------------------------------------
-local function LayoutVisible(slots)
+local function LayoutVisible(slots, extraOY)
 	local db = GetDB()
 	if not db or not anchorFrame then return end
 	local sz = db.iconSize or 36
 	local sp = db.iconSpacing or 4
 	local dir = db.growDirection or "RIGHT"
 	local fn = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
+	local oYBase = extraOY or 0
 	local idx = 0
 	-- BR slot always first: rightmost when growing left, start of strip in all directions.
 	-- When BR is hidden this pass is a no-op and regular icons fill from index 1 with no gap.
@@ -1388,7 +1388,7 @@ local function LayoutVisible(slots)
 			slot.frame:SetSize(sz, sz)
 			local ox, oy = fn(sz, sp, idx)
 			slot.frame:ClearAllPoints()
-			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy)
+			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy + oYBase)
 		end
 	end
 	-- Regular buff slots positioned after BR
@@ -1398,7 +1398,7 @@ local function LayoutVisible(slots)
 			slot.frame:SetSize(sz, sz)
 			local ox, oy = fn(sz, sp, idx)
 			slot.frame:ClearAllPoints()
-			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy)
+			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy + oYBase)
 		end
 	end
 end
@@ -1427,13 +1427,16 @@ local function PositionManaBar()
 	-- Growing LEFT: first icon is rightmost → bar right = anchor center + half
 	-- Growing RIGHT: first icon is leftmost → bar left = anchor center - half
 	-- Growing UP/DOWN: center the bar horizontally
+	-- ABOVE: bar bottom aligns with the original icon-strip top edge (anchorFrame.Y + half).
+	-- Icons are shifted down by barH+gap in LayoutVisible so the gap is preserved.
+	-- BELOW: bar top sits gap pixels below the icon-strip bottom edge.
 	if pos == "ABOVE" then
 		if dir == "LEFT" then
-			manaBarFrame:SetPoint("BOTTOMRIGHT", anchorFrame, "CENTER", half, half + gap)
+			manaBarFrame:SetPoint("BOTTOMRIGHT", anchorFrame, "CENTER", half, half - barH)
 		elseif dir == "RIGHT" then
-			manaBarFrame:SetPoint("BOTTOMLEFT", anchorFrame, "CENTER", -half, half + gap)
+			manaBarFrame:SetPoint("BOTTOMLEFT", anchorFrame, "CENTER", -half, half - barH)
 		else
-			manaBarFrame:SetPoint("BOTTOM", anchorFrame, "CENTER", 0, half + gap)
+			manaBarFrame:SetPoint("BOTTOM", anchorFrame, "CENTER", 0, half - barH)
 		end
 	else
 		if dir == "LEFT" then
@@ -1481,8 +1484,8 @@ local function UpdateManaBar()
 		return
 	end
 
-	-- Background alpha
-	if manaBarBg then manaBarBg:SetColorTexture(0, 0, 0, mdb.bgAlpha or 0.5) end
+	-- Background via backdrop (BackdropTemplate frame)
+	manaBarFrame:SetBackdropColor(0, 0, 0, mdb.bgAlpha or 0.5)
 
 	-- Bar fill — Blizzard C calls accept tainted values
 	if manaBar then
@@ -1492,15 +1495,17 @@ local function UpdateManaBar()
 		manaBar:SetValue(power or 0)
 	end
 
-	-- Text: UnitPowerPercent is a Blizzard C fn and returns a plain float even from
-	-- our addon's tainted context. Returns 0.0–1.0 in WoW 12.x; multiply by 100.
+	-- Text: avoid Lua arithmetic operators (throw on tainted numbers).
+	-- UnitPowerPercent with ScaleTo100 returns 0–100 via Blizzard C.
+	-- string.format is a C call — propagates taint silently, never throws.
+	-- SetText is a Blizzard C call — accepts tainted strings fine.
 	if manaText then
 		if mdb.showText ~= false then
 			local tc = mdb.textColor
 			manaText:SetTextColor(tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0)
 			manaText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", mdb.textSize or 11, "OUTLINE")
-			local pctFrac = UnitPowerPercent(unit, 0)
-			if pctFrac ~= nil and not issecretvalue(pctFrac) then manaText:SetText(tostring(math.floor(pctFrac * 100 + 0.5))) end
+			local pct100 = UnitPowerPercent(unit, 0, false, CurveConstants.ScaleTo100)
+			if pct100 ~= nil then manaText:SetText(string.format("%.0f", pct100)) end
 			manaText:Show()
 		else
 			manaText:Hide()
@@ -1624,9 +1629,17 @@ local function UpdateAllIcons()
 		end
 	end
 
-	LayoutVisible(iconSlots)
-	if not anyVisible then anchorFrame:Hide() end
+	-- Update mana bar first so IsShown() is accurate for the icon offset below.
 	UpdateManaBar()
+
+	-- When bar is ABOVE and visible, shift the icon strip down by barH+gap so the
+	-- combined widget sits coherently under the mover anchor.
+	local extraOY = 0
+	local mdb = GetHealerManaDB()
+	if mdb and manaBarFrame and manaBarFrame:IsShown() and (mdb.position or "ABOVE") == "ABOVE" then extraOY = -((mdb.barHeight or 8) + (mdb.barGap or 4)) end
+
+	LayoutVisible(iconSlots, extraOY)
+	if not anyVisible then anchorFrame:Hide() end
 end
 
 ----------------------------------------------------------------
@@ -1668,15 +1681,20 @@ VT:RegisterSubModule({
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover", "ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		-- Healer mana bar
-		manaBarFrame = CreateFrame("Frame", "VT_HealerManaBar", E.UIParent)
+		manaBarFrame = CreateFrame("Frame", "VT_HealerManaBar", E.UIParent, "BackdropTemplate")
 		manaBarFrame:Hide()
-
-		manaBarBg = manaBarFrame:CreateTexture(nil, "BACKGROUND")
-		manaBarBg:SetAllPoints()
-		manaBarBg:SetColorTexture(0, 0, 0, 0.5)
+		manaBarFrame:SetBackdrop({
+			bgFile = E.media.blankTex,
+			edgeFile = E.media.blankTex,
+			edgeSize = 1,
+			insets = { left = 0, right = 0, top = 0, bottom = 0 },
+		})
+		manaBarFrame:SetBackdropColor(0, 0, 0, 0.7)
+		manaBarFrame:SetBackdropBorderColor(0, 0, 0, 1)
 
 		manaBar = CreateFrame("StatusBar", nil, manaBarFrame)
-		manaBar:SetAllPoints()
+		manaBar:SetPoint("TOPLEFT", manaBarFrame, "TOPLEFT", 1, -1)
+		manaBar:SetPoint("BOTTOMRIGHT", manaBarFrame, "BOTTOMRIGHT", -1, 1)
 		manaBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
 		manaBar:SetStatusBarColor(0.0, 0.44, 0.87, 1.0)
 		manaBar:SetMinMaxValues(0, 100)
