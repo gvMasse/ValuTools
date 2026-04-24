@@ -19,6 +19,7 @@ local ICON_DEFAULTS = {
 	ctOffsetY = 1,
 	useCustomSpacing = false,
 	iconSpacing = 2,
+	growDirection = "CENTER_H",
 }
 
 -- Per-viewer bar settings template
@@ -116,51 +117,29 @@ end
 local viewerAnchors = {} -- [defName] = anchor frame
 local extDefAnchor = nil -- mover anchor for ExternalDefensivesFrame
 local extDefHooked = false -- whether we've already hooked ExternalDefensivesFrame
-local extDefSkinned = {} -- buttons that have been skinned (for timer ticker)
-local extDefButtonInfo = {} -- button → expiration time (set by Update hook)
-
--- Format remaining seconds as "M:SS" (>= 60 s) or "SS" (< 60 s).
-local function FormatExtDefTimer(remaining)
-	if remaining <= 0 then return "" end
-	local r = math.floor(remaining + 0.5)
-	if r >= 60 then return string.format("%d:%02d", math.floor(r / 60), r % 60) end
-	return tostring(math.max(1, r))
-end
-
--- Update custom timer FontStrings on all skinned external defensive buttons.
--- Expiration times are captured by the button.Update hook into extDefButtonInfo.
-local function UpdateExtDefTimers()
-	if not IsEnabled() then return end
-	for i = 1, #extDefSkinned do
-		local button = extDefSkinned[i]
-		if button and button.vtTimer then
-			local text = ""
-			if button:IsShown() then
-				local exp = extDefButtonInfo[button]
-				if exp and type(exp) == "number" and exp > 0 then
-					local remaining = exp - GetTime()
-					if remaining > 0 then text = FormatExtDefTimer(remaining) end
-				end
+-- Style the native countdown timer FontStrings inside a CooldownFrameTemplate.
+-- WoW creates these FontStrings lazily on first SetCooldown, so this must be called
+-- from the button Update hook (not just at SkinExternalDef time).
+local function StyleExtDefCdText(cd)
+	if not cd then return end
+	local db = GetViewerDB("externalBars")
+	if not db then return end
+	local font = VT_FONT or "Fonts\\FRIZQT__.TTF"
+	local timerSz = db.timerFontSize or 11
+	local timerColor = db.timerFontColor
+	local timerAnchor = db.timerAnchor or "CENTER"
+	local timerOffX = db.timerOffsetX or 0
+	local timerOffY = db.timerOffsetY or 0
+	for i = 1, cd:GetNumRegions() do
+		local region = select(i, cd:GetRegions())
+		if region and region.IsObjectType and region:IsObjectType("FontString") then
+			region:SetFont(font, timerSz, "OUTLINE")
+			if timerColor then
+				region:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1)
 			end
-			button.vtTimer:SetText(text)
+			region:ClearAllPoints()
+			region:SetPoint(timerAnchor, cd, timerAnchor, timerOffX, timerOffY)
 		end
-	end
-end
-
--- Ticker started lazily when the first external defensive button is skinned.
-local extDefTimerStarted = false
-local function EnsureExtDefTicker()
-	if extDefTimerStarted then return end
-	extDefTimerStarted = true
-	do
-		local elapsed = 0
-		local tickFrame = CreateFrame("Frame")
-		tickFrame:SetScript("OnUpdate", function(_, dt)
-			elapsed = elapsed + dt
-			if elapsed < 0.1 then return end
-			elapsed = 0
-			UpdateExtDefTimers()
-		end)
 	end
 end
 
@@ -421,49 +400,44 @@ local function SkinExternalDef()
 				button.vtDurationHooked = true
 			end
 
-			-- Hook button.Update once to capture aura data for our timer ticker.
-			-- ExternalAuraAnchorMixin.Update(buttonInfo) carries the auraInstanceID;
-			-- we call GetAuraDuration to compute an expiration time and cache it.
+			-- CooldownFrameTemplate drives the swipe animation and native countdown timer.
+			-- SetCooldownFromDurationObject is the only reliable way to feed AuraDuration data.
+			-- noCooldownCount = true suppresses OmniCC/CooldownCount from adding extra text.
+			if not button.vtCooldown then
+				local cd = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
+				cd:SetAllPoints(button)
+				cd:SetDrawEdge(false)
+				cd:SetDrawBling(false)
+				cd:SetReverse(true)
+				cd:SetSwipeColor(0, 0, 0, 0.8)
+				cd:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
+				cd.noCooldownCount = true
+				button.vtCooldown = cd
+			end
+			-- Style timer text now; may be a no-op if WoW has not yet lazily created the FontStrings.
+			StyleExtDefCdText(button.vtCooldown)
+
+			-- Hook button.Update to drive vtCooldown and re-style the timer text.
+			-- WoW creates the countdown FontStrings lazily on first SetCooldown, so
+			-- StyleExtDefCdText must run here (not just at SkinExternalDef time).
 			if not button.vtUpdateHooked then
-				local btn = button
 				hooksecurefunc(button, "Update", function(self, buttonInfo)
 					if self.Duration then self.Duration:Hide() end
-					if buttonInfo and buttonInfo.auraInstanceID and C_UnitAuras and C_UnitAuras.GetAuraDuration then
-						local ok, dur = pcall(C_UnitAuras.GetAuraDuration, "player", buttonInfo.auraInstanceID)
-						if ok and dur and dur.startTime and dur.duration then
-							extDefButtonInfo[btn] = dur.startTime + dur.duration
+					if self.vtCooldown then
+						if buttonInfo and buttonInfo.auraInstanceID and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+							local dur = C_UnitAuras.GetAuraDuration("player", buttonInfo.auraInstanceID)
+							if dur then
+								self.vtCooldown:SetCooldownFromDurationObject(dur)
+							else
+								self.vtCooldown:Clear()
+							end
 						else
-							extDefButtonInfo[btn] = nil
+							self.vtCooldown:Clear()
 						end
-					else
-						extDefButtonInfo[btn] = nil
+						StyleExtDefCdText(self.vtCooldown)
 					end
 				end)
 				button.vtUpdateHooked = true
-			end
-
-			-- Create our custom timer FontString the first time; re-style on subsequent calls.
-			if not button.vtTimer then
-				local fs = button:CreateFontString(nil, "OVERLAY")
-				fs:SetFont(font, timerSz, "OUTLINE")
-				if timerColor then fs:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1) end
-				fs:SetPoint(timerAnchor, button, timerAnchor, timerOffX, timerOffY)
-				button.vtTimer = fs
-				-- Register for ticker updates
-				local found = false
-				for _, b in ipairs(extDefSkinned) do
-					if b == button then
-						found = true
-						break
-					end
-				end
-				if not found then extDefSkinned[#extDefSkinned + 1] = button end
-				EnsureExtDefTicker()
-			else
-				button.vtTimer:SetFont(font, timerSz, "OUTLINE")
-				if timerColor then button.vtTimer:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1) end
-				button.vtTimer:ClearAllPoints()
-				button.vtTimer:SetPoint(timerAnchor, button, timerAnchor, timerOffX, timerOffY)
 			end
 		end
 	end
@@ -603,99 +577,129 @@ local function StyleAllTexts()
 end
 
 ----------------------------------------------------------------
--- Centering — wrapped rows (Essential / Utility)
+-- Unified icon layout — handles all icon viewers with growth direction.
+-- growDirection values: "DOWN", "UP", "RIGHT", "LEFT", "CENTER_H", "CENTER_V"
+-- Icons are positioned relative to the viewer's mover anchor when one exists,
+-- otherwise relative to the viewer frame itself.
 ----------------------------------------------------------------
-local function CenterWrappedRows(def)
+local BUFF_THROTTLE = 0.2
+local buffNextUpdate = 0
+local vtVisibleIcons = {}
+
+local function LayoutIconViewer(def)
 	if not IsEnabled() then return end
+
 	local db = GetViewerDB(def.dbKey)
 	local viewer = _G[def.name]
 	if not viewer then return end
 
-	local iconLimit = viewer.iconLimit
-	if not iconLimit or iconLimit <= 0 then return end
-
-	local visible = {}
-	for _, child in ipairs({ viewer:GetChildren() }) do
-		if child and child:IsShown() and child.layoutIndex then visible[#visible + 1] = child end
+	-- Throttle the buffIcon viewer which is called from OnUpdate.
+	if def.dbKey == "buffIcon" then
+		local now = GetTime() -- luacheck: ignore 113
+		if now < buffNextUpdate then return end
+		buffNextUpdate = now + BUFF_THROTTLE
 	end
-	table.sort(visible, function(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end)
 
-	local count = #visible
-	if count == 0 then return end
+	local growDir = (db and db.growDirection) or "CENTER_H"
+	local anchor = viewerAnchors[def.name]
+	local ref = anchor or viewer
 
-	local iconW = visible[1]:GetWidth()
-	local iconH = visible[1]:GetHeight()
-	local xPad = (db and db.useCustomSpacing and db.iconSpacing) or viewer.childXPadding or 0
-	local yPad = (db and db.useCustomSpacing and db.iconSpacing) or viewer.childYPadding or 0
-	local rowH = math.max(iconH, iconW) + yPad
-
-	local basePoint, _, _, _, baseY = visible[1]:GetPoint(1)
-	if not basePoint or not baseY then return end
-	local anchor = basePoint:find("BOTTOM") and "BOTTOM" or "TOP"
-	local yDir = (anchor == "BOTTOM") and 1 or -1
-
-	local rowCount = math.ceil(count / iconLimit)
-	for rowIdx = 1, rowCount do
-		local rowStart = (rowIdx - 1) * iconLimit + 1
-		local rowEnd = math.min(rowStart + iconLimit - 1, count)
-		local rowIcons = rowEnd - rowStart + 1
-		local rowWidth = rowIcons * iconW + (rowIcons - 1) * xPad
-		local startX = math.floor(-rowWidth / 2 + iconW / 2)
-		local rowY = baseY + yDir * (rowIdx - 1) * rowH
-		for idx = rowStart, rowEnd do
-			local frame = visible[idx]
-			frame:ClearAllPoints()
-			frame:SetPoint(anchor, viewer, anchor, startX + (idx - rowStart) * (iconW + xPad), rowY)
+	wipe(vtVisibleIcons)
+	for _, child in ipairs({ viewer:GetChildren() }) do
+		if child and child:IsShown() and (child.Icon or child.layoutIndex) then
+			vtVisibleIcons[#vtVisibleIcons + 1] = child
 		end
 	end
-end
+	table.sort(vtVisibleIcons, function(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end)
 
-----------------------------------------------------------------
--- Centering — buff icon viewer (single row or column)
-----------------------------------------------------------------
-local BUFF_THROTTLE = 0.2 -- 5Hz is more than enough for icon centering
-local buffNextUpdate = 0
-local vtVisibleBuff = {} -- reused each call to avoid per-update heap allocations
-
-local function CenterBuffs()
-	if not IsEnabled() then return end
-	local now = GetTime()
-	if now < buffNextUpdate then return end
-	buffNextUpdate = now + BUFF_THROTTLE
-
-	local db = GetViewerDB("buffIcon")
-	local viewer = _G["BuffIconCooldownViewer"]
-	if not viewer then return end
-
-	wipe(vtVisibleBuff)
-	for _, child in ipairs({ viewer:GetChildren() }) do
-		if child and child:IsShown() and child.Icon then vtVisibleBuff[#vtVisibleBuff + 1] = child end
-	end
-	local visible = vtVisibleBuff
-	table.sort(visible, function(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end)
-
-	local count = #visible
+	local count = #vtVisibleIcons
 	if count == 0 then return end
 
-	local iconW = visible[1]:GetWidth()
-	local iconH = visible[1]:GetHeight()
+	local iconW = vtVisibleIcons[1]:GetWidth()
+	local iconH = vtVisibleIcons[1]:GetHeight()
+	if iconW <= 0 or iconH <= 0 then return end
+
 	local customSp = db and db.useCustomSpacing and db.iconSpacing
+	local xPad = customSp or viewer.childXPadding or 0
+	local yPad = customSp or viewer.childYPadding or 0
+	local iconLimit = (viewer.iconLimit and viewer.iconLimit > 0) and viewer.iconLimit or math.max(count, 1)
 
-	if viewer.isHorizontal then
-		local xPad = customSp or viewer.childXPadding or 0
-		local totalW = count * iconW + (count - 1) * xPad
-		local startX = math.floor(-totalW / 2 + iconW / 2)
-		for i, frame in ipairs(visible) do
+	if growDir == "DOWN" then
+		for i, frame in ipairs(vtVisibleIcons) do
+			local row = math.floor((i - 1) / iconLimit)
+			local col = (i - 1) % iconLimit
 			frame:ClearAllPoints()
-			frame:SetPoint("CENTER", viewer, "CENTER", startX + (i - 1) * (iconW + xPad), 0)
+			frame:SetPoint("TOPLEFT", ref, "TOPLEFT", col * (iconW + xPad), -row * (iconH + yPad))
 		end
-	else
-		local yPad = customSp or viewer.childYPadding or 0
+
+	elseif growDir == "UP" then
+		for i, frame in ipairs(vtVisibleIcons) do
+			local row = math.floor((i - 1) / iconLimit)
+			local col = (i - 1) % iconLimit
+			frame:ClearAllPoints()
+			frame:SetPoint("BOTTOMLEFT", ref, "BOTTOMLEFT", col * (iconW + xPad), row * (iconH + yPad))
+		end
+
+	elseif growDir == "RIGHT" then
+		for i, frame in ipairs(vtVisibleIcons) do
+			frame:ClearAllPoints()
+			frame:SetPoint("LEFT", ref, "LEFT", (i - 1) * (iconW + xPad), 0)
+		end
+
+	elseif growDir == "LEFT" then
+		for i, frame in ipairs(vtVisibleIcons) do
+			frame:ClearAllPoints()
+			frame:SetPoint("RIGHT", ref, "RIGHT", -(i - 1) * (iconW + xPad), 0)
+		end
+
+	elseif growDir == "CENTER_V" then
 		local totalH = count * iconH + (count - 1) * yPad
 		local startY = math.floor(totalH / 2 - iconH / 2)
-		for i, frame in ipairs(visible) do
+		for i, frame in ipairs(vtVisibleIcons) do
 			frame:ClearAllPoints()
-			frame:SetPoint("CENTER", viewer, "CENTER", 0, startY - (i - 1) * (iconH + yPad))
+			frame:SetPoint("CENTER", ref, "CENTER", 0, startY - (i - 1) * (iconH + yPad))
+		end
+
+	else -- CENTER_H (default)
+		if def.dbKey == "buffIcon" then
+			-- BuffIcon: single row or column, centered, respecting Blizzard's isHorizontal flag.
+			if viewer.isHorizontal then
+				local totalW = count * iconW + (count - 1) * xPad
+				local startX = math.floor(-totalW / 2 + iconW / 2)
+				for i, frame in ipairs(vtVisibleIcons) do
+					frame:ClearAllPoints()
+					frame:SetPoint("CENTER", viewer, "CENTER", startX + (i - 1) * (iconW + xPad), 0)
+				end
+			else
+				local totalH = count * iconH + (count - 1) * yPad
+				local startY = math.floor(totalH / 2 - iconH / 2)
+				for i, frame in ipairs(vtVisibleIcons) do
+					frame:ClearAllPoints()
+					frame:SetPoint("CENTER", viewer, "CENTER", 0, startY - (i - 1) * (iconH + yPad))
+				end
+			end
+		else
+			-- Essential / Utility: wrapped rows, each row centered, preserving Blizzard's Y anchor.
+			if iconLimit <= 0 then return end
+			local rowH = math.max(iconH, iconW) + yPad
+			local basePoint, _, _, _, baseY = vtVisibleIcons[1]:GetPoint(1)
+			if not basePoint or not baseY then return end
+			local vAnchor = basePoint:find("BOTTOM") and "BOTTOM" or "TOP"
+			local yDir = (vAnchor == "BOTTOM") and 1 or -1
+			local rowCount = math.ceil(count / iconLimit)
+			for rowIdx = 1, rowCount do
+				local rowStart = (rowIdx - 1) * iconLimit + 1
+				local rowEnd = math.min(rowStart + iconLimit - 1, count)
+				local rowIcons = rowEnd - rowStart + 1
+				local rowWidth = rowIcons * iconW + (rowIcons - 1) * xPad
+				local startX = math.floor(-rowWidth / 2 + iconW / 2)
+				local rowY = baseY + yDir * (rowIdx - 1) * rowH
+				for idx = rowStart, rowEnd do
+					local frame = vtVisibleIcons[idx]
+					frame:ClearAllPoints()
+					frame:SetPoint(vAnchor, viewer, vAnchor, startX + (idx - rowStart) * (iconW + xPad), rowY)
+				end
+			end
 		end
 	end
 end
@@ -703,8 +707,10 @@ end
 local buffUpdateFrame = CreateFrame("Frame")
 
 local function SetBuffOnUpdate(enabled)
+	-- VIEWER_DEFS[3] = buffIcon viewer
+	local buffDef = VIEWER_DEFS[3]
 	if enabled then
-		buffUpdateFrame:SetScript("OnUpdate", CenterBuffs)
+		buffUpdateFrame:SetScript("OnUpdate", function() LayoutIconViewer(buffDef) end)
 	else
 		buffUpdateFrame:SetScript("OnUpdate", nil)
 	end
@@ -734,7 +740,7 @@ local function RefreshAll()
 			end
 			SkinViewer(def)
 			StyleAllTexts()
-			CenterWrappedRows(def)
+			LayoutIconViewer(def)
 		end
 	end
 	SkinBarViewer()
@@ -798,7 +804,7 @@ local function MakeIconViewerGroup(def, order)
 					if IsEnabled() then
 						SkinViewer(def)
 						if IsEnabled() then RefreshAll() end
-						CenterWrappedRows(def)
+						LayoutIconViewer(def)
 						ApplyViewerAnchoring()
 					end
 				end,
@@ -987,6 +993,33 @@ local function MakeIconViewerGroup(def, order)
 					if IsEnabled() then RefreshAll() end
 				end,
 			},
+			-- ── Growth direction ────────────────────────────────────────
+			layoutHeader = { order = 50, type = "header", name = "Layout" },
+			growDirection = {
+				order = 51,
+				type = "select",
+				name = "Grow Direction",
+				desc = "Direction icons grow from the mover anchor.\n"
+					.. "Move the anchor with /moveui to set where the first icon appears.",
+				disabled = isDisabled,
+				values = {
+					DOWN     = "Grow Down",
+					UP       = "Grow Up",
+					RIGHT    = "Grow Right",
+					LEFT     = "Grow Left",
+					CENTER_H = "Centered (Horizontal)",
+					CENTER_V = "Centered (Vertical)",
+				},
+				get = function()
+					local d = vdb()
+					return (d and d.growDirection) or "CENTER_H"
+				end,
+				set = function(_, v)
+					local d = vdb()
+					if d then d.growDirection = v end
+					if IsEnabled() then RefreshAll() end
+				end,
+			},
 		},
 	}
 end
@@ -1164,16 +1197,15 @@ local function MakeBarViewerGroup(order)
 			moverCorner = {
 				order = 16,
 				type = "select",
-				name = "Anchor Corner",
-				desc = "Which corner of the Tracked Bars viewer the mover attaches to.\n"
-					.. "BOTTOMLEFT/BOTTOMRIGHT = bars grow upward (first bar at bottom).\n"
-					.. "TOPLEFT/TOPRIGHT = bars grow downward (first bar at top).",
+				name = "Grow Direction",
+				desc = "Direction bars grow from the mover anchor.\n"
+					.. "Move the anchor with /moveui to set where the first bar appears.",
 				disabled = isDisabled,
 				values = {
-					TOPLEFT = "Top Left",
-					TOPRIGHT = "Top Right",
-					BOTTOMLEFT = "Bottom Left",
-					BOTTOMRIGHT = "Bottom Right",
+					BOTTOMLEFT  = "Grow Up",
+					BOTTOMRIGHT = "Grow Up (right-aligned)",
+					TOPLEFT     = "Grow Down",
+					TOPRIGHT    = "Grow Down (right-aligned)",
 				},
 				get = function()
 					local d = vdb()
@@ -1450,7 +1482,7 @@ VT:RegisterSubModule({
 							C_Timer.After(0, function()
 								SkinViewer(capDef)
 								if IsEnabled() then RefreshAll() end
-								CenterWrappedRows(capDef)
+								LayoutIconViewer(capDef)
 								ApplyViewerAnchoring()
 							end)
 						end)
