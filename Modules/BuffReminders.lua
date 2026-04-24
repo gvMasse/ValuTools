@@ -5,7 +5,6 @@ local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local UnitIsConnected = UnitIsConnected -- luacheck: ignore 113
-local UnitIsVisible = UnitIsVisible -- luacheck: ignore 113
 local IsInRaid = IsInRaid
 local IsSpellKnown = IsSpellKnown
 local IsPlayerSpell = IsPlayerSpell
@@ -15,6 +14,7 @@ local GetSpecializationInfo = GetSpecializationInfo
 local GetWeaponEnchantInfo = GetWeaponEnchantInfo
 local GetItemCount = GetItemCount
 local UnitLevel = UnitLevel
+local UnitPosition = UnitPosition -- luacheck: ignore 113
 
 ----------------------------------------------------------------
 -- Pre-BUFF_DEFS helpers (referenced in customCheck closures)
@@ -327,7 +327,9 @@ local BUFF_DEFS = {
 		customCheck = function()
 			if not IsSpellKnown(29893) then return nil end
 			local ok, info = pcall(C_Spell.GetSpellCooldown, 29893)
-			return ok and info and info.duration == 0
+			if not ok or not info then return nil end
+			local cmpOk, ready = pcall(function() return info.duration == 0 end)
+			return cmpOk and ready
 		end,
 	},
 	-- Paladin Rites: enchant OR buff active = satisfied
@@ -481,7 +483,8 @@ local BUFF_DEFS = {
 			if not UnitExists("pet") then return nil end -- nil = no pet, let warlockDemon handle it
 			local ok, name = pcall(UnitCreatureFamily, "pet")
 			if not ok or name == nil then return nil end
-			return name ~= "Felguard"
+			local ok2, result = pcall(function() return name ~= "Felguard" end)
+			return ok2 and result or nil
 		end,
 	},
 	-- ── Consumables ───────────────────────────────────────────────────
@@ -812,8 +815,21 @@ local function HasBuff(unit, def)
 	if unit ~= "player" then
 		if inCombat then return true end
 		for _, id in ipairs(buffIDs) do
-			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
-			if ok and data ~= nil then return true end
+			local data = C_UnitAuras.GetUnitAuraBySpellID(unit, id)
+			if data ~= nil then return true end
+		end
+		-- Fallback: scan player-cast auras; pcall only around secret spellId comparison.
+		if C_UnitAuras.GetAuraDataByIndex then
+			local i = 1
+			while true do
+				local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL|PLAYER")
+				if not aura then break end
+				for _, id in ipairs(buffIDs) do
+					local ok, matched = pcall(function() return aura.spellId == id end)
+					if ok and matched then return true end
+				end
+				i = i + 1
+			end
 		end
 		return false
 	end
@@ -975,16 +991,25 @@ local function BuildValidUnitCache()
 	local groupSize = GetNumGroupMembers()
 	if groupSize == 0 then
 		-- Solo
-		currentValidUnits[1] = { unit = "player", class = playerClass }
+		currentValidUnits[1] = { unit = "player", class = playerClass, spec = GetPlayerSpecID() }
 		classMaxLevels[playerClass] = UnitLevel("player")
 		return
 	end
 	for i = 1, groupSize do
 		local unit = inRaid and ("raid" .. i) or (i == 1 and "player" or ("party" .. (i - 1)))
-		if UnitExists(unit) then
+		if UnitExists(unit) and (unit == "player" or (UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitIsVisible(unit) and UnitPhaseReason(unit) == nil)) then
 			local _, cls = UnitClass(unit)
 			if cls then
-				currentValidUnits[#currentValidUnits + 1] = { unit = unit, class = cls }
+				-- Store spec for receiverSpecExclude filtering in CountMissingBuff.
+				-- C_PlayerInfo.GetPlayerSpecializationID works for group members who share spec
+				-- via the group system (automatic in party/raid). Returns 0 if unknown.
+				local spec
+				if unit == "player" then
+					spec = GetPlayerSpecID()
+				else
+					spec = (C_PlayerInfo and C_PlayerInfo.GetPlayerSpecializationID and C_PlayerInfo.GetPlayerSpecializationID(unit)) or 0
+				end
+				currentValidUnits[#currentValidUnits + 1] = { unit = unit, class = cls, spec = spec }
 				local level = UnitLevel(unit)
 				if not classMaxLevels[cls] or level > classMaxLevels[cls] then classMaxLevels[cls] = level end
 			end
@@ -1019,8 +1044,26 @@ local function CountMissingBuff(def, playerOnly)
 	end
 	for _, data in ipairs(currentValidUnits) do
 		if not beneficiaries or beneficiaries[data.class] then
-			local isCheckable = not UnitIsDeadOrGhost(data.unit) and (data.unit == "player" or (UnitIsConnected(data.unit) and UnitIsVisible(data.unit)))
-			if isCheckable and not HasBuff(data.unit, def) then missing = missing + 1 end
+			-- Apply receiverSpecExclude per-unit.
+			-- When spec is unknown (0), be conservative and skip the unit to avoid
+			-- false-positive reminders (e.g. Holy Paladin triggering Battle Shout reminder).
+			local specExcluded = false
+			if def.receiverSpecExclude then
+				if not data.spec or data.spec == 0 then
+					specExcluded = true
+				else
+					for _, s in ipairs(def.receiverSpecExclude) do
+						if s == data.spec then specExcluded = true; break end
+					end
+				end
+			end
+			if not specExcluded then
+				-- Exclude dead units. For live non-player units, check connected status
+				-- (UnitIsConnected is nil-safe: if the API doesn't exist, skip the check).
+				local isCheckable = not UnitIsDeadOrGhost(data.unit)
+					and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
+				if isCheckable and not HasBuff(data.unit, def) then missing = missing + 1 end
+			end
 		end
 	end
 	return missing
@@ -1149,7 +1192,8 @@ local function CheckBuff(def)
 		if not isProvider then return false, false end
 		local anyHas = false
 		for _, data in ipairs(currentValidUnits) do
-			local isCheckable = not UnitIsDeadOrGhost(data.unit) and (data.unit == "player" or (UnitIsConnected(data.unit) and UnitIsVisible(data.unit)))
+			local isCheckable = not UnitIsDeadOrGhost(data.unit)
+				and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
 			if isCheckable and HasBuff(data.unit, def) then
 				anyHas = true
 				break
@@ -1757,6 +1801,8 @@ VT:RegisterSubModule({
 					inReadyCheck = false
 				end
 				UpdateAllIcons()
+				-- Delayed refresh: on zone-in group members may not be loaded yet.
+				if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(3, UpdateAllIcons) end
 			end)
 			if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 		end)

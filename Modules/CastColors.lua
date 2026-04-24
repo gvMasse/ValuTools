@@ -1,52 +1,19 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
--- Pre-localize hot-path APIs (ellesmereUI optimization pattern).
-local EvalColor = C_CurveUtil and C_CurveUtil.EvaluateColorValueFromBoolean
-local GetSpellCDDur = C_Spell and C_Spell.GetSpellCooldownDuration
-local IsKnownOrInBook = C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook -- luacheck: ignore 113
 local UnitCastingInfo = UnitCastingInfo -- luacheck: ignore 431
 local UnitChannelInfo = UnitChannelInfo -- luacheck: ignore 431
--- Duration-object APIs (WoW 11.x+): avoid taint from secret UnitCastingInfo timestamps.
-local UnitCastingDuration = _G.UnitCastingDuration -- luacheck: ignore 113
-local UnitChannelDuration = _G.UnitChannelDuration -- luacheck: ignore 113
 
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.castColors = {
 	enable = false,
-	nameplates = {
-		enable = true,
-		interruptR = 0.70,
-		interruptG = 0.40,
-		interruptB = 0.90,
-		kickReadyR = 0.20,
-		kickReadyG = 0.85,
-		kickReadyB = 0.20,
-		noKickR = 0.50,
-		noKickG = 0.50,
-		noKickB = 0.50,
-	},
-	unitframes = {
-		enable = true,
-		interruptR = 0.70,
-		interruptG = 0.40,
-		interruptB = 0.90,
-		kickReadyR = 0.20,
-		kickReadyG = 0.85,
-		kickReadyB = 0.20,
-		noKickR = 0.50,
-		noKickG = 0.50,
-		noKickB = 0.50,
-	},
-	-- Kick tick: vertical line on cast bar showing where kick comes off CD.
-	-- Visible only when cast is interruptible AND kick is on cooldown.
+	kickDownR = 0.80, kickDownG = 0.10, kickDownB = 0.10,
+	kickComingR = 1.00, kickComingG = 0.55, kickComingB = 0.00,
 	kickTick = {
 		enable = true,
-		r = 1.0,
-		g = 0.8,
-		b = 0.0,
+		r = 1.0, g = 0.8, b = 0.0,
 		width = 2,
 	},
 }
@@ -61,94 +28,73 @@ local function IsEnabled()
 	return db and db.enable
 end
 
+-- Returns (isChannel, startMs, endMs) for the active cast on unit, or nils if no cast.
+local function GetCastTiming(unit)
+	local _, _, _, s, e = UnitCastingInfo(unit)
+	if s and e and e > s then return false, s, e end
+	local _, _, _, s2, e2 = UnitChannelInfo(unit)
+	if s2 and e2 and e2 > s2 then return true, s2, e2 end
+	return nil, nil, nil
+end
+
+local function GetCastRemaining(unit)
+	local _, startMs, endMs = GetCastTiming(unit)
+	if endMs then return (endMs / 1000) - GetTime() end -- luacheck: ignore 113
+	return nil
+end
+
 ----------------------------------------------------------------
--- Kick abilities by class
+-- Kick abilities by class + base cooldowns for event-based tracking.
+-- GetSpellCooldown returns secret values (arithmetic throws even inside pcall),
+-- so we track kick state by recording when the player casts their kick and
+-- decrementing with plain GetTime() arithmetic — no secret values needed.
 ----------------------------------------------------------------
 local KICK_SPELLS = {
 	DEATHKNIGHT = { 47528 },
 	DEMONHUNTER = { 183752 },
-	DRUID = { 38675, 78675, 106839 },
-	EVOKER = { 351338 },
-	HUNTER = { 187707, 147362 },
-	MAGE = { 2139 },
-	MONK = { 116705 },
-	PALADIN = { 96231 }, -- Rebuke only; Avenger's Shield is rotation, not tracked
-	PRIEST = { 15487 },
-	ROGUE = { 1766 },
-	SHAMAN = { 57994 },
-	WARLOCK = { 19647, 89766, 119910, 132409 },
-	WARRIOR = { 6552 },
+	DRUID       = { 38675, 78675, 106839 },
+	EVOKER      = { 351338 },
+	HUNTER      = { 187707, 147362 },
+	MAGE        = { 2139 },
+	MONK        = { 116705 },
+	PALADIN     = { 96231 },
+	PRIEST      = { 15487 },
+	ROGUE       = { 1766 },
+	SHAMAN      = { 57994 },
+	WARLOCK     = { 19647, 89766, 119910, 132409 },
+	WARRIOR     = { 6552 },
+}
+
+-- Approximate base CDs in seconds (without haste). Close enough for the tick indicator.
+local KICK_BASE_CD = {
+	[47528]  = 15, [183752] = 15, [38675]  = 15, [78675]  = 15, [106839] = 15,
+	[351338] = 40, [187707] = 15, [147362] = 24, [2139]   = 24, [116705] = 15,
+	[96231]  = 15, [15487]  = 45, [1766]   = 15, [57994]  = 12,
+	[19647]  = 24, [89766]  = 24, [119910] = 24, [132409] = 24, [6552]   = 15,
 }
 
 local activeKickSpell
+local kickCooldownEndTime = 0  -- 0 = ready; set to GetTime()+CD when kick is cast
 
+-- Returns (isReady, remaining) — all plain GetTime() math, zero secret values.
+local function GetKickState()
+	if not activeKickSpell then return nil, nil end
+	if kickCooldownEndTime == 0 then return true, 0 end
+	local remaining = kickCooldownEndTime - GetTime() -- luacheck: ignore 113
+	if remaining <= 0 then
+		kickCooldownEndTime = 0
+		return true, 0
+	end
+	return false, remaining
+end
+
+-- Set activeKickSpell from the class table. All specs have their class interrupt,
+-- so we don't need to verify via IsSpellKnown (which returns unreliable values in 12.x).
+-- UNIT_SPELLCAST_SUCCEEDED will update to the exact spell ID when they actually kick.
 local function RefreshKickAbility()
 	local playerClass = UnitClassBase("player") -- luacheck: ignore 113
 	local classKicks = KICK_SPELLS[playerClass]
-	activeKickSpell = nil
-	if not classKicks then return end
-	for _, spellID in ipairs(classKicks) do
-		local known = false
-		if IsKnownOrInBook then
-			known = IsKnownOrInBook(spellID)
-			if not known and Enum and Enum.SpellBookSpellBank then known = IsKnownOrInBook(spellID, Enum.SpellBookSpellBank.Pet) end
-		elseif _G.IsSpellKnown then
-			known = _G.IsSpellKnown(spellID)
-		end
-		if known then
-			activeKickSpell = spellID
-			return
-		end
-	end
-end
-
-----------------------------------------------------------------
--- Color computation (taint-safe via EvaluateColorValueFromBoolean)
-----------------------------------------------------------------
--- notInterruptible: secret bool from UnitCastingInfo pos 8 / UnitChannelInfo pos 7.
--- sdb: db.nameplates or db.unitframes sub-table.
--- Returns r, g, b — may be secret floats (safe to pass to SetVertexColor at C level).
-local function ComputeCastColor(notInterruptible, sdb)
-	local nr, ng, nb = sdb.noKickR or 0.50, sdb.noKickG or 0.50, sdb.noKickB or 0.50
-	local ir, ig, ib = sdb.interruptR or 0.70, sdb.interruptG or 0.40, sdb.interruptB or 0.90
-	local kr, kg, kb = sdb.kickReadyR or 0.20, sdb.kickReadyG or 0.85, sdb.kickReadyB or 0.20
-
-	if not EvalColor then return nr, ng, nb end
-
-	local blendR, blendG, blendB = ir, ig, ib
-	if activeKickSpell and GetSpellCDDur then
-		local cdDur = GetSpellCDDur(activeKickSpell)
-		if cdDur and cdDur.IsZero then
-			local kickReady = cdDur:IsZero()
-			blendR = EvalColor(kickReady, kr, ir)
-			blendG = EvalColor(kickReady, kg, ig)
-			blendB = EvalColor(kickReady, kb, ib)
-		end
-	end
-
-	local r = EvalColor(notInterruptible, nr, blendR)
-	local g = EvalColor(notInterruptible, ng, blendG)
-	local b = EvalColor(notInterruptible, nb, blendB)
-	return r, g, b
-end
-
-----------------------------------------------------------------
--- Read notInterruptible + whether currently a channel.
--- Returns notInterruptible (secret bool or nil), isChannel (bool).
--- UnitCastingInfo: pos 8 = notInterruptible.
--- UnitChannelInfo: pos 7 = notInterruptible.
-----------------------------------------------------------------
-local function GetCastState(unit)
-	local castName, _, _, _, _, _, _, castNI = UnitCastingInfo(unit)
-	if castName ~= nil then return castNI, false end
-	local chanName, _, _, _, _, _, chanNI = UnitChannelInfo(unit)
-	if chanName ~= nil then return chanNI, true end
-	return nil, false
-end
-
-local function GetNotInterruptible(unit)
-	local ni = GetCastState(unit)
-	return ni
+	activeKickSpell = classKicks and classKicks[1] or nil
 end
 
 ----------------------------------------------------------------
@@ -170,60 +116,52 @@ local function GetCastbarForUnit(unit)
 end
 
 ----------------------------------------------------------------
--- Apply color to nameplate cast bar
+-- Per-castbar color override.
+-- The hook re-applies our color immediately when ElvUI overwrites it,
+-- so there is no visible flicker even if ElvUI calls SetStatusBarColor every frame.
 ----------------------------------------------------------------
-local function ApplyNPColorBody(unit)
-	local db = GetDB()
-	if not db or not db.nameplates or not db.nameplates.enable then return end
-	if not C_NamePlate then return end
-	local plate = C_NamePlate.GetNamePlateForUnit(unit)
-	if not plate or not plate.unitFrame then return end
-	local castbar = plate.unitFrame.Castbar
-	if not castbar then return end
-	local ni = GetNotInterruptible(unit)
-	if ni == nil then return end
-	local r, g, b = ComputeCastColor(ni, db.nameplates)
-	local tex = castbar:GetStatusBarTexture()
-	if tex then tex:SetVertexColor(r, g, b) end
+local function HookCastbarIfNeeded(castbar)
+	if castbar._vtHooked then return end
+	castbar._vtHooked = true
+	castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB = 1, 1, 1
+	castbar._vtApplying = false
+	hooksecurefunc(castbar, "SetStatusBarColor", function(self, r, g, b)
+		if self._vtApplying then return end
+		if self._vtHasOverride then
+			-- ElvUI is trying to overwrite our color — put it back immediately.
+			self._vtApplying = true
+			self:SetStatusBarColor(self._vtOverrideR, self._vtOverrideG, self._vtOverrideB)
+			self._vtApplying = false
+		else
+			-- No active override; track ElvUI's color so we can restore it later.
+			self._vtBaseR, self._vtBaseG, self._vtBaseB = r, g, b
+		end
+	end)
 end
 
-----------------------------------------------------------------
--- Apply color to target / focus unit frame cast bar
-----------------------------------------------------------------
-local function ApplyUFColorBody(unit)
-	local db = GetDB()
-	if not db or not db.unitframes or not db.unitframes.enable then return end
-	local fname = UF_NAMES[unit]
-	if not fname then return end
-	local uf = _G[fname]
-	if not uf then return end
-	local castbar = uf.Castbar
-	if not castbar then return end
-	local ni = GetNotInterruptible(unit)
-	if ni == nil then return end
-	local r, g, b = ComputeCastColor(ni, db.unitframes)
-	local tex = castbar:GetStatusBarTexture()
-	if tex then tex:SetVertexColor(r, g, b) end
+local function SetCastbarColor(castbar, r, g, b)
+	HookCastbarIfNeeded(castbar)
+	castbar._vtOverrideR, castbar._vtOverrideG, castbar._vtOverrideB = r, g, b
+	castbar._vtHasOverride = true
+	castbar._vtApplying = true
+	castbar:SetStatusBarColor(r, g, b)
+	castbar._vtApplying = false
+end
+
+local function ClearCastbarColor(castbar)
+	if not castbar._vtHasOverride then return end
+	castbar._vtHasOverride = false
+	castbar._vtApplying = true
+	castbar:SetStatusBarColor(castbar._vtBaseR or 1, castbar._vtBaseG or 1, castbar._vtBaseB or 1)
+	castbar._vtApplying = false
 end
 
 ----------------------------------------------------------------
 -- Kick tick — vertical line showing where kick comes off CD.
---
--- Two invisible StatusBars (ellesmereUI technique):
---   vtKickPositioner: min=0 max=totalDur value=elapsedDuration
---     → fill edge sits at current cast position on the bar.
---   vtKickMarker: same min/max, value=kickCDRemaining (secret duration
---     object — C engine auto-decrements it, moving the tick in real time).
---     Anchored LEFT to positioner fill RIGHT (regular) or vice-versa (channel).
---   vtKickTick: 2px-wide texture anchored to marker fill edge.
---
--- Alpha controlled via EvaluateColorValueFromBoolean:
---   tick visible ← interruptible AND kick on CD.
 ----------------------------------------------------------------
 local function EnsureTickFrames(castbar)
 	if castbar.vtKickTick then return end
 
-	-- Own container so we never create textures on the foreign castbar directly.
 	local container = CreateFrame("Frame", nil, castbar)
 	container:SetAllPoints(castbar)
 	castbar.vtKickContainer = container
@@ -240,7 +178,6 @@ local function EnsureTickFrames(castbar)
 
 	castbar.vtKickPositioner = MakeSilentBar(container)
 	castbar.vtKickPositioner:SetAllPoints(container)
-
 	castbar.vtKickMarker = MakeSilentBar(container)
 
 	local tick = container:CreateTexture(nil, "OVERLAY", nil, 7)
@@ -252,78 +189,39 @@ local function EnsureTickFrames(castbar)
 	castbar.vtKickTick = tick
 end
 
--- notInterruptible: secret bool.  Tick shown ← interruptible AND kick on CD.
-local function UpdateTickAlpha(castbar, notInterruptible)
-	local tick = castbar.vtKickTick
-	if not tick then return end
-	if not EvalColor or not GetSpellCDDur or not activeKickSpell then
-		tick:Hide()
-		return
-	end
-	local icd = GetSpellCDDur(activeKickSpell)
-	if not (icd and icd.IsZero) then
-		tick:Hide()
-		return
-	end
-	-- interruptible = 1 when cast can be interrupted, 0 when it cannot.
-	local interruptible = EvalColor(notInterruptible, 0, 1)
-	-- alpha = 0 when kick is already ready (bar is green), else = interruptible.
-	local kickReady = icd:IsZero()
-	local alpha = EvalColor(kickReady, 0, interruptible)
-	tick:SetAlpha(alpha)
-	tick:Show()
+local function HideTickOnCastbar(castbar)
+	if castbar.vtKickTick then castbar.vtKickTick:Hide() end
 end
 
-local function ShowKickTickBody(unit, isChannel)
+local function UpdateTickPosition(castbar, unit, isChannel, startMs, endMs, kickRemaining)
 	local db = GetDB()
-	if not db or not (db.kickTick and db.kickTick.enable) then return end
-	if not activeKickSpell or not GetSpellCDDur then return end
-	-- Duration APIs required for the positioning trick.
-	if not UnitCastingDuration then return end
-
-	local castbar = GetCastbarForUnit(unit)
-	if not castbar then return end
-
-	local castDurFn = isChannel and UnitChannelDuration or UnitCastingDuration
-	local castDuration = castDurFn(unit)
-	if not castDuration then return end
-	local totalDur = castDuration:GetTotalDuration()
-
-	local interruptCD = GetSpellCDDur(activeKickSpell)
-	if not interruptCD then return end
-
-	local ni, _ = GetCastState(unit)
-	if ni == nil then return end
+	local ktdb = db and db.kickTick
+	if not ktdb or not ktdb.enable then HideTickOnCastbar(castbar); return end
 
 	local barW = castbar:GetWidth()
 	local barH = castbar:GetHeight()
-	if barW <= 0 then return end
+	if barW <= 0 then HideTickOnCastbar(castbar); return end
 
 	EnsureTickFrames(castbar)
 
 	local positioner = castbar.vtKickPositioner
-	local marker = castbar.vtKickMarker
-	local tick = castbar.vtKickTick
+	local marker     = castbar.vtKickMarker
+	local tick       = castbar.vtKickTick
 
-	-- Refresh tick color from DB (user may have changed it).
-	local ktdb = db.kickTick
 	tick:SetColorTexture(ktdb.r or 1.0, ktdb.g or 0.8, ktdb.b or 0.0, 1)
 	tick:SetWidth(ktdb.width or 2)
+
+	local totalDur = (endMs - startMs) / 1000
+	local elapsed  = GetTime() - (startMs / 1000) -- luacheck: ignore 113
 
 	positioner:SetSize(barW, barH)
 	marker:SetSize(barW, barH)
 	positioner:SetMinMaxValues(0, totalDur)
 	marker:SetMinMaxValues(0, totalDur)
+	positioner:SetValue(elapsed)
+	marker:SetValue(kickRemaining or 0)
 
-	-- positioner value = elapsed (static snapshot of cast position at setup).
-	-- marker value    = kick CD remaining (secret duration; C engine auto-decrements it).
-	positioner:SetValue(castDuration:GetElapsedDuration())
-	marker:SetValue(interruptCD:GetRemainingDuration())
-
-	-- Anchor marker + tick to positioner fill edge based on fill direction.
 	if isChannel then
-		-- Channel drains right-to-left; positioner fills from right, so elapsed
-		-- eats from the right and the tick advances leftward.
 		if Enum and Enum.StatusBarFillStyle then
 			pcall(positioner.SetFillStyle, positioner, Enum.StatusBarFillStyle.Reverse)
 			pcall(marker.SetFillStyle, marker, Enum.StatusBarFillStyle.Reverse)
@@ -352,122 +250,163 @@ local function ShowKickTickBody(unit, isChannel)
 	end
 
 	tick:Show()
-	UpdateTickAlpha(castbar, ni)
-end
-
-local function HideKickTickOnCastbar(castbar)
-	if castbar and castbar.vtKickTick then castbar.vtKickTick:Hide() end
-end
-
-local function HideKickTickForUnit(unit)
-	local castbar = GetCastbarForUnit(unit)
-	if castbar then HideKickTickOnCastbar(castbar) end
 end
 
 ----------------------------------------------------------------
--- Active plate tracking + 0.2 s ticker
+-- Core update — apply correct color + tick state for one castbar.
+-- Called from ticker every 0.2s and from cast-start hooks.
+----------------------------------------------------------------
+local function UpdateCastbar(castbar, unit)
+	local db = GetDB()
+	if not db or not db.enable then
+		ClearCastbarColor(castbar)
+		HideTickOnCastbar(castbar)
+		return
+	end
+
+	local isChannel, startMs, endMs = GetCastTiming(unit)
+	if not startMs then
+		-- No active cast.
+		ClearCastbarColor(castbar)
+		HideTickOnCastbar(castbar)
+		return
+	end
+
+	if not activeKickSpell then
+		ClearCastbarColor(castbar)
+		HideTickOnCastbar(castbar)
+		return
+	end
+
+	local kickReady, kickRemaining = GetKickState()
+	if kickReady == nil then
+		ClearCastbarColor(castbar)
+		HideTickOnCastbar(castbar)
+		return
+	end
+
+	if kickReady then
+		-- Kick is ready: no override.
+		ClearCastbarColor(castbar)
+		HideTickOnCastbar(castbar)
+		return
+	end
+
+	local castRem = (endMs / 1000) - GetTime() -- luacheck: ignore 113
+	if castRem <= 0 then
+		ClearCastbarColor(castbar)
+		HideTickOnCastbar(castbar)
+		return
+	end
+
+	if kickRemaining and kickRemaining < castRem then
+		-- Kick will come off CD before cast ends: kickComing color + tick.
+		SetCastbarColor(castbar, db.kickComingR or 1, db.kickComingG or 0.55, db.kickComingB or 0)
+		UpdateTickPosition(castbar, unit, isChannel, startMs, endMs, kickRemaining)
+	else
+		-- Kick on CD, won't come up in time: kickDown color, no tick.
+		SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
+		HideTickOnCastbar(castbar)
+	end
+end
+
+local function ResetCastbar(castbar)
+	if not castbar then return end
+	ClearCastbarColor(castbar)
+	HideTickOnCastbar(castbar)
+end
+
+local function ResetCastbarForUnit(unit)
+	ResetCastbar(GetCastbarForUnit(unit))
+end
+
+----------------------------------------------------------------
+-- Active plate tracking + 0.2s ticker
 ----------------------------------------------------------------
 local activePlateUnits = {}
 local castColorTicker
 
 local function StopTicker()
-	if castColorTicker then
-		castColorTicker:Cancel()
-		castColorTicker = nil
-	end
+	if castColorTicker then castColorTicker:Cancel(); castColorTicker = nil end
 end
 
 local function TickBody()
-	if not IsEnabled() then
-		StopTicker()
-		return
-	end
+	if not IsEnabled() then StopTicker(); return end
 	for unit in pairs(activePlateUnits) do
-		pcall(ApplyNPColorBody, unit)
 		pcall(function()
-			local castbar = GetCastbarForUnit(unit)
-			if not castbar or not castbar.vtKickTick then return end
-			local ni = GetNotInterruptible(unit)
-			if ni == nil then
-				HideKickTickOnCastbar(castbar)
-			else
-				UpdateTickAlpha(castbar, ni)
-			end
+			local cb = GetCastbarForUnit(unit)
+			if cb then UpdateCastbar(cb, unit) end
 		end)
 	end
 	for _, unit in ipairs(UF_UNITS) do
-		pcall(ApplyUFColorBody, unit)
 		pcall(function()
-			local castbar = GetCastbarForUnit(unit)
-			if not castbar or not castbar.vtKickTick then return end
-			local ni = GetNotInterruptible(unit)
-			if ni == nil then
-				HideKickTickOnCastbar(castbar)
-			else
-				UpdateTickAlpha(castbar, ni)
-			end
+			local cb = GetCastbarForUnit(unit)
+			if cb then UpdateCastbar(cb, unit) end
 		end)
 	end
 end
 
 local function StartTickerIfNeeded()
-	if castColorTicker or not next(activePlateUnits) then return end
+	if castColorTicker then return end
+	if not IsEnabled() then return end
 	castColorTicker = C_Timer.NewTicker(0.2, TickBody)
 end
 
 ----------------------------------------------------------------
--- Update all active plates + UF (called on SPELL_UPDATE_*)
+-- Event handler
 ----------------------------------------------------------------
-local function UpdateAllColors()
+local function OnEventBody(event, unit, ...)
 	if not IsEnabled() then return end
-	for unit in pairs(activePlateUnits) do
-		pcall(ApplyNPColorBody, unit)
-	end
-	for _, unit in ipairs(UF_UNITS) do
-		pcall(ApplyUFColorBody, unit)
-	end
-end
-
-----------------------------------------------------------------
--- Event handler body
-----------------------------------------------------------------
-local function OnEventBody(event, unit)
-	if not IsEnabled() then return end
-	if event == "PLAYER_LOGIN" or event == "SPELLS_CHANGED" then
+	if event == "PLAYER_LOGIN" then
+		kickCooldownEndTime = 0
 		RefreshKickAbility()
+		StartTickerIfNeeded()
+	elseif event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_FOCUS_CHANGED" then
+		StartTickerIfNeeded()
 	elseif event == "NAME_PLATE_UNIT_ADDED" then
 		activePlateUnits[unit] = true
 		StartTickerIfNeeded()
-		pcall(ApplyNPColorBody, unit)
 	elseif event == "NAME_PLATE_UNIT_REMOVED" then
 		activePlateUnits[unit] = nil
-		if not next(activePlateUnits) then StopTicker() end
-	elseif event == "UNIT_SPELLCAST_START" then
-		pcall(ApplyNPColorBody, unit)
-		pcall(ApplyUFColorBody, unit)
-		pcall(ShowKickTickBody, unit, false)
-	elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
-		pcall(ApplyNPColorBody, unit)
-		pcall(ApplyUFColorBody, unit)
-		pcall(ShowKickTickBody, unit, true)
-	elseif event == "UNIT_SPELLCAST_INTERRUPTIBLE" or event == "UNIT_SPELLCAST_NOT_INTERRUPTIBLE" then
-		pcall(ApplyNPColorBody, unit)
-		pcall(ApplyUFColorBody, unit)
-		pcall(function()
-			local castbar = GetCastbarForUnit(unit)
-			if castbar and castbar.vtKickTick then
-				local ni = GetNotInterruptible(unit)
-				if ni == nil then
-					HideKickTickOnCastbar(castbar)
-				else
-					UpdateTickAlpha(castbar, ni)
-				end
+	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+		-- Auto-discover the player's kick and start CD tracking.
+		-- Do NOT gate on activeKickSpell — if IsSpellKnown APIs fail in 12.x,
+		-- activeKickSpell may be nil even though the player has their interrupt.
+		-- Matching the cast spellID against KICK_BASE_CD is the reliable source of truth.
+		if unit == "player" then
+			local _, spellID = ...
+			if spellID and KICK_BASE_CD[spellID] then
+				activeKickSpell = spellID
+				kickCooldownEndTime = GetTime() + (KICK_BASE_CD[spellID] or 15) -- luacheck: ignore 113
 			end
+		end
+	elseif event == "UNIT_SPELLCAST_START" then
+		pcall(function()
+			local cb = GetCastbarForUnit(unit)
+			if cb then UpdateCastbar(cb, unit) end
 		end)
-	elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
-		pcall(HideKickTickForUnit, unit)
+	elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
+		pcall(function()
+			local cb = GetCastbarForUnit(unit)
+			if cb then UpdateCastbar(cb, unit) end
+		end)
+	elseif event == "UNIT_SPELLCAST_STOP"
+		or event == "UNIT_SPELLCAST_INTERRUPTED"
+		or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+		pcall(ResetCastbarForUnit, unit)
 	elseif event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_USABLE" then
-		UpdateAllColors()
+		for u in pairs(activePlateUnits) do
+			pcall(function()
+				local cb = GetCastbarForUnit(u)
+				if cb then UpdateCastbar(cb, u) end
+			end)
+		end
+		for _, u in ipairs(UF_UNITS) do
+			pcall(function()
+				local cb = GetCastbarForUnit(u)
+				if cb then UpdateCastbar(cb, u) end
+			end)
+		end
 	end
 end
 
@@ -478,37 +417,65 @@ VT:RegisterSubModule({
 	init = function()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_LOGIN")
-		ef:RegisterEvent("SPELLS_CHANGED")
+		ef:RegisterEvent("PLAYER_TARGET_CHANGED")
+		ef:RegisterEvent("PLAYER_FOCUS_CHANGED")
 		ef:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 		ef:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+		-- UNIT_SPELLCAST_SUCCEEDED is a unit event; RegisterUnitEvent ensures it fires
+		-- for "player" in 12.x where general RegisterEvent may skip the player unit.
+		ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 		ef:RegisterEvent("UNIT_SPELLCAST_START")
 		ef:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
-		ef:RegisterEvent("UNIT_SPELLCAST_INTERRUPTIBLE")
-		ef:RegisterEvent("UNIT_SPELLCAST_NOT_INTERRUPTIBLE")
 		ef:RegisterEvent("UNIT_SPELLCAST_STOP")
 		ef:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
 		ef:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
 		ef:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 		ef:RegisterEvent("SPELL_UPDATE_USABLE")
 
-		ef:SetScript("OnEvent", function(_, event, unit)
-			local ok, err = pcall(OnEventBody, event, unit)
+		ef:SetScript("OnEvent", function(_, event, ...)
+			local ok, err = pcall(OnEventBody, event, ...)
 			if not ok then E:Print("|cffff0000ValuTools CastColors:|r " .. tostring(err)) end
 		end)
+
+		-- Hook ElvUI PostCast so our color fires AFTER ElvUI colors the bar.
+		-- These are UF module methods; hook receives (castbar, unit).
+		local UF_mod = E:GetModule("UnitFrames")
+		if UF_mod then
+			local function HookUFMethod(name, fn)
+				if type(UF_mod[name]) == "function" then
+					hooksecurefunc(UF_mod, name, fn)
+				end
+			end
+			HookUFMethod("PostCastStart", function(castbar, unit)
+				if not IsEnabled() then return end
+				if unit ~= "target" and unit ~= "focus" then return end
+				pcall(UpdateCastbar, castbar, unit)
+			end)
+			HookUFMethod("PostCastChannelStart", function(castbar, unit)
+				if not IsEnabled() then return end
+				if unit ~= "target" and unit ~= "focus" then return end
+				pcall(UpdateCastbar, castbar, unit)
+			end)
+			HookUFMethod("PostCastStop", function(castbar, unit)
+				if not IsEnabled() then return end
+				if unit ~= "target" and unit ~= "focus" then return end
+				pcall(ResetCastbar, castbar)
+			end)
+		end
+
+		-- Hook NP Castbar_CheckInterrupt (fires when ElvUI re-evaluates interruptibility).
+		-- Receives (castbar, unit) directly.
+		local NP_mod = E:GetModule("NamePlates", true)
+		if NP_mod and NP_mod.Castbar_CheckInterrupt then
+			hooksecurefunc(NP_mod, "Castbar_CheckInterrupt", function(castbar, unit)
+				if not IsEnabled() then return end
+				pcall(UpdateCastbar, castbar, unit)
+			end)
+		end
 	end,
 
 	options = function(args)
 		local function isDisabled() return not IsEnabled() end
-		local function npDisabled()
-			if not IsEnabled() then return true end
-			local db = GetDB()
-			return not (db and db.nameplates and db.nameplates.enable)
-		end
-		local function ufDisabled()
-			if not IsEnabled() then return true end
-			local db = GetDB()
-			return not (db and db.unitframes and db.unitframes.enable)
-		end
 		local function tickDisabled()
 			if not IsEnabled() then return true end
 			local db = GetDB()
@@ -524,184 +491,71 @@ VT:RegisterSubModule({
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Color enemy cast bars by interrupt state.\n"
-						.. "Three states: interruptible (kick on CD), kick ready (off CD), non-interruptible.\n"
-						.. "Applies to enemy nameplates and Target / Focus unit frames.\n"
-						.. "Kick Tick: a line on the bar showing exactly when your kick comes off CD.\n",
+					name = "Colors enemy cast bars based on your kick cooldown state.\n"
+						.. "Applies to enemy nameplates and Target / Focus unit frames.\n",
 				},
 				enable = {
 					order = 2,
 					type = "toggle",
 					name = "Enable",
-					desc = "Enable cast bar interrupt coloring.",
 					get = function() return IsEnabled() and true or false end,
 					set = function(_, v)
 						local db = GetDB()
 						if db then db.enable = v end
-						if not v then StopTicker() end
+						if v then
+							RefreshKickAbility(true)
+							StartTickerIfNeeded()
+						else
+							StopTicker()
+						end
 					end,
 				},
 
-				-- Nameplates ──────────────────────────────────────────────
-				npSection = { order = 10, type = "header", name = "Enemy Nameplates" },
-				npEnable = {
+				colorSection = { order = 10, type = "header", name = "Bar Colors" },
+				kickDownColor = {
 					order = 11,
-					type = "toggle",
-					name = "Enable",
+					type = "color",
+					name = "Kick Down",
+					desc = "Cast bar color when your kick is on cooldown (won't be ready before cast ends).",
 					disabled = isDisabled,
 					get = function()
 						local db = GetDB()
-						return db and db.nameplates and db.nameplates.enable
+						return (db and db.kickDownR) or 0.80,
+						       (db and db.kickDownG) or 0.10,
+						       (db and db.kickDownB) or 0.10
 					end,
-					set = function(_, v)
+					set = function(_, r, g, b)
 						local db = GetDB()
-						if db and db.nameplates then db.nameplates.enable = v end
+						if db then db.kickDownR, db.kickDownG, db.kickDownB = r, g, b end
 					end,
 				},
-				npInterrupt = {
+				kickComingColor = {
 					order = 12,
 					type = "color",
-					name = "Interruptible",
-					desc = "Cast bar color when interruptible (your kick is on cooldown).",
-					disabled = npDisabled,
-					get = function()
-						local db = GetDB()
-						local s = db and db.nameplates
-						return (s and s.interruptR) or 0.70, (s and s.interruptG) or 0.40, (s and s.interruptB) or 0.90
-					end,
-					set = function(_, r, g, b)
-						local db = GetDB()
-						local s = db and db.nameplates
-						if s then
-							s.interruptR, s.interruptG, s.interruptB = r, g, b
-						end
-					end,
-				},
-				npKickReady = {
-					order = 13,
-					type = "color",
-					name = "Kick Ready",
-					desc = "Cast bar color when interruptible and your kick is off cooldown.",
-					disabled = npDisabled,
-					get = function()
-						local db = GetDB()
-						local s = db and db.nameplates
-						return (s and s.kickReadyR) or 0.20, (s and s.kickReadyG) or 0.85, (s and s.kickReadyB) or 0.20
-					end,
-					set = function(_, r, g, b)
-						local db = GetDB()
-						local s = db and db.nameplates
-						if s then
-							s.kickReadyR, s.kickReadyG, s.kickReadyB = r, g, b
-						end
-					end,
-				},
-				npNoKick = {
-					order = 14,
-					type = "color",
-					name = "Not Interruptible",
-					desc = "Cast bar color when the spell cannot be interrupted.",
-					disabled = npDisabled,
-					get = function()
-						local db = GetDB()
-						local s = db and db.nameplates
-						return (s and s.noKickR) or 0.50, (s and s.noKickG) or 0.50, (s and s.noKickB) or 0.50
-					end,
-					set = function(_, r, g, b)
-						local db = GetDB()
-						local s = db and db.nameplates
-						if s then
-							s.noKickR, s.noKickG, s.noKickB = r, g, b
-						end
-					end,
-				},
-
-				-- Unit Frames ─────────────────────────────────────────────
-				ufSection = { order = 20, type = "header", name = "Target / Focus Unit Frames" },
-				ufEnable = {
-					order = 21,
-					type = "toggle",
-					name = "Enable",
+					name = "Kick Coming",
+					desc = "Cast bar color when your kick will come off cooldown before the cast ends. Shown alongside the kick tick.",
 					disabled = isDisabled,
 					get = function()
 						local db = GetDB()
-						return db and db.unitframes and db.unitframes.enable
-					end,
-					set = function(_, v)
-						local db = GetDB()
-						if db and db.unitframes then db.unitframes.enable = v end
-					end,
-				},
-				ufInterrupt = {
-					order = 22,
-					type = "color",
-					name = "Interruptible",
-					desc = "Cast bar color when interruptible (your kick is on cooldown).",
-					disabled = ufDisabled,
-					get = function()
-						local db = GetDB()
-						local s = db and db.unitframes
-						return (s and s.interruptR) or 0.70, (s and s.interruptG) or 0.40, (s and s.interruptB) or 0.90
+						return (db and db.kickComingR) or 1.00,
+						       (db and db.kickComingG) or 0.55,
+						       (db and db.kickComingB) or 0.00
 					end,
 					set = function(_, r, g, b)
 						local db = GetDB()
-						local s = db and db.unitframes
-						if s then
-							s.interruptR, s.interruptG, s.interruptB = r, g, b
-						end
-					end,
-				},
-				ufKickReady = {
-					order = 23,
-					type = "color",
-					name = "Kick Ready",
-					desc = "Cast bar color when interruptible and your kick is off cooldown.",
-					disabled = ufDisabled,
-					get = function()
-						local db = GetDB()
-						local s = db and db.unitframes
-						return (s and s.kickReadyR) or 0.20, (s and s.kickReadyG) or 0.85, (s and s.kickReadyB) or 0.20
-					end,
-					set = function(_, r, g, b)
-						local db = GetDB()
-						local s = db and db.unitframes
-						if s then
-							s.kickReadyR, s.kickReadyG, s.kickReadyB = r, g, b
-						end
-					end,
-				},
-				ufNoKick = {
-					order = 24,
-					type = "color",
-					name = "Not Interruptible",
-					desc = "Cast bar color when the spell cannot be interrupted.",
-					disabled = ufDisabled,
-					get = function()
-						local db = GetDB()
-						local s = db and db.unitframes
-						return (s and s.noKickR) or 0.50, (s and s.noKickG) or 0.50, (s and s.noKickB) or 0.50
-					end,
-					set = function(_, r, g, b)
-						local db = GetDB()
-						local s = db and db.unitframes
-						if s then
-							s.noKickR, s.noKickG, s.noKickB = r, g, b
-						end
+						if db then db.kickComingR, db.kickComingG, db.kickComingB = r, g, b end
 					end,
 				},
 
-				-- Kick Tick ───────────────────────────────────────────────
-				tickSection = { order = 30, type = "header", name = "Kick Tick" },
+				tickSection = { order = 20, type = "header", name = "Kick Tick" },
 				tickDesc = {
-					order = 31,
+					order = 21,
 					type = "description",
-					name = "Shows a colored vertical line on the cast bar marking exactly "
-						.. "where your kick will come off cooldown.\n"
-						.. "Visible only when the cast is interruptible and your kick is on CD.\n"
-						.. "Requires UnitCastingDuration API (WoW 11.x+).\n",
+					name = "A vertical line on the cast bar marking when your kick comes off cooldown.\n"
+						.. "Only visible when kick will be ready before the cast ends.\n",
 				},
 				tickEnable = {
-					order = 32,
+					order = 22,
 					type = "toggle",
 					name = "Enable",
 					disabled = isDisabled,
@@ -715,10 +569,9 @@ VT:RegisterSubModule({
 					end,
 				},
 				tickColor = {
-					order = 33,
+					order = 23,
 					type = "color",
 					name = "Tick Color",
-					desc = "Color of the kick-ready tick line.",
 					disabled = tickDisabled,
 					get = function()
 						local db = GetDB()
@@ -728,19 +581,14 @@ VT:RegisterSubModule({
 					set = function(_, r, g, b)
 						local db = GetDB()
 						local k = db and db.kickTick
-						if k then
-							k.r, k.g, k.b = r, g, b
-						end
+						if k then k.r, k.g, k.b = r, g, b end
 					end,
 				},
 				tickWidth = {
-					order = 34,
+					order = 24,
 					type = "range",
 					name = "Tick Width",
-					desc = "Width of the tick line in pixels.",
-					min = 1,
-					max = 6,
-					step = 1,
+					min = 1, max = 6, step = 1,
 					disabled = tickDisabled,
 					get = function()
 						local db = GetDB()
@@ -751,6 +599,20 @@ VT:RegisterSubModule({
 						local db = GetDB()
 						local k = db and db.kickTick
 						if k then k.width = v end
+					end,
+				},
+				debugHeader = { order = 98, type = "header", name = "Debug" },
+				debugState = {
+					order = 99,
+					type = "execute",
+					name = "Print State",
+					desc = "Print kick tracking state to chat.",
+					func = function()
+						local kick = activeKickSpell and tostring(activeKickSpell) or "nil"
+						local cd = kickCooldownEndTime > 0 and string.format("%.1fs", kickCooldownEndTime - GetTime()) or "ready" -- luacheck: ignore 113
+						local ticker = castColorTicker and "running" or "stopped"
+						local cb = GetCastbarForUnit("target")
+						E:Print("CastColors: kick=" .. kick .. " cd=" .. cd .. " ticker=" .. ticker .. " targetCB=" .. tostring(cb ~= nil))
 					end,
 				},
 			},

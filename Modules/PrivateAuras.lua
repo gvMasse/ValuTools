@@ -26,8 +26,16 @@ P.ValuTools.privateAuras = {
 		spacing = 4,
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
-		timerFontSize = 12,
+		cooldownTextScale = 1,
+		showDurationText = false,
+		durationPoint = "BOTTOM",
+		durationOffsetX = 0,
+		durationOffsetY = -2,
 		showDispelBorder = true,
+		showStacksExternal = false,
+		stackPoint = "BOTTOMRIGHT",
+		stackOffsetX = 4,
+		stackOffsetY = -4,
 	},
 	tank = {
 		enabled = false,
@@ -39,8 +47,16 @@ P.ValuTools.privateAuras = {
 		stackDirection = "DOWN",
 		showCountdownFrame = true,
 		showCountdownNumbers = true,
-		timerFontSize = 12,
+		cooldownTextScale = 1,
+		showDurationText = false,
+		durationPoint = "BOTTOM",
+		durationOffsetX = 0,
+		durationOffsetY = -2,
 		showDispelBorder = true,
+		showStacksExternal = false,
+		stackPoint = "BOTTOMRIGHT",
+		stackOffsetX = 4,
+		stackOffsetY = -4,
 	},
 }
 
@@ -136,48 +152,6 @@ local function GrowOffset(dir, sp)
 	return 0, -sp -- BOTTOM
 end
 
--- WoW 12.x: passing showCountdownNumbers=false to AddPrivateAuraAnchor breaks icon display.
--- We always pass true and suppress Blizzard's timer text post-creation via SetHideCountdownNumbers,
--- which is accessible by walking slot:GetChildren() to find the Blizzard anchor frame.
-local function HideSlotNumbers(slot)
-	for _, anchor in ipairs({ slot:GetChildren() }) do
-		if anchor.SetHideCountdownNumbers then pcall(anchor.SetHideCountdownNumbers, anchor, true) end
-		for _, child in ipairs({ anchor:GetChildren() }) do
-			if child.GetNumRegions then
-				for i = 1, child:GetNumRegions() do
-					local region = select(i, child:GetRegions())
-					if region and region.IsObjectType and region:IsObjectType("FontString") then pcall(region.SetAlpha, region, 0) end
-				end
-			end
-		end
-	end
-end
-
--- Walk the Blizzard-created private-aura anchor children to find the duration
--- FontString (created when durationAnchor is passed to AddPrivateAuraAnchor)
--- and apply our configured font/size to it.
-local function ApplyTimerFont(slot, db)
-	local sz = math_max(6, db.timerFontSize or 12)
-	for _, anchor in ipairs({ slot:GetChildren() }) do
-		if anchor.GetNumRegions then
-			for i = 1, anchor:GetNumRegions() do
-				local region = select(i, anchor:GetRegions())
-				if region and region.IsObjectType and region:IsObjectType("FontString") then pcall(region.SetFont, region, E.media.normFont, sz, "OUTLINE") end
-			end
-		end
-		for _, child in ipairs({ anchor:GetChildren() }) do
-			if child.GetNumRegions then
-				for i = 1, child:GetNumRegions() do
-					local region = select(i, child:GetRegions())
-					if region and region.IsObjectType and region:IsObjectType("FontString") then
-						pcall(region.SetFont, region, E.media.normFont, sz, "OUTLINE")
-					end
-				end
-			end
-		end
-	end
-end
-
 local function BuildSlots(rootFrame, unit, db, ids)
 	if not AddPrivateAuraAnchor then return end
 	ClearAnchors(ids)
@@ -187,20 +161,32 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		s:Hide()
 		s:ClearAllPoints()
 	end
+	-- Hide stale ghost frames from older code versions.
+	if rootFrame.vtGhosts then for _, g in ipairs(rootFrame.vtGhosts) do g:Hide() end end
+	if rootFrame.vtTimerFrames then for _, t in ipairs(rootFrame.vtTimerFrames) do t:Hide() end end
 
 	if not unit then return end
 
-	local sz = math_max(8, db.iconSize or 40)
+	local visualSz = math_max(8, db.iconSize or 40)
+	local textScale = math_max(0.5, math_min(4, db.cooldownTextScale or 1))
+	-- slotSz: logical frame size so that (slotSz * textScale) = visualSz on screen.
+	-- The cooldown spiral and its text are rendered inside the slot at slot scale,
+	-- so increasing textScale makes the text appear larger while icon stays visualSz px.
+	local slotSz = visualSz / textScale
 	local sp = math_max(0, db.spacing or 4)
 	local n = math_max(1, math_min(10, db.maxIcons or 5))
 	local dir = db.growDirection or "RIGHT"
 	local inv = GROW_INV[dir] or "LEFT"
-	-- Blizzard's native dispel-type border; formula matches ElvUI, BigWigs, DBM.
-	local borderScale = (db.showDispelBorder ~= false) and (sz / 32 * 2) or -10000
+	local borderScale = (db.showDispelBorder ~= false) and (visualSz / 32 * 2) or -10000
 
-	rootFrame:SetSize(sz, sz)
+	rootFrame:SetSize(visualSz, visualSz)
 
-	local showTimer = db.showCountdownNumbers ~= false
+	local showNumbers = db.showCountdownNumbers ~= false
+	local showDuration = db.showDurationText == true
+	local durPoint = db.durationPoint or "BOTTOM"
+	local durOffX = db.durationOffsetX or 0
+	local durOffY = db.durationOffsetY or -2
+
 	local prev = nil
 	for i = 1, n do
 		local slot = rootFrame.vtSlots[i]
@@ -208,7 +194,8 @@ local function BuildSlots(rootFrame, unit, db, ids)
 			slot = CreateFrame("Frame", nil, rootFrame)
 			rootFrame.vtSlots[i] = slot
 		end
-		slot:SetSize(sz, sz)
+		slot:SetSize(slotSz, slotSz)
+		slot:SetScale(textScale)
 		slot:ClearAllPoints()
 		if i == 1 then
 			slot:SetPoint("CENTER", rootFrame, "CENTER", 0, 0)
@@ -218,18 +205,17 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		end
 		slot:Show()
 
-		local ok, id = pcall(AddPrivateAuraAnchor, {
+		local anchor = {
 			unitToken = unit,
 			auraIndex = i,
 			parent = slot,
+			isContainer = false,
 			showCountdownFrame = db.showCountdownFrame ~= false,
-			-- Always true: passing false breaks icon display in WoW 12.x.
-			-- Countdown numbers are hidden post-creation via HideSlotNumbers below.
-			showCountdownNumbers = true,
+			showCountdownNumbers = showNumbers,
 			iconInfo = {
 				borderScale = borderScale,
-				iconWidth = sz,
-				iconHeight = sz,
+				iconWidth = slotSz,
+				iconHeight = slotSz,
 				iconAnchor = {
 					relativeTo = slot,
 					point = "CENTER",
@@ -238,25 +224,27 @@ local function BuildSlots(rootFrame, unit, db, ids)
 					offsetY = 0,
 				},
 			},
-		})
-		if ok and id then ids[#ids + 1] = id end
+		}
+		if showDuration then
+			anchor.durationAnchor = {
+				relativeTo = slot,
+				point = E.InversePoints[durPoint] or "TOP",
+				relativePoint = durPoint,
+				offsetX = durOffX,
+				offsetY = durOffY,
+			}
+		end
 
-		if not showTimer then HideSlotNumbers(slot) end
-		if showTimer then ApplyTimerFont(slot, db) end
+		local ok, id = pcall(AddPrivateAuraAnchor, anchor)
+		if ok and id then
+			ids[#ids + 1] = id
+		else
+			local reason = ok and "returned nil" or tostring(id)
+			E:Print("|cffff0000VT PrivateAuras:|r slot " .. i .. " failed: " .. reason)
+		end
+
 		prev = slot
 	end
-
-	-- Deferred re-apply: Blizzard may reset countdown/font state during the same frame.
-	local capturedSlots = rootFrame.vtSlots
-	local capturedDb = db
-	C_Timer.After(0, function()
-		if capturedSlots then
-			for _, s in ipairs(capturedSlots) do
-				if not showTimer then HideSlotNumbers(s) end
-				if showTimer and capturedDb then ApplyTimerFont(s, capturedDb) end
-			end
-		end
-	end)
 end
 
 ----------------------------------------------------------------
@@ -356,7 +344,7 @@ local function SafeRefreshAll()
 	if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
 end
 
-local function OnEventBody(event)
+local function OnEventBody(event, _)
 	if event == "PLAYER_REGEN_ENABLED" then
 		if pendingRefresh then SafeRefreshAll() end
 	else
@@ -395,8 +383,8 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 		ef:RegisterEvent("PLAYER_REGEN_ENABLED")
-		ef:SetScript("OnEvent", function(_, event)
-			local ok, err = pcall(OnEventBody, event)
+		ef:SetScript("OnEvent", function(_, event, unit)
+			local ok, err = pcall(OnEventBody, event, unit)
 			if not ok then E:Print("|cffff0000ValuTools PrivateAuras:|r " .. tostring(err)) end
 		end)
 
@@ -518,8 +506,8 @@ VT:RegisterSubModule({
 					showCountdownNumbers = {
 						order = 7,
 						type = "toggle",
-						name = "Countdown Numbers",
-						desc = "Show numeric countdown text on icons.",
+						name = "Cooldown Numbers",
+						desc = "Show the WoW-rendered countdown text on the cooldown spiral. Font size is controlled by Timer Scale below.",
 						get = function()
 							local d = getDbFn()
 							return d and d.showCountdownNumbers ~= false
@@ -527,6 +515,25 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = getDbFn()
 							if d then d.showCountdownNumbers = v end
+							refreshFn()
+						end,
+					},
+					cooldownTextScale = {
+						order = 7.1,
+						type = "range",
+						name = "Timer & Stack Scale",
+						desc = "Scale the cooldown spiral and its text relative to the icon. Values above 1 make the text larger; below 1 makes it smaller. Icon screen size stays fixed at Icon Size.",
+						min = 0.5,
+						max = 4,
+						step = 0.05,
+						bigStep = 0.25,
+						get = function()
+							local d = getDbFn()
+							return d and d.cooldownTextScale or 1
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.cooldownTextScale = v end
 							refreshFn()
 						end,
 					},
@@ -545,21 +552,172 @@ VT:RegisterSubModule({
 							refreshFn()
 						end,
 					},
-					timerFontSize = {
+					showDurationText = {
 						order = 8,
-						type = "range",
-						name = "Timer Font Size",
-						desc = "Font size of the countdown timer text.",
-						min = 6,
-						max = 32,
-						step = 0.5,
+						type = "toggle",
+						name = "Duration Text",
+						desc = "Show a separate WoW-rendered duration text anchored outside the icon (configurable position below). This is in addition to Cooldown Numbers.",
 						get = function()
 							local d = getDbFn()
-							return d and d.timerFontSize or 12
+							return d and d.showDurationText == true
 						end,
 						set = function(_, v)
 							local d = getDbFn()
-							if d then d.timerFontSize = v end
+							if d then d.showDurationText = v end
+							refreshFn()
+						end,
+					},
+					durationPoint = {
+						order = 8.1,
+						type = "select",
+						name = "Duration Anchor",
+						desc = "Which edge of the icon the duration text attaches to.",
+						values = { TOP = "Top", BOTTOM = "Bottom", LEFT = "Left", RIGHT = "Right" },
+						disabled = function()
+							local d = getDbFn()
+							return not (d and d.showDurationText)
+						end,
+						get = function()
+							local d = getDbFn()
+							return d and d.durationPoint or "BOTTOM"
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.durationPoint = v end
+							refreshFn()
+						end,
+					},
+					durationOffsetX = {
+						order = 8.2,
+						type = "range",
+						name = "Duration X Offset",
+						min = -60,
+						max = 60,
+						step = 1,
+						disabled = function()
+							local d = getDbFn()
+							return not (d and d.showDurationText)
+						end,
+						get = function()
+							local d = getDbFn()
+							return d and d.durationOffsetX or 0
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.durationOffsetX = v end
+							refreshFn()
+						end,
+					},
+					durationOffsetY = {
+						order = 8.3,
+						type = "range",
+						name = "Duration Y Offset",
+						min = -60,
+						max = 60,
+						step = 1,
+						disabled = function()
+							local d = getDbFn()
+							return not (d and d.showDurationText)
+						end,
+						get = function()
+							local d = getDbFn()
+							return d and d.durationOffsetY or -2
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.durationOffsetY = v end
+							refreshFn()
+						end,
+					},
+					stacksHeader = { order = 9, type = "header", name = "Stack Count Position" },
+					stacksDesc = {
+						order = 9.01,
+						type = "description",
+						name = "Note: Blizzard's private aura API does not support repositioning the stack count.\n"
+							.. "Stack count always appears at the bottom-right of the icon.\n"
+							.. "The options below are reserved for a future implementation.\n",
+					},
+					showStacksExternal = {
+						order = 9.1,
+						type = "toggle",
+						name = "External Stack Count (reserved)",
+						get = function()
+							local d = getDbFn()
+							return d and d.showStacksExternal == true
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.showStacksExternal = v end
+							refreshFn()
+						end,
+					},
+					stackPoint = {
+						order = 9.2,
+						type = "select",
+						name = "Stack Anchor",
+						values = {
+							TOPLEFT = "Top Left",
+							TOP = "Top",
+							TOPRIGHT = "Top Right",
+							RIGHT = "Right",
+							BOTTOMRIGHT = "Bottom Right",
+							BOTTOM = "Bottom",
+							BOTTOMLEFT = "Bottom Left",
+							LEFT = "Left",
+						},
+						disabled = function()
+							local d = getDbFn()
+							return not (d and d.showStacksExternal)
+						end,
+						get = function()
+							local d = getDbFn()
+							return d and d.stackPoint or "BOTTOMRIGHT"
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.stackPoint = v end
+							refreshFn()
+						end,
+					},
+					stackOffsetX = {
+						order = 9.3,
+						type = "range",
+						name = "Stack X Offset",
+						min = -60,
+						max = 60,
+						step = 1,
+						disabled = function()
+							local d = getDbFn()
+							return not (d and d.showStacksExternal)
+						end,
+						get = function()
+							local d = getDbFn()
+							return d and d.stackOffsetX or 4
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.stackOffsetX = v end
+							refreshFn()
+						end,
+					},
+					stackOffsetY = {
+						order = 9.4,
+						type = "range",
+						name = "Stack Y Offset",
+						min = -60,
+						max = 60,
+						step = 1,
+						disabled = function()
+							local d = getDbFn()
+							return not (d and d.showStacksExternal)
+						end,
+						get = function()
+							local d = getDbFn()
+							return d and d.stackOffsetY or -4
+						end,
+						set = function(_, v)
+							local d = getDbFn()
+							if d then d.stackOffsetY = v end
 							refreshFn()
 						end,
 					},
@@ -619,6 +777,14 @@ VT:RegisterSubModule({
 			args = {
 				player = MakeSectionOpts("Player", 1, GetPlayerDB, RefreshPlayer),
 				tank = tankOpts,
+				debugHeader = { order = 99, type = "header", name = "Debug" },
+				rebuildAnchors = {
+					order = 100,
+					type = "execute",
+					name = "Rebuild Anchors",
+					desc = "Force-rebuild all private aura anchors. Any failures print to chat.",
+					func = function() SafeRefreshAll() end,
+				},
 			},
 		}
 	end,

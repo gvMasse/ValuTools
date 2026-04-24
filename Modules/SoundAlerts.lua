@@ -27,7 +27,7 @@ end
 P.ValuTools.soundAlerts = {
 	readyCheck = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	queuePop = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
-	lowHP = { enable = false, threshold = 30, soundPreset = "8459", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
+	lowHP = { enable = false, threshold = 30, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	suppressRaidWarningSound = false,
 	timerBar = {
 		enable = false,
@@ -268,54 +268,49 @@ end
 
 ----------------------------------------------------------------
 -- Low HP alert
--- Plays a sound when the player's health drops below a threshold.
+-- Uses RegisterAttributeDriver with [healthpercent<X] — Blizzard's own macro condition
+-- engine, runs in secure context, no secret-value arithmetic in addon code at all.
+-- OnAttributeChanged fires in normal addon context when the state transitions.
 ----------------------------------------------------------------
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
-local lowHPPrevIsLow = false
-local lowHPEventCount = 0 -- debug: incremented each UNIT_HEALTH event
-local lowHPTriggeredCount = 0 -- debug: incremented each time sound fires
+local lowHPTriggeredCount = 0
+local lowHPSecureFrame -- set in SetupLowHPAlert
 
--- UNIT_HEALTH event context is Blizzard-initiated; UnitHealth/UnitHealthMax return
--- plain (non-secret) values here.  No pcall needed for arithmetic — errors propagate
--- to the outer pcall so they print to chat instead of being swallowed silently.
-local function LowHPCheckBody()
-	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-	if not db or not db.lowHP or not db.lowHP.enable then return end
-	local threshold = db.lowHP.threshold or 30
-
-	if UnitIsDeadOrGhost("player") then return end -- luacheck: ignore 113
-	local hp = UnitHealth("player")
-	local hpMax = UnitHealthMax("player")
-	if not hp or not hpMax or hpMax == 0 then return end
-
-	local curIsLow = (hp * 100) < (hpMax * threshold)
-	if curIsLow and not lowHPPrevIsLow then
-		local now = GetTime()
-		if now - lastLowHPTime >= LOW_HP_COOLDOWN then
-			lastLowHPTime = now
-			lowHPTriggeredCount = lowHPTriggeredCount + 1
-			PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
-		end
+local function LowHPApplyDriver(threshold)
+	if not lowHPSecureFrame then return end
+	-- luacheck: ignore 113 (UnregisterAttributeDriver / RegisterAttributeDriver globals)
+	if _G.UnregisterAttributeDriver then _G.UnregisterAttributeDriver(lowHPSecureFrame, "state-lowHP") end
+	if _G.RegisterAttributeDriver then
+		_G.RegisterAttributeDriver(lowHPSecureFrame, "state-lowHP",
+			"[healthpercent<" .. threshold .. "] 1; 0")
 	end
-	lowHPPrevIsLow = curIsLow
 end
 
 local function SetupLowHPAlert()
-	local ef = CreateFrame("Frame")
-	ef:RegisterUnitEvent("UNIT_HEALTH", "player")
-	ef:SetScript("OnEvent", function(_, event, unit)
-		if unit ~= "player" then return end
-		lowHPEventCount = lowHPEventCount + 1
-		local ok, err = pcall(LowHPCheckBody)
-		if not ok then E:Print("|cffff0000ValuTools LowHP:|r " .. tostring(err)) end
+	-- SecureHandlerStateTemplate: Blizzard drives the state attribute from macro conditions.
+	-- No UnitHealth call in addon code — immune to secret-value taint.
+	lowHPSecureFrame = CreateFrame("Frame", "VT_LowHPSecure", nil, "SecureHandlerStateTemplate")
+	lowHPSecureFrame:SetScript("OnAttributeChanged", function(_, name, value)
+		if name ~= "state-lowHP" then return end
+		if tostring(value) ~= "1" then return end -- only fire on the falling-below transition
+		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+		if not db or not db.lowHP or not db.lowHP.enable then return end
+		local now = GetTime() -- luacheck: ignore 113
+		if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
+		lastLowHPTime = now
+		lowHPTriggeredCount = lowHPTriggeredCount + 1
+		PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
 	end)
+
+	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+	LowHPApplyDriver((db and db.lowHP and db.lowHP.threshold) or 30)
 end
 
 function VT.GetLowHPSoundPath() return GetSoundForAlert("lowHP") end
-function VT.GetLowHPState() return lowHPPrevIsLow, lowHPEventCount, lowHPTriggeredCount end
+function VT.GetLowHPState() return lowHPTriggeredCount end
 
--- Force-play low HP sound (bypasses enable/threshold/rising-edge — for testing).
+-- Force-play low HP sound (bypasses enable/threshold — for testing).
 function VT.ForceLowHPSound()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	PlaySoundID(GetSoundForAlert("lowHP"), (db and db.lowHP and db.lowHP.channel) or "Master")
@@ -532,7 +527,27 @@ VT:RegisterSubModule({
 						step = 1,
 						disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
 						get = function() return E.db.ValuTools.soundAlerts.lowHP.threshold or 30 end,
-						set = function(_, v) E.db.ValuTools.soundAlerts.lowHP.threshold = v end,
+						set = function(_, v)
+						E.db.ValuTools.soundAlerts.lowHP.threshold = v
+						LowHPApplyDriver(v)
+					end,
+					}
+					g.args.forceTest = {
+						order = 4.5,
+						type = "execute",
+						name = "Test Sound",
+						desc = "Play the low-health sound immediately regardless of HP level.",
+						disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
+						func = function()
+							local db2 = E.db.ValuTools and E.db.ValuTools.soundAlerts
+							if db2 and db2.lowHP then
+								E:Print(string.format("VT LowHP: preset=%s fired=%d driver=%s",
+									tostring(db2.lowHP.soundPreset or "?"),
+									lowHPTriggeredCount,
+									lowHPSecureFrame and "ok" or "missing"))
+							end
+							VT.ForceLowHPSound()
+						end,
 					}
 					return g
 				end)(),

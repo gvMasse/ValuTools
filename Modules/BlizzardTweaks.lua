@@ -6,9 +6,9 @@ local VT = E:GetModule("ValuTools")
 ----------------------------------------------------------------
 P.ValuTools.blizzardTweaks = {
 	bossBanner = false,
+	mPlusBanner = false,
 	wqPopup = false,
 	eventToast = false,
-	blockFCT = false,
 	infoPanelAbove = false,
 	nameplateNTEnable = false,
 	nameplateNTAlpha = 0.6,
@@ -44,6 +44,38 @@ local function HookBossBannerFrame(frameName)
 	frame:HookScript("OnShow", function(self)
 		if IsBossBannerEnabled() then self:Hide() end
 	end)
+end
+
+----------------------------------------------------------------
+-- M+ End-of-Run Banner
+-- Hides the Blizzard celebration frame shown after completing a Mythic+ key.
+-- Frame is loaded by Blizzard_ChallengesUI on CHALLENGE_MODE_COMPLETED.
+-- If the banner still appears, use /fstack to click it and find the frame name.
+----------------------------------------------------------------
+local MPLUS_BANNER_FRAMES = {
+	"ChallengeModeDungeonCompleteFrame",
+	"ChallengeModeBannerFrame",
+}
+
+local function IsMPlusBannerEnabled()
+	local db = GetDB()
+	return db and db.mPlusBanner
+end
+
+local function TryHideMPlusBanner()
+	if not IsMPlusBannerEnabled() then return end
+	for _, name in ipairs(MPLUS_BANNER_FRAMES) do
+		local frame = _G[name]
+		if frame then
+			if not frame.vtMPlusBannerHooked then
+				frame:HookScript("OnShow", function(self)
+					if IsMPlusBannerEnabled() then self:Hide() end
+				end)
+				frame.vtMPlusBannerHooked = true
+			end
+			if frame:IsShown() then frame:Hide() end
+		end
+	end
 end
 
 ----------------------------------------------------------------
@@ -229,76 +261,6 @@ local function ApplyEventToast()
 end
 
 ----------------------------------------------------------------
--- Floating Combat Text (FCT)
--- Multi-layer suppression:
---   1. CVar SHOW_COMBAT_TEXT (plus alternate names used in some 12.x builds)
---   2. alpha=0 on CombatText root and scroll frames
---   3. Replace CombatText_OnEvent (the main dispatch function — most reliable)
---   4. Replace CombatText_AddMessage as belt-and-suspenders
-----------------------------------------------------------------
-local _vtOrigAddMsg = nil
-local _vtOrigCTOnEvent = nil
-
--- WoW 12.x V2 FCT CVars — each controls a separate category.
--- Old CVars (SHOW_COMBAT_TEXT etc.) and CombatText_OnEvent are legacy and
--- do NOT affect the V2 system; setting these to "0" is still attempted for
--- older build compat, but the V2 list is what actually works in 12.x.
-local FCT_V2_CVARS = {
-	"floatingCombatTextCombatDamage_v2",
-	"floatingCombatTextCombatHealing_v2",
-	"floatingCombatTextCombatLogPeriodicSpells_v2",
-	"floatingCombatTextPetMeleeDamage_v2",
-	"floatingCombatTextPetSpellDamage_v2",
-}
-
-local function ApplyFCT(enable)
-	local val = enable and "0" or "1"
-	local setCVar = (C_CVar and C_CVar.SetCVar) or _G.SetCVar -- luacheck: ignore 113
-	if setCVar then
-		-- Legacy CVars (pre-12.x builds)
-		for _, cv in ipairs({ "SHOW_COMBAT_TEXT", "floatingCombatText", "enableCombatText" }) do
-			pcall(setCVar, cv, val)
-		end
-		-- WoW 12.x V2 CVars — primary suppression path
-		for _, cv in ipairs(FCT_V2_CVARS) do
-			pcall(setCVar, cv, val)
-		end
-	end
-	-- Frame alpha (belt-and-suspenders for old FCT system)
-	local alpha = enable and 0 or 1
-	local ct = _G.CombatText -- luacheck: ignore 113
-	if ct then pcall(ct.SetAlpha, ct, alpha) end
-	for _, n in ipairs({ "CombatText_SCROLL1", "CombatText_SCROLL2", "CombatText_SCROLL3" }) do
-		local f = _G[n] -- luacheck: ignore 113
-		if f then pcall(f.SetAlpha, f, alpha) end
-	end
-	-- Replace CombatText_OnEvent (legacy system dispatcher)
-	if enable then
-		if _G.CombatText_OnEvent and not _vtOrigCTOnEvent then -- luacheck: ignore 113
-			_vtOrigCTOnEvent = _G.CombatText_OnEvent -- luacheck: ignore 113
-			_G.CombatText_OnEvent = function() end -- luacheck: ignore 122 113
-		end
-		if _G.CombatText_AddMessage and not _vtOrigAddMsg then -- luacheck: ignore 113
-			_vtOrigAddMsg = _G.CombatText_AddMessage -- luacheck: ignore 113
-			_G.CombatText_AddMessage = function() end -- luacheck: ignore 122 113
-		end
-	else
-		if _vtOrigCTOnEvent then
-			_G.CombatText_OnEvent = _vtOrigCTOnEvent -- luacheck: ignore 122 113
-			_vtOrigCTOnEvent = nil
-		end
-		if _vtOrigAddMsg then
-			_G.CombatText_AddMessage = _vtOrigAddMsg -- luacheck: ignore 122 113
-			_vtOrigAddMsg = nil
-		end
-	end
-end
-
-local function IsBlockFCTEnabled()
-	local db = GetDB()
-	return db and db.blockFCT
-end
-
 ----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
@@ -366,51 +328,88 @@ VT:RegisterSubModule({
 		C_Timer.After(2, function() pcall(ApplyEventToast) end)
 
 		-- ── FCT ──────────────────────────────────────────────────────
-		local fctFrame = CreateFrame("Frame")
-		fctFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-		fctFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-		-- Re-apply when Blizzard_CombatText loads (it may redefine CombatText_AddMessage)
-		fctFrame:RegisterEvent("ADDON_LOADED")
-		fctFrame:SetScript("OnEvent", function(_, event, arg1)
-			if event == "ADDON_LOADED" and arg1 ~= "Blizzard_CombatText" then return end
-			if event == "ADDON_LOADED" then
-				-- Blizzard_CombatText reloaded — clear saved refs so ApplyFCT re-hooks.
-				_vtOrigAddMsg = nil
-				_vtOrigCTOnEvent = nil
-			end
-			local ok, err = pcall(ApplyFCT, IsBlockFCTEnabled())
-			if not ok then E:Print("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
-		end)
-		C_Timer.After(3, function() pcall(ApplyFCT, IsBlockFCTEnabled()) end)
-
 		-- ── InfoPanel Above ──────────────────────────────────────────
 		do
 			local UF = E:GetModule("UnitFrames")
 			hooksecurefunc(UF, "Configure_InfoPanel", function(self, frame)
 				if not frame.USE_INFO_PANEL then return end
-				local db = GetDB()
-				if not (db and db.infoPanelAbove) then return end
-				local TRIPLE_SPACING = UF.SPACING * 3
-				-- Always anchor above the health bar (topmost bar) so the panel floats
-				-- above the entire unit frame regardless of whether a power bar is present.
-				local refBar = (frame.Health and frame.Health.backdrop) or frame
-				local h = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
-				frame.InfoPanel:ClearAllPoints()
-				if frame.ORIENTATION == "RIGHT" and frame.unitframeType ~= "arena" then
-					frame.InfoPanel:SetPoint("BOTTOMRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING)
-					frame.InfoPanel:SetPoint("TOPLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING + h)
-				else
-					frame.InfoPanel:SetPoint("BOTTOMLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING)
-					frame.InfoPanel:SetPoint("TOPRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING + h)
+
+				-- Install per-frame hooks once to keep our layout stable against ElvUI resets.
+				if frame.mover and not frame.vtMoverSizeHooked then
+					frame.vtMoverSizeHooked = true
+					hooksecurefunc(frame.mover, "SetSize", function(mover, _, _)
+						-- Re-extend if ElvUI resets the mover to natural height.
+						-- Use frame:GetHeight() as the authoritative natural mover height
+						-- so we never accumulate rounding errors from repeated add/subtract.
+						if not frame.vtIPAdjusted then return end
+						local db3 = GetDB()
+						if not (db3 and db3.infoPanelAbove) then return end
+						local h3 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
+						local extraH3 = h3 + UF.SPACING * 3
+						local targetH = frame:GetHeight() + extraH3
+						if mover:GetHeight() >= targetH - 1 then return end
+						mover:SetHeight(targetH)
+						frame:ClearAllPoints()
+						frame:SetPoint("TOPLEFT", mover, "TOPLEFT", 0, -extraH3)
+					end)
 				end
-				-- Raise frame level so panel sits above health bar backdrop when moved above.
-				-- ElvUI creates InfoPanel at level 8; health bar backdrop is at level 10.
-				frame.InfoPanel:SetFrameLevel(frame:GetFrameLevel() + 15)
-				-- Extend the mover upward so it covers the InfoPanel in /moveui mode.
-				-- Unit frames are anchored at BOTTOM, so increasing height extends upward.
-				-- frame:GetHeight() = db.height + h (ElvUI includes infoPanel.height in UNIT_HEIGHT).
-				-- We add h + TRIPLE_SPACING so the mover top reaches the InfoPanel top.
-				if frame.mover then frame.mover:SetHeight(frame:GetHeight() + h + TRIPLE_SPACING) end
+				if not frame.vtFramePointHooked then
+					frame.vtFramePointHooked = true
+					local hookRunning = false
+					hooksecurefunc(frame, "SetPoint", function(_, _, relTo, _, _, y)
+						if hookRunning then return end
+						if not frame.vtIPAdjusted then return end
+						local db4 = GetDB()
+						if not (db4 and db4.infoPanelAbove) then return end
+						if relTo == frame.mover and (y == nil or y == 0) then
+							local h4 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
+							local extraH4 = h4 + UF.SPACING * 3
+							hookRunning = true
+							frame:ClearAllPoints()
+							frame:SetPoint("TOPLEFT", frame.mover, "TOPLEFT", 0, -extraH4)
+							hookRunning = false
+						end
+					end)
+				end
+
+				local db = GetDB()
+				if db and db.infoPanelAbove then
+					local TRIPLE_SPACING = UF.SPACING * 3
+					local refBar = (frame.Health and frame.Health.backdrop) or frame
+					local h = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
+					frame.InfoPanel:ClearAllPoints()
+					if frame.ORIENTATION == "RIGHT" and frame.unitframeType ~= "arena" then
+						frame.InfoPanel:SetPoint("BOTTOMRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING)
+						frame.InfoPanel:SetPoint("TOPLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING + h)
+					else
+						frame.InfoPanel:SetPoint("BOTTOMLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING)
+						frame.InfoPanel:SetPoint("TOPRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING + h)
+					end
+					frame.InfoPanel:SetFrameLevel(frame:GetFrameLevel() + 15)
+				end
+
+				-- ALL mover logic is deferred so it runs after ElvUI's full layout pass.
+				-- frame:GetHeight() is always the natural frame (and mover) height; no
+				-- need to track a "previous extra" value.
+				if frame.mover then
+					C_Timer.After(0, function()
+						if not frame.mover then return end
+						local db2 = GetDB()
+						local h2 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
+						local extraH = h2 + UF.SPACING * 3
+						if db2 and db2.infoPanelAbove then
+							frame.vtIPAdjusted = true
+							frame:ClearAllPoints()
+							frame:SetPoint("TOPLEFT", frame.mover, "TOPLEFT", 0, -extraH)
+							frame.mover:SetHeight(frame:GetHeight() + extraH)
+						elseif frame.vtIPAdjusted then
+							frame.vtIPAdjusted = nil
+							frame:ClearAllPoints()
+							frame:SetPoint("TOPLEFT", frame.mover, "TOPLEFT", 0, 0)
+							frame.mover:SetHeight(frame:GetHeight())
+						end
+					end)
+				end
 			end)
 		end
 
@@ -446,7 +445,7 @@ VT:RegisterSubModule({
 				if not UnitExists("target") then return 1 end
 				local targetUF = GetTargetUF()
 				if not targetUF or uf == targetUF then return 1 end
-				-- Exception: non-targeted NPC that is currently casting → full alpha
+				-- Exception: non-targeted NPC that is currently casting -> full alpha
 				if IsUnitCasting(uf.unit) then return 1 end
 				return db.nameplateNTAlpha or 0.6
 			end
@@ -552,6 +551,21 @@ VT:RegisterSubModule({
 			end
 		end
 
+		-- ── M+ End-of-Run Banner ────────────────────────────────────
+		-- Frame appears asynchronously after CHALLENGE_MODE_COMPLETED, so retry
+		-- at 0.5 s and 1.0 s in case it shows slightly after the event fires.
+		do
+			local mplusEv = CreateFrame("Frame")
+			mplusEv:RegisterEvent("CHALLENGE_MODE_COMPLETED")
+			mplusEv:SetScript("OnEvent", function()
+				TryHideMPlusBanner()
+				C_Timer.After(0.5, TryHideMPlusBanner)
+				C_Timer.After(1.0, TryHideMPlusBanner)
+			end)
+			-- Pre-hook in case the frame already exists (e.g. after /reload mid-run).
+			TryHideMPlusBanner()
+		end
+
 		-- ── Late-bind: run an initial purge after world enters ───────
 		local lateFrame = CreateFrame("Frame")
 		lateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -586,6 +600,14 @@ VT:RegisterSubModule({
 					name = "Hide Boss Banner",
 					get = function() return E.db.ValuTools.blizzardTweaks.bossBanner end,
 					set = function(_, v) E.db.ValuTools.blizzardTweaks.bossBanner = v end,
+				},
+				mPlusBanner = {
+					order = 13,
+					type = "toggle",
+					name = "Hide M+ End Banner",
+					desc = "Hide the Blizzard portrait/score splash shown at the end of a Mythic+ run.",
+					get = function() return E.db.ValuTools.blizzardTweaks.mPlusBanner end,
+					set = function(_, v) E.db.ValuTools.blizzardTweaks.mPlusBanner = v end,
 				},
 
 				-- ── WQ Popup ─────────────────────────────────────────
@@ -622,26 +644,6 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.blizzardTweaks.eventToast = v
 						if v then pcall(ApplyEventToast) end
-					end,
-				},
-
-				-- Floating Combat Text
-				fctHeader = { order = 40, type = "header", name = "Floating Combat Text" },
-				fctDesc = {
-					order = 41,
-					type = "description",
-					name = "Suppress all floating combat text (damage/heal numbers). "
-						.. "Useful for classes like Brewmaster Monk to reduce stagger tick spam.\n",
-				},
-				blockFCT = {
-					order = 42,
-					type = "toggle",
-					name = "Block Floating Combat Text",
-					desc = "Hide all floating combat numbers via CVar and frame alpha.",
-					get = function() return E.db.ValuTools.blizzardTweaks.blockFCT end,
-					set = function(_, v)
-						E.db.ValuTools.blizzardTweaks.blockFCT = v
-						pcall(ApplyFCT, v)
 					end,
 				},
 
