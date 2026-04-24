@@ -1,8 +1,10 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
-local UnitCastingInfo = UnitCastingInfo -- luacheck: ignore 431
-local UnitChannelInfo = UnitChannelInfo -- luacheck: ignore 431
+-- UnitCastingInfo / UnitChannelInfo are NOT called from addon code:
+-- they return secret values in tainted contexts (12.x), causing all arithmetic
+-- and comparisons to throw even inside pcall.  Cast timing is tracked from
+-- UNIT_SPELLCAST_START/CHANNEL_START events + GetSpellInfo base durations instead.
 
 ----------------------------------------------------------------
 -- Defaults
@@ -28,19 +30,54 @@ local function IsEnabled()
 	return db and db.enable
 end
 
--- Returns (isChannel, startMs, endMs) for the active cast on unit, or nils if no cast.
-local function GetCastTiming(unit)
-	local _, _, _, s, e = UnitCastingInfo(unit)
-	if s and e and e > s then return false, s, e end
-	local _, _, _, s2, e2 = UnitChannelInfo(unit)
-	if s2 and e2 and e2 > s2 then return true, s2, e2 end
-	return nil, nil, nil
+-- Per-unit cast tracking — all plain numbers, zero secret values.
+-- Populated by event handlers; ticker reads these instead of calling UnitCastingInfo.
+local castActive   = {}  -- [unit] = true while cast is in flight
+local castStartSec = {}  -- [unit] = GetTime() when cast started
+local castEndSec   = {}  -- [unit] = estimated GetTime() when cast ends
+local castIsChannel = {} -- [unit] = true if channeling
+
+local function GetSpellBaseDuration(spellID)
+	if not spellID then return 3 end
+	if C_Spell and C_Spell.GetSpellInfo then
+		local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
+		if ok and info and info.castTime and info.castTime > 0 then
+			return info.castTime / 1000
+		end
+	end
+	if GetSpellInfo then
+		local ok, _, _, _, ct = pcall(GetSpellInfo, spellID)
+		if ok and ct and ct > 0 then return ct / 1000 end
+	end
+	return 3
 end
 
-local function GetCastRemaining(unit)
-	local _, startMs, endMs = GetCastTiming(unit)
-	if endMs then return (endMs / 1000) - GetTime() end -- luacheck: ignore 113
-	return nil
+local function RecordCastStart(unit, spellID, isChannel)
+	local dur = GetSpellBaseDuration(spellID)
+	local now = GetTime() -- luacheck: ignore 113
+	castActive[unit]    = true
+	castStartSec[unit]  = now
+	castEndSec[unit]    = now + dur
+	castIsChannel[unit] = isChannel
+end
+
+local function RecordCastEnd(unit)
+	castActive[unit]    = false
+	castStartSec[unit]  = nil
+	castEndSec[unit]    = nil
+	castIsChannel[unit] = nil
+end
+
+-- Returns (isChannel, startSec, endSec) as plain numbers, or nils if no active cast.
+local function GetCastInfo(unit)
+	if not castActive[unit] then return nil, nil, nil end
+	local endSec = castEndSec[unit]
+	local now = GetTime() -- luacheck: ignore 113
+	if not endSec or now >= endSec then
+		castActive[unit] = false
+		return nil, nil, nil
+	end
+	return castIsChannel[unit], castStartSec[unit], endSec
 end
 
 ----------------------------------------------------------------
@@ -193,7 +230,7 @@ local function HideTickOnCastbar(castbar)
 	if castbar.vtKickTick then castbar.vtKickTick:Hide() end
 end
 
-local function UpdateTickPosition(castbar, unit, isChannel, startMs, endMs, kickRemaining)
+local function UpdateTickPosition(castbar, unit, isChannel, startSec, endSec, kickRemaining)
 	local db = GetDB()
 	local ktdb = db and db.kickTick
 	if not ktdb or not ktdb.enable then HideTickOnCastbar(castbar); return end
@@ -211,8 +248,8 @@ local function UpdateTickPosition(castbar, unit, isChannel, startMs, endMs, kick
 	tick:SetColorTexture(ktdb.r or 1.0, ktdb.g or 0.8, ktdb.b or 0.0, 1)
 	tick:SetWidth(ktdb.width or 2)
 
-	local totalDur = (endMs - startMs) / 1000
-	local elapsed  = GetTime() - (startMs / 1000) -- luacheck: ignore 113
+	local totalDur = endSec - startSec
+	local elapsed  = GetTime() - startSec -- luacheck: ignore 113
 
 	positioner:SetSize(barW, barH)
 	marker:SetSize(barW, barH)
@@ -264,8 +301,8 @@ local function UpdateCastbar(castbar, unit)
 		return
 	end
 
-	local isChannel, startMs, endMs = GetCastTiming(unit)
-	if not startMs then
+	local isChannel, startSec, endSec = GetCastInfo(unit)
+	if not startSec then
 		-- No active cast.
 		ClearCastbarColor(castbar)
 		HideTickOnCastbar(castbar)
@@ -292,7 +329,7 @@ local function UpdateCastbar(castbar, unit)
 		return
 	end
 
-	local castRem = (endMs / 1000) - GetTime() -- luacheck: ignore 113
+	local castRem = endSec - GetTime() -- luacheck: ignore 113
 	if castRem <= 0 then
 		ClearCastbarColor(castbar)
 		HideTickOnCastbar(castbar)
@@ -302,7 +339,7 @@ local function UpdateCastbar(castbar, unit)
 	if kickRemaining and kickRemaining < castRem then
 		-- Kick will come off CD before cast ends: kickComing color + tick.
 		SetCastbarColor(castbar, db.kickComingR or 1, db.kickComingG or 0.55, db.kickComingB or 0)
-		UpdateTickPosition(castbar, unit, isChannel, startMs, endMs, kickRemaining)
+		UpdateTickPosition(castbar, unit, isChannel, startSec, endSec, kickRemaining)
 	else
 		-- Kick on CD, won't come up in time: kickDown color, no tick.
 		SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
@@ -381,11 +418,15 @@ local function OnEventBody(event, unit, ...)
 			end
 		end
 	elseif event == "UNIT_SPELLCAST_START" then
+		local _, spellID = ...
+		RecordCastStart(unit, spellID, false)
 		pcall(function()
 			local cb = GetCastbarForUnit(unit)
 			if cb then UpdateCastbar(cb, unit) end
 		end)
 	elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
+		local _, spellID = ...
+		RecordCastStart(unit, spellID, true)
 		pcall(function()
 			local cb = GetCastbarForUnit(unit)
 			if cb then UpdateCastbar(cb, unit) end
@@ -393,6 +434,7 @@ local function OnEventBody(event, unit, ...)
 	elseif event == "UNIT_SPELLCAST_STOP"
 		or event == "UNIT_SPELLCAST_INTERRUPTED"
 		or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+		RecordCastEnd(unit)
 		pcall(ResetCastbarForUnit, unit)
 	elseif event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_USABLE" then
 		for u in pairs(activePlateUnits) do
@@ -612,7 +654,8 @@ VT:RegisterSubModule({
 						local cd = kickCooldownEndTime > 0 and string.format("%.1fs", kickCooldownEndTime - GetTime()) or "ready" -- luacheck: ignore 113
 						local ticker = castColorTicker and "running" or "stopped"
 						local cb = GetCastbarForUnit("target")
-						E:Print("CastColors: kick=" .. kick .. " cd=" .. cd .. " ticker=" .. ticker .. " targetCB=" .. tostring(cb ~= nil))
+						local tCast = castActive["target"] and string.format("%.1fs rem", (castEndSec["target"] or 0) - GetTime()) or "none" -- luacheck: ignore 113
+						E:Print("CastColors: kick=" .. kick .. " cd=" .. cd .. " ticker=" .. ticker .. " targetCB=" .. tostring(cb ~= nil) .. " targetCast=" .. tCast)
 					end,
 				},
 			},
