@@ -39,17 +39,26 @@ local castIsChannel = {} -- [unit] = true if channeling
 
 local function GetSpellBaseDuration(spellID)
 	if not spellID then return 3 end
+	-- castTime is a secret number in 12.x; wrap comparison + arithmetic in inner pcall.
 	if C_Spell and C_Spell.GetSpellInfo then
 		local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
-		if ok and info and info.castTime and info.castTime > 0 then
-			return info.castTime / 1000
+		if ok and info then
+			local ok2, dur = pcall(function()
+				if info.castTime and info.castTime > 0 then return info.castTime / 1000 end
+			end)
+			if ok2 and dur then return dur end
 		end
 	end
 	if GetSpellInfo then
 		local ok, _, _, _, ct = pcall(GetSpellInfo, spellID)
-		if ok and ct and ct > 0 then return ct / 1000 end
+		if ok and ct then
+			local ok2, dur = pcall(function()
+				if ct > 0 then return ct / 1000 end
+			end)
+			if ok2 and dur then return dur end
+		end
 	end
-	return 3
+	return 8  -- conservative fallback so long casts don't expire early
 end
 
 local function RecordCastStart(unit, spellID, isChannel)
