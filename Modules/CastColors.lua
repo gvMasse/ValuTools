@@ -58,15 +58,15 @@ local function GetSpellBaseDuration(spellID)
 			if ok2 and dur then return dur end
 		end
 	end
-	return 8  -- conservative fallback so long casts don't expire early
+	return nil  -- unknown; caller treats as duration-unknown cast
 end
 
 local function RecordCastStart(unit, spellID, isChannel)
-	local dur = GetSpellBaseDuration(spellID)
+	local dur = GetSpellBaseDuration(spellID)  -- may be nil if castTime is secret
 	local now = GetTime() -- luacheck: ignore 113
 	castActive[unit]    = true
 	castStartSec[unit]  = now
-	castEndSec[unit]    = now + dur
+	castEndSec[unit]    = dur and (now + dur) or nil  -- nil = active cast, unknown duration
 	castIsChannel[unit] = isChannel
 end
 
@@ -77,16 +77,18 @@ local function RecordCastEnd(unit)
 	castIsChannel[unit] = nil
 end
 
--- Returns (isChannel, startSec, endSec) as plain numbers, or nils if no active cast.
+-- Returns (isChannel, startSec, endSec) for an active cast.
+-- startSec == nil means no cast.  endSec == nil means duration unknown (still active).
 local function GetCastInfo(unit)
 	if not castActive[unit] then return nil, nil, nil end
 	local endSec = castEndSec[unit]
 	local now = GetTime() -- luacheck: ignore 113
-	if not endSec or now >= endSec then
+	if endSec and now >= endSec then
+		-- Estimated duration elapsed with no STOP event — treat as expired.
 		castActive[unit] = false
 		return nil, nil, nil
 	end
-	return castIsChannel[unit], castStartSec[unit], endSec
+	return castIsChannel[unit], castStartSec[unit] or now, endSec
 end
 
 ----------------------------------------------------------------
@@ -338,19 +340,22 @@ local function UpdateCastbar(castbar, unit)
 		return
 	end
 
-	local castRem = endSec - GetTime() -- luacheck: ignore 113
-	if castRem <= 0 then
+	-- endSec is nil when cast duration is unknown (castTime was a secret value).
+	-- In that case we cannot compare kick remaining vs cast remaining, so we
+	-- conservatively show kickDown only — never a false kickComing.
+	local castRem = endSec and (endSec - GetTime()) or nil -- luacheck: ignore 113
+	if castRem and castRem <= 0 then
 		ClearCastbarColor(castbar)
 		HideTickOnCastbar(castbar)
 		return
 	end
 
-	if kickRemaining and kickRemaining < castRem then
+	if castRem and kickRemaining and kickRemaining < castRem then
 		-- Kick will come off CD before cast ends: kickComing color + tick.
 		SetCastbarColor(castbar, db.kickComingR or 1, db.kickComingG or 0.55, db.kickComingB or 0)
 		UpdateTickPosition(castbar, unit, isChannel, startSec, endSec, kickRemaining)
 	else
-		-- Kick on CD, won't come up in time: kickDown color, no tick.
+		-- Kick on CD, won't come up in time (or duration unknown): kickDown color.
 		SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
 		HideTickOnCastbar(castbar)
 	end
