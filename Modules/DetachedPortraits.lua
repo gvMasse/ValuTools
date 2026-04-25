@@ -306,20 +306,19 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_TARGET_CHANGED")
 		ef:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
-		ef:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", "player", "target")
-		ef:RegisterUnitEvent("UNIT_MODEL_CHANGED", "player", "target")
-		ef:RegisterUnitEvent("UNIT_SPELLCAST_START", "player", "target")
-		ef:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player", "target")
-		ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "target")
-		ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player", "target")
-		ef:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player", "target")
-		ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED_QUIET", "player", "target")
-		-- Channel and empower events registered separately (multi-unit may silently fail in 12.x)
+		-- Register all unit events separately per unit — multi-unit form silently fails in 12.x.
 		for _, u in ipairs({ "player", "target" }) do
+			ef:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", u)
+			ef:RegisterUnitEvent("UNIT_MODEL_CHANGED", u)
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_START", u)
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_STOP", u)
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", u)
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", u)
+			ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED_QUIET", u)
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", u)
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", u)
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", u)
-			-- Evoker empowered spells
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_START", u)
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_UPDATE", u)
 			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_STOP", u)
@@ -328,7 +327,9 @@ VT:RegisterSubModule({
 		ef:SetScript("OnEvent", function(_, event, unit, _, spellID)
 			local ok, err = pcall(function()
 				if event == "PLAYER_TARGET_CHANGED" then
-					Update("target")
+					-- Defer one frame: model data for the new target isn't ready at the
+					-- exact moment the event fires, causing an empty or stale portrait.
+					C_Timer.After(0, function() Update("target") end)
 				elseif event == "UPDATE_SHAPESHIFT_FORM" then
 					RefreshOverlay("player")
 				elseif event == "PLAYER_ENTERING_WORLD" then
