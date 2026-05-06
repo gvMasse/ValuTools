@@ -82,34 +82,6 @@ end
 -- World Quest Popup
 -- Suppresses auto-tracking banners and super-track when entering a WQ area.
 ----------------------------------------------------------------
-local WQ_NAMED_FRAMES = {
-	-- Midnight 12.x confirmed name (found via fstack)
-	"ObjectiveTrackerTopBannerFrame",
-	-- Pre-12.x names (kept as fallback)
-	"ObjectiveTrackerBonusBannerFrame",
-	"BonusObjectiveBannerFrame",
-	"QuestBonusObjectiveFrame",
-	"BonusObjectiveTrackerProgressBar",
-	"BonusObjectiveTrackerBannerFrame",
-	"ObjectiveTrackerBonusAreaBannerFrame",
-	"WQBannerFrame",
-	-- 12.x / Midnight content toast system
-	"ContentToastFrame",
-	"ContentToastManagerFrame",
-	-- NOTE: UIWidgetBelowMinimapFrame intentionally excluded — hiding it taints
-	-- Blizzard's UIWidget layout system causing 600+ LayoutFrame.lua errors.
-}
-
-local WQ_FRAME_PATTERNS = {
-	"WQ",
-	"WorldQuest",
-	"BonusObj",
-	"BonusBanner",
-	"ContentToast",
-	"QuestBanner",
-	"ObjectiveTracker.*Banner",
-}
-
 local function ClearSuperTrack()
 	if not C_SuperTrack then return end
 	if InCombatLockdown() then return end
@@ -142,40 +114,6 @@ local function IsWorldQuest(questID)
 	return false
 end
 
-local function HideIfBanner(frame)
-	if not frame or not frame:IsShown() then return end
-	if frame.StopBanner then frame:StopBanner() end
-	if frame.PlayBanner or frame.StopBanner then frame:Hide() end
-end
-
-local function ScanParentForBanners(parentName)
-	local parent = _G[parentName]
-	if not parent then return end
-	for _, child in ipairs({ parent:GetChildren() }) do
-		HideIfBanner(child)
-		for _, grandchild in ipairs({ child:GetChildren() }) do
-			HideIfBanner(grandchild)
-		end
-	end
-end
-
-local function BroadScanForWQFrames()
-	for _, child in ipairs({ UIParent:GetChildren() }) do
-		pcall(function()
-			if child:IsShown() then
-				local name = child:GetName() or ""
-				for _, pat in ipairs(WQ_FRAME_PATTERNS) do
-					if name:find(pat) then
-						if child.StopBanner then child:StopBanner() end
-						child:Hide()
-						break
-					end
-				end
-			end
-		end)
-	end
-end
-
 local wqActiveTicker = nil
 
 local function WQStopTicker()
@@ -188,21 +126,17 @@ end
 local function WQStartTicker()
 	WQStopTicker()
 	if not IsWQPopupEnabled() then return end
-	local deadline = GetTime() + 30
+	local deadline = GetTime() + 5
 	wqActiveTicker = C_Timer.NewTicker(0.1, function()
 		if not IsWQPopupEnabled() or GetTime() > deadline then
 			WQStopTicker()
 			return
 		end
-		for _, name in ipairs(WQ_NAMED_FRAMES) do
-			local f = _G[name]
-			if f and f:IsShown() then
-				if f.StopBanner then f:StopBanner() end
-				f:Hide()
-			end
+		local banner = _G["ObjectiveTrackerTopBannerFrame"]
+		if banner and banner:IsShown() then
+			if banner.StopBanner then banner:StopBanner() end
+			banner:Hide()
 		end
-		ScanParentForBanners("ObjectiveTrackerFrame")
-		BroadScanForWQFrames()
 		local qid = GetTrackedQuestID()
 		if IsWorldQuest(qid) then ClearSuperTrack() end
 	end)
@@ -293,6 +227,7 @@ VT:RegisterSubModule({
 		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "SUPER_TRACKING_CHANGED")
 		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "CONTENT_TRACKING_UPDATE")
 		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "AREA_POIS_UPDATED")
+		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "QUEST_POI_UPDATE")
 		wqEventFrame:SetScript("OnEvent", function(_, event, questID)
 			if not IsWQPopupEnabled() then return end
 			-- Always defer ClearSuperTrack via C_Timer.After(0) so it runs in a fresh
@@ -567,10 +502,26 @@ VT:RegisterSubModule({
 		end
 
 		-- ── Late-bind: run an initial purge after world enters ───────
+		-- Also hook ObjectiveTrackerTopBannerFrame:OnShow directly — this fires in a
+		-- non-secure context (objective tracker animation callback), so no taint risk.
+		-- Hooking OnShow is more reliable than any zone/tracking event since entering
+		-- a WQ area in-place does not always fire zone or super-track events in 12.x.
 		local lateFrame = CreateFrame("Frame")
 		lateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		lateFrame:SetScript("OnEvent", function()
 			if IsWQPopupEnabled() then C_Timer.After(2, PurgeWQWatches) end
+			C_Timer.After(1, function()
+				local banner = _G["ObjectiveTrackerTopBannerFrame"]
+				if banner and not banner.vtWQHooked then
+					banner.vtWQHooked = true
+					banner:HookScript("OnShow", function(self)
+						if not IsWQPopupEnabled() then return end
+						if self.StopBanner then self:StopBanner() end
+						self:Hide()
+						if not wqActiveTicker then WQStartTicker() end
+					end)
+				end
+			end)
 		end)
 	end,
 
