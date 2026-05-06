@@ -19,9 +19,11 @@ Modules/CooldownManagerCenter.lua
 Modules/AbilityTimeline.lua
 Modules/SoundAlerts.lua
 Modules/BossModTweaks.lua
+Modules/AutoLogger.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
 Modules/CastColors.lua
+Modules/FCT.lua
 Modules/BuffReminders.lua
 Modules/PrivateAuras.lua
 Modules/Tags.lua
