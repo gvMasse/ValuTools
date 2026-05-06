@@ -85,6 +85,11 @@ local countdownFrame
 local countdownHideTimer = nil
 local countdownTimers = {}
 
+-- BigWigs M+ countdown integration (set inside init's do-block)
+local vtATBWReceiver = {}
+local atBWRegistered = false
+local TriggerCountdownFromBW  -- assigned once the inner functions exist
+
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.abilityTimeline end
 local function GetCountdownDB()
 	local db = GetDB()
@@ -770,6 +775,8 @@ VT:RegisterSubModule({
 			local cdFrame = CreateFrame("Frame")
 			cdFrame:RegisterEvent("START_PLAYER_COUNTDOWN")
 			cdFrame:RegisterEvent("CANCEL_PLAYER_COUNTDOWN")
+			cdFrame:RegisterEvent("START_TIMER")
+			pcall(cdFrame.RegisterEvent, cdFrame, "STOP_TIMER")
 
 			local function CancelCountdown()
 				for _, t in ipairs(countdownTimers) do
@@ -805,14 +812,26 @@ VT:RegisterSubModule({
 			end
 
 			cdFrame:SetScript("OnEvent", function(_, event, _, timeSeconds)
-				local cdb = GetCountdownDB()
+				if event == "CANCEL_PLAYER_COUNTDOWN" or event == "STOP_TIMER" then
+					CancelCountdown()
+					return
+				end
 				CancelCountdown()
-				if event == "CANCEL_PLAYER_COUNTDOWN" then return end
+				local cdb = GetCountdownDB()
 				if not cdb or not cdb.enable then return end
-				if IsEncounterInProgress() then return end
+
+				local total
+				if event == "START_PLAYER_COUNTDOWN" then
+					if IsEncounterInProgress() then return end
+					total = math.floor(timeSeconds or 10)
+				elseif event == "START_TIMER" then
+					-- Skip long BG prep timers (60s+); only show short countdowns (arenas, scenarios)
+					total = math.floor(timeSeconds or 0)
+					if total > 30 then return end
+				end
+				if not total or total < 1 then return end
 
 				-- Schedule one display per second: N shows at delay 0, N-1 at delay 1, …, 1 at delay N-1
-				local total = timeSeconds or 10
 				for i = total, 1, -1 do
 					local delay = total - i
 					local num = i
@@ -822,6 +841,44 @@ VT:RegisterSubModule({
 					end)
 					countdownTimers[#countdownTimers + 1] = t
 				end
+			end)
+
+			-- Shared trigger used by the BigWigs M+ message path
+			TriggerCountdownFromBW = function(duration)
+				local cdb = GetCountdownDB()
+				CancelCountdown()
+				if not cdb or not cdb.enable then return end
+				local total = math.floor(duration or 9)
+				for i = total, 1, -1 do
+					local delay = total - i
+					local num = i
+					local t = C_Timer.NewTimer(delay, function()
+						local d = GetCountdownDB()
+						if d and d.enable then ShowNumber(num, d) end
+					end)
+					countdownTimers[#countdownTimers + 1] = t
+				end
+			end
+		end
+
+		-- BigWigs M+ countdown: fires BigWigs_StartCountdown (not the native WoW event)
+		-- so START_PLAYER_COUNTDOWN never fires for M+ starts. Register on the BigWigs
+		-- message bus after a short delay so BigWigs plugins are fully loaded.
+		do
+			local bwFrame = CreateFrame("Frame")
+			bwFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+			bwFrame:SetScript("OnEvent", function()
+				C_Timer.After(2, function()
+					if atBWRegistered or not BigWigsLoader then return end
+					atBWRegistered = true
+					BigWigsLoader.RegisterMessage(vtATBWReceiver, "BigWigs_StartCountdown",
+						function(_, _, _, countdownType, duration)
+							if countdownType == "mythicplus" and TriggerCountdownFromBW then
+								TriggerCountdownFromBW(duration)
+							end
+						end
+					)
+				end)
 			end)
 		end
 
