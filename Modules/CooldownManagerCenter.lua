@@ -582,7 +582,7 @@ end
 -- Icons are positioned relative to the viewer's mover anchor when one exists,
 -- otherwise relative to the viewer frame itself.
 ----------------------------------------------------------------
-local BUFF_THROTTLE = 0.2
+local BUFF_THROTTLE = 0.033
 local buffNextUpdate = 0
 local vtVisibleIcons = {}
 
@@ -729,11 +729,11 @@ local function RefreshAll()
 			if not hookedViewers[def.name] then
 				local v = _G[def.name]
 				if v and v.RefreshLayout then
+					local hookDef = def
 					hooksecurefunc(v, "RefreshLayout", function()
 						if not IsEnabled() then return end
-						C_Timer.After(0, function()
-							if IsEnabled() then RefreshAll() end
-						end)
+						-- Run immediately — hook fires after Blizzard's layout is done.
+						LayoutIconViewer(hookDef)
 					end)
 					hookedViewers[def.name] = true
 				end
