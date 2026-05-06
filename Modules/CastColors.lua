@@ -113,6 +113,10 @@ local KICK_SPELLS = {
 	WARRIOR     = { 6552 },
 }
 
+-- Seconds before kick CD expires to show "kick coming" color when cast duration is
+-- unavailable (castTime is a restricted value in 12.x, making castRem always nil).
+local KICK_COMING_WINDOW = 3.0
+
 -- Approximate base CDs in seconds (without haste). Close enough for the tick indicator.
 local KICK_BASE_CD = {
 	[47528]  = 15, [183752] = 15, [38675]  = 15, [78675]  = 15, [106839] = 15,
@@ -351,9 +355,14 @@ local function UpdateCastbar(castbar, unit)
 	end
 
 	if castRem and kickRemaining and kickRemaining < castRem then
-		-- Kick will come off CD before cast ends: kickComing color + tick.
+		-- Precise: kick comes off CD before cast ends.
 		SetCastbarColor(castbar, db.kickComingR or 1, db.kickComingG or 0.55, db.kickComingB or 0)
 		UpdateTickPosition(castbar, unit, isChannel, startSec, endSec, kickRemaining)
+	elseif kickRemaining and kickRemaining <= KICK_COMING_WINDOW then
+		-- Kick expires soon — show "coming" color even if it won't make this exact cast.
+		-- Also covers the castRem=nil case (castTime restricted in 12.x).
+		SetCastbarColor(castbar, db.kickComingR or 1, db.kickComingG or 0.55, db.kickComingB or 0)
+		HideTickOnCastbar(castbar)
 	else
 		-- Kick on CD, won't come up in time (or duration unknown): kickDown color.
 		SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
