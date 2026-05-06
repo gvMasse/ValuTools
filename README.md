@@ -12,17 +12,20 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Global Style** | Shared border/background color, font, outline, shadow, and texture applied to all ValuTools frames |
 | **Class Resources** | Custom class resource bar with per-resource colors, icon size, and label positioning |
 | **Detachable Debuffs** | Move the player debuff list to a freely positioned frame |
-| **Detachable Portraits** | Detach player and target portraits into resizable, repositionable frames |
+| **Detachable Portraits** | Detach player and target portraits into resizable, repositionable frames; overlays cast icon, stance icon, or class icon |
 | **Custom Backgrounds** | Freely placed background panels with configurable size, color, border, and strata |
 | **Vehicle Bar** | Custom action bar that appears when entering a vehicle or override bar state |
 | **Cooldown Manager** | Square icons, centered rows, custom text positioning, and Tracked Bar skinning for Blizzard's Cooldown Manager |
-| **Ability Timeline** | Custom ElvUI-styled encounter ability timeline with configurable icon size, text, and track geometry |
-| **Sound Alerts** | Play custom sounds on ready checks and group queue pops; preset or custom sound kit IDs |
+| **Ability Timeline** | ElvUI-styled encounter ability timeline; includes a pull-countdown overlay for manual pull timers, M+ key starts, and arena/scenario built-in countdowns |
+| **Cast Colors** | Colors enemy cast bars based on your interrupt cooldown state; shows a tick mark on the bar where your kick comes off cooldown |
+| **Sound Alerts** | Custom sounds for ready checks, queue pops, low health warnings, and Bloodlust/Heroism; suppress raid warning audio; configurable timer bar overlay |
+| **Floating Combat Text** | Override `WorldTextScale_v2` and `WorldTextScreenY_v2` to control floating combat text size and vertical position |
+| **Buff Reminders** | Icon reminders for missing raid buffs and personal consumables with per-spec filtering and combat gating |
 | **Friendly Nameplates** | Name-only nameplates for friendly players and NPCs; configurable font, class colors, and instance context |
-| **Private Auras** | Reposition private aura icons to a freely placed ElvUI mover with configurable size, direction, and display options |
-| **Hide WQ Popups** | Suppress the world quest auto-tracking popup and banner when entering a WQ area |
-| **Hide Event Toasts** | Suppress ElvUI's EventToastManagerFrame popups (level-up, XP milestones, quest banners, etc.) |
-| **Boss Banner Hider** | Hide the animated boss-defeated banner after kills |
+| **Private Auras** | Reposition private aura icons to a freely placed ElvUI mover with configurable size, direction, and display options; supports player and tank sections |
+| **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; reanchor unit frame info panel; dim non-targeted enemy nameplates |
+| **Boss Mod Tweaks** | Hide the BigWigs "Who Has a Key?" frame; suppress BigWigs message overlays; hide BigWigs dungeon-name labels in the Mythic+ weekly panel |
+| **Auto Logger** | Automatically start combat logging at the beginning of a raid pull timer or M+ countdown and stop when the encounter or run ends |
 | **Loot Roll History Hider** | Auto-close the loot roll history frame that appears after boss fights |
 
 ---
