@@ -1,6 +1,9 @@
-# ElvUI_ValuTools — Claude Development Notes
+# ElvUI_ValuTools — Developer Reference
 
-Project-level context for Claude Code. Contains WoW 12.x API rules, addon patterns, and commit conventions that must be respected in every session.
+> **⚠️ Document last updated: 2026-05-06 (WoW 12.0 / Interface 120000)**
+> This file captures findings from reading installed addon source code and in-game testing.
+> Other addons (BigWigs, ElvUI, etc.) may have changed since this snapshot. Treat anything
+> addon-specific as a strong hint, not a guarantee — re-read the source if behaviour diverges.
 
 ---
 
@@ -8,71 +11,698 @@ Project-level context for Claude Code. Contains WoW 12.x API rules, addon patter
 
 - Follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <description>`
 - Allowed types: `feat` · `fix` · `refactor` · `perf` · `style` · `docs` · `chore` · `test` · `revert`
-- **NEVER** add a `Co-Authored-By` trailer to any commit message.
+- **NEVER** add a `Co-Authored-By` trailer — not for Claude, not for anyone.
+
+---
+
+## Project Architecture
+
+```
+Core.lua              — creates VT module, sub-module registry, all /vt* slash commands
+Modules/*.lua         — each file is one sub-module loaded in TOC order
+```
+
+### Sub-Module Pattern (canonical template)
+
+```lua
+local E, L, V, P, G = unpack(ElvUI)
+local VT = E:GetModule("ValuTools")
+
+-- 1. Declare defaults at top-level (runs before Initialize)
+P.ValuTools.myModule = {
+    enable = false,
+    someValue = 42,
+}
+
+-- 2. Register the sub-module
+VT:RegisterSubModule({
+
+    -- Runs once during VT:Initialize() (after ElvUI is loaded)
+    init = function()
+        -- Create frames, register events, hook ElvUI functions
+    end,
+
+    -- Optional: runs on PLAYER_ENTERING_WORLD + C_Timer.After(1) each login
+    update = function()
+        -- Late-binding setup (e.g. re-skin frames that may not exist at init time)
+    end,
+
+    -- Adds a tab to ElvUI → Plugins → ValuTools
+    options = function(args)
+        args.myModule = {
+            order = N,        -- determines tab position
+            type  = "group",
+            name  = "My Module",
+            args  = {
+                header = { order = 0, type = "header", name = "My Module" },
+                -- ... option entries ...
+            },
+        }
+    end,
+})
+```
+
+### Core Initialization Flow
+
+1. All `P.ValuTools.*` tables are populated as each Modules/*.lua file is executed.
+2. `VT:Initialize()` fires: registers VALUTOOLS mover layout, registers EP plugin,
+   calls `mod.init()` for each sub-module (pcall-protected).
+3. `PLAYER_ENTERING_WORLD` + `C_Timer.After(1)`: calls `mod.update()` for each sub-module.
+4. `EP:RegisterPlugin` triggers `VT:InsertOptions()` which iterates `mod.options()`.
+
+### Key VT Methods
+
+```lua
+VT:GetFont(size)                   -- returns ElvUI media font path at given size
+VT:ApplyFontStyle(fontString, sz)  -- applies global font, outline, shadow to a FontString
+VT:RegisterStyleRefresh(fn)        -- fn() called whenever GlobalStyle settings change
+VT:ApplySegmentStyle(frame)        -- applies VT_BACKDROP (border+bg) to a frame
+-- VT._styledFrames                -- set; all frames that get re-styled on refresh
+-- VT_BACKDROP = nil               -- invalidate backdrop cache before RefreshAllStyles()
+```
+
+### ElvUI Movers
+
+```lua
+local anchor = CreateFrame("Frame", "VT_FooAnchor", E.UIParent)
+anchor:SetSize(w, h)
+E:CreateMover(anchor, "VTFooMover", "ValuTools: Foo Label",
+              nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+-- "VALUTOOLS" makes it visible in /moveui → ValuTools filter
+-- Unlock movers: /moveui
+```
+
+### ElvUI Options DB Access
+
+```lua
+E.db.ValuTools.myModule.someKey       -- current value
+P.ValuTools.myModule.someKey          -- default value
+```
+
+### LibElvUIPlugin & Config Registration
+
+```lua
+local EP = LibStub("LibElvUIPlugin-1.0")
+-- EP:RegisterPlugin(addonName, optionsFn, self)
+-- optionsFn = VT.InsertOptions — called each time /ec opens
+```
+
+### LSM (LibSharedMedia) Pickers
+
+```lua
+local lsm = E.Libs and E.Libs.LSM
+-- For type="select" dropdowns, values MUST use HashTable, not List:
+values = lsm:HashTable("font")      -- CORRECT: string → string
+values = lsm:List("font")           -- WRONG: numeric keys, breaks AceGUI select
+-- Fetch a path:
+local path = lsm:Fetch("font", name)
+```
+
+---
+
+## Module-by-Module Reference
+
+### GlobalStyle
+
+**Purpose:** shared font, border, background for all VT frames.
+
+- `VT_BACKDROP` is a cached backdrop table. Set `VT_BACKDROP = nil` before calling `RefreshAllStyles()` when the texture changes — otherwise the old texture stays cached.
+- ElvUI UF backdrop conflict: ElvUI registers `callbackBackdropColor` on power-bar backdrops. It resets color to opaque black on every `UpdateBackdropColors`. Our workaround: replace `callbackBackdropColor` with our own function instead of calling `SetBackdropColor` after.
+- `IsOwnedByUnitFrame(frame)`: checks `frame.__elements` two levels up. **Never** use `.unit` to detect oUF frames — `GameTooltip.unit` is set by Blizzard tooltips and causes false positives that spread taint into the tooltip layout system.
+
+### AbilityTimeline
+
+**Purpose:** ElvUI-styled encounter ability timeline + pull-countdown overlay.
+
+#### C_EncounterTimeline API (confirmed 12.x)
+
+```lua
+C_EncounterTimeline.IsFeatureEnabled()        -- bool, plain
+C_EncounterTimeline.IsFeatureAvailable()      -- bool, plain
+C_EncounterTimeline.GetEventList()            -- array of event IDs (plain)
+C_EncounterTimeline.GetEventInfo(eventID)     -- table; fields confirmed PLAIN (not secret)
+C_EncounterTimeline.GetEventTrack(eventID)    -- trackID (plain)
+C_EncounterTimeline.GetTrackType(trackID)     -- type enum (plain)
+C_EncounterTimeline.GetEventTimeRemaining(id) -- seconds remaining
+C_EncounterTimeline.SetEventIconTextures(eventID, mask, textureTable)
+```
+
+#### SetEventIconTextures pattern (CRITICAL)
+
+```lua
+-- ALWAYS Show() all support textures FIRST, then call SetEventIconTextures.
+-- The API writes texture+alpha internally but does NOT call Show().
+-- Reading GetAlpha() after SetEventIconTextures returns a SECRET value — never do it.
+for _, tex in ipairs(icon.supportTextures) do tex:Show() end
+
+C_EncounterTimeline.SetEventIconTextures(eventID, 1,   { dangerTexture })   -- mask=1
+C_EncounterTimeline.SetEventIconTextures(eventID, 126, dispelTextures)      -- mask=126
+C_EncounterTimeline.SetEventIconTextures(eventID, 896, roleTextures)        -- mask=896
+```
+
+#### Support icon positioning
+
+```lua
+-- Dispel icons anchored above the icon, right-to-left:
+tex:SetPoint("CENTER", iconFrame, "TOPRIGHT", (i-1) * -(supSz + supGap), 0)
+-- Store event ID on icon frame:
+iconFrame._eventID = eventID
+```
+
+#### Pull Countdown
+
+- Listens to `START_PLAYER_COUNTDOWN` / `CANCEL_PLAYER_COUNTDOWN` (manual pull timers via C_PartyInfo.DoCountdown).
+- Listens to `START_TIMER` / `STOP_TIMER` (WoW built-in arena/scenario countdowns). Cap at ≤ 30s; long BG prep timers fire `START_TIMER` too at 60s+.
+- M+ key-start countdown comes from BigWigs `BigWigs_StartCountdown` (countdownType=="mythicplus"), not a WoW event. See BigWigs section.
+- `IsEncounterInProgress()` guard: skip manual pull countdown only; NOT for `START_TIMER` (arena fires before combat).
+- `STOP_TIMER` may not exist on all builds — register with `pcall(frame.RegisterEvent, frame, "STOP_TIMER")`.
+- Frame: `VT_CountdownFrame`, mover: `VTCountdownMover`.
+
+### CooldownManagerCenter
+
+**Purpose:** skin and reposition Blizzard's Cooldown Manager viewer frames.
+
+#### Viewer frame names (as of 12.x)
+
+```
+EssentialCooldownViewer       -- icon viewer
+UtilityCooldownViewer         -- icon viewer
+BuffIconCooldownViewer        -- icon viewer
+BuffBarCooldownViewer         -- bar-type viewer (Tracked Bars only)
+ExternalDefensivesFrame       -- Blizzard's external defensive frame (NOT CooldownViewer pattern)
+```
+
+> `ExternalCooldownViewer` does NOT exist in 12.x — it was removed. Do not look for it.
+
+#### BuffBarCooldownViewer frame structure
+
+```
+BuffBarCooldownViewer
+  └─ [child frames = bar rows]
+       ├─ .Icon           -- icon container Frame
+       │    └─ .Icon      -- actual Texture (nested: frame.Icon.Icon is the texture)
+       ├─ .Bar            -- StatusBar
+       └─ .Cooldown       -- Cooldown frame
+```
+
+#### ExternalDefensivesFrame structure
+
+```lua
+ExternalDefensivesFrame.auraFrames   -- indexed array of icon button frames
+-- VT skinning entry: SkinExternalDef() + ExtDefSetup()
+-- Mover: VTCdvExternalDefsMover, DB key: externalBars
+```
+
+#### Icon viewer anchor sizes
+
+```lua
+GetAnchorSize(def):
+  icon viewers → def.iconSize or 30  (square)
+  bar viewer   → (def.barWidth or 200) × (def.barHeight or 20)
+```
+
+#### Layout directions
+
+`CENTER_H`, `CENTER_V`, `DOWN`, `UP`, `LEFT`, `RIGHT` — icons positioned relative to `viewerAnchors[def.name]`.
+
+#### RefreshLayout hook
+
+```lua
+-- Hook fires AFTER Blizzard's layout is done — run inline, no C_Timer.After(0)
+local hookDef = def   -- capture def BEFORE the closure (upvalue, not loop variable)
+hooksecurefunc(v, "RefreshLayout", function()
+    if not IsEnabled() then return end
+    LayoutIconViewer(hookDef)
+end)
+```
+
+#### Cooldown swipe fix
+
+```lua
+-- Explicit SetPoint to force the swipe texture to cover the icon correctly:
+swipe:SetPoint("TOPLEFT",     icon, "TOPLEFT",     0, 0)
+swipe:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 0, 0)
+swipe:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
+```
+
+### VehicleBar
+
+**Purpose:** custom action bar for vehicle/override bar states.
+
+#### State driver condition (confirmed working in 12.x)
+
+```lua
+"[petbattle] hide; [vehicleui][overridebar][shapeshift][possessbar][bonusbar:5] show; hide"
+```
+
+#### LAB button field names (CRITICAL — casing matters)
+
+```lua
+btn.HotKey   -- capital H + K  (FontString)
+btn.Count    -- capital C      (FontString for stack count)
+btn.icon     -- lowercase      (Texture — the action icon)
+btn.cooldown -- lowercase      (Cooldown frame)
+```
+
+#### Action bar index helpers (12.x)
+
+```lua
+-- Many "Has*ActionBar" globals removed. Use fallback pattern:
+local fn = _G["GetOverrideBarIndex"] or (C_ActionBar and C_ActionBar.GetOverrideBarIndex)
+```
+
+#### Slot indices
+
+Buttons use slots 1–6 and 12 (slot 12 = vehicle exit/dismount button).
+
+### DetachedPortraits
+
+**Purpose:** detach ElvUI's Portrait3D frames to independently positioned anchors.
+
+#### Overlay priority (highest → lowest)
+
+1. Cast icon (spell texture while casting/channeling)
+2. Stance/form icon (`GetShapeshiftFormInfo(form)`)
+3. Class icon (`SetAtlas("classicon-" .. classFile)`)
+4. Normal portrait (no overlay)
+
+Target unit: class icon for players only; NPCs = no overlay icon.
+
+#### UnitCastingInfo / UnitChannelInfo return counts
+
+```lua
+UnitCastingInfo(unit)  -- 9 values: name, text, texture, start, end, isTradeSkill, protected, notInterruptible, spellID
+UnitChannelInfo(unit)  -- 8 values: name, text, texture, start, end, isTradeSkill, notInterruptible, spellID
+--                                   (NO "protected" field for channels)
+```
+
+#### Camera control (12.x)
+
+```lua
+-- Portrait3D camera APIs:
+portrait:SetCamDistanceScale(scale)   -- 1.0 = tight face, 2.0 = ElvUI default (waist)
+portrait:SetViewTranslation(x, y)     -- y controls vertical pan (ElvUI units × 100 internally)
+```
+
+#### ElvUI conflict handling
+
+```lua
+-- ElvUI's PrivateAuras module calls Update() which resets portrait positioning.
+-- Hook it to re-apply our positioning after:
+paModule = E:GetModule("PrivateAuras", true)  -- true = silent if not found
+hooksecurefunc(paModule, "Update", function() ... end)
+```
+
+### SoundAlerts
+
+**Purpose:** custom sounds for ready checks, queue pops, low HP, Bloodlust, suppress raid warning audio.
+
+#### Raid warning sound IDs (CRITICAL)
+
+```lua
+local RAID_WARNING_SOUND_IDS = { 567397, 876098 }
+-- 567397 = Sound\\Interface\\RaidWarning (confirmed from BigWigs Media.lua)
+-- 567394 was WRONG (off by 3 — do not use)
+-- Persistent mute: MuteSoundFile(id) / UnmuteSoundFile(id)
+-- RaidWarningFrame uses EventRegistry in 12.x — GetScript("OnEvent") returns nil.
+-- Cannot hook the frame-level OnEvent. Use MuteSoundFile instead.
+```
+
+#### LFG queue pop guard
+
+```lua
+-- PVPQUEUE_ANYWHERE_SHOW can fire without a real queue pop (spurious events).
+-- Always gate behind a C_Timer.After(0) + PVPReadyDialog:IsShown() check:
+C_Timer.After(0, function()
+    if PVPReadyDialog:IsShown() then PlayAlert("queuePop") end
+end)
+```
+
+#### Low HP detection (12.x)
+
+```lua
+-- [healthpercent<X] is NOT a valid RegisterAttributeDriver condition in 12.x.
+-- Use UNIT_HEALTH event with manual unit filter:
+frame:RegisterEvent("UNIT_HEALTH")
+frame:SetScript("OnEvent", function(_, _, unit)
+    if unit ~= "player" then return end
+    local ok, pct = pcall(function()
+        return UnitHealth("player") / UnitHealthMax("player") * 100
+    end)
+    if not ok then return end  -- guard taint
+    -- track lowHPWasLow state; reset on PLAYER_REGEN_ENABLED so alert re-fires next combat
+end)
+```
+
+#### Bloodlust spell IDs
+
+```lua
+local BLOODLUST_IDS = {
+    2825,   -- Bloodlust (Shaman)
+    32182,  -- Heroism (Shaman)
+    80353,  -- Time Warp (Mage)
+    90355,  -- Ancient Hysteria (Hunter Spirit Beast pet)
+    264667, -- Primal Rage (Hunter Ferocity pet)
+    178207, -- Drums of Fury (Leatherworking)
+    390386, -- Fury of the Aspects (Evoker)
+}
+-- Detect via UNIT_AURA + C_UnitAuras.GetAuraDataBySpellID("player", id, "HELPFUL")
+```
+
+#### Stagger battle text (Monk)
+
+```lua
+-- CombatText_OnEvent hook for stagger:
+-- REORDER CLUE: UnregisterEvent then RegisterEvent so our clueFrame fires FIRST
+-- MakeStaggerWrapper: time-based check only, NO CombatLogGetCurrentEventInfo inside wrapper
+-- Suppression: 300ms window, stagger spell IDs 124273/124274/124275
+-- luacheck: ignore 111 122 on lines assigning _G.CombatText_OnEvent
+```
+
+### BuffReminders
+
+**Purpose:** icon reminders for missing buffs and consumables.
+
+#### HasBuff function
+
+```lua
+-- ALWAYS use C_UnitAuras.GetUnitAuraBySpellID — NEVER GetAuraDataBySpellID
+local function HasBuff(unit, spellID)
+    return C_UnitAuras.GetUnitAuraBySpellID(unit, spellID, "HELPFUL") ~= nil
+end
+```
+
+#### Spec exclusion (12.x gotcha)
+
+```lua
+-- C_PlayerInfo.GetPlayerSpecializationID returns 0 for party members whose spec
+-- is not yet loaded. spec=0 means "unknown", NOT "has no spec".
+-- Treat spec=0 as includable (not excluded) — a false-positive reminder is
+-- less harmful than silently skipping members who definitely benefit.
+```
+
+#### Combat gating for food/flask
+
+```lua
+-- Food (buffIconID=136000) and flask (non-safe IDs) hidden in combat.
+-- Use ENCOUNTER_START/END (not PLAYER_REGEN_ENABLED) for the inCombat flag.
+```
+
+#### GROW_OFFSETS / GROW_INV
+
+```lua
+local GROW_OFFSETS = { UP={0,1}, DOWN={0,-1}, LEFT={-1,0}, RIGHT={1,0} }
+local GROW_INV     = { UP="BOTTOM", DOWN="TOP", LEFT="RIGHT", RIGHT="LEFT" }
+```
+
+#### Resurrection spells tracked
+
+```lua
+-- 20484 = Rebirth (Druid), 61999 = Raise Ally (DK), 20707 = Soulstone (Warlock),
+-- 351338 = Return (Evoker)
+```
+
+### FriendlyNameplates
+
+**Purpose:** name-only nameplates for friendly units.
+
+#### TableUtil.TrySet (12.x pattern)
+
+```lua
+-- Force name-only display for friendly NPCs:
+TableUtil.TrySet(nameplate, "showOnlyName")
+
+-- Force class-color name for friendly players:
+TableUtil.TrySet(nameplate.optionTable, "colorNameBySelection")
+
+-- NEVER call self.name:SetTextColor() — throws "bad self" in 12.x
+```
+
+#### Instance gating
+
+```lua
+-- NPCShouldBeActive() checks instance type before showing/hiding
+-- SafeSetCVar generates ADDON_ACTION_BLOCKED noise (pcall-caught) but CVars apply
+```
+
+### PrivateAuras
+
+**Purpose:** reposition Blizzard private auras to freely placed anchors.
+
+#### AddPrivateAuraAnchor (12.x)
+
+```lua
+-- Always pcall — blocked in combat and can fail silently
+local ok, id = pcall(C_UnitAuras.AddPrivateAuraAnchor, anchorTable)
+
+-- anchorTable structure:
+{
+    unitToken    = "player",   -- or tank unit token
+    auraIndex    = 1,          -- 1..N slot
+    parent       = slotFrame,
+    isContainer  = false,
+    showCountdownFrame   = true,
+    showCountdownNumbers = true,
+    iconInfo = {
+        borderScale = N,       -- use (iconSize / 32 * 2) for visible border
+                               -- use -10000 to hide dispel border (NOT 0 — 0 still shows)
+        iconWidth   = slotSz,
+        iconHeight  = slotSz,
+        iconAnchor  = { relativeTo=slot, point="CENTER", relativePoint="CENTER", offsetX=0, offsetY=0 },
+    },
+    -- optional durationAnchor for duration text
+}
+
+-- Remove all anchors before rebuilding:
+for _, id in ipairs(ids) do pcall(C_UnitAuras.RemovePrivateAuraAnchor, id) end
+wipe(ids)
+```
+
+#### Tank section
+
+```lua
+-- FindTankUnit() scans raid/party for tanks
+-- Refresh on GROUP_ROSTER_UPDATE + PLAYER_ROLES_ASSIGNED
+-- E:GetModule("PrivateAuras", true)  -- true = silent if module missing
+```
+
+#### ElvUI PrivateAuras conflict
+
+```lua
+-- ElvUI's paModule.Update() resets anchor positions.
+-- Hook it to restore our positioning after every ElvUI update:
+hooksecurefunc(paModule, "Update", function()
+    pcall(paModule.RemoveAuras, paModule, paModule.Auras)
+    pcall(E.DisableMover, E, paModule.Auras.mover.name)
+end)
+```
+
+### CastColors
+
+**Purpose:** color enemy cast bars by interrupt cooldown state.
+
+#### Color logic
+
+```lua
+-- 1. kickReady     → no color override (ElvUI default color)
+-- 2. kickOnCD + will make it (kickRemaining < castRem) → kickComing color + tick marker
+-- 3. kickRemaining <= KICK_COMING_WINDOW (3.0s fallback) → kickComing color, no tick
+-- 4. otherwise → kickDown color
+```
+
+#### castTime restriction (12.x — THE UGLY)
+
+```lua
+-- C_Spell.GetSpellInfo.castTime is a restricted secret value.
+-- Any comparison throws. Wrap in pcall:
+local castRem
+local ok, ct = pcall(function() return C_Spell.GetSpellInfo(spellID).castTime end)
+if ok and ct then
+    castRem = ct / 1000 - elapsed
+end
+-- castRem is nil whenever the pcall succeeds but the comparison would error.
+-- Use KICK_COMING_WINDOW = 3.0 as fallback: show kickComing when kickRemaining <= 3.0
+```
+
+#### Per-castbar state (avoids taint on Blizzard frame fields)
+
+```lua
+castbar._vtHooked   = true    -- prevent double-hooking
+castbar._vtBaseR    = r       -- ElvUI's original color saved here
+castbar._vtBaseG    = g
+castbar._vtBaseB    = b
+castbar._vtApplying = true    -- guard flag: skip our hook while we call SetStatusBarColor
+```
+
+### BossModTweaks
+
+**Purpose:** suppress/modify BigWigs and other boss mod UI elements.
+
+#### BigWigs anonymous frame identification
+
+```lua
+-- "Who Has a Key?" frame: UIParent child with GetFrameLevel()==9400 and no GetName()
+for _, child in ipairs({UIParent:GetChildren()}) do
+    local ok, lvl = pcall(child.GetFrameLevel, child)
+    if ok and lvl == 9400 and (not child:GetName() or child:GetName() == "") then
+        -- found it
+    end
+end
+
+-- BigWigs message frames (normal + emphasized):
+-- UIParent children at strata "FULLSCREEN_DIALOG", levels 20 (normal) and 30 (emphasized)
+-- Both have no GetName(). Check strata with issecretvalue() before comparing:
+local ok1, strata = pcall(child.GetFrameStrata, child)
+if ok1 and not issecretvalue(strata) and strata == "FULLSCREEN_DIALOG" then
+    local ok2, lvl = pcall(child.GetFrameLevel, child)
+    if ok2 and (lvl == 20 or lvl == 30) then -- message frames
+    end
+end
+```
+
+#### BigWigs weekly dungeon labels
+
+```lua
+-- BigWigs/Tools/Keystones.lua injects FontStrings above ChallengesFrame.DungeonIcons[i]
+-- Identify them by anchor: relativeTo==icon AND relativePoint=="TOPLEFT" or "TOPRIGHT"
+-- Hook ChallengesFrame:OnShow with C_Timer.After(0) so our hook runs AFTER BigWigs'
+-- (BigWigs registers first; After(0) queues us behind it in the same frame)
+```
+
+### AutoLogger
+
+**Purpose:** automatically start/stop combat logging.
+
+#### BigWigs message triggers
+
+```lua
+-- M+ initial countdown:
+BigWigsLoader.RegisterMessage(receiver, "BigWigs_StartCountdown", function(event, sender, _, countdownType)
+    if countdownType == "mythicplus" then LoggingCombat(true) end
+end)
+
+-- Raid pull timer (BigWigs wraps C_PartyInfo.DoCountdown):
+BigWigsLoader.RegisterMessage(receiver, "Blizz_StartCountdown", function()
+    local _, instType = IsInInstance()
+    if instType == "raid" then LoggingCombat(true) end
+end)
+```
+
+#### WoW event fallbacks
+
+```lua
+-- When BigWigs messages not received:
+ENCOUNTER_START    → start logging in raid instances
+CHALLENGE_MODE_START → start logging
+ENCOUNTER_END      → stop logging in raid instances
+CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
+```
+
+### Tags
+
+```lua
+-- [vt:absorbs]           -- absorb amount
+-- [vt:healabsorbs]       -- heal absorb
+-- [vt:smart-power-nosign] -- power without sign
+-- Registered via E:AddTag() / E:AddTagInfo()
+-- Tags file loaded LAST in TOC (must come after all other modules)
+-- All tag functions run in tainted context (called from ElvUI/oUF UpdateAllElements C chain)
+-- TruncateWhenZero handles secret absorb values safely (see taint rules below)
+```
+
+### FCT (Floating Combat Text)
+
+```lua
+-- Overrides WorldTextScale_v2 and WorldTextScreenY_v2 on every login
+-- Applied via SetCVar / C_CVar.SetCVar
+```
+
+### BlizzardTweaks
+
+```lua
+-- Boss Banner: hook CinematicFrame / BossBanner + HookScript OnShow → Hide
+-- M+ End Banner: separate hook
+-- WQ Popup: event-based (SUPER_TRACKING_CHANGED, zone events) — NO broad UIParent scan
+-- UIWidgetBelowMinimapFrame: intentionally EXCLUDED — hiding it taints Blizzard's
+--   UIWidget layout system causing 600+ LayoutFrame.lua errors
+-- Event Toasts: EventToastManagerFrame hooks
+-- Info Panel reanchor: SetPoint above health bar
+-- Non-target nameplate alpha: UNIT_NAMEPLATE_SHOW + hooksecurefunc(UpdateAlpha)
+```
+
+### LootRollHistory
+
+```lua
+-- Hooks LootHistoryFrame or equivalent → auto-close on show
+```
 
 ---
 
 ## WoW 12.x — Secret Value Taint (CRITICAL)
 
-WoW 12.x introduced "secret values" — tainted values that throw errors on most Lua operations.
+Secret values are a WoW 12.x security mechanism. Most Lua operations on them throw errors.
 
 ### Operations that THROW on secret values
 
 ```lua
-if secretBool then          -- ERROR
-not secretBool              -- ERROR ("attempt to negate a secret boolean value")
-secretBool == true          -- ERROR
-secretString:match(...)     -- ERROR
-secretString ~= ""          -- ERROR
-secretNum == 0              -- ERROR
-secretNum > 0               -- ERROR
-hp / hpMax * 100            -- ERROR if hp is tainted
-string.format("%s", secret) -- also returns secret (Lua C functions propagate taint)
-FontString:GetText()        -- returns secret if SetText(secret) was called
-GetAlpha()                  -- returns secret after SetEventIconTextures
+if secretBool then             -- ERROR: "attempt to use a secret value as a boolean"
+not secretBool                 -- ERROR: "attempt to negate a secret boolean value"
+secretBool == true             -- ERROR
+secretString:match(...)        -- ERROR
+secretString ~= ""             -- ERROR
+secretNum == 0                 -- ERROR
+secretNum > 0                  -- ERROR
+hp / hpMax * 100               -- ERROR if either is tainted
+string.format("%s", secret)    -- propagates taint (Lua C functions taint output)
+FontString:GetText()           -- returns secret if SetText(secret) was called
+frame:GetAlpha()               -- returns secret after SetEventIconTextures
+tostring(secretBool)           -- sometimes throws (not always safe)
 ```
 
 ### Safe operations on secret values
 
 ```lua
-secretBool ~= nil                           -- existence check only
-issecretvalue(x)                            -- check if tainted
-x or y                                      -- or-chain is safe
-C_CurveUtil.EvaluateColorValueFromBoolean(secretBool, v_true, v_false)  -- plain float
-frame:SetAlphaFromBoolean(secretBool, a_true, a_false)                   -- safe
-not v      -- safe ONLY on secret numbers, NOT secret booleans
+secretBool ~= nil                            -- existence check ONLY
+issecretvalue(x)                             -- check if tainted (returns bool, plain)
+x or y                                       -- safe or-chain
+C_CurveUtil.EvaluateColorValueFromBoolean(secretBool, v_true, v_false)  -- returns plain float
+frame:SetAlphaFromBoolean(secretBool, a_true, a_false)                   -- safe Blizzard method
+not v                                        -- SAFE on secret numbers, NOT on secret booleans
+-- Passing secret values to Blizzard C functions (SetText, etc.) is safe
 ```
 
-### Key taint patterns
+### Key patterns
 
 ```lua
 -- Range check: UnitInRange returns secret bool — use UnitIsVisible instead
 local visible = UnitIsVisible(unit)  -- plain bool
 
--- Zero-check for addon-tainted numbers
+-- Zero-check for possibly-tainted numbers:
 if not issecretvalue(v) and v == 0 then ... end
 
--- Absorbs tag: TruncateWhenZero never compare its return value
-if issecretvalue(v) then TruncateWhenZero(v) else AbbreviateNumbers(v) end
-
--- UnitPowerPercent returns 0.0–1.0 in 12.x (NOT 0–100)
+-- Mana percent: UnitPowerPercent returns 0.0–1.0 in 12.x (NOT 0–100)
 local pct = UnitPower(unit) / UnitPowerMax(unit) * 100  -- guard with issecretvalue
+
+-- Absorbs tag pattern:
+if issecretvalue(v) then TruncateWhenZero(v) else AbbreviateNumbers(v) end
+-- TruncateWhenZero: plain 0→nil, tainted 0→"" (truthy), non-zero→string. Never compare return.
+
+-- EvalBool for restricted (not addon-tainted) secret bools:
+EvalBool(secretBool, val_if_true, val_if_false)  -- safe for GetSpellCooldown results
 ```
 
 ---
 
-## WoW 12.x — CLUE / Event Registration Rules
-
-- **NEVER** call `RegisterEvent` inside `ENCOUNTER_START` — throws `ADDON_ACTION_FORBIDDEN` in 12.x.
-- Always pre-register events at init time with an `inCombat` flag guard.
-- `RegisterUnitEvent(frame, event, "target", "focus")` multi-unit form **silently fails** in 12.x.
-  Register each unit separately, or use `RegisterEvent` with a manual unit filter in the handler.
+## WoW 12.x — Event Registration Rules
 
 ```lua
--- WRONG in 12.x:
-frame:RegisterUnitEvent("UNIT_HEALTH", "player", "target")
+-- NEVER call RegisterEvent inside ENCOUNTER_START — ADDON_ACTION_FORBIDDEN in 12.x
+-- Always pre-register at init time with an inCombat flag guard.
 
--- CORRECT:
+-- RegisterUnitEvent multi-unit form SILENTLY FAILS in 12.x:
+frame:RegisterUnitEvent("UNIT_HEALTH", "player", "target")  -- WRONG: only fires for one
+
+-- Correct pattern:
 frame:RegisterEvent("UNIT_HEALTH")
 frame:SetScript("OnEvent", function(_, _, unit)
     if unit ~= "player" then return end
@@ -84,73 +714,67 @@ end)
 
 ## WoW 12.x — C_UnitAuras in Combat
 
-- `GetUnitAuraBySpellID` and `GetAuraDataBySpellID` return nil for non-whitelisted spell IDs during encounters.
-- Use a `COMBAT_SAFE_SPELLS` table; set `inCombat = true` on `ENCOUNTER_START` (not just `PLAYER_REGEN_DISABLED`).
-- `GetAuraDataByIndex` is NOT safe in combat.
+```lua
+-- During encounters, GetUnitAuraBySpellID / GetAuraDataBySpellID return nil
+-- for non-whitelisted spell IDs. Combat-safe spell IDs are hardcoded by Blizzard.
+-- Pattern: maintain COMBAT_SAFE_SPELLS table; set inCombat=true on ENCOUNTER_START.
+
+-- NEVER use GetAuraDataBySpellID for general use — may not exist in all 12.x builds.
+-- Use GetUnitAuraBySpellID instead.
+-- GetAuraDataByIndex is NOT safe in combat (may throw or return nil).
+
+-- Exception: C_UnitAuras.GetAuraDataBySpellID("player", id, "HELPFUL") works fine
+-- for bloodlust detection via UNIT_AURA (outside combat, or whitelisted IDs).
+```
 
 ---
 
-## WoW 12.x — Other Rules
-
-- **Foreign frames**: Never write fields to Blizzard/oUF frames. Use module-local tables keyed by frame.
-- **Textures**: Never `CreateTexture` on a foreign frame — it taints it. Use `E.UIParent:CreateTexture(...)`.
-- **Locals**: Locals declared after a function that uses them are NOT captured by that closure. Declare before first use.
-- **secureexecuterange**: Never `hooksecurefunc` functions called inside MapCanvas's `secureexecuterange` (e.g. `C_QuestLog.AddWorldQuestWatch`, `C_SuperTrack.*`, `QuestUtil.TrackWorldQuest`). Use events instead.
-- **SetRaidTarget**: Fully protected in 12.x — addon AutoMarker patterns are impossible.
-- `C_Spell.GetSpellInfo.castTime` is a restricted secret value — comparisons always fail, must use pcall and fallback windows.
-
----
-
-## WoW 12.x — API Changes
+## WoW 12.x — Other API Notes
 
 ```lua
--- Merchant API
+-- Merchant API (12.x)
 C_MerchantFrame.GetItemInfo(index)  -- NOT GetMerchantItemInfo
--- Returns: name(1), texture(2), price(3), qty(4), numAvail(5), isPurchasable(6), isUsable(7), extendedCost(8)
-
--- Action bar index helpers
-local fn = _G["GetOverrideBarIndex"] or (C_ActionBar and C_ActionBar.GetOverrideBarIndex)
+-- returns: name(1), texture(2), price(3), qty(4), numAvail(5), isPurchasable(6), isUsable(7), extendedCost(8)
+_G.GetMerchantNumItems()            -- still a global (not moved to C_MerchantFrame)
+_G.GetMerchantItemCostInfo/Item     -- still globals
 
 -- Item API
 C_Item.GetItemInfo(id)   -- preferred; _G.GetItemInfo also works
+GetItemSpell(itemID)     -- returns (spellName, spellID) — need second return for IsSpellKnown
 
--- Many "Has*ActionBar" globals removed — use state driver macros instead
+-- Action bar helpers
+local fn = _G["GetOverrideBarIndex"] or (C_ActionBar and C_ActionBar.GetOverrideBarIndex)
+-- Many "Has*ActionBar" globals removed — use secure state driver macros instead
 
--- UnitCastingInfo: 9 return values (adds "protected" as 6th field)
--- UnitChannelInfo: 8 return values (NO "protected" field)
+-- Cast info return counts:
+UnitCastingInfo(unit)   -- 9 values: +protected as 6th, +notInterruptible, +spellID
+UnitChannelInfo(unit)   -- 8 values: NO protected field
+
+-- SetRaidTarget: fully protected in 12.x (ADDON_ACTION_FORBIDDEN) — AutoMarker impossible
+
+-- C_Spell.GetSpellInfo.castTime: restricted secret value — comparisons always fail
+-- Use pcall + fallback window instead
 
 -- Interface version: 120000
 ```
 
 ---
 
-## WoW 12.x — AbilityTimeline / SetEventIconTextures
-
-```lua
--- NEVER read GetAlpha() after SetEventIconTextures — returns a SECRET value
--- Always Show() all textures BEFORE calling SetEventIconTextures
--- (API sets texture+alpha internally but does NOT call Show)
-for _, tex in ipairs(textures) do tex:Show() end
-C_EncounterTimeline.SetEventIconTextures(eventID, mask, textureList)
-```
-
----
-
-## WoW 12.x — Built-in Countdown Events
+## WoW 12.x — Countdown Events
 
 ```lua
 -- Manual pull timers (BigWigs wraps C_PartyInfo.DoCountdown):
--- Fires: START_PLAYER_COUNTDOWN, CANCEL_PLAYER_COUNTDOWN
--- Args:  (_, event, _, timeSeconds)
+START_PLAYER_COUNTDOWN(_, _, timeSeconds)     -- fires
+CANCEL_PLAYER_COUNTDOWN()                     -- fires
 
--- WoW built-in countdowns (arenas, scenarios, etc.):
--- Fires: START_TIMER (timerType, timeSeconds, totalTime), STOP_TIMER
--- IMPORTANT: long BG prep timers can be 60s+ — cap display at ≤ 30s
+-- WoW built-in game countdowns (arenas, scenarios, etc.):
+START_TIMER(timerType, timeSeconds, totalTime) -- fires
+STOP_TIMER()                                   -- fires (may not exist on all builds)
+-- WARNING: BG prep timers fire START_TIMER too, often at 60s+. Cap display at ≤ 30s.
 
--- M+ initial countdown fires via BigWigs message bus (NOT a WoW event):
--- BigWigsLoader.RegisterMessage(receiver, "BigWigs_StartCountdown", func)
--- Callback: (event, sender, nil, countdownType, duration, ...)
--- countdownType == "mythicplus" for key starts
+-- M+ initial countdown: NOT a WoW event. Comes via BigWigs message bus only.
+-- IsEncounterInProgress() guard: only use for START_PLAYER_COUNTDOWN.
+-- Arenas fire START_TIMER BEFORE combat begins — do NOT skip with that guard.
 ```
 
 ---
@@ -158,92 +782,373 @@ C_EncounterTimeline.SetEventIconTextures(eventID, mask, textureList)
 ## WoW 12.x — Sound IDs
 
 ```lua
--- Raid Warning sound (Sound\\Interface\\RaidWarning): FileDataID = 567397
--- (NOT 567394 — off by 3; confirmed from BigWigs Media.lua)
--- Use MuteSoundFile(567397) / UnmuteSoundFile(567397) for persistent mute
+-- Raid Warning (Sound\\Interface\\RaidWarning): FileDataID = 567397
+-- (567394 was wrong — off by 3. Source of truth: BigWigs/Media/Media.lua)
+-- 876098 = Sound\\Interface\\UI_RaidBossWhisperWarning (also muted for raid warnings)
+
+-- Persistent mute (survives across sessions until UnmuteSoundFile):
+MuteSoundFile(567397)
+UnmuteSoundFile(567397)
+-- vs PlaySoundFile mute: only affects one playback, not persistent
 ```
 
 ---
 
-## WoW 12.x — Font / Cursor
+## WoW 12.x — secureexecuterange (THE UGLY)
 
 ```lua
--- ARIALN.TTF supports: ≡ (U+2261), ● (U+25CF), ■ (U+25A0)
--- NOT supported: ◆ (U+25C6, BLACK DIAMOND) — renders as tofu box
-
--- SetCursor("Buy")         → yellow buy arrow (works)
--- SetCursor("Gauntlet")    → BLACK SQUARE (broken, avoid)
--- ShowInspectCursor()      → magnifying glass cursor (works)
--- No "stop"/"forbidden"/grey cursor available in 12.x addon API
+-- MapCanvas executes callbacks inside secureexecuterange().
+-- ANY hooksecurefunc on these functions causes ADDON_ACTION_FORBIDDEN:
+--   C_QuestLog.AddWorldQuestWatch
+--   C_SuperTrack.SetSuperTrackedQuestID / SetSuperTrackedContent
+--   QuestUtil.TrackWorldQuest
+--   C_ContentTracking.SetTrackedContent
+-- Use events instead: SUPER_TRACKING_CHANGED, QUEST_WATCH_LIST_CHANGED,
+--   CONTENT_TRACKING_UPDATE, ZONE_CHANGED_NEW_AREA
 ```
 
 ---
 
-## BigWigs Addon Patterns
-
-### Message Bus
-
-BigWigs uses its own callback system — NOT AceEvent. Use dot syntax only:
+## WoW 12.x — Font & Cursor
 
 ```lua
-local receiver = {}
+-- ARIALN.TTF glyph support:
+--   ≡ (U+2261 IDENTICAL TO)    — works
+--   ● (U+25CF BLACK CIRCLE)    — works
+--   ■ (U+25A0 BLACK SQUARE)    — works
+--   ◆ (U+25C6 BLACK DIAMOND)   — NOT in subset, renders as tofu □
 
--- CORRECT — dot syntax (self is receiver table, not BigWigsLoader)
-BigWigsLoader.RegisterMessage(receiver, "BigWigs_StartCountdown", function(event, sender, _, countdownType, duration)
-    if countdownType == "mythicplus" then ... end
+-- Cursor API (12.x):
+SetCursor("Buy")          -- yellow buy arrow (works)
+SetCursor("Gauntlet")     -- BLACK SQUARE (broken, do not use)
+ShowInspectCursor()       -- magnifying glass cursor (works)
+-- No "stop", "forbidden", or grey cursor available in 12.x addon API
+-- Enum.CursorType exists but only covers internal types, not settable by addons
+```
+
+---
+
+## BigWigs — Addon Internals
+
+### Message Bus (NOT AceEvent)
+
+BigWigs uses its own callback map. **Always use dot syntax.** Colon syntax is explicitly blocked.
+
+```lua
+local receiver = {}  -- any table; serves as the "self" namespace
+
+-- Register:
+BigWigsLoader.RegisterMessage(receiver, "EventName", function(event, sender, ...)
+    -- ...
 end)
 
--- WRONG — colon syntax is blocked by BigWigs
-BigWigsLoader:RegisterMessage(receiver, ...)
+-- Unregister:
+BigWigsLoader.UnregisterMessage(receiver, "EventName")
+
+-- Send (rarely needed from our code):
+BigWigsLoader.SendMessage(receiver, "EventName", ...)
 ```
 
 ### Key Messages
 
-| Message | When fired | Callback args |
+| Message | Fired when | Callback signature |
 |---|---|---|
-| `BigWigs_StartCountdown` | Key start, pull timers | `(event, sender, nil, countdownType, duration, ...)` |
-| `Blizz_StartCountdown` | BigWigs wraps `C_PartyInfo.DoCountdown` | `(event)` |
+| `BigWigs_StartCountdown` | M+ key start, pull timers | `(event, sender, nil, countdownType, duration, ...)` |
+| `Blizz_StartCountdown` | BigWigs wraps C_PartyInfo.DoCountdown | `(event)` |
+| `BigWigs_StopCountdown` | Pull cancelled | `(event, sender)` |
 
-### Frame Identification (no global names)
+- `countdownType == "mythicplus"` for M+ key starts
+- `countdownType == "pvp"` for arena pull timers (also via BigWigs)
+- `duration` for M+ start is typically 9 (for the 10-second wall period, fires at 9s remaining)
 
-BigWigs creates several anonymous frames (no `GetName()`):
+### Registration Timing
 
-| Frame | How to find |
+```lua
+-- Register AFTER PLAYER_ENTERING_WORLD + C_Timer.After(2) so all BigWigs plugins load:
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:SetScript("OnEvent", function()
+    C_Timer.After(2, function()
+        if registered or not BigWigsLoader then return end
+        registered = true
+        BigWigsLoader.RegisterMessage(receiver, ...)
+    end)
+end)
+```
+
+### Anonymous Frame Identification
+
+BigWigs creates several frames with no global name. Identified by structural characteristics:
+
+| Frame | How to identify |
 |---|---|
-| "Who Has a Key?" | `UIParent` child with `GetFrameLevel() == 9400` and no name |
-| Message frames | `UIParent` children at strata `FULLSCREEN_DIALOG`, levels 20 (normal) and 30 (emphasized) |
-| Dungeon labels | `FontString` regions anchored to `ChallengesFrame.DungeonIcons[i]` at `TOPLEFT`/`TOPRIGHT` |
+| "Who Has a Key?" keystone popup | `UIParent` child, `GetFrameLevel()==9400`, `GetName()==nil or ""` |
+| Message frames (normal) | `UIParent` child, strata `FULLSCREEN_DIALOG`, level 20, no name |
+| Message frames (emphasized) | `UIParent` child, strata `FULLSCREEN_DIALOG`, level 30, no name |
+| Weekly dungeon labels | `FontString` region on `ChallengesFrame.DungeonIcons[i]` anchored at `TOPLEFT`/`TOPRIGHT` |
+
+> When scanning for strata: always check `not issecretvalue(strata)` before comparing —
+> `GetFrameStrata` can return a secret value for some frames in 12.x.
+
+### BigWigs Media Registration (BigWigs/Media/Media.lua)
+
+```lua
+-- BigWigs registers sounds via LibSharedMedia:
+media:Register("sound", "BigWigs: Alert", "Interface\\AddOns\\BigWigs\\Media\\Sounds\\Alert.ogg")
+media:Register("sound", "BigWigs: Alarm", "Interface\\AddOns\\BigWigs\\Media\\Sounds\\Alarm.ogg")
+media:Register("sound", "BigWigs: Info",  "Interface\\AddOns\\BigWigs\\Media\\Sounds\\Info.ogg")
+media:Register("sound", "BigWigs: Long",  "Interface\\AddOns\\BigWigs\\Media\\Sounds\\Long.ogg")
+-- Source of truth for sound FileDataIDs: BigWigs/Media/Media.lua
+-- FileDataID 567397 confirmed there for Sound\\Interface\\RaidWarning
+```
+
+### BigWigs Countdown Voice Packs
+
+Registered via `addonTbl.API:RegisterCountdown(id, displayName, soundTable)`. Countdowns are arrays of sound paths for seconds 10→1. English packs: "Amy", "David", "Jim". Also locale-specific packs (enUS, deDE, etc.) in Heroes folder.
 
 ---
 
-## ElvUI Addon Patterns
+## ElvUI — Internals
+
+### Module System
 
 ```lua
 local E, L, V, P, G = unpack(ElvUI)
-local VT = E:GetModule("ValuTools")
+-- E = ElvUI core (main module)
+-- L = locale table
+-- V = visual/profile data (per-character)
+-- P = profile defaults
+-- G = global settings
 
--- Defaults: P.ValuTools.<key> = { ... }
--- Options:  args.<key> = { ... } inside options callback
--- Mover:    E:CreateMover(frame, "VTFooMover", "ValuTools: Foo", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
--- LSM picker values: lsm:HashTable(mediaType)  -- NOT lsm:List()
--- Apply font: VT:ApplyFontStyle(fontString, size)
--- Style refresh: VT:RegisterStyleRefresh(callback)
+local VT = E:NewModule("ValuTools", "AceEvent-3.0")   -- creates module with AceEvent mixin
+local M  = E:GetModule("SomeModule")                   -- get existing module
+local M  = E:GetModule("SomeModule", true)             -- silent (nil if not found)
+```
+
+### oUF Integration
+
+```lua
+-- oUF unit frames have .__elements table (registered element list)
+-- NEVER use .unit to detect if something is an oUF frame (GameTooltip.unit is set by Blizzard)
+-- IsOwnedByUnitFrame(frame): walk up 2-3 parent levels, check .__elements
+
+-- ElvUI UF names:
+"ElvUF_Player"   "ElvUF_Target"   "ElvUF_Focus"   "ElvUF_Pet"
+"ElvUF_Party1"   etc.
+```
+
+### Key Globals/Fields
+
+```lua
+E.mult           -- pixel multiplier (screen DPI factor)
+E.UIParent       -- ElvUI's UIParent substitute
+E.media.normFont -- default ElvUI font path
+E.media.blankTex -- 1×1 white texture path
+E.TexCoords      -- {0.08, 0.92, 0.08, 0.92} (standard icon crop, use unpack())
+E.InversePoints  -- table: "TOP"→"BOTTOM", "LEFT"→"RIGHT", etc.
+E.Libs.LAB       -- LibActionButton-1.0
+E.Libs.LSM       -- LibSharedMedia-3.0
+```
+
+### ConfigMode (Mover Filter)
+
+```lua
+-- Run once in VT:Initialize():
+tinsert(E.ConfigModeLayouts, "VALUTOOLS")
+E.ConfigModeLocalizedStrings["VALUTOOLS"] = "|cff52dccdValu|r|cffffd100Tools|r"
+-- This makes /moveui → "ValuTools" show only VT movers
+```
+
+### ElvUI Template / Skinning
+
+```lua
+-- Apply ElvUI border template to a frame:
+E:SetTemplate(frame, "Default")
+-- or just set backdrop manually via VT:ApplySegmentStyle(frame)
+
+-- Skin a StatusBar:
+E:SetStatusBarTemplate(bar)
 ```
 
 ---
 
-## Installed Addons (reference reading)
+## LibActionButton-1.0 (LAB)
 
-Path: `C:/Program Files (x86)/World of Warcraft/_retail_/Interface/AddOns/`
+```lua
+-- Access via E.Libs.LAB
+-- Create a button:
+local btn = E.Libs.LAB:CreateButton(slot, name, parent, config)
 
-Key addons installed:
-- ElvUI, ElvUI_Libraries, ElvUI_Options, ElvUI_FCT
-- BigWigs (full suite), LittleWigs, DBM (full suite)
-- Details (full suite)
-- Masque, Masque_ElvUI
-- SharedMedia, SharedMedia_MyMedia, SharedMedia_Causese
-- Plumber, MPlusTimer, RCLootCouncil, MythicDungeonTools
-- HandyNotes (full suite), OPie, Immersion, TalentTreeTweaks
-- BugSack, !BugGrabber, AdvancedInterfaceOptions
+-- Field names (casing is critical):
+btn.icon       -- Texture (lowercase)
+btn.cooldown   -- Cooldown frame (lowercase)
+btn.Count      -- FontString for stack count (capital C)
+btn.HotKey     -- FontString for keybind (capital H+K)
+btn.IconBorder -- border frame (if exists)
 
-Dev reference addons: `D:/WoW_addons_Utils/` (AyijeCDM, EllesmereUI, ExwindTools, MiniCC)
+-- GetDisplayCount works only in vehicle state
+-- For skyriding, check C_ActionBar.GetActionDisplayCount(slot 121-132)
+```
+
+---
+
+## Blizzard Frame Hierarchy Tips
+
+### Scanning UIParent children safely
+
+```lua
+-- ipairs({UIParent:GetChildren()}) — creates a snapshot table to iterate safely
+-- Always pcall per-child operations; some frames error on method calls
+-- Check issecretvalue() on strata/level before comparing
+```
+
+### Finding frames with no global name
+
+```lua
+-- Pattern: look for unique structural properties (level, strata, size, parent)
+-- Store result in a module-level upvalue after first find (avoid re-scanning every frame)
+-- Always nil-guard; frame may not exist if addon not loaded
+
+-- Hook pattern to suppress a found frame:
+if not frame.vtHooked then
+    frame.vtHooked = true
+    hooksecurefunc(frame, "Show", function(self)
+        if isEnabled() then C_Timer.After(0, function() pcall(self.Hide, self) end) end
+    end)
+end
+```
+
+---
+
+## Common Patterns — The Good
+
+```lua
+-- Safe pcall wrap for entire event handler bodies:
+frame:SetScript("OnEvent", function(_, event, ...)
+    local ok, err = pcall(function() -- body -- end)
+    if not ok then E:Print("|cffff0000VT Module:|r " .. tostring(err)) end
+end)
+
+-- API fallback guard for functions moved in 12.x:
+local fn = _G["FuncName"] or (C_Something and C_Something.FuncName)
+
+-- Sub-module guard for containers that may not be ready:
+if not container then return end
+
+-- Defer BigWigs / slow-loading addon registration:
+C_Timer.After(2, function()
+    if not BigWigsLoader then return end
+    -- ...
+end)
+
+-- Invalidate cached backdrop on texture change:
+VT_BACKDROP = nil
+RefreshAllStyles()
+
+-- Capture loop variable before closure (avoids classic Lua closure bug):
+local hookDef = def
+hooksecurefunc(v, "Method", function() use(hookDef) end)
+```
+
+---
+
+## Common Pitfalls — The Bad & The Ugly
+
+```lua
+-- BAD: RegisterUnitEvent multi-unit silently fires for only one unit in 12.x
+frame:RegisterUnitEvent("UNIT_HEALTH", "player", "target")  -- only fires player
+-- GOOD: RegisterEvent + manual filter
+
+-- BAD: GetAuraDataBySpellID — may not exist, restricted in combat
+C_UnitAuras.GetAuraDataBySpellID(...)  -- fragile
+-- GOOD: GetUnitAuraBySpellID for existence checks
+
+-- BAD: hooksecurefunc on secureexecuterange-called functions (WQ tracking)
+-- causes ADDON_ACTION_FORBIDDEN. Use events instead.
+
+-- BAD: writing fields to Blizzard/oUF frames (frame.myField = x) — can propagate taint
+-- GOOD: module-local table keyed by frame: myTable[frame] = x
+
+-- BAD: CreateTexture on a foreign frame — taints it
+-- GOOD: E.UIParent:CreateTexture(...) then reparent or SetPoint to target
+
+-- BAD: declaring local after a function that uses it (not captured)
+local function Foo() return myVar end  -- myVar is nil in closure
+local myVar = 42                       -- captured too late!
+-- GOOD: declare before first use
+
+-- BAD: [healthpercent<X] RegisterAttributeDriver condition — not valid in 12.x
+-- GOOD: UNIT_HEALTH event + arithmetic (pcall-wrapped)
+
+-- BAD: GetScript("OnEvent") on frames using EventRegistry (e.g. RaidWarningFrame) → nil
+-- GOOD: MuteSoundFile for audio suppression; hook Show for visibility
+
+-- BAD: C_Timer.After(0) inside a hook that runs inline — one frame delay is visible
+-- GOOD for "suppress on show": After(0) is intentional (hide the frame next frame)
+-- BAD for "react to layout": run inline instead
+
+-- BAD: BigWigsLoader:RegisterMessage(...)  — colon syntax blocked
+-- GOOD: BigWigsLoader.RegisterMessage(receiver, ...)  — dot syntax
+
+-- BAD: Not checking issecretvalue(strata) before string comparison
+-- if strata == "FULLSCREEN_DIALOG" then  -- may throw
+-- GOOD: if not issecretvalue(strata) and strata == "FULLSCREEN_DIALOG" then
+
+-- UGLY: C_Spell.GetSpellInfo.castTime is secret — any comparison throws.
+-- Use pcall + KICK_COMING_WINDOW fallback (3.0s).
+
+-- UGLY: UnitPowerPercent returns 0.0–1.0, not 0–100. Every caller expects 0–100.
+-- Must multiply by 100 yourself, guarded by issecretvalue.
+
+-- UGLY: GetAlpha() after SetEventIconTextures returns a secret value.
+-- Show all textures BEFORE calling SetEventIconTextures.
+
+-- UGLY: GameTooltip.unit gets set by Blizzard during tooltip display.
+-- Using .unit to detect oUF frames false-positives on GameTooltipStatusBar,
+-- spreading taint into MoneyFrame and UIWidget layout.
+-- Use .__elements check instead.
+```
+
+---
+
+## Debug Slash Commands
+
+```
+/vt           — open ValuTools config panel
+/vtvendor     — merchant API dump (12.x function name discovery)
+/vtvehicle    — VehicleBar + LAB frame dump
+/vtnameplates — FriendlyNameplates CVar + module state
+/vtcursor     — cursor API probe (all SetCursor candidates)
+/vtcooldown   — CooldownManager viewer frame + anchor dump
+/vttimeline   — AbilityTimeline frame + C_EncounterTimeline state
+/vtwq         — BlizzardTweaks WQ frame visibility dump
+/vtloot       — open loot history (VT.OpenLootHistory)
+/vtbuff       — BuffReminders aura scan (all player buffs with spellIDs)
+/vtcdm2       — CooldownManager frame research (enumerate viewers)
+/vtdebuguf    — GlobalStyle UF backdrop debug
+/vtlhp        — SoundAlerts low-HP debug + force play
+/vtlogger     — AutoLogger debug + force StartLogging()
+/vtcastbar    — (from prior sessions) cast bar children dump
+```
+
+---
+
+## Installed Addons Reference
+
+> Path: `C:/Program Files (x86)/World of Warcraft/_retail_/Interface/AddOns/`
+> Dev reference: `D:/WoW_addons_Utils/` (AyijeCDM, EllesmereUI, ExwindTools, MiniCC)
+
+| Addon | Relevant to |
+|---|---|
+| ElvUI + ElvUI_Libraries + ElvUI_Options | Core dependency — all modules |
+| ElvUI_FCT | Floating combat text reference |
+| BigWigs (full suite) + LittleWigs | BossModTweaks, AutoLogger, AbilityTimeline |
+| DBM (full suite) | Alternative boss mod reference |
+| Details (full suite) | Combat log / DPS meter reference |
+| Masque + Masque_ElvUI | Icon skinning reference |
+| SharedMedia + SharedMedia_MyMedia + SharedMedia_Causese | LSM sound/font/texture names |
+| Plumber, MPlusTimer | M+ utility reference |
+| RCLootCouncil | Loot frame reference |
+| MythicDungeonTools | Dungeon route / timeline reference |
+| HandyNotes suite | Map integration reference |
+| BugSack + !BugGrabber | Error capture for in-game testing |
+| AdvancedInterfaceOptions | CVar inspection |
