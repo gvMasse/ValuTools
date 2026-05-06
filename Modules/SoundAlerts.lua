@@ -29,6 +29,7 @@ P.ValuTools.soundAlerts = {
 	queuePop = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	lowHP = { enable = false, threshold = 30, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	suppressRaidWarningSound = false,
+	bloodlust = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master" },
 	timerBar = {
 		enable = false,
 		showOnReadyCheck = true,
@@ -254,7 +255,7 @@ end
 -- RaidWarningFrame uses EventRegistry in WoW 12.x so GetScript("OnEvent")
 -- returns nil — the frame-hook approach no longer works.
 ----------------------------------------------------------------
-local RAID_WARNING_SOUND_IDS = { 567394, 876098 }
+local RAID_WARNING_SOUND_IDS = { 567397, 876098 }
 
 local function ApplyRaidWarningSoundMute(mute)
 	for _, id in ipairs(RAID_WARNING_SOUND_IDS) do
@@ -267,6 +268,49 @@ local function ApplyRaidWarningSoundMute(mute)
 end
 
 ----------------------------------------------------------------
+-- Bloodlust / Heroism detection
+----------------------------------------------------------------
+local BLOODLUST_IDS = {
+	2825,   -- Bloodlust (Shaman)
+	32182,  -- Heroism (Shaman)
+	80353,  -- Time Warp (Mage)
+	90355,  -- Ancient Hysteria (Hunter Spirit Beast pet)
+	264667, -- Primal Rage (Hunter Ferocity pet)
+	178207, -- Drums of Fury (Leatherworking)
+	390386, -- Fury of the Aspects (Evoker)
+}
+
+local bloodlustWasActive = false
+
+local function IsBloodlustActive()
+	if not C_UnitAuras or not C_UnitAuras.GetAuraDataBySpellID then return false end
+	for _, id in ipairs(BLOODLUST_IDS) do
+		if C_UnitAuras.GetAuraDataBySpellID("player", id, "HELPFUL") then return true end
+	end
+	return false
+end
+
+local function SetupBloodlustAlert()
+	local bf = CreateFrame("Frame")
+	bf:RegisterEvent("UNIT_AURA")
+	bf:SetScript("OnEvent", function(_, _, unit)
+		if unit ~= "player" then return end
+		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+		if not db or not db.bloodlust or not db.bloodlust.enable then
+			bloodlustWasActive = false
+			return
+		end
+		local active = IsBloodlustActive()
+		if active and not bloodlustWasActive then
+			bloodlustWasActive = true
+			PlayAlert("bloodlust")
+		elseif not active then
+			bloodlustWasActive = false
+		end
+	end)
+end
+
+----------------------------------------------------------------
 -- Low HP alert
 -- Uses RegisterAttributeDriver with [healthpercent<X] — Blizzard's own macro condition
 -- engine, runs in secure context, no secret-value arithmetic in addon code at all.
@@ -275,36 +319,48 @@ end
 local lastLowHPTime = 0
 local LOW_HP_COOLDOWN = 5
 local lowHPTriggeredCount = 0
-local lowHPSecureFrame -- set in SetupLowHPAlert
+local lowHPSecureFrame -- event frame set in SetupLowHPAlert
+local lowHPWasLow = false
 
-local function LowHPApplyDriver(threshold)
-	if not lowHPSecureFrame then return end
-	-- luacheck: ignore 113 (UnregisterAttributeDriver / RegisterAttributeDriver globals)
-	if _G.UnregisterAttributeDriver then _G.UnregisterAttributeDriver(lowHPSecureFrame, "state-lowHP") end
-	if _G.RegisterAttributeDriver then
-		_G.RegisterAttributeDriver(lowHPSecureFrame, "state-lowHP",
-			"[healthpercent<" .. threshold .. "] 1; 0")
-	end
-end
+-- Kept for API compat (called by the threshold slider); threshold is now read dynamically.
+local function LowHPApplyDriver(_threshold) end -- luacheck: ignore 212
 
 local function SetupLowHPAlert()
-	-- SecureHandlerStateTemplate: Blizzard drives the state attribute from macro conditions.
-	-- No UnitHealth call in addon code — immune to secret-value taint.
-	lowHPSecureFrame = CreateFrame("Frame", "VT_LowHPSecure", nil, "SecureHandlerStateTemplate")
-	lowHPSecureFrame:SetScript("OnAttributeChanged", function(_, name, value)
-		if name ~= "state-lowHP" then return end
-		if tostring(value) ~= "1" then return end -- only fire on the falling-below transition
+	-- [healthpercent<X] is not a valid RegisterAttributeDriver condition in WoW 12.x.
+	-- Use UNIT_HEALTH_FREQUENT instead. Our init path never calls SetScript on protected
+	-- Blizzard frames, so the execution context is clean and UnitHealth returns plain numbers.
+	lowHPSecureFrame = CreateFrame("Frame")
+	lowHPSecureFrame:RegisterEvent("UNIT_HEALTH")
+	lowHPSecureFrame:SetScript("OnEvent", function(_, _, unit)
+		if unit ~= "player" then return end
 		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-		if not db or not db.lowHP or not db.lowHP.enable then return end
-		local now = GetTime() -- luacheck: ignore 113
-		if now - lastLowHPTime < LOW_HP_COOLDOWN then return end
-		lastLowHPTime = now
-		lowHPTriggeredCount = lowHPTriggeredCount + 1
-		PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
+		if not db or not db.lowHP or not db.lowHP.enable then
+			lowHPWasLow = false
+			return
+		end
+		local hp = UnitHealth("player") -- luacheck: ignore 113
+		local maxHp = UnitHealthMax("player") -- luacheck: ignore 113
+		local threshold = db.lowHP.threshold or 30
+		local isLow
+		local ok = pcall(function()
+			isLow = maxHp and maxHp > 0 and (hp / maxHp * 100) < threshold
+		end)
+		if not ok then return end
+		if isLow and not lowHPWasLow then
+			local now = GetTime() -- luacheck: ignore 113
+			if now - lastLowHPTime >= LOW_HP_COOLDOWN then
+				lastLowHPTime = now
+				lowHPTriggeredCount = lowHPTriggeredCount + 1
+				PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
+			end
+		end
+		lowHPWasLow = isLow or false
 	end)
 
-	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-	LowHPApplyDriver((db and db.lowHP and db.lowHP.threshold) or 30)
+	-- Reset transition state on combat exit so alert re-fires next combat if still low.
+	local resetF = CreateFrame("Frame")
+	resetF:RegisterEvent("PLAYER_REGEN_ENABLED")
+	resetF:SetScript("OnEvent", function() lowHPWasLow = false end)
 end
 
 function VT.GetLowHPSoundPath() return GetSoundForAlert("lowHP") end
@@ -336,6 +392,7 @@ VT:RegisterSubModule({
 			ApplyRaidMuteFromDB()
 		end)
 		SetupLowHPAlert()
+		SetupBloodlustAlert()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("READY_CHECK")
 		ef:RegisterEvent("LFG_PROPOSAL_SHOW")
@@ -570,6 +627,10 @@ VT:RegisterSubModule({
 						ApplyRaidWarningSoundMute(v)
 					end,
 				},
+				bloodlustHeader = { order = 7, type = "header", name = "Bloodlust / Heroism" },
+				bloodlust = MakeAlertGroup("bloodlust", 8, "Bloodlust / Heroism",
+					"Bloodlust, Heroism, Time Warp, Ancient Hysteria, Primal Rage, Drums of Fury, or Fury of the Aspects"),
+
 				timerBarHeader = { order = 10, type = "header", name = "Accept Timer Bar" },
 				timerBarDesc = {
 					order = 11,
