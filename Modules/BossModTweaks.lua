@@ -7,6 +7,8 @@ local VT = E:GetModule("ValuTools")
 P.ValuTools.bossModTweaks = {
 	keystoneEnable = false,
 	bwMessagesEnable = false,
+	hideDungeonLabels = false,
+	mplusCountdown = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.bossModTweaks end
@@ -92,9 +94,87 @@ end
 
 local function SetupBWMessages() ScanBWMessageFrames() end
 
+----------------------------------------------------------------
+-- BigWigs weekly dungeon panel labels
+-- BigWigs/Tools/Keystones.lua hooks ChallengesFrame:OnShow and injects a
+-- FontString above each DungeonIcon square (anchored to icon TOPLEFT/TOPRIGHT).
+-- We hook after BigWigs (C_Timer.After(0) on Blizzard_ChallengesUI load)
+-- so our OnShow handler runs after BigWigs', then hide/show by anchor pattern.
+----------------------------------------------------------------
+local bwLabelSet  = {}  -- region → true  (dedup across multiple OnShow calls)
+local bwLabelList = {}  -- ordered list for visibility toggling
+
+local function IsDungeonLabelsEnabled() local db = GetDB(); return db and db.hideDungeonLabels end
+
+local function ApplyDungeonLabelVisibility()
+	local hide = IsDungeonLabelsEnabled()
+	for _, fs in ipairs(bwLabelList) do
+		if hide then pcall(fs.Hide, fs) else pcall(fs.Show, fs) end
+	end
+end
+
+local function ScanDungeonIcons()
+	if not ChallengesFrame or not ChallengesFrame.DungeonIcons then return end
+	for i = 1, #ChallengesFrame.DungeonIcons do
+		local icon = ChallengesFrame.DungeonIcons[i]
+		for _, region in ipairs({ icon:GetRegions() }) do
+			if not bwLabelSet[region]
+				and region.GetObjectType and region:GetObjectType() == "FontString"
+			then
+				local n = region.GetNumPoints and region:GetNumPoints() or 0
+				for pi = 1, n do
+					local _, relativeTo, relativePoint = region:GetPoint(pi)
+					-- BigWigs anchors the dungeon-name FS to the icon's TOPLEFT / TOPRIGHT
+					-- so its bottom edge sits just above the square.
+					if relativeTo == icon
+						and (relativePoint == "TOPLEFT" or relativePoint == "TOPRIGHT")
+					then
+						bwLabelSet[region] = true
+						bwLabelList[#bwLabelList + 1] = region
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
+local function SetupDungeonLabels()
+	local function onShow()
+		ScanDungeonIcons()
+		ApplyDungeonLabelVisibility()
+	end
+
+	if ChallengesFrame then
+		if not ChallengesFrame._vtBWLabelHooked then
+			ChallengesFrame._vtBWLabelHooked = true
+			ChallengesFrame:HookScript("OnShow", onShow)
+		end
+		if ChallengesFrame:IsShown() then onShow() end
+	else
+		-- Blizzard_ChallengesUI loads on demand; BigWigs also waits for it.
+		-- C_Timer.After(0) ensures our HookScript is added AFTER BigWigs' so our
+		-- OnShow handler runs after BigWigs has injected its FontStrings.
+		local ef = CreateFrame("Frame")
+		ef:RegisterEvent("ADDON_LOADED")
+		ef:SetScript("OnEvent", function(self, _, addonName)
+			if addonName == "Blizzard_ChallengesUI" then
+				self:UnregisterEvent("ADDON_LOADED")
+				C_Timer.After(0, function()
+					if ChallengesFrame and not ChallengesFrame._vtBWLabelHooked then
+						ChallengesFrame._vtBWLabelHooked = true
+						ChallengesFrame:HookScript("OnShow", onShow)
+					end
+				end)
+			end
+		end)
+	end
+end
+
 local function Setup()
 	SetupKeystone()
 	SetupBWMessages()
+	SetupDungeonLabels()
 end
 
 ----------------------------------------------------------------
@@ -144,6 +224,17 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.bossModTweaks.bwMessagesEnable = v
 						if v then SetupBWMessages() end
+					end,
+				},
+				hideDungeonLabels = {
+					order = 13,
+					type = "toggle",
+					name = "Hide Weekly Dungeon Labels",
+					desc = "Hide the dungeon-name text BigWigs injects above each square in the Mythic+ weekly panel.",
+					get = function() return E.db.ValuTools.bossModTweaks.hideDungeonLabels end,
+					set = function(_, v)
+						E.db.ValuTools.bossModTweaks.hideDungeonLabels = v
+						ApplyDungeonLabelVisibility()
 					end,
 				},
 			},
