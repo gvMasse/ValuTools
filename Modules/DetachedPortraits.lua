@@ -8,42 +8,54 @@ local UnitExists = UnitExists
 ----------------------------------------------------------------
 P.ValuTools.detachedPortraits = {
 	player = {
-		enable = false,
-		width = 64,
-		height = 64,
-		strata = "LOW",
-		bgR = 0,
-		bgG = 0,
-		bgB = 0,
-		bgAlpha = 0.8,
-		showCastIcon = true, -- overlay spell icon while casting
-		showStanceIcon = true, -- show form/stance icon when active (overrides cast)
+		enable         = false,
+		width          = 64,
+		height         = 64,
+		strata         = "LOW",
+		bgR            = 0,
+		bgG            = 0,
+		bgB            = 0,
+		bgAlpha        = 0.8,
+		showCastIcon   = true,
+		showStanceIcon = true,
+		-- Camera: SetCamDistanceScale where 1.0 = portrait default (face),
+		-- 2.0 = ElvUI default (waist).  Lower value = more zoomed in.
+		camScale       = 1.0,
+		camYOffset     = 0.0,  -- SetViewTranslation Y (ElvUI units, ×100 internally)
 	},
 	target = {
-		enable = false,
-		width = 64,
-		height = 64,
-		strata = "LOW",
-		bgR = 0,
-		bgG = 0,
-		bgB = 0,
-		bgAlpha = 0.8,
-		showCastIcon = true, -- overlay spell icon while casting
+		enable        = false,
+		width         = 64,
+		height        = 64,
+		strata        = "LOW",
+		bgR           = 0,
+		bgG           = 0,
+		bgB           = 0,
+		bgAlpha       = 0.8,
+		showCastIcon  = true,
+		camScale      = 1.0,
+		camYOffset    = 0.0,
 	},
 }
 
 ----------------------------------------------------------------
 -- Locals
 ----------------------------------------------------------------
-local anchors = {} -- [unit] = anchor frame
-local portraits = {} -- [unit] = PlayerModel frame (3D animated)
-local overlays = {} -- [unit] = overlay icon Texture (inside ovFrames)
-local ovFrames = {} -- [unit] = overlay container Frame (shown/hidden as a unit)
+local anchors          = {}  -- [unit] = mover anchor frame
+local ovFrames         = {}  -- [unit] = overlay container
+local overlays         = {}  -- [unit] = icon Texture inside ovFrames
+local elvPortraits     = {}  -- [unit] = ElvUI Portrait3D frame (reparented to anchor)
+local suppressHook     = {}  -- [unit] = true while we call SetPoint ourselves
+local portraitHooked   = {}  -- [unit] = true once hooks are installed (per session)
+local portraitAttached = {}  -- [unit] = true while Portrait3D lives in our anchor
+local savedPortraitDB  = {}  -- [unit] = { enable = <original> } saved before we mutate ElvUI DB
 
 local MoverInfo = {
 	player = { key = "VTPlayerPortraitMover", label = "ValuTools: Player Portrait" },
 	target = { key = "VTTargetPortraitMover", label = "ValuTools: Target Portrait" },
 }
+
+local UF_NAMES = { player = "ElvUF_Player", target = "ElvUF_Target" }
 
 ----------------------------------------------------------------
 -- Helpers
@@ -51,20 +63,19 @@ local MoverInfo = {
 local function GetDB(unit)
 	local db = E.db.ValuTools and E.db.ValuTools.detachedPortraits and E.db.ValuTools.detachedPortraits[unit]
 	if not db then return nil end
-	if db.showCastIcon == nil then db.showCastIcon = true end
+	if db.showCastIcon   == nil then db.showCastIcon   = true end
 	if db.showStanceIcon == nil then db.showStanceIcon = (unit == "player") end
+	if db.camScale   == nil then db.camScale   = 1.0 end
+	if db.camYOffset == nil then db.camYOffset = 0.0 end
 	return db
 end
 
 local function GetSpellIconTexByID(spellID)
 	if not spellID then return nil end
-	-- Use ~= nil instead of truthiness check: spell textures are often secret
-	-- numeric fileDataIDs, and `if secretNum then` throws in WoW 12.x.
-	local ok, tex = pcall(C_Spell.GetSpellTexture, spellID)
-	if ok and tex ~= nil then return tex end
+	local ok,  tex  = pcall(C_Spell.GetSpellTexture, spellID)
+	if ok  and tex  ~= nil then return tex  end
 	local ok2, tex2 = pcall(GetSpellTexture, spellID)
 	if ok2 and tex2 ~= nil then return tex2 end
-	-- Last resort: GetSpellInfo icon (3rd return)
 	local ok3, _, _, tex3 = pcall(GetSpellInfo, spellID)
 	if ok3 and tex3 ~= nil then return tex3 end
 	return nil
@@ -72,31 +83,185 @@ end
 
 local function GetFormIcon()
 	local form = GetShapeshiftForm()
-	-- form returns 0 when no form is active; GetShapeshiftFormInfo(0) throws.
 	if not form or form == 0 then return nil end
-	-- pcall guards against any invalid form index
 	local ok, _, _, _, spellID = pcall(GetShapeshiftFormInfo, form)
 	if not ok or not spellID then return nil end
 	return GetSpellIconTexByID(spellID)
 end
 
 ----------------------------------------------------------------
--- Portrait update — 3D PlayerModel, never touches ElvUF
+-- Portrait positioning
 ----------------------------------------------------------------
-local function UpdatePortraitModel(unit)
-	local model = portraits[unit]
-	if not model then return end
+local function SetPortraitPosition(unit)
+	local portrait = elvPortraits[unit]
+	local anchor   = anchors[unit]
+	if not portrait or not anchor then return end
+	local m = E.mult
+	suppressHook[unit] = true
+	portrait:ClearAllPoints()
+	portrait:SetPoint("TOPLEFT",     anchor, "TOPLEFT",     m, -m)
+	portrait:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", -m,  m)
+	suppressHook[unit] = false
+end
+
+----------------------------------------------------------------
+-- Content refresh
+----------------------------------------------------------------
+-- Player-only: override ElvUI's default camera (camDistanceScale=2 → waist).
+-- Scale=1.0 = portrait default distance (face).  Lower = closer, higher = farther.
+local function ApplyCameraSettings(portrait, unit)
 	local db = GetDB(unit)
-	if not db or not db.enable then return end
-	if unit == "target" and not UnitExists("target") then return end
-	pcall(model.SetUnit, model, unit)
+	local scale   = db and db.camScale   or 1.0
+	local yOffset = db and db.camYOffset or 0.0
+	pcall(portrait.SetCamDistanceScale, portrait, scale)
+	pcall(portrait.SetViewTranslation,  portrait, 0, yOffset * 100)
+end
+
+local function RefreshPortraitContent(unit)
+	local portrait = elvPortraits[unit]
+	if not portrait then return end
+	pcall(portrait.SetUnit, portrait, unit)
+	ApplyCameraSettings(portrait, unit)
+end
+
+----------------------------------------------------------------
+-- Attach ElvUI Portrait3D into VT anchor
+----------------------------------------------------------------
+local function AttachElvUIPortrait(unit)
+	-- Fast path: already attached, just ensure position/visibility.
+	if portraitAttached[unit] then
+		SetPortraitPosition(unit)
+		local p = elvPortraits[unit]
+		if p then p:Show() end
+		return
+	end
+
+	local uf = _G[UF_NAMES[unit]]
+	if not uf then return end
+	-- Portrait3D is a PlayerModel Frame; always exists regardless of portrait setting.
+	local portrait = uf.Portrait3D
+	if not portrait then return end
+	local anchor = anchors[unit]
+	if not anchor then return end
+
+	-- Keep portrait.enable = true so the oUF element stays active — this is what
+	-- drives SetUnit calls and the PostUpdate that applies camera settings
+	-- (SetCamDistanceScale, rotation, etc.).  Setting width = 0 is enough to make
+	-- PORTRAIT_WIDTH = 0, so the health/power bars reclaim the full unit frame width
+	-- without disabling the element.
+	local ufdb = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units[unit]
+	if ufdb and ufdb.portrait then
+		savedPortraitDB[unit] = { enable = ufdb.portrait.enable, width = ufdb.portrait.width }
+		ufdb.portrait.enable  = true  -- element must stay active for camera/SetUnit
+		ufdb.portrait.width   = 0     -- PORTRAIT_WIDTH = 0 → bars expand to full width
+	end
+
+	-- Trigger ElvUI to recalculate bar widths (PORTRAIT_WIDTH = 0).
+	-- Configure_Portrait will run with USE_PORTRAIT = true, so the element is
+	-- enabled and portrait:SetPoint is called — our hook repositions to anchor.
+	local UF = E:GetModule("UnitFrames")
+	if UF then pcall(UF.CreateAndUpdateUF, UF, unit) end
+
+	-- Reparent Portrait3D into our anchor.
+	portrait:SetParent(anchor)
+	elvPortraits[unit]     = portrait
+	portraitAttached[unit] = true
+	portrait:Show()
+	SetPortraitPosition(unit)
+
+	-- portrait.backdrop is a child of Portrait3D and has SetPoint calls that
+	-- reference unit-frame elements (Health.backdrop etc.).  After reparenting,
+	-- those anchors resolve to the wrong screen position, so hide the backdrop.
+	-- The VT anchor's own SetBackdrop provides the visible border instead.
+	if portrait.backdrop then portrait.backdrop:Hide() end
+
+	-- Initial model load.
+	RefreshPortraitContent(unit)
+
+	-- Install per-frame hooks once.  Re-anchor and re-show if ElvUI repositions
+	-- or hides the portrait (e.g. on layout updates or zone transitions).
+	if not portraitHooked[unit] then
+		portraitHooked[unit] = true
+
+		hooksecurefunc(portrait, "SetPoint", function(self)
+			if suppressHook[unit]        then return end
+			if elvPortraits[unit] ~= self then return end
+			C_Timer.After(0, function()
+				if elvPortraits[unit] == self then
+					SetPortraitPosition(unit)
+					self:Show()
+				end
+			end)
+		end)
+
+		hooksecurefunc(portrait, "Hide", function(self)
+			if elvPortraits[unit] ~= self then return end
+			C_Timer.After(0, function()
+				if elvPortraits[unit] == self then self:Show() end
+			end)
+		end)
+
+		-- Replace PostUpdate so ElvUI's SetCamDistanceScale(2) (waist-origin zoom)
+		-- is never called; we drive the camera via ApplyCameraSettings instead.
+		local prevPostUpdate = portrait.PostUpdate
+		portrait.PostUpdate = function(self, unitArg, hasStateChanged)
+			if elvPortraits[unit] ~= self then
+				if prevPostUpdate then prevPostUpdate(self, unitArg, hasStateChanged) end
+				return
+			end
+			if not hasStateChanged then return end
+			local db = self.db
+			if not db or not self.playerModel then return end
+			if self.state then ApplyCameraSettings(self, unit) end
+			pcall(self.SetDesaturation, self, db.desaturation or 0)
+			pcall(self.SetPaused,       self, db.paused or false)
+		end
+
+		portrait:HookScript("OnModelLoaded", function(self)
+			if elvPortraits[unit] ~= self then return end
+			ApplyCameraSettings(self, unit)
+		end)
+	end
+end
+
+----------------------------------------------------------------
+-- Detach — restore Portrait3D to the ElvUI unit frame
+----------------------------------------------------------------
+local function DetachElvUIPortrait(unit)
+	if not portraitAttached[unit] then return end
+
+	local portrait = elvPortraits[unit]
+	local uf       = _G[UF_NAMES[unit]]
+
+	if portrait and uf then
+		portrait:SetParent(uf)
+		if portrait.backdrop then portrait.backdrop:Show() end
+		portrait:Hide()  -- ElvUI will re-show it via its own Configure_Portrait
+	end
+
+	elvPortraits[unit]     = nil
+	portraitAttached[unit] = false
+
+	-- Restore ElvUI's portrait DB state.
+	local ufdb = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units[unit]
+	if ufdb and ufdb.portrait and savedPortraitDB[unit] then
+		ufdb.portrait.enable = savedPortraitDB[unit].enable
+		ufdb.portrait.width  = savedPortraitDB[unit].width
+		savedPortraitDB[unit] = nil
+	end
+
+	-- Rebuild ElvUI layout so bar widths reflect the restored portrait state.
+	local UF = E:GetModule("UnitFrames")
+	if UF then pcall(UF.CreateAndUpdateUF, UF, unit) end
 end
 
 ----------------------------------------------------------------
 -- Overlay management
 ----------------------------------------------------------------
+local GetSpellIconTex = GetSpellIconTexByID
+
 local function ShowOverlay(unit, texture, useAtlas)
-	local ov = overlays[unit]
+	local ov  = overlays[unit]
 	local ovf = ovFrames[unit]
 	if not ov or not ovf then return end
 	if useAtlas then
@@ -105,18 +270,26 @@ local function ShowOverlay(unit, texture, useAtlas)
 		ov:SetTexture(texture)
 		ov:SetTexCoord(unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
 	end
-	-- Hide the 3D model: PlayerModel always renders above 2D frames in WoW
-	local model = portraits[unit]
-	if model then model:Hide() end
+	-- Make the portrait invisible so the icon is unobstructed.
+	-- PlayerModel 3D rendering bypasses strata in WoW 12.x; alpha is the only
+	-- reliable way to hide it without unloading the model.
+	local portrait = elvPortraits[unit]
+	if portrait then
+		portrait:SetAlpha(0)
+		pcall(portrait.SetModelAlpha, portrait, 0)
+	end
 	ovf:Show()
 end
 
 local function HideOverlay(unit)
 	local ovf = ovFrames[unit]
 	if ovf then ovf:Hide() end
-	-- Restore 3D model when no overlay is active
-	local model = portraits[unit]
-	if model then model:Show() end
+	-- Restore portrait visibility.
+	local portrait = elvPortraits[unit]
+	if portrait then
+		portrait:SetAlpha(1)
+		pcall(portrait.SetModelAlpha, portrait, 1)
+	end
 end
 
 local function RefreshOverlay(unit)
@@ -126,19 +299,16 @@ local function RefreshOverlay(unit)
 		return
 	end
 
-	-- Priority 0: active cast / channel (highest — overrides form/spec icons).
-	-- Checking here ensures that UPDATE_SHAPESHIFT_FORM or similar events fired
-	-- while the unit is channeling do NOT replace the cast overlay.
 	if db.showCastIcon then
 		local castSpellID
 		local ok1, _, _, _, _, _, _, _, _, sid1 = pcall(UnitCastingInfo, unit)
 		if ok1 and sid1 ~= nil then castSpellID = sid1 end
-		if not castSpellID then
+		if castSpellID == nil then
 			local ok2, _, _, _, _, _, _, _, sid2 = pcall(UnitChannelInfo, unit)
 			if ok2 and sid2 ~= nil then castSpellID = sid2 end
 		end
-		if castSpellID then
-			local tex = GetSpellIconTexByID(castSpellID)
+		if castSpellID ~= nil then
+			local tex = GetSpellIconTex(castSpellID)
 			if tex ~= nil then
 				ShowOverlay(unit, tex, false)
 				return
@@ -146,30 +316,16 @@ local function RefreshOverlay(unit)
 		end
 	end
 
-	if unit == "player" then
-		-- Priority 1: stance / form icon
-		if db.showStanceIcon then
-			local icon = GetFormIcon()
-			if icon ~= nil then
-				ShowOverlay(unit, icon, false)
-				return
-			end
-		end
-		-- No overlay: 3D portrait shows through
-		HideOverlay(unit)
-	elseif unit == "target" then
-		if not UnitExists("target") then
-			HideOverlay(unit)
+	if unit == "player" and db.showStanceIcon then
+		local icon = GetFormIcon()
+		if icon ~= nil then
+			ShowOverlay(unit, icon, false)
 			return
 		end
-		-- No overlay: 3D portrait shows through
-		HideOverlay(unit)
 	end
-end
 
--- Alias: GetSpellIconTexByID is defined earlier (before GetFormIcon) so it can be
--- used as a forward reference.  All callers below use this alias.
-local GetSpellIconTex = GetSpellIconTexByID
+	HideOverlay(unit)
+end
 
 local function OnCastStart(unit, spellID)
 	local db = GetDB(unit)
@@ -177,63 +333,57 @@ local function OnCastStart(unit, spellID)
 	local anchor = anchors[unit]
 	if not anchor or not anchor:IsShown() then return end
 
-	-- Try the event-provided spellID first.
 	local tex = GetSpellIconTex(spellID)
-
-	-- Fallback: query UnitCastingInfo / UnitChannelInfo when spellID is 0 or the
-	-- icon lookup fails (can happen for some channeled spells in 12.x).
 	if tex == nil then
 		local castSpellID
 		local ok1, _, _, _, _, _, _, _, _, sid1 = pcall(UnitCastingInfo, unit)
-		if ok1 and sid1 then castSpellID = sid1 end
-		if not castSpellID then
+		if ok1 and sid1 ~= nil then castSpellID = sid1 end
+		if castSpellID == nil then
 			local ok2, _, _, _, _, _, _, _, sid2 = pcall(UnitChannelInfo, unit)
-			if ok2 and sid2 then castSpellID = sid2 end
+			if ok2 and sid2 ~= nil then castSpellID = sid2 end
 		end
-		if castSpellID then tex = GetSpellIconTex(castSpellID) end
+		if castSpellID ~= nil then tex = GetSpellIconTex(castSpellID) end
 	end
 
 	if tex ~= nil then ShowOverlay(unit, tex, false) end
 end
 
 local function OnCastEnd(unit)
-	-- Defer by one frame: in WoW 12.x, UNIT_SPELLCAST_STOP can fire before
-	-- UnitCastingInfo/UnitChannelInfo clears its state, causing the overlay to
-	-- remain stuck. By the next OnUpdate tick the cast state is definitively gone.
 	C_Timer.After(0, function() RefreshOverlay(unit) end)
 end
 
 ----------------------------------------------------------------
--- Anchor show / hide
+-- Anchor / module update
 ----------------------------------------------------------------
 local function Update(unit)
-	local db = GetDB(unit)
+	local db     = GetDB(unit)
 	local anchor = anchors[unit]
 	if not anchor then return end
 
 	if db and db.enable then
 		anchor:SetSize(db.width, db.height)
 		anchor:SetFrameStrata(db.strata)
-		if anchor.bg then anchor.bg:SetColorTexture(db.bgR or 0, db.bgG or 0, db.bgB or 0, db.bgAlpha or 0.8) end
+		anchor:SetBackdropColor(db.bgR or 0, db.bgG or 0, db.bgB or 0, db.bgAlpha or 0.8)
+		anchor:SetBackdropBorderColor(unpack(E.media.bordercolor))
+
+		AttachElvUIPortrait(unit)
 
 		if unit == "target" and not UnitExists("target") then
 			anchor:Hide()
 			HideOverlay(unit)
 		else
 			anchor:Show()
-			UpdatePortraitModel(unit)
 			RefreshOverlay(unit)
 		end
 	else
+		DetachElvUIPortrait(unit)
 		anchor:Hide()
 		HideOverlay(unit)
 	end
 end
 
 local function UpdateAll()
-	for unit in pairs(MoverInfo) do
-		Update(unit)
-	end
+	for unit in pairs(MoverInfo) do Update(unit) end
 end
 
 ----------------------------------------------------------------
@@ -241,59 +391,37 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
+		local blankTex = E.media.blankTex or "Interface\\Buttons\\WHITE8X8"
+
 		for unit, info in pairs(MoverInfo) do
 			local anchor = CreateFrame("Frame", "VT_Portrait_" .. unit, E.UIParent, "BackdropTemplate")
 			anchor:SetSize(64, 64)
 			anchor:SetPoint("CENTER", E.UIParent, "CENTER", unit == "player" and -300 or 300, 0)
+			anchor:Hide()
 
-			local bg = anchor:CreateTexture(nil, "BACKGROUND")
-			bg:SetAllPoints()
-			bg:SetColorTexture(0, 0, 0, 0.8)
-			anchor.bg = bg
+			-- ElvUI-style border + background.
+			anchor:SetBackdrop({
+				bgFile   = blankTex,
+				edgeFile = blankTex,
+				edgeSize = E.mult,
+				insets   = { left = E.mult, right = E.mult, top = E.mult, bottom = E.mult },
+			})
+			anchor:SetBackdropColor(0, 0, 0, 0.8)
+			anchor:SetBackdropBorderColor(unpack(E.media.bordercolor))
 
-			-- 1px border lines around the portrait
-			local function MakeBorderLine()
-				local t = anchor:CreateTexture(nil, "OVERLAY", nil, 7)
-				t:SetColorTexture(0, 0, 0, 1)
-				return t
-			end
-			local bTop = MakeBorderLine()
-			bTop:SetHeight(1)
-			bTop:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
-			bTop:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
-			local bBot = MakeBorderLine()
-			bBot:SetHeight(1)
-			bBot:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
-			bBot:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
-			local bL = MakeBorderLine()
-			bL:SetWidth(1)
-			bL:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
-			bL:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
-			local bR = MakeBorderLine()
-			bR:SetWidth(1)
-			bR:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
-			bR:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
-
-			-- 3D animated portrait model (1px inset from border)
-			local model = CreateFrame("PlayerModel", "VT_PortraitModel_" .. unit, anchor)
-			model:SetPoint("TOPLEFT", anchor, "TOPLEFT", 1, -1)
-			model:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", -1, 1)
-			-- Match ElvUI's 3D portrait zoom level
-			model:SetPortraitZoom(1)
-			portraits[unit] = model
-
-			-- Overlay frame (HIGH strata) for cast/class/form icons
-			-- Shows a dark border (background) with the icon inset inside it
+			-- Overlay frame sits at DIALOG strata.  PlayerModel (3D) frames can
+			-- render above HIGH-strata 2D frames in WoW 12.x; DIALOG is required
+			-- to guarantee the cast/stance icon appears on top of the model.
 			local ovFrame = CreateFrame("Frame", "VT_PortraitOverlay_" .. unit, anchor)
 			ovFrame:SetAllPoints()
-			ovFrame:SetFrameStrata("HIGH")
+			ovFrame:SetFrameStrata("DIALOG")
 			ovFrame:Hide()
 			local ovBg = ovFrame:CreateTexture(nil, "BACKGROUND")
 			ovBg:SetAllPoints()
 			ovBg:SetColorTexture(0.05, 0.05, 0.05, 1)
 			local ICON_BORDER = 2
 			local ov = ovFrame:CreateTexture(nil, "ARTWORK")
-			ov:SetPoint("TOPLEFT", ovFrame, "TOPLEFT", ICON_BORDER, -ICON_BORDER)
+			ov:SetPoint("TOPLEFT",     ovFrame, "TOPLEFT",     ICON_BORDER, -ICON_BORDER)
 			ov:SetPoint("BOTTOMRIGHT", ovFrame, "BOTTOMRIGHT", -ICON_BORDER, ICON_BORDER)
 			overlays[unit] = ov
 			ovFrames[unit] = ovFrame
@@ -302,40 +430,46 @@ VT:RegisterSubModule({
 			anchors[unit] = anchor
 		end
 
+		-- Defer one frame so ElvUI unit frames are fully initialised.
+		C_Timer.After(0, function() UpdateAll() end)
+
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_TARGET_CHANGED")
 		ef:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
-		-- Register all unit events separately per unit — multi-unit form silently fails in 12.x.
-		for _, u in ipairs({ "player", "target" }) do
-			ef:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", u)
-			ef:RegisterUnitEvent("UNIT_MODEL_CHANGED", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_START", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_STOP", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_FAILED_QUIET", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_START", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_UPDATE", u)
-			ef:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_STOP", u)
-		end
+		ef:RegisterEvent("UNIT_PORTRAIT_UPDATE")
+		ef:RegisterEvent("UNIT_MODEL_CHANGED")
+		-- Global spellcast events: RegisterUnitEvent("...", "player") silently fails in 12.x.
+		ef:RegisterEvent("UNIT_SPELLCAST_START")
+		ef:RegisterEvent("UNIT_SPELLCAST_STOP")
+		ef:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+		ef:RegisterEvent("UNIT_SPELLCAST_FAILED")
+		ef:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
+		ef:RegisterEvent("UNIT_SPELLCAST_FAILED_QUIET")
+		ef:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
+		ef:RegisterEvent("UNIT_SPELLCAST_CHANNEL_UPDATE")
+		ef:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
+		ef:RegisterEvent("UNIT_SPELLCAST_EMPOWER_START")
+		ef:RegisterEvent("UNIT_SPELLCAST_EMPOWER_UPDATE")
+		ef:RegisterEvent("UNIT_SPELLCAST_EMPOWER_STOP")
 
 		ef:SetScript("OnEvent", function(_, event, unit, _, spellID)
 			local ok, err = pcall(function()
 				if event == "PLAYER_TARGET_CHANGED" then
-					-- Defer one frame: model data for the new target isn't ready at the
-					-- exact moment the event fires, causing an empty or stale portrait.
-					C_Timer.After(0, function() Update("target") end)
+					C_Timer.After(0, function()
+						RefreshPortraitContent("target")
+						Update("target")
+					end)
 				elseif event == "UPDATE_SHAPESHIFT_FORM" then
 					RefreshOverlay("player")
 				elseif event == "PLAYER_ENTERING_WORLD" then
-					UpdateAll()
+					C_Timer.After(0, function()
+						for u in pairs(MoverInfo) do RefreshPortraitContent(u) end
+						UpdateAll()
+					end)
 				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
-					UpdatePortraitModel(unit)
+					-- Keep portrait content fresh while the element is disabled for layout reasons.
+					if anchors[unit] then RefreshPortraitContent(unit) end
 				elseif
 					event == "UNIT_SPELLCAST_START"
 					or event == "UNIT_SPELLCAST_CHANNEL_START"
@@ -348,7 +482,7 @@ VT:RegisterSubModule({
 					OnCastEnd(unit)
 				end
 			end)
-			if not ok then E:Print("|cffff0000VT DetachedPortraits:|r " .. tostring(err)) end
+			if not ok then pcall(E.Print, E, "|cffff0000VT DetachedPortraits:|r " .. tostring(err)) end
 		end)
 	end,
 
@@ -357,14 +491,15 @@ VT:RegisterSubModule({
 	options = function(args)
 		args.detachedPortraits = {
 			order = 3,
-			type = "group",
-			name = "Detached Portraits",
-			args = {
+			type  = "group",
+			name  = "Detached Portraits",
+			args  = {
 				header = { order = 0, type = "header", name = "Detached Portraits" },
-				desc = {
+				desc   = {
 					order = 1,
-					type = "description",
-					name = "Show a standalone portrait for player and/or target anywhere on screen.\n"
+					type  = "description",
+					name  = "Detaches ElvUI's 3D portrait from the unit frame into a freely moveable window.\n"
+						.. "Health and power bars expand to full width automatically when the portrait is detached.\n"
 						.. "Position each portrait with /moveui → ValuTools: Player/Target Portrait.\n",
 				},
 			},
@@ -381,108 +516,138 @@ VT:RegisterSubModule({
 			end
 
 			local grp = {
-				order = order,
-				type = "group",
-				name = label .. " Portrait",
+				order  = order,
+				type   = "group",
+				name   = label .. " Portrait",
 				inline = true,
-				args = {
+				args   = {
 					enable = {
 						order = 1,
-						type = "toggle",
-						name = "Enable",
-						get = function()
+						type  = "toggle",
+						name  = "Enable",
+						get   = function()
 							local d = udb()
 							return d and d.enable
 						end,
-						set = function(_, v)
+						set   = function(_, v)
 							local d = udb()
 							if d then d.enable = v end
 							Update(u)
 						end,
 					},
 					width = {
-						order = 2,
-						type = "range",
-						name = "Width",
-						min = 16,
-						max = 256,
-						step = 0.5,
+						order    = 2,
+						type     = "range",
+						name     = "Width",
+						min      = 16,
+						max      = 256,
+						step     = 0.5,
 						disabled = dis,
-						get = function()
+						get      = function()
 							local d = udb()
 							return d and d.width or 64
 						end,
-						set = function(_, v)
+						set      = function(_, v)
 							local d = udb()
 							if d then d.width = v end
 							Update(u)
 						end,
 					},
 					height = {
-						order = 3,
-						type = "range",
-						name = "Height",
-						min = 16,
-						max = 256,
-						step = 0.5,
+						order    = 3,
+						type     = "range",
+						name     = "Height",
+						min      = 16,
+						max      = 256,
+						step     = 0.5,
 						disabled = dis,
-						get = function()
+						get      = function()
 							local d = udb()
 							return d and d.height or 64
 						end,
-						set = function(_, v)
+						set      = function(_, v)
 							local d = udb()
 							if d then d.height = v end
 							Update(u)
 						end,
 					},
 					strata = {
-						order = 4,
-						type = "select",
-						name = "Frame Strata",
-						values = { BACKGROUND = "Background", LOW = "Low", MEDIUM = "Medium", HIGH = "High" },
+						order    = 4,
+						type     = "select",
+						name     = "Frame Strata",
+						values   = { BACKGROUND = "Background", LOW = "Low", MEDIUM = "Medium", HIGH = "High" },
 						disabled = dis,
-						get = function()
+						get      = function()
 							local d = udb()
 							return d and d.strata or "LOW"
 						end,
-						set = function(_, v)
+						set      = function(_, v)
 							local d = udb()
 							if d then d.strata = v end
 							Update(u)
 						end,
 					},
 					bgColor = {
-						order = 5,
-						type = "color",
-						name = "Background",
+						order    = 5,
+						type     = "color",
+						name     = "Background",
 						hasAlpha = true,
 						disabled = dis,
-						get = function()
+						get      = function()
 							local d = udb()
 							if not d then return 0, 0, 0, 0.8 end
 							return d.bgR, d.bgG, d.bgB, d.bgAlpha
 						end,
-						set = function(_, r, g, b, a)
+						set      = function(_, r, g, b, a)
 							local d = udb()
-							if d then
-								d.bgR, d.bgG, d.bgB, d.bgAlpha = r, g, b, a
-							end
-							Update(u)
+							if d then d.bgR, d.bgG, d.bgB, d.bgAlpha = r, g, b, a end
+							local anchor = anchors[u]
+							if anchor then anchor:SetBackdropColor(r, g, b, a) end
 						end,
 					},
-					iconHeader = { order = 10, type = "header", name = "Icon Overlays" },
-					showCastIcon = {
-						order = 11,
-						type = "toggle",
-						name = "Cast Icon",
-						desc = "Show the spell icon in the portrait while this unit is casting or channeling.",
+					camHeader = { order = 6, type = "header", name = "Camera" },
+					camScale = {
+						order    = 7,
+						type     = "range",
+						name     = "Camera Distance",
+						desc     = "Lower = more zoomed in. 1.0 = portrait default (face). 2.0 = ElvUI default (waist).",
+						min      = 0.1,
+						max      = 4.0,
+						step     = 0.05,
 						disabled = dis,
-						get = function()
+						get      = function() local d = udb(); return d and d.camScale or 1.0 end,
+						set      = function(_, v)
+							local d = udb(); if d then d.camScale = v end
+							local p = elvPortraits[u]; if p then ApplyCameraSettings(p, u) end
+						end,
+					},
+					camYOffset = {
+						order    = 8,
+						type     = "range",
+						name     = "Camera Height",
+						desc     = "Shifts the view up (positive) or down (negative) to fine-tune face centering.",
+						min      = -5.0,
+						max      = 5.0,
+						step     = 0.1,
+						disabled = dis,
+						get      = function() local d = udb(); return d and d.camYOffset or 0.0 end,
+						set      = function(_, v)
+							local d = udb(); if d then d.camYOffset = v end
+							local p = elvPortraits[u]; if p then ApplyCameraSettings(p, u) end
+						end,
+					},
+					iconHeader   = { order = 10, type = "header", name = "Icon Overlays" },
+					showCastIcon = {
+						order    = 11,
+						type     = "toggle",
+						name     = "Cast Icon",
+						desc     = "Show the spell icon while this unit is casting or channeling.",
+						disabled = dis,
+						get      = function()
 							local d = udb()
 							return d and d.showCastIcon
 						end,
-						set = function(_, v)
+						set      = function(_, v)
 							local d = udb()
 							if d then d.showCastIcon = v end
 						end,
@@ -492,16 +657,16 @@ VT:RegisterSubModule({
 
 			if u == "player" then
 				grp.args.showStanceIcon = {
-					order = 13,
-					type = "toggle",
-					name = "Stance / Form Icon",
-					desc = "Show your current shapeshift form or stance icon when active.",
+					order    = 12,
+					type     = "toggle",
+					name     = "Stance / Form Icon",
+					desc     = "Show your current shapeshift form or stance icon when active.",
 					disabled = dis,
-					get = function()
+					get      = function()
 						local d = udb()
 						return d and d.showStanceIcon
 					end,
-					set = function(_, v)
+					set      = function(_, v)
 						local d = udb()
 						if d then d.showStanceIcon = v end
 						RefreshOverlay(u)
