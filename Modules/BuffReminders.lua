@@ -1049,13 +1049,15 @@ local function CountMissingBuff(def, playerOnly)
 			-- false-positive reminders (e.g. Holy Paladin triggering Battle Shout reminder).
 			local specExcluded = false
 			if def.receiverSpecExclude then
-				if not data.spec or data.spec == 0 then
-					specExcluded = true
-				else
+				if data.spec and data.spec ~= 0 then
 					for _, s in ipairs(def.receiverSpecExclude) do
 						if s == data.spec then specExcluded = true; break end
 					end
 				end
+				-- spec == 0 (unknown): C_PlayerInfo.GetPlayerSpecializationID returns 0
+				-- for party members in 12.x. Include the unit rather than exclude —
+				-- a false-positive reminder is less harmful than silently missing members
+				-- who definitely benefit (e.g. Enhancement Shaman with unknown spec).
 			end
 			if not specExcluded then
 				-- Exclude dead units. For live non-player units, check connected status
