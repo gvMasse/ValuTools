@@ -287,7 +287,7 @@ local function EnsureTickFrames(castbar)
 	marker:SetPoint("BOTTOM", castbar, "BOTTOM", 0, 0)
 	castbar.vtKickMarker = marker
 
-	-- Tick: child of marker (same as EllesmereUI) — inherits clip through hierarchy.
+	-- Tick: child of marker so it inherits clip through the frame hierarchy.
 	-- Anchors re-applied per cast in UpdateTickPosition (direction flips for channels).
 	local tick = marker:CreateTexture(nil, "OVERLAY", nil, 3)
 	tick:SetColorTexture(1, 1, 1, 1)
@@ -418,7 +418,7 @@ local function UpdateTickPosition(castbar, unit, castDur, icd)
 
 	-- Visibility alpha: show only when kick is on CD AND cast is interruptible.
 	-- Both are secret booleans; chain EvaluateColorValueFromBoolean so no Lua
-	-- comparison of secret values is needed — same pattern as EllesmereUI.
+	-- comparison of secret values is needed.
 	local visAlpha = 0
 	if C_CurveUtil and C_CurveUtil.EvaluateColorValueFromBoolean and icd.IsZero then
 		local notInterruptible
