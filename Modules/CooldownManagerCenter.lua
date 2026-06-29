@@ -20,6 +20,9 @@ local ICON_DEFAULTS = {
 	useCustomSpacing = false,
 	iconSpacing = 2,
 	growDirection = "CENTER_H",
+	centeredWrapCount = 0,    -- icons per row (CENTER_H) or per column (CENTER_V); 0 = no limit
+	centeredExpandDir = "DOWN", -- DOWN/UP for CENTER_H; RIGHT/LEFT for CENTER_V
+	centeredRowGap = 2,       -- extra px gap between rows (CENTER_H) or columns (CENTER_V)
 }
 
 -- Per-viewer bar settings template
@@ -34,6 +37,7 @@ local BAR_DEFAULTS = {
 	useCustomSpacing = false,
 	iconSpacing = 2,
 	moverCorner = "BOTTOMLEFT", -- which corner the mover anchor attaches to (BOTTOM = growing up, TOP = growing down)
+	iconSizeMatchBar = false,   -- auto-resize icon to match bar height
 }
 
 local function CopyTable(t)
@@ -161,16 +165,19 @@ local function ApplyViewerAnchoring()
 		local anchor = viewerAnchors[def.name]
 		if viewer and anchor then
 			local w, h = GetAnchorSize(def)
-			anchor:SetSize(w, h)
-			viewer:ClearAllPoints()
+
 			if def.isBar then
-				-- For bar viewers the anchor corner determines which edge of the viewer
-				-- the mover represents. BOTTOMLEFT = bars grow upward (first bar at bottom).
-				-- TOPLEFT = bars grow downward (first bar at top).
-				local bdb = GetViewerDB(def.dbKey)
-				local corner = (bdb and bdb.moverCorner) or "BOTTOMLEFT"
+				-- Bar layout is handled by LayoutBars() which directly SetPoints each bar
+				-- frame to the anchor. We still pin the viewer here so it doesn't float at
+				-- Blizzard's default position (viewer background, if any, stays at anchor).
+				local db   = GetViewerDB(def.dbKey)
+				local corner = (db and db.moverCorner) or "BOTTOMLEFT"
+				anchor:SetSize(w, h)
+				viewer:ClearAllPoints()
 				viewer:SetPoint(corner, anchor, corner, 0, 0)
 			else
+				anchor:SetSize(w, h)
+				viewer:ClearAllPoints()
 				viewer:SetPoint("CENTER", anchor, "CENTER", 0, 0)
 			end
 		end
@@ -289,9 +296,105 @@ local function SkinBarFrame(childFrame, db)
 		childFrame:SetSize(bw or cw, bh or ch)
 	end
 
-	if not db.skinBars then return end
+	-- Icon sizing: explicit size OR match bar height
+	if childFrame.Icon then
+		local effectiveBH = (db.barHeight and db.barHeight > 0 and db.barHeight)
+			or (childFrame:GetHeight() > 0 and childFrame:GetHeight()) or 20
+		local iconSz = (db.iconSizeMatchBar and effectiveBH)
+			or (db.iconSize and db.iconSize > 0 and db.iconSize)
+		if iconSz then
+			childFrame.Icon:SetSize(iconSz, iconSz)
+			if childFrame.Icon.Icon then
+				childFrame.Icon.Icon:ClearAllPoints()
+				childFrame.Icon.Icon:SetAllPoints(childFrame.Icon)
+			end
+		end
+	end
 
-	if childFrame.Icon and db.skinIcons then SkinIcon(childFrame.Icon) end
+	-- Icon skinning runs independently of skinBars so icons look right regardless.
+	if childFrame.Icon and db.skinIcons then
+		local iconCont = childFrame.Icon
+		-- Find the actual icon texture. Bar rows nest it as .Icon.Icon; fall back to
+		-- button normal texture if the .Icon field doesn't exist.
+		local iconTex = iconCont.Icon
+		if iconTex == nil and iconCont.GetNormalTexture then
+			iconTex = iconCont:GetNormalTexture()
+		end
+
+		if iconTex then
+			iconTex:SetTexCoord(unpack(E.TexCoords))
+			-- Remove circular mask (WoW 12.x applies one to CDM icons)
+			if iconTex.RemoveMaskTexture then
+				local mask = iconTex:GetMaskTexture(1)
+				while mask do
+					iconTex:RemoveMaskTexture(mask)
+					mask = iconTex:GetMaskTexture(1)
+				end
+			end
+		end
+
+		-- Read debuff-type color from Blizzard's overlay textures and hide them in one pass.
+		-- Protect any vtBorders already on this frame from being zeroed.
+		local bR, bG, bB = 0, 0, 0
+		for _, region in ipairs({ iconCont:GetRegions() }) do
+			if region:IsObjectType("Texture") and region ~= iconTex then
+				local vb = iconCont.vtBorders
+				local isOurs = vb and (
+					region == vb.top or region == vb.bottom or
+					region == vb.left or region == vb.right
+				)
+				if not isOurs then
+					local ok, r, g, b = pcall(region.GetVertexColor, region)
+					if ok and r and not (issecretvalue and issecretvalue(r)) then
+						if r + g + b > 0.5 and not (r > 0.85 and g > 0.85 and b > 0.85) then
+							bR, bG, bB = r, g, b
+						end
+					end
+					region:SetAlpha(0)
+				end
+			end
+		end
+
+		-- Create our skin (vtBorders + background); borders are added after the hide loop
+		SkinIcon(iconCont)
+
+		-- Ensure our borders are visible with the debuff-type color
+		if iconCont.vtBorders then
+			for _, line in pairs(iconCont.vtBorders) do
+				line:SetAlpha(1)
+				line:SetColorTexture(bR, bG, bB, 1)
+			end
+		end
+
+		-- Re-read color on every bar update (frame reuse for a different spell)
+		if not childFrame.vtDebuffBorderHooked and childFrame.Update then
+			hooksecurefunc(childFrame, "Update", function(self)
+				local ic = self.Icon
+				if not (ic and ic.vtBorders) then return end
+				local iT = ic.Icon or (ic.GetNormalTexture and ic:GetNormalTexture())
+				local r, g, b = 0, 0, 0
+				for _, region in ipairs({ ic:GetRegions() }) do
+					if region:IsObjectType("Texture") and region ~= iT then
+						local vb = ic.vtBorders
+						if not (vb and (region == vb.top or region == vb.bottom or region == vb.left or region == vb.right)) then
+							local ok, cr, cg, cb = pcall(region.GetVertexColor, region)
+							if ok and cr and not (issecretvalue and issecretvalue(cr)) then
+								if cr + cg + cb > 0.5 and not (cr > 0.85 and cg > 0.85 and cb > 0.85) then
+									r, g, b = cr, cg, cb
+								end
+							end
+						end
+					end
+				end
+				for _, line in pairs(ic.vtBorders) do
+					line:SetColorTexture(r, g, b, 1)
+				end
+			end)
+			childFrame.vtDebuffBorderHooked = true
+		end
+	end
+
+	if not db.skinBars then return end
 
 	local bar = childFrame.Bar
 	if not bar then return end
@@ -653,52 +756,50 @@ local function LayoutIconViewer(def)
 		end
 
 	elseif growDir == "CENTER_V" then
-		local totalH = count * iconH + (count - 1) * yPad
-		local startY = math.floor(totalH / 2 - iconH / 2)
-		for i, frame in ipairs(vtVisibleIcons) do
-			frame:ClearAllPoints()
-			frame:SetPoint("CENTER", ref, "CENTER", 0, startY - (i - 1) * (iconH + yPad))
+		-- N icons per column; columns expand right or left from anchor center.
+		local wrapCount = (db and db.centeredWrapCount and db.centeredWrapCount > 0)
+			and db.centeredWrapCount or count
+		local expandDir = (db and db.centeredExpandDir) or "RIGHT"
+		local colGap    = (db and db.centeredRowGap ~= nil) and db.centeredRowGap or xPad
+		local numCols   = math.ceil(count / wrapCount)
+		for colIdx = 1, numCols do
+			local colStart = (colIdx - 1) * wrapCount + 1
+			local colEnd   = math.min(colStart + wrapCount - 1, count)
+			local colIcons = colEnd - colStart + 1
+			local colH     = colIcons * iconH + (colIcons - 1) * yPad
+			local startY   = math.floor(colH / 2 - iconH / 2)
+			local colX     = (expandDir == "LEFT")
+				and -((colIdx - 1) * (iconW + colGap))
+				or   ((colIdx - 1) * (iconW + colGap))
+			for idx = colStart, colEnd do
+				local frame = vtVisibleIcons[idx]
+				frame:ClearAllPoints()
+				frame:SetPoint("CENTER", ref, "CENTER", colX, startY - (idx - colStart) * (iconH + yPad))
+			end
 		end
 
 	else -- CENTER_H (default)
-		if def.dbKey == "buffIcon" then
-			-- BuffIcon: single row or column, centered, respecting Blizzard's isHorizontal flag.
-			if viewer.isHorizontal then
-				local totalW = count * iconW + (count - 1) * xPad
-				local startX = math.floor(-totalW / 2 + iconW / 2)
-				for i, frame in ipairs(vtVisibleIcons) do
-					frame:ClearAllPoints()
-					frame:SetPoint("CENTER", viewer, "CENTER", startX + (i - 1) * (iconW + xPad), 0)
-				end
-			else
-				local totalH = count * iconH + (count - 1) * yPad
-				local startY = math.floor(totalH / 2 - iconH / 2)
-				for i, frame in ipairs(vtVisibleIcons) do
-					frame:ClearAllPoints()
-					frame:SetPoint("CENTER", viewer, "CENTER", 0, startY - (i - 1) * (iconH + yPad))
-				end
-			end
-		else
-			-- Essential / Utility: wrapped rows, each row centered, preserving Blizzard's Y anchor.
-			if iconLimit <= 0 then return end
-			local rowH = math.max(iconH, iconW) + yPad
-			local basePoint, _, _, _, baseY = vtVisibleIcons[1]:GetPoint(1)
-			if not basePoint or not baseY then return end
-			local vAnchor = basePoint:find("BOTTOM") and "BOTTOM" or "TOP"
-			local yDir = (vAnchor == "BOTTOM") and 1 or -1
-			local rowCount = math.ceil(count / iconLimit)
-			for rowIdx = 1, rowCount do
-				local rowStart = (rowIdx - 1) * iconLimit + 1
-				local rowEnd = math.min(rowStart + iconLimit - 1, count)
-				local rowIcons = rowEnd - rowStart + 1
-				local rowWidth = rowIcons * iconW + (rowIcons - 1) * xPad
-				local startX = math.floor(-rowWidth / 2 + iconW / 2)
-				local rowY = baseY + yDir * (rowIdx - 1) * rowH
-				for idx = rowStart, rowEnd do
-					local frame = vtVisibleIcons[idx]
-					frame:ClearAllPoints()
-					frame:SetPoint(vAnchor, viewer, vAnchor, startX + (idx - rowStart) * (iconW + xPad), rowY)
-				end
+		-- N icons per row, each row centered horizontally around the anchor.
+		-- Extra rows stack in expandDir (UP = row 2 above, DOWN = row 2 below) from row 1.
+		local wrapCount = (db and db.centeredWrapCount and db.centeredWrapCount > 0)
+			and db.centeredWrapCount or count
+		local expandDir = (db and db.centeredExpandDir) or "DOWN"
+		local rowGap    = (db and db.centeredRowGap ~= nil) and db.centeredRowGap or yPad
+		local rowH      = iconH + rowGap
+		local rowCount  = math.ceil(count / wrapCount)
+		for rowIdx = 1, rowCount do
+			local rowStart = (rowIdx - 1) * wrapCount + 1
+			local rowEnd   = math.min(rowStart + wrapCount - 1, count)
+			local rowIcons = rowEnd - rowStart + 1
+			local rowWidth = rowIcons * iconW + (rowIcons - 1) * xPad
+			local startX   = math.floor(-rowWidth / 2 + iconW / 2)
+			local rowY     = (expandDir == "UP")
+				and ((rowIdx - 1) * rowH)
+				or  (-((rowIdx - 1) * rowH))
+			for idx = rowStart, rowEnd do
+				local frame = vtVisibleIcons[idx]
+				frame:ClearAllPoints()
+				frame:SetPoint("CENTER", ref, "CENTER", startX + (idx - rowStart) * (iconW + xPad), rowY)
 			end
 		end
 	end
@@ -713,6 +814,92 @@ local function SetBuffOnUpdate(enabled)
 		buffUpdateFrame:SetScript("OnUpdate", function() LayoutIconViewer(buffDef) end)
 	else
 		buffUpdateFrame:SetScript("OnUpdate", nil)
+	end
+end
+
+----------------------------------------------------------------
+-- Bar layout — directly position each active bar relative to the anchor.
+-- Bypasses the viewer's internal layout so bar count changes don't cause drift.
+-- Bars are compacted: no gaps for inactive/missing spells.
+----------------------------------------------------------------
+local vtActiveBars = {}
+
+local function LayoutBars()
+	if not IsEnabled() then return end
+	local db     = GetViewerDB("trackedBars")
+	if not db then return end
+	local viewer = _G["BuffBarCooldownViewer"]
+	local anchor = viewerAnchors["BuffBarCooldownViewer"]
+	if not viewer or not anchor then return end
+
+	local corner        = (db.moverCorner) or "BOTTOMLEFT"
+	local isBottomCorner = corner:find("BOTTOM") ~= nil
+	local customSp      = db.useCustomSpacing and db.iconSpacing
+	local gap           = customSp or 0
+
+	-- Collect only active (shown) bar frames; pool is the primary source.
+	wipe(vtActiveBars)
+	local seen = {}
+	if viewer.itemFramePool then
+		for frame in viewer.itemFramePool:EnumerateActive() do
+			if frame and frame:IsShown() and not seen[frame] then
+				seen[frame] = true
+				vtActiveBars[#vtActiveBars + 1] = frame
+			end
+		end
+	end
+	-- Fallback: scan direct children for frames not in the pool.
+	for _, child in ipairs({ viewer:GetChildren() }) do
+		if child and child.Bar and child:IsShown() and not seen[child] then
+			seen[child] = true
+			vtActiveBars[#vtActiveBars + 1] = child
+		end
+	end
+
+	if #vtActiveBars == 0 then return end
+
+	-- Sort ascending by layoutIndex so the "first" spell is always at the anchor edge.
+	table.sort(vtActiveBars, function(a, b)
+		return (a.layoutIndex or 0) < (b.layoutIndex or 0)
+	end)
+
+	-- Anchor width: use the custom setting if set; otherwise read the actual bar width so
+	-- the mover auto-sizes to match Blizzard's bar without needing a manual override.
+	local firstBarW = vtActiveBars[1]:GetWidth() or 200
+	local firstBarH = vtActiveBars[1]:GetHeight() or 20
+	local bw = (db.barWidth and db.barWidth > 0 and db.barWidth) or firstBarW
+	anchor:SetSize(bw, firstBarH)
+
+	-- SetPoint each bar directly to the anchor in compact sequence — no gaps.
+	-- Use two horizontal points so each bar stretches to fill the full anchor width.
+	for i, bar in ipairs(vtActiveBars) do
+		local bh   = bar:GetHeight() or 20
+		local yOff = (i - 1) * (bh + gap)
+		bar:ClearAllPoints()
+		if isBottomCorner then
+			bar:SetPoint("BOTTOMLEFT",  anchor, "BOTTOMLEFT",  0,  yOff)
+			bar:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0,  yOff)
+		else
+			bar:SetPoint("TOPLEFT",  anchor, "TOPLEFT",  0, -yOff)
+			bar:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, -yOff)
+		end
+	end
+end
+
+local barUpdateFrame = CreateFrame("Frame")
+local BAR_THROTTLE   = 0.1
+local barNextUpdate  = 0
+
+local function SetBarOnUpdate(enabled)
+	if enabled then
+		barUpdateFrame:SetScript("OnUpdate", function()
+			local now = GetTime()
+			if now < barNextUpdate then return end
+			barNextUpdate = now + BAR_THROTTLE
+			LayoutBars()
+		end)
+	else
+		barUpdateFrame:SetScript("OnUpdate", nil)
 	end
 end
 
@@ -732,7 +919,7 @@ local function RefreshAll()
 					local hookDef = def
 					hooksecurefunc(v, "RefreshLayout", function()
 						if not IsEnabled() then return end
-						-- Run immediately — hook fires after Blizzard's layout is done.
+						ApplyViewerAnchoring()
 						LayoutIconViewer(hookDef)
 					end)
 					hookedViewers[def.name] = true
@@ -743,10 +930,25 @@ local function RefreshAll()
 			LayoutIconViewer(def)
 		end
 	end
+	-- Hook bar viewer RefreshLayout: re-anchor viewer then re-position bars directly.
+	for _, def in ipairs(VIEWER_DEFS) do
+		if def.isBar and not hookedViewers[def.name] then
+			local v = _G[def.name]
+			if v and v.RefreshLayout then
+				hooksecurefunc(v, "RefreshLayout", function()
+					if not IsEnabled() then return end
+					ApplyViewerAnchoring()
+					LayoutBars()
+				end)
+				hookedViewers[def.name] = true
+			end
+		end
+	end
 	SkinBarViewer()
-	ExtDefSetup() -- lazy mover creation + hook for ExternalDefensivesFrame
-	SkinExternalDef() -- skin ExternalDefensivesFrame icon buttons
+	ExtDefSetup()
+	SkinExternalDef()
 	ApplyViewerAnchoring()
+	LayoutBars()
 end
 
 ----------------------------------------------------------------
@@ -765,10 +967,8 @@ local function MakeIconViewerGroup(def, order)
 		order = order,
 		type = "group",
 		name = label,
-		inline = true,
 		args = {
 			-- ── Skinning ────────────────────────────────────────────────
-			skinHeader = { order = 1, type = "header", name = label },
 			skinIcons = {
 				order = 2,
 				type = "toggle",
@@ -1020,6 +1220,68 @@ local function MakeIconViewerGroup(def, order)
 					if IsEnabled() then RefreshAll() end
 				end,
 			},
+			centeredWrapCount = {
+				order = 52,
+				type = "range",
+				name = "Icons Per Row / Column",
+				desc = "How many icons per row (Centered H) or per column (Centered V) before starting a new one.\n"
+					.. "0 = no limit (single row or column).",
+				min = 0, max = 20, step = 1,
+				hidden = function()
+					local d = vdb()
+					local dir = (d and d.growDirection) or "CENTER_H"
+					return dir ~= "CENTER_H" and dir ~= "CENTER_V"
+				end,
+				disabled = isDisabled,
+				get = function() local d = vdb(); return d and (d.centeredWrapCount or 0) end,
+				set = function(_, v)
+					local d = vdb(); if d then d.centeredWrapCount = v end
+					if IsEnabled() then RefreshAll() end
+				end,
+			},
+			centeredExpandDir = {
+				order = 53,
+				type = "select",
+				name = "Expand Direction",
+				desc = "Direction new rows (Centered H) or columns (Centered V) grow from the anchor.\n"
+					.. "Anchor = center of the first row / column.",
+				hidden = function()
+					local d = vdb()
+					local dir = (d and d.growDirection) or "CENTER_H"
+					return dir ~= "CENTER_H" and dir ~= "CENTER_V"
+				end,
+				disabled = isDisabled,
+				values = function()
+					local d = vdb()
+					if d and d.growDirection == "CENTER_V" then
+						return { RIGHT = "Expand Right", LEFT = "Expand Left" }
+					end
+					return { DOWN = "Expand Down", UP = "Expand Up" }
+				end,
+				get = function() local d = vdb(); return (d and d.centeredExpandDir) or "DOWN" end,
+				set = function(_, v)
+					local d = vdb(); if d then d.centeredExpandDir = v end
+					if IsEnabled() then RefreshAll() end
+				end,
+			},
+			centeredRowGap = {
+				order = 54,
+				type = "range",
+				name = "Row / Column Gap",
+				desc = "Extra gap in pixels between rows (Centered H) or columns (Centered V).",
+				min = 0, max = 60, step = 1,
+				hidden = function()
+					local d = vdb()
+					local dir = (d and d.growDirection) or "CENTER_H"
+					return dir ~= "CENTER_H" and dir ~= "CENTER_V"
+				end,
+				disabled = isDisabled,
+				get = function() local d = vdb(); return d and (d.centeredRowGap ~= nil and d.centeredRowGap or 2) end,
+				set = function(_, v)
+					local d = vdb(); if d then d.centeredRowGap = v end
+					if IsEnabled() then RefreshAll() end
+				end,
+			},
 		},
 	}
 end
@@ -1035,9 +1297,7 @@ local function MakeBarViewerGroup(order)
 		order = order,
 		type = "group",
 		name = "Tracked Bars",
-		inline = true,
 		args = {
-			barHeader = { order = 1, type = "header", name = "Tracked Bars (Cooldowns, Externals)" },
 			skinBars = {
 				order = 2,
 				type = "toggle",
@@ -1070,14 +1330,30 @@ local function MakeBarViewerGroup(order)
 					if IsEnabled() then SkinBarViewer() end
 				end,
 			},
+			iconSizeMatchBar = {
+				order = 3.5,
+				type = "toggle",
+				name = "Match Icon to Bar Height",
+				desc = "Automatically resize the icon to match the bar height. Overrides Icon Size when enabled.",
+				disabled = function()
+					local d = vdb()
+					return isDisabled() or not (d and d.skinIcons)
+				end,
+				get = function() local d = vdb(); return d and d.iconSizeMatchBar end,
+				set = function(_, v)
+					local d = vdb(); if d then d.iconSizeMatchBar = v end
+					if IsEnabled() then SkinBarViewer() end
+				end,
+			},
 			iconSize = {
 				order = 4,
 				type = "range",
 				name = "Icon Size",
-				desc = "Override the icon size on each bar frame. 0 = Blizzard default.",
+				desc = "Override the icon size on each bar frame. 0 = Blizzard default.\nHidden when Match Icon to Bar Height is enabled.",
 				min = 0,
 				max = 64,
 				step = 0.1,
+				hidden = function() local d = vdb(); return d and d.iconSizeMatchBar end,
 				disabled = isDisabled,
 				get = function()
 					local d = vdb()
@@ -1269,10 +1545,8 @@ local function MakeExternalBarsGroup(order)
 	return {
 		order = order,
 		type = "group",
-		name = "External Defensives",
-		inline = true,
+		name = "Ext. Defensives",
 		args = {
-			barHeader = { order = 1, type = "header", name = "External Defensives (Blizzard ExternalDefensivesFrame)" },
 			skinIcons = {
 				order = 2,
 				type = "toggle",
@@ -1492,12 +1766,29 @@ VT:RegisterSubModule({
 
 			-- Bar viewer: hook OnAcquireItemFrame for newly created bar frames
 			local bv = _G["BuffBarCooldownViewer"]
-			if bv and bv.OnAcquireItemFrame then
-				hooksecurefunc(bv, "OnAcquireItemFrame", function(_, frame)
+			if bv then
+				if bv.OnAcquireItemFrame then
+					hooksecurefunc(bv, "OnAcquireItemFrame", function(_, frame)
+						if not IsEnabled() then return end
+						local db = GetViewerDB("trackedBars")
+						SkinBarFrame(frame, db)
+						if db then StyleBarTexts(frame, db) end
+						C_Timer.After(0, function()
+							if IsEnabled() then
+								ApplyViewerAnchoring()
+								LayoutBars()
+							end
+						end)
+					end)
+				end
+				bv:HookScript("OnShow", function()
 					if not IsEnabled() then return end
-					local db = GetViewerDB("trackedBars")
-					SkinBarFrame(frame, db)
-					if db then StyleBarTexts(frame, db) end
+					C_Timer.After(0, function()
+						if IsEnabled() then
+							ApplyViewerAnchoring()
+							LayoutBars()
+						end
+					end)
 				end)
 			end
 
@@ -1513,6 +1804,7 @@ VT:RegisterSubModule({
 			end
 
 			SetBuffOnUpdate(IsEnabled())
+			SetBarOnUpdate(IsEnabled())
 			C_Timer.After(0, RefreshAll)
 		end
 
@@ -1535,33 +1827,40 @@ VT:RegisterSubModule({
 		args.cooldownCenter = {
 			order = 8,
 			type = "group",
+			childGroups = "tab",
 			name = "Cooldown Manager",
 			args = {
-				header = { order = 0, type = "header", name = "Cooldown Manager" },
-				desc = {
+				tabGeneral = {
 					order = 1,
-					type = "description",
-					name = "Skin and center Blizzard's Cooldown Manager. Each viewer has independent settings.\n"
-						.. "Use /moveui to reposition each viewer frame independently.\n",
+					type = "group",
+					name = "General",
+					args = {
+						header = { order = 0, type = "header", name = "Cooldown Manager" },
+						desc = {
+							order = 1,
+							type = "description",
+							name = "Skin and reposition Blizzard's Cooldown Manager viewers.\n"
+								.. "Use /moveui to drag each viewer's anchor independently.\n",
+						},
+						enable = {
+							order = 2,
+							type = "toggle",
+							name = "Enable",
+							get = function() return E.db.ValuTools.cooldownCenter.enable end,
+							set = function(_, v)
+								E.db.ValuTools.cooldownCenter.enable = v
+								SetBuffOnUpdate(v)
+								SetBarOnUpdate(v)
+								if v then RefreshAll() end
+							end,
+						},
+					},
 				},
-				enable = {
-					order = 2,
-					type = "toggle",
-					name = "Enable",
-					desc = "Enable skinning and centering of Cooldown Manager viewers.",
-					get = function() return E.db.ValuTools.cooldownCenter.enable end,
-					set = function(_, v)
-						E.db.ValuTools.cooldownCenter.enable = v
-						SetBuffOnUpdate(v)
-						if v then RefreshAll() end
-					end,
-				},
-				-- ── Per-viewer groups ───────────────────────────────────
-				grpEssential = MakeIconViewerGroup(VIEWER_DEFS[1], 10),
-				grpUtility = MakeIconViewerGroup(VIEWER_DEFS[2], 20),
-				grpBuffIcon = MakeIconViewerGroup(VIEWER_DEFS[3], 30),
-				grpBars = MakeBarViewerGroup(40),
-				grpExternalBars = MakeExternalBarsGroup(50),
+				tabEssential    = MakeIconViewerGroup(VIEWER_DEFS[1], 2),
+				tabUtility      = MakeIconViewerGroup(VIEWER_DEFS[2], 3),
+				tabBuffIcon     = MakeIconViewerGroup(VIEWER_DEFS[3], 4),
+				tabBars         = MakeBarViewerGroup(5),
+				tabExternalBars = MakeExternalBarsGroup(6),
 			},
 		}
 	end,
