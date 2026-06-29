@@ -152,6 +152,12 @@ end
 
 local function PurgeWQWatches()
 	if not IsWQPopupEnabled() then return end
+	-- Only clear when a world quest is actually being tracked.
+	-- Without this check every SUPER_TRACKING_CHANGED (including the user
+	-- clicking a regular quest pin) would immediately untrack it, making
+	-- the quest-detail panel on the world map completely non-functional.
+	local qid = GetTrackedQuestID()
+	if not (qid and IsWorldQuest(qid)) then return end
 	ClearSuperTrack()
 end
 
