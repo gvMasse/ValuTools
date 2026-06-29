@@ -9,9 +9,9 @@ local VT = E:GetModule("ValuTools")
 -- Defaults  (match the values from the macro)
 ----------------------------------------------------------------
 P.ValuTools.fct = {
-	enable   = false,
-	scale    = 100000,  -- WorldTextScale_v2
-	screenY  = 0,       -- WorldTextScreenY_v2
+	enable = false,
+	scale = 100000, -- WorldTextScale_v2
+	screenY = 0, -- WorldTextScreenY_v2
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.fct end
@@ -21,7 +21,7 @@ local function ApplyCVars()
 	if not db or not db.enable then return end
 	local setFn = (C_CVar and C_CVar.SetCVar) or SetCVar -- luacheck: ignore 113
 	if not setFn then return end
-	pcall(setFn, "WorldTextScale_v2",  tostring(db.scale  or 100000))
+	pcall(setFn, "WorldTextScale_v2", tostring(db.scale or 100000))
 	pcall(setFn, "WorldTextScreenY_v2", tostring(db.screenY or 0))
 end
 
@@ -32,9 +32,7 @@ VT:RegisterSubModule({
 	init = function()
 		local f = CreateFrame("Frame")
 		f:RegisterEvent("PLAYER_LOGIN")
-		f:SetScript("OnEvent", function()
-			ApplyCVars()
-		end)
+		f:SetScript("OnEvent", function() ApplyCVars() end)
 	end,
 
 	options = function(args)
@@ -45,25 +43,25 @@ VT:RegisterSubModule({
 
 		args.fct = {
 			order = 14,
-			type  = "group",
-			name  = "Floating Combat Text",
-			args  = {
+			type = "group",
+			name = "Floating Combat Text",
+			args = {
 				header = { order = 0, type = "header", name = "Floating Combat Text" },
 				desc = {
 					order = 1,
-					type  = "description",
-					name  = "Override WorldTextScale_v2 and WorldTextScreenY_v2 on every login.\n"
-					     .. "Useful for Brewmaster Monk to keep Stagger numbers large and visible.\n",
+					type = "description",
+					name = "Override WorldTextScale_v2 and WorldTextScreenY_v2 on every login.\n"
+						.. "Useful for Brewmaster Monk to keep Stagger numbers large and visible.\n",
 				},
 				enable = {
 					order = 2,
-					type  = "toggle",
-					name  = "Enable",
-					get   = function()
+					type = "toggle",
+					name = "Enable",
+					get = function()
 						local db = GetDB()
 						return db and db.enable
 					end,
-					set   = function(_, v)
+					set = function(_, v)
 						local db = GetDB()
 						if db then db.enable = v end
 						if v then ApplyCVars() end
@@ -71,18 +69,18 @@ VT:RegisterSubModule({
 				},
 				scale = {
 					order = 10,
-					type  = "range",
-					name  = "Text Scale (WorldTextScale_v2)",
-					desc  = "Macro default: 100000",
-					min   = 100,
-					max   = 500000,
-					step  = 1000,
+					type = "range",
+					name = "Text Scale (WorldTextScale_v2)",
+					desc = "Macro default: 100000",
+					min = 100,
+					max = 500000,
+					step = 1000,
 					disabled = isDisabled,
-					get   = function()
+					get = function()
 						local db = GetDB()
 						return (db and db.scale) or 100000
 					end,
-					set   = function(_, v)
+					set = function(_, v)
 						local db = GetDB()
 						if db then db.scale = v end
 						ApplyCVars()
@@ -90,18 +88,18 @@ VT:RegisterSubModule({
 				},
 				screenY = {
 					order = 11,
-					type  = "range",
-					name  = "Screen Y (WorldTextScreenY_v2)",
-					desc  = "Macro default: 0",
-					min   = -200,
-					max   = 200,
-					step  = 1,
+					type = "range",
+					name = "Screen Y (WorldTextScreenY_v2)",
+					desc = "Macro default: 0",
+					min = -200,
+					max = 200,
+					step = 1,
 					disabled = isDisabled,
-					get   = function()
+					get = function()
 						local db = GetDB()
 						return (db and db.screenY) or 0
 					end,
-					set   = function(_, v)
+					set = function(_, v)
 						local db = GetDB()
 						if db then db.screenY = v end
 						ApplyCVars()
@@ -109,11 +107,11 @@ VT:RegisterSubModule({
 				},
 				apply = {
 					order = 12,
-					type  = "execute",
-					name  = "Apply Now",
-					desc  = "Re-apply the CVar values immediately without a reload.",
+					type = "execute",
+					name = "Apply Now",
+					desc = "Re-apply the CVar values immediately without a reload.",
 					disabled = isDisabled,
-					func  = function() ApplyCVars() end,
+					func = function() ApplyCVars() end,
 				},
 			},
 		}

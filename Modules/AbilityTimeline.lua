@@ -88,7 +88,7 @@ local countdownTimers = {}
 -- BigWigs M+ countdown integration (set inside init's do-block)
 local vtATBWReceiver = {}
 local atBWRegistered = false
-local TriggerCountdownFromBW  -- assigned once the inner functions exist
+local TriggerCountdownFromBW -- assigned once the inner functions exist
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.abilityTimeline end
 local function GetCountdownDB()
@@ -871,13 +871,9 @@ VT:RegisterSubModule({
 				C_Timer.After(2, function()
 					if atBWRegistered or not BigWigsLoader then return end
 					atBWRegistered = true
-					BigWigsLoader.RegisterMessage(vtATBWReceiver, "BigWigs_StartCountdown",
-						function(_, _, _, countdownType, duration)
-							if countdownType == "mythicplus" and TriggerCountdownFromBW then
-								TriggerCountdownFromBW(duration)
-							end
-						end
-					)
+					BigWigsLoader.RegisterMessage(vtATBWReceiver, "BigWigs_StartCountdown", function(_, _, _, countdownType, duration)
+						if countdownType == "mythicplus" and TriggerCountdownFromBW then TriggerCountdownFromBW(duration) end
+					end)
 				end)
 			end)
 		end

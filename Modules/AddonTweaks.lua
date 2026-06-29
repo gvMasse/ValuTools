@@ -5,9 +5,9 @@ local VT = E:GetModule("ValuTools")
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.addonTweaks = {
-	immersionFix         = true,
+	immersionFix = true,
 	waypointUITooltipFix = true,
-	trueStatValuesFix    = true,
+	trueStatValuesFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -22,7 +22,7 @@ end
 -- alpha 0, so the dialog never appears. Re-fire GOSSIP_SHOW if it hasn't shown
 -- within 0.4s. Don't ForceClose first -- that ends the gossip session.
 ----------------------------------------------------------------
-local gossipActive   = false
+local gossipActive = false
 local savedGossipKit = nil
 
 local function ImmersionRescue()
@@ -42,11 +42,11 @@ local function SetupImmersionFix()
 	ef:RegisterEvent("GOSSIP_CLOSED")
 	ef:SetScript("OnEvent", function(_, event, kit)
 		if event == "GOSSIP_SHOW" then
-			gossipActive   = true
+			gossipActive = true
 			savedGossipKit = kit
 			C_Timer.After(0.4, ImmersionRescue)
 		else
-			gossipActive   = false
+			gossipActive = false
 			savedGossipKit = nil
 		end
 	end)
@@ -71,7 +71,10 @@ local function PatchWUIFrame(frame)
 	frame.vtTooltipPatched = true
 	local origHide = frame.HideTooltip
 	frame.HideTooltip = function(self)
-		if not IsEnabled("waypointUITooltipFix") then origHide(self); return end
+		if not IsEnabled("waypointUITooltipFix") then
+			origHide(self)
+			return
+		end
 		local ok, owner = pcall(GameTooltip.GetOwner, GameTooltip)
 		if ok and owner == self then origHide(self) end
 	end
@@ -79,11 +82,9 @@ end
 
 local function ScanContainerForWUIFrames(container)
 	if not container then return end
-	for _, child in ipairs({container:GetChildren()}) do
+	for _, child in ipairs({ container:GetChildren() }) do
 		-- WUI pin frames have HideTooltip + ShowTooltip + priorityHitbox
-		if child.HideTooltip and child.ShowTooltip and child.priorityHitbox then
-			PatchWUIFrame(child)
-		end
+		if child.HideTooltip and child.ShowTooltip and child.priorityHitbox then PatchWUIFrame(child) end
 	end
 end
 
@@ -93,9 +94,7 @@ local function PatchAllWUITooltips()
 		PatchWUIFrame(_G[name])
 	end
 	-- Stored map-pin frames live inside WorldMapFrame's scroll container
-	if WorldMapFrame and WorldMapFrame.ScrollContainer then
-		ScanContainerForWUIFrames(WorldMapFrame.ScrollContainer)
-	end
+	if WorldMapFrame and WorldMapFrame.ScrollContainer then ScanContainerForWUIFrames(WorldMapFrame.ScrollContainer) end
 	-- Minimap pins are parented under Minimap
 	ScanContainerForWUIFrames(Minimap)
 end
@@ -106,10 +105,8 @@ local function SetupWaypointUIFix()
 	-- Delay past PLAYER_ENTERING_WORLD so that callback has fired.
 	local wuiEv = CreateFrame("Frame")
 	wuiEv:RegisterEvent("PLAYER_ENTERING_WORLD")
-	wuiEv:SetScript("OnEvent", function()
-		C_Timer.After(3, PatchAllWUITooltips)
-	end)
-	C_Timer.After(5, PatchAllWUITooltips)  -- fallback for first login
+	wuiEv:SetScript("OnEvent", function() C_Timer.After(3, PatchAllWUITooltips) end)
+	C_Timer.After(5, PatchAllWUITooltips) -- fallback for first login
 end
 
 ----------------------------------------------------------------
@@ -155,9 +152,7 @@ local function ApplyTrueStatValuesFix()
 			-- Strip |cXXXXXXXX color and |r escapes so a leading color tag
 			-- doesn't push the match position past 11.
 			local stripped = (text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-			if stripped:find(label) then
-				self:AddTrueStatValuesTooltip(tooltip, statId)
-			end
+			if stripped:find(label) then self:AddTrueStatValuesTooltip(tooltip, statId) end
 		end
 	end
 
@@ -166,9 +161,7 @@ local function ApplyTrueStatValuesFix()
 	if tsv.OnTooltip and not tsv._vtOnTooltipFixed then
 		tsv._vtOnTooltipFixed = true
 		local orig = tsv.OnTooltip
-		tsv.OnTooltip = function(self, ev, tooltip, ...)
-			pcall(orig, self, ev, tooltip, ...)
-		end
+		tsv.OnTooltip = function(self, ev, tooltip, ...) pcall(orig, self, ev, tooltip, ...) end
 	end
 end
 
@@ -176,7 +169,7 @@ local function SetupTrueStatValuesFix()
 	if not IsEnabled("trueStatValuesFix") then return end
 	-- Bug 1 can be applied immediately (patches GameTooltip, no TSV dependency).
 	-- Bugs 2+3 need TSV's AceAddon object, which exists after PLAYER_ENTERING_WORLD.
-	ApplyTrueStatValuesFix()  -- catches the case where TSV is already loaded at init time
+	ApplyTrueStatValuesFix() -- catches the case where TSV is already loaded at init time
 
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -199,49 +192,49 @@ VT:RegisterSubModule({
 	options = function(args)
 		args.addonTweaks = {
 			order = 15,
-			type  = "group",
-			name  = "Addon Tweaks",
-			args  = {
+			type = "group",
+			name = "Addon Tweaks",
+			args = {
 				header = { order = 0, type = "header", name = "Addon Tweaks" },
 				desc = {
 					order = 1,
-					type  = "description",
-					name  = "Fixes for specific third-party addons. Each fix is a no-op if the target addon is not loaded.\n",
+					type = "description",
+					name = "Fixes for specific third-party addons. Each fix is a no-op if the target addon is not loaded.\n",
 				},
 
 				-- ── Immersion ──────────────────────────────────────────
 				immersionHeader = { order = 10, type = "header", name = "Immersion" },
 				immersionDesc = {
 					order = 11,
-					type  = "description",
-					name  = "Fixes occasional stuck gossip dialogs where NPC dialogue options don't appear "
-					     .. "and a /reload is needed to recover. If ImmersionFrame hasn't opened within "
-					     .. "0.4 seconds of GOSSIP_SHOW, the handler is re-invoked to unstick the "
-					     .. "animation state.\n",
+					type = "description",
+					name = "Fixes occasional stuck gossip dialogs where NPC dialogue options don't appear "
+						.. "and a /reload is needed to recover. If ImmersionFrame hasn't opened within "
+						.. "0.4 seconds of GOSSIP_SHOW, the handler is re-invoked to unstick the "
+						.. "animation state.\n",
 				},
 				immersionFix = {
 					order = 12,
-					type  = "toggle",
-					name  = "Fix Stuck Gossip Dialog",
-					get   = function() return E.db.ValuTools.addonTweaks.immersionFix end,
-					set   = function(_, v) E.db.ValuTools.addonTweaks.immersionFix = v end,
+					type = "toggle",
+					name = "Fix Stuck Gossip Dialog",
+					get = function() return E.db.ValuTools.addonTweaks.immersionFix end,
+					set = function(_, v) E.db.ValuTools.addonTweaks.immersionFix = v end,
 				},
 
 				-- ── WaypointUI ─────────────────────────────────────────
 				waypointUIHeader = { order = 20, type = "header", name = "WaypointUI" },
 				waypointUIDesc = {
 					order = 21,
-					type  = "description",
-					name  = "Fixes WaypointUI map pins closing GameTooltip when they don't own it. "
-					     .. "Without this fix, leaving a WaypointUI pin hides any tooltip another "
-					     .. "frame (quest pin, NPC, etc.) had just opened.\n",
+					type = "description",
+					name = "Fixes WaypointUI map pins closing GameTooltip when they don't own it. "
+						.. "Without this fix, leaving a WaypointUI pin hides any tooltip another "
+						.. "frame (quest pin, NPC, etc.) had just opened.\n",
 				},
 				waypointUITooltipFix = {
 					order = 22,
-					type  = "toggle",
-					name  = "Fix Tooltip Blocking",
-					get   = function() return E.db.ValuTools.addonTweaks.waypointUITooltipFix end,
-					set   = function(_, v)
+					type = "toggle",
+					name = "Fix Tooltip Blocking",
+					get = function() return E.db.ValuTools.addonTweaks.waypointUITooltipFix end,
+					set = function(_, v)
 						E.db.ValuTools.addonTweaks.waypointUITooltipFix = v
 						if v then PatchAllWUITooltips() end
 					end,
@@ -251,18 +244,18 @@ VT:RegisterSubModule({
 				trueStatValuesHeader = { order = 30, type = "header", name = "TrueStatValues" },
 				trueStatValuesDesc = {
 					order = 31,
-					type  = "description",
-					name  = "Fixes three WoW 12.x compatibility bugs in TrueStatValues:\n"
-					     .. "  \u{2022} GetFrameLevel() arithmetic throws on secret frame levels — progress bar fails to render.\n"
-					     .. "  \u{2022} Color-code prefixes break the stat-label position check — TSV silently shows nothing.\n"
-					     .. "  \u{2022} tooltip:GetItem() can return a secret link — string.find on it throws for item tooltips.\n",
+					type = "description",
+					name = "Fixes three WoW 12.x compatibility bugs in TrueStatValues:\n"
+						.. "  \u{2022} GetFrameLevel() arithmetic throws on secret frame levels — progress bar fails to render.\n"
+						.. "  \u{2022} Color-code prefixes break the stat-label position check — TSV silently shows nothing.\n"
+						.. "  \u{2022} tooltip:GetItem() can return a secret link — string.find on it throws for item tooltips.\n",
 				},
 				trueStatValuesFix = {
 					order = 32,
-					type  = "toggle",
-					name  = "Fix TrueStatValues Tooltips",
-					get   = function() return E.db.ValuTools.addonTweaks.trueStatValuesFix end,
-					set   = function(_, v)
+					type = "toggle",
+					name = "Fix TrueStatValues Tooltips",
+					get = function() return E.db.ValuTools.addonTweaks.trueStatValuesFix end,
+					set = function(_, v)
 						E.db.ValuTools.addonTweaks.trueStatValuesFix = v
 						if v then ApplyTrueStatValuesFix() end
 					end,
