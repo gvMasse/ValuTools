@@ -28,7 +28,7 @@ local function StartLogging()
 	if not LoggingCombat() then
 		LoggingCombat(true)
 		weStartedLogging = true
-		print("|cffaaaaaa[EVT]|r Autologging start")
+		print("|cff52dccd[EVT]|r |cff99ffaa Autologging start|r")
 	end
 end
 
@@ -36,7 +36,7 @@ local function StopLogging()
 	if weStartedLogging then
 		LoggingCombat(false)
 		weStartedLogging = false
-		print("|cffaaaaaa[EVT]|r Autologging end")
+		print("|cff52dccd[EVT]|r |cffff7777 Autologging end|r")
 	end
 end
 
