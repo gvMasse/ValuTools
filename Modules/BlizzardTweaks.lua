@@ -12,6 +12,7 @@ P.ValuTools.blizzardTweaks = {
 	infoPanelAbove = false,
 	nameplateNTEnable = false,
 	nameplateNTAlpha = 0.6,
+
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
@@ -195,11 +196,26 @@ local function ApplyEventToast()
 end
 
 ----------------------------------------------------------------
-----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
+		-- ── ElvUI NP:NamePlateCallBack unit-token guard ──────────────
+		-- In 12.x C_NamePlate.GetNamePlateForUnit throws (instead of returning nil)
+		-- for boss<n>/party<n>/raid<n>/partypet<n> tokens.  ElvUI registers
+		-- UNIT_FACTION broadly and calls that API before its own nil-guard runs.
+		-- Deferred so this can't abort the rest of init if it fails.
+		C_Timer.After(0, function() -- luacheck: ignore 113
+			local ok, NP = pcall(E.GetModule, E, "NamePlates", true) -- luacheck: ignore 113
+			if not ok or not NP then return end
+			if type(NP.NamePlateCallBack) ~= "function" then return end
+			local orig = NP.NamePlateCallBack
+			NP.NamePlateCallBack = function(self, event, unit, ...)
+				if unit and not unit:find("^nameplate") then return end
+				return orig(self, event, unit, ...)
+			end
+		end)
+
 		-- ── Boss Banner ──────────────────────────────────────────────
 		for _, name in ipairs(BOSS_BANNER_FRAMES) do
 			pcall(HookBossBannerFrame, name)
@@ -422,7 +438,7 @@ VT:RegisterSubModule({
 
 			-- Hook ElvUI's PlateFade so the fade-in animation converges to our alpha.
 			C_Timer.After(3, function()
-				local ok, NP = pcall(E.GetModule, E, "Nameplates") -- luacheck: ignore 113
+				local ok, NP = pcall(E.GetModule, E, "NamePlates", true) -- luacheck: ignore 113
 				if not ok or not (NP and NP.PlateFade) then return end
 				hooksecurefunc(NP, "PlateFade", function(_, nameplate, _, _, endAlpha)
 					local db = GetDB()
@@ -655,6 +671,7 @@ VT:RegisterSubModule({
 						pcall(VT._NPUpdateAlpha)
 					end,
 				},
+
 			},
 		}
 	end,

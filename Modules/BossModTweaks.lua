@@ -7,6 +7,7 @@ local VT = E:GetModule("ValuTools")
 P.ValuTools.bossModTweaks = {
 	keystoneEnable = false,
 	bwMessagesEnable = false,
+	hideBWPopups = false,
 	hideDungeonLabels = false,
 	mplusCountdown = true,
 }
@@ -19,6 +20,10 @@ end
 local function IsBWMessagesEnabled()
 	local db = GetDB()
 	return db and db.bwMessagesEnable
+end
+local function IsBWPopupsEnabled()
+	local db = GetDB()
+	return db and db.hideBWPopups
 end
 
 ----------------------------------------------------------------
@@ -93,6 +98,49 @@ local function ScanBWMessageFrames()
 end
 
 local function SetupBWMessages() ScanBWMessageFrames() end
+
+----------------------------------------------------------------
+-- BigWigs out-of-date / missing-addon popup suppression
+-- BigWigs/Loader.lua Popup() creates a fresh anonymous frame per call.
+-- Retail path: PortraitFrameTexturedBaseTemplate, DIALOG strata,
+-- level 300, no global name, parent UIParent.
+-- These three properties (strata + level + no name) are the reliable
+-- fingerprint — GetTitle is avoided because the mixin may not expose
+-- it in all WoW 12.x builds, and marking frames as seen before the
+-- check would permanently skip them.
+----------------------------------------------------------------
+local bwPopupSeen = {}
+
+local function IsBWPopupFrame(child)
+	local okN, name = pcall(child.GetName, child)
+	if okN and name and name ~= "" then return false end
+	local ok1, strata = pcall(child.GetFrameStrata, child)
+	if not ok1 or strata ~= "DIALOG" then return false end
+	local ok2, level = pcall(child.GetFrameLevel, child)
+	return ok2 and level == 300
+end
+
+local function ScanBWPopups()
+	for _, child in ipairs({ UIParent:GetChildren() }) do
+		if not bwPopupSeen[child] and IsBWPopupFrame(child) then
+			bwPopupSeen[child] = true
+			HookHide(child, IsBWPopupsEnabled)
+			if IsBWPopupsEnabled() then pcall(child.Hide, child) end
+		end
+	end
+end
+
+local bwPopupChildCount = 0
+local function ScanBWPopupsIfNew()
+	local count = UIParent:GetNumChildren()
+	if count == bwPopupChildCount then return end
+	bwPopupChildCount = count
+	ScanBWPopups()
+end
+
+local function SetupBWPopups()
+	ScanBWPopups() -- rescan after BigWigs finishes loading its plugins
+end
 
 ----------------------------------------------------------------
 -- BigWigs weekly dungeon panel labels
@@ -174,6 +222,7 @@ end
 local function Setup()
 	SetupKeystone()
 	SetupBWMessages()
+	SetupBWPopups()
 	SetupDungeonLabels()
 end
 
@@ -182,6 +231,11 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
+		-- Start the popup scanner immediately so it catches the BigWigs
+		-- out-of-date popup that fires at ADDON_LOADED time (before PEW).
+		ScanBWPopups()
+		C_Timer.NewTicker(0.5, ScanBWPopupsIfNew)
+
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:SetScript("OnEvent", function()
@@ -226,8 +280,19 @@ VT:RegisterSubModule({
 						if v then SetupBWMessages() end
 					end,
 				},
-				hideDungeonLabels = {
+				hideBWPopups = {
 					order = 13,
+					type = "toggle",
+					name = "Hide Out-of-Date Popups",
+					desc = "Suppress the BigWigs centered popup that appears when a module or addon is out of date.",
+					get = function() return E.db.ValuTools.bossModTweaks.hideBWPopups end,
+					set = function(_, v)
+						E.db.ValuTools.bossModTweaks.hideBWPopups = v
+						if v then ScanBWPopups() end
+					end,
+				},
+				hideDungeonLabels = {
+					order = 14,
 					type = "toggle",
 					name = "Hide Weekly Dungeon Labels",
 					desc = "Hide the dungeon-name text BigWigs injects above each square in the Mythic+ weekly panel.",
