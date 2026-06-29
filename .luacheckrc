@@ -133,8 +133,8 @@ read_globals = {
     -- Frames / fonts
     "GameFontHighlight",
     "NumberFontNormal",
-    "GameTooltip",
     "WorldMapFrame",
+    "Minimap",
 
     -- Encounter Journal
     "EJ_GetEncounterInfo",
@@ -259,6 +259,18 @@ read_globals = {
     "CopyTable",
     "C_CurveUtil",
     "CombatLogGetCurrentEventInfo",
+
+    -- Combat log / unit query (extended)
+    "UnitCanAssist",
+    "UnitIsVisible",
+    "UnitPhaseReason",
+    "C_PlayerInfo",
+
+    -- Combat logging
+    "LoggingCombat",
+
+    -- BigWigs message bus (loaded as a separate addon)
+    "BigWigsLoader",
 }
 
 -- ── Writable globals (frames and tables our addon creates) ────────────────────
@@ -275,6 +287,10 @@ globals = {
     -- Blizzard combat text global we wrap for battle-text suppression
     "CombatText_OnEvent",
 
+    -- Blizzard frames we read and annotate/mutate (custom vt* fields, method overrides)
+    "GameTooltip",
+    "ChallengesFrame",
+
     -- Legacy debug globals (slash command artifacts)
     "VT_VendorListFrame",
     "VT_VendorListScrollFrame",
@@ -290,6 +306,7 @@ globals = {
     "SLASH_VTWQ1",
     "SLASH_VTDMG1",
     "SLASH_VTLOOT1",
+    "SLASH_VTLOGGER1",
 }
 
 -- ── Exclude paths ─────────────────────────────────────────────────────────────
