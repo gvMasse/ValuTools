@@ -20,6 +20,7 @@ Modules/AbilityTimeline.lua
 Modules/SoundAlerts.lua
 Modules/BossModTweaks.lua
 Modules/AutoLogger.lua
+Modules/AddonTweaks.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
 Modules/CastColors.lua
