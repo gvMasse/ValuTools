@@ -9,6 +9,7 @@ P.ValuTools.detachedDebuffs = {
 	enable = false,
 	anchorPoint = "TOPLEFT", -- which corner/edge of the debuffs frame is pinned to the mover
 	durationFontSize = 0, -- 0 = use ElvUI's global cooldown text size
+	hideStagger = false,
 }
 
 ----------------------------------------------------------------
@@ -18,6 +19,10 @@ local anchorFrame
 local detachApplied = false -- recursion guard for SetPoint hook
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.detachedDebuffs end
+
+-- Stagger's spellId is a secret value in 12.x, so the aura blocklist guard skips the
+-- lookup and lets the aura through. Match by name instead.
+local STAGGER_NAMES = { ["Light Stagger"] = true, ["Moderate Stagger"] = true, ["Heavy Stagger"] = true }
 
 local function GetPlayerDebuffs()
 	local player = _G["ElvUF_Player"]
@@ -107,10 +112,31 @@ local function HookPostUpdate()
 end
 
 ----------------------------------------------------------------
+-- Stagger filter (workaround for the aura blocklist being bypassed)
+----------------------------------------------------------------
+local function HookStaggerFilter()
+	local debuffs = GetPlayerDebuffs()
+	if not debuffs or debuffs._vtStaggerHooked then return end
+
+	hooksecurefunc(debuffs, "PostUpdateButton", function(_, _, button)
+		local db = GetDB()
+		if not (db and db.hideStagger) then return end
+		if not button or not button:IsShown() then return end
+		local name = button.name
+		if not name or issecretvalue(name) then return end
+		if STAGGER_NAMES[name] then button:Hide() end
+	end)
+
+	debuffs._vtStaggerHooked = true
+end
+
+----------------------------------------------------------------
 -- Update (called on PLAYER_ENTERING_WORLD and option changes)
 ----------------------------------------------------------------
 local function Update()
 	if not anchorFrame then return end
+
+	HookStaggerFilter()
 
 	local db = GetDB()
 	if db and db.enable then
@@ -206,6 +232,25 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.detachedDebuffs.durationFontSize = v
 						ApplyDurationFontToAll()
+					end,
+				},
+				staggerHeader = { order = 9, type = "header", name = "Stagger Filter" },
+				hideStagger = {
+					order = 10,
+					type = "toggle",
+					name = "Hide Stagger Debuffs",
+					desc = "Hide Light/Moderate/Heavy Stagger from the player debuff display.\n\n"
+						.. "Workaround: in 12.x Stagger's spell ID is a secret value, so the aura "
+						.. "blocklist guard skips the lookup and the auras slip through even when "
+						.. "blacklisted.",
+					get = function() return E.db.ValuTools.detachedDebuffs.hideStagger end,
+					set = function(_, v)
+						E.db.ValuTools.detachedDebuffs.hideStagger = v
+						if not v then
+							-- Rebuild debuff buttons so previously-hidden stagger icons reappear
+							local player = _G["ElvUF_Player"]
+							if player and UF.Configure_Auras then UF:Configure_Auras(player, "Debuffs") end
+						end
 					end,
 				},
 			},
