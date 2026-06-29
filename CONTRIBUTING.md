@@ -3,8 +3,12 @@
 ## Prerequisites
 
 - WoW 12.x retail client with ElvUI installed
-- [luacheck](https://github.com/lunarmodules/luacheck) — `brew install luacheck`
 - Node.js 20+ with `npm install` run at repo root (sets up husky hooks)
+- [luacheck](https://github.com/lunarmodules/luacheck) and [StyLua](https://github.com/JohnnyMorganz/StyLua)
+  - macOS: `brew install luacheck stylua`
+  - Windows: `winget install JohnnyMorganz.StyLua` for StyLua, and grab the standalone
+    `luacheck.exe` from the [luacheck releases](https://github.com/lunarmodules/luacheck/releases)
+    (drop it on your `PATH`) — this avoids installing Lua + LuaRocks + a C compiler.
 
 ## Development setup
 
@@ -19,6 +23,15 @@ Symlink or copy the repo into your WoW AddOns directory:
 ```
 _retail_/Interface/AddOns/ElvUI_ValuTools -> /path/to/repo
 ```
+
+### Windows note: commit from a shell that has `node` on PATH
+
+The `commit-msg` hook runs commitlint via `node`. **Git Bash does not put a winget/MSI
+Node install on its `PATH`**, so committing from Git Bash makes the hook fail to find
+`node` and the commit is rejected. Commit from **PowerShell** (or Command Prompt) where
+`node` resolves — the same applies to running `node`/`npm`/`stylua`/`luacheck` directly.
+If a fresh shell still can't see a just-installed tool, open a new terminal so it picks up
+the updated `PATH`.
 
 ## Branch naming
 
