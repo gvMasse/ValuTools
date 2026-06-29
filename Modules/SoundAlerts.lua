@@ -271,10 +271,10 @@ end
 -- Bloodlust / Heroism detection
 ----------------------------------------------------------------
 local BLOODLUST_IDS = {
-	2825,   -- Bloodlust (Shaman)
-	32182,  -- Heroism (Shaman)
-	80353,  -- Time Warp (Mage)
-	90355,  -- Ancient Hysteria (Hunter Spirit Beast pet)
+	2825, -- Bloodlust (Shaman)
+	32182, -- Heroism (Shaman)
+	80353, -- Time Warp (Mage)
+	90355, -- Ancient Hysteria (Hunter Spirit Beast pet)
 	264667, -- Primal Rage (Hunter Ferocity pet)
 	178207, -- Drums of Fury (Leatherworking)
 	390386, -- Fury of the Aspects (Evoker)
@@ -342,9 +342,7 @@ local function SetupLowHPAlert()
 		local maxHp = UnitHealthMax("player") -- luacheck: ignore 113
 		local threshold = db.lowHP.threshold or 30
 		local isLow
-		local ok = pcall(function()
-			isLow = maxHp and maxHp > 0 and (hp / maxHp * 100) < threshold
-		end)
+		local ok = pcall(function() isLow = maxHp and maxHp > 0 and (hp / maxHp * 100) < threshold end)
 		if not ok then return end
 		if isLow and not lowHPWasLow then
 			local now = GetTime() -- luacheck: ignore 113
@@ -585,9 +583,9 @@ VT:RegisterSubModule({
 						disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
 						get = function() return E.db.ValuTools.soundAlerts.lowHP.threshold or 30 end,
 						set = function(_, v)
-						E.db.ValuTools.soundAlerts.lowHP.threshold = v
-						LowHPApplyDriver(v)
-					end,
+							E.db.ValuTools.soundAlerts.lowHP.threshold = v
+							LowHPApplyDriver(v)
+						end,
 					}
 					g.args.forceTest = {
 						order = 4.5,
@@ -598,10 +596,14 @@ VT:RegisterSubModule({
 						func = function()
 							local db2 = E.db.ValuTools and E.db.ValuTools.soundAlerts
 							if db2 and db2.lowHP then
-								E:Print(string.format("VT LowHP: preset=%s fired=%d driver=%s",
-									tostring(db2.lowHP.soundPreset or "?"),
-									lowHPTriggeredCount,
-									lowHPSecureFrame and "ok" or "missing"))
+								E:Print(
+									string.format(
+										"VT LowHP: preset=%s fired=%d driver=%s",
+										tostring(db2.lowHP.soundPreset or "?"),
+										lowHPTriggeredCount,
+										lowHPSecureFrame and "ok" or "missing"
+									)
+								)
 							end
 							VT.ForceLowHPSound()
 						end,
@@ -628,8 +630,12 @@ VT:RegisterSubModule({
 					end,
 				},
 				bloodlustHeader = { order = 7, type = "header", name = "Bloodlust / Heroism" },
-				bloodlust = MakeAlertGroup("bloodlust", 8, "Bloodlust / Heroism",
-					"Bloodlust, Heroism, Time Warp, Ancient Hysteria, Primal Rage, Drums of Fury, or Fury of the Aspects"),
+				bloodlust = MakeAlertGroup(
+					"bloodlust",
+					8,
+					"Bloodlust / Heroism",
+					"Bloodlust, Heroism, Time Warp, Ancient Hysteria, Primal Rage, Drums of Fury, or Fury of the Aspects"
+				),
 
 				timerBarHeader = { order = 10, type = "header", name = "Accept Timer Bar" },
 				timerBarDesc = {

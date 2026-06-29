@@ -12,7 +12,6 @@ P.ValuTools.blizzardTweaks = {
 	infoPanelAbove = false,
 	nameplateNTEnable = false,
 	nameplateNTAlpha = 0.6,
-
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
@@ -72,7 +71,7 @@ local function TryHideMPlusBanner()
 				frame:HookScript("OnShow", function(self)
 					if IsMPlusBannerEnabled() then self:Hide() end
 				end)
-				frame.vtMPlusBannerHooked = true
+				frame.vtMPlusBannerHooked = true -- luacheck: ignore 122
 			end
 			if frame:IsShown() then frame:Hide() end
 		end
@@ -535,7 +534,7 @@ VT:RegisterSubModule({
 			C_Timer.After(1, function()
 				local banner = _G["ObjectiveTrackerTopBannerFrame"]
 				if banner and not banner.vtWQHooked then
-					banner.vtWQHooked = true
+					banner.vtWQHooked = true -- luacheck: ignore 122
 					banner:HookScript("OnShow", function(self)
 						if not IsWQPopupEnabled() then return end
 						if self.StopBanner then self:StopBanner() end
@@ -677,7 +676,6 @@ VT:RegisterSubModule({
 						pcall(VT._NPUpdateAlpha)
 					end,
 				},
-
 			},
 		}
 	end,

@@ -162,8 +162,16 @@ local function BuildSlots(rootFrame, unit, db, ids)
 		s:ClearAllPoints()
 	end
 	-- Hide stale ghost frames from older code versions.
-	if rootFrame.vtGhosts then for _, g in ipairs(rootFrame.vtGhosts) do g:Hide() end end
-	if rootFrame.vtTimerFrames then for _, t in ipairs(rootFrame.vtTimerFrames) do t:Hide() end end
+	if rootFrame.vtGhosts then
+		for _, g in ipairs(rootFrame.vtGhosts) do
+			g:Hide()
+		end
+	end
+	if rootFrame.vtTimerFrames then
+		for _, t in ipairs(rootFrame.vtTimerFrames) do
+			t:Hide()
+		end
+	end
 
 	if not unit then return end
 
@@ -522,7 +530,8 @@ VT:RegisterSubModule({
 						order = 7.1,
 						type = "range",
 						name = "Timer & Stack Scale",
-						desc = "Scale the cooldown spiral and its text relative to the icon. Values above 1 make the text larger; below 1 makes it smaller. Icon screen size stays fixed at Icon Size.",
+						desc = "Scale the cooldown spiral and its text relative to the icon. Values above 1 make "
+							.. "the text larger; below 1 makes it smaller. Icon screen size stays fixed at Icon Size.",
 						min = 0.5,
 						max = 4,
 						step = 0.05,

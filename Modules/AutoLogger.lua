@@ -5,17 +5,19 @@ local VT = E:GetModule("ValuTools")
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.autoLogger = {
-	enable      = false,
-	raidEnable  = true,
+	enable = false,
+	raidEnable = true,
 	mplusEnable = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.autoLogger end
 local function IsRaidEnabled()
-	local db = GetDB(); return db and db.enable and db.raidEnable
+	local db = GetDB()
+	return db and db.enable and db.raidEnable
 end
 local function IsMplusEnabled()
-	local db = GetDB(); return db and db.enable and db.mplusEnable
+	local db = GetDB()
+	return db and db.enable and db.mplusEnable
 end
 
 ----------------------------------------------------------------
@@ -54,9 +56,7 @@ local function RegisterBWMessages()
 
 	-- M+ initial countdown
 	BigWigsLoader.RegisterMessage(vtBWReceiver, "BigWigs_StartCountdown", function(event, sender, _, countdownType)
-		if countdownType == "mythicplus" and IsMplusEnabled() then
-			StartLogging()
-		end
+		if countdownType == "mythicplus" and IsMplusEnabled() then StartLogging() end
 	end)
 
 	-- Raid pull timer (BigWigs' C_PartyInfo.DoCountdown override)
@@ -82,20 +82,16 @@ VT:RegisterSubModule({
 		ef:SetScript("OnEvent", function(self, event, ...)
 			if event == "PLAYER_ENTERING_WORLD" then
 				C_Timer.After(2, RegisterBWMessages)
-
 			elseif event == "ENCOUNTER_START" then
 				if IsRaidEnabled() and not weStartedLogging then
 					local _, instType = IsInInstance()
 					if instType == "raid" then StartLogging() end
 				end
-
 			elseif event == "ENCOUNTER_END" then
 				local _, instType = IsInInstance()
 				if IsRaidEnabled() and instType == "raid" then StopLogging() end
-
 			elseif event == "CHALLENGE_MODE_START" then
 				if IsMplusEnabled() and not weStartedLogging then StartLogging() end
-
 			elseif event == "CHALLENGE_MODE_COMPLETED" or event == "CHALLENGE_MODE_RESET" then
 				if IsMplusEnabled() then StopLogging() end
 			end
@@ -122,12 +118,13 @@ VT:RegisterSubModule({
 					get = function() return E.db.ValuTools.autoLogger.enable end,
 					set = function(_, v) E.db.ValuTools.autoLogger.enable = v end,
 				},
-				raidHeader  = { order = 10, type = "header", name = "Raid" },
+				raidHeader = { order = 10, type = "header", name = "Raid" },
 				raidEnable = {
 					order = 11,
 					type = "toggle",
 					name = "Log Raid Encounters",
-					desc = "Start logging when a BigWigs pull timer countdown begins inside a raid instance (falls back to boss engage if no pull timer). Stops on encounter end.",
+					desc = "Start logging when a BigWigs pull timer countdown begins inside a raid instance "
+						.. "(falls back to boss engage if no pull timer). Stops on encounter end.",
 					get = function() return E.db.ValuTools.autoLogger.raidEnable end,
 					set = function(_, v) E.db.ValuTools.autoLogger.raidEnable = v end,
 				},
@@ -136,7 +133,8 @@ VT:RegisterSubModule({
 					order = 21,
 					type = "toggle",
 					name = "Log Mythic+ Runs",
-					desc = "Start logging when the Mythic+ initial countdown begins (falls back to key start if BigWigs message not received). Stops when the run completes or is reset.",
+					desc = "Start logging when the Mythic+ initial countdown begins (falls back to key start "
+						.. "if BigWigs message not received). Stops when the run completes or is reset.",
 					get = function() return E.db.ValuTools.autoLogger.mplusEnable end,
 					set = function(_, v) E.db.ValuTools.autoLogger.mplusEnable = v end,
 				},

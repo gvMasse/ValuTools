@@ -14,7 +14,6 @@ local GetSpecializationInfo = GetSpecializationInfo
 local GetWeaponEnchantInfo = GetWeaponEnchantInfo
 local GetItemCount = GetItemCount
 local UnitLevel = UnitLevel
-local UnitPosition = UnitPosition -- luacheck: ignore 113
 
 ----------------------------------------------------------------
 -- Pre-BUFF_DEFS helpers (referenced in customCheck closures)
@@ -997,7 +996,10 @@ local function BuildValidUnitCache()
 	end
 	for i = 1, groupSize do
 		local unit = inRaid and ("raid" .. i) or (i == 1 and "player" or ("party" .. (i - 1)))
-		if UnitExists(unit) and (unit == "player" or (UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitIsVisible(unit) and UnitPhaseReason(unit) == nil)) then
+		if
+			UnitExists(unit)
+			and (unit == "player" or (UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitIsVisible(unit) and UnitPhaseReason(unit) == nil))
+		then
 			local _, cls = UnitClass(unit)
 			if cls then
 				-- Store spec for receiverSpecExclude filtering in CountMissingBuff.
@@ -1051,7 +1053,10 @@ local function CountMissingBuff(def, playerOnly)
 			if def.receiverSpecExclude then
 				if data.spec and data.spec ~= 0 then
 					for _, s in ipairs(def.receiverSpecExclude) do
-						if s == data.spec then specExcluded = true; break end
+						if s == data.spec then
+							specExcluded = true
+							break
+						end
 					end
 				end
 				-- spec == 0 (unknown): C_PlayerInfo.GetPlayerSpecializationID returns 0
@@ -1062,8 +1067,7 @@ local function CountMissingBuff(def, playerOnly)
 			if not specExcluded then
 				-- Exclude dead units. For live non-player units, check connected status
 				-- (UnitIsConnected is nil-safe: if the API doesn't exist, skip the check).
-				local isCheckable = not UnitIsDeadOrGhost(data.unit)
-					and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
+				local isCheckable = not UnitIsDeadOrGhost(data.unit) and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
 				if isCheckable and not HasBuff(data.unit, def) then missing = missing + 1 end
 			end
 		end
@@ -1194,8 +1198,7 @@ local function CheckBuff(def)
 		if not isProvider then return false, false end
 		local anyHas = false
 		for _, data in ipairs(currentValidUnits) do
-			local isCheckable = not UnitIsDeadOrGhost(data.unit)
-				and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
+			local isCheckable = not UnitIsDeadOrGhost(data.unit) and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
 			if isCheckable and HasBuff(data.unit, def) then
 				anyHas = true
 				break
