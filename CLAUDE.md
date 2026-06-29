@@ -1134,8 +1134,10 @@ local myVar = 42                       -- captured too late!
 
 ## Installed Addons Reference
 
-> Path: `C:/Program Files (x86)/World of Warcraft/_retail_/Interface/AddOns/`
-> Dev reference: `D:/WoW_addons_Utils/` (AyijeCDM, EllesmereUI, ExwindTools, MiniCC)
+> Addons live in the WoW `Interface/AddOns/` folder (wherever the user installed WoW).
+> A separate dev-reference folder contains source snapshots of third-party addons
+> used for reverse-engineering (AyijeCDM, EllesmereUI, ExwindTools, MiniCC).
+> Ask the user for the current path if you need to read those files.
 
 | Addon | Relevant to |
 |---|---|
