@@ -61,7 +61,8 @@ local ResourceDefs = {
 	{ key = "SOULSHARDS", count = 5, label = "Warlock: Soul Shards", colorStyle = "standard" },
 	{ key = "ARCANECHARGES", count = 4, label = "Mage: Arcane Charges", colorStyle = "standard" },
 	{ key = "ESSENCE", count = 6, label = "Evoker: Essence", colorStyle = "binary", colorMinLabel = "Recharging", colorMaxLabel = "Full" },
-	{ key = "COMBOPOINTS", count = 8, label = "Rogue/Druid: Combo Points", colorStyle = "standard" },
+	{ key = "COMBOPOINTS_ROGUE", count = 8, label = "Rogue: Combo Points", colorStyle = "standard", perMaxConfig = true },
+	{ key = "COMBOPOINTS_DRUID", count = 8, label = "Druid: Combo Points", colorStyle = "standard", perMaxConfig = true },
 	{ key = "MAELSTROMWEAPON", count = 10, label = "Shaman (Enh): Maelstrom Weapon", isMaelstrom = true, colorStyle = "standard" },
 }
 
@@ -87,8 +88,8 @@ if E.Retail then
 	PowerMap.WARLOCK = { resourceKey = "SOULSHARDS", powerType = PT.SoulShards }
 	PowerMap.MAGE = { resourceKey = "ARCANECHARGES", powerType = PT.ArcaneCharges }
 	PowerMap.EVOKER = { resourceKey = "ESSENCE", powerType = PT.Essence }
-	PowerMap.ROGUE = { resourceKey = "COMBOPOINTS", powerType = PT.ComboPoints }
-	PowerMap.DRUID = { resourceKey = "COMBOPOINTS", powerType = PT.ComboPoints, formRestrict = 2 }
+	PowerMap.ROGUE = { resourceKey = "COMBOPOINTS_ROGUE", powerType = PT.ComboPoints }
+	PowerMap.DRUID = { resourceKey = "COMBOPOINTS_DRUID", powerType = PT.ComboPoints, formRestrict = 2 }
 	PowerMap.SHAMAN = {
 		specMap = {
 			[2] = { resourceKey = "MAELSTROMWEAPON" }, -- Enhancement only
@@ -178,6 +179,29 @@ local function GetResourceDB(key)
 	if not E.db.ValuTools then return nil end
 	if not E.db.ValuTools.classResourceConfig then E.db.ValuTools.classResourceConfig = {} end
 	local t = E.db.ValuTools.classResourceConfig
+	-- A per-max variant key looks like "COMBOPOINTS_ROGUE#7". When one is first
+	-- requested, seed it from (in order) the class base config, the legacy shared
+	-- "COMBOPOINTS" config, or any existing sibling variant — so a newly reached
+	-- max starts as a copy of your current look instead of resetting to defaults.
+	local variantBase = key:match("^(.-)#%d+$")
+	if variantBase and not t[key] then
+		local src = t[variantBase] or t["COMBOPOINTS"]
+		if not src then
+			for k2, v2 in pairs(t) do
+				if type(k2) == "string" and k2:match("^" .. variantBase .. "#%d+$") then
+					src = v2
+					break
+				end
+			end
+		end
+		if src then
+			local copy = {}
+			for k, v in pairs(src) do
+				copy[k] = v
+			end
+			t[key] = copy
+		end
+	end
 	if not t[key] then
 		local d = RESOURCE_DEFAULTS
 		t[key] = {
@@ -254,6 +278,24 @@ local function GetCurrentPowerType()
 		return info and info.powerType
 	end
 	return base.powerType
+end
+
+-- Current max for the active resource (used to pick a per-max config variant).
+local function GetResourceMax(def)
+	local pt = GetCurrentPowerType()
+	local m = pt and UnitPowerMax("player", pt) or 0
+	if m and m > 0 then return m end
+	return 5
+end
+
+-- Config storage key. For per-max resources (combo points) the key carries the
+-- max power value, so each distinct maximum gets its own independent config.
+local function GetConfigKey(baseKey, def, overrideMax)
+	if def and def.perMaxConfig then
+		local m = overrideMax or GetResourceMax(def)
+		return baseKey .. "#" .. m
+	end
+	return baseKey
 end
 
 local function ShouldShow()
@@ -419,7 +461,11 @@ local STAGGER_SPELLS = { [124273] = true, [124274] = true, [124275] = true } -- 
 local segCache = {} -- [key] = { seg, ... }
 local barCache = {} -- [key] = { frame, fill, ticks={} }
 
-local activeKey = nil
+-- Options-only: which per-max variant is currently being edited, keyed by base key.
+local editMax = {}
+
+local activeKey = nil -- config/storage key (may carry a #max suffix)
+local activeBaseKey = nil -- base resource key (for def / PowerMap lookups)
 local activeMode = nil -- "bar" | "separated"
 local activeSegs = nil
 local activeBar = nil
@@ -439,6 +485,7 @@ local function HideActive()
 		activeBar = nil
 	end
 	activeKey = nil
+	activeBaseKey = nil
 	activeMode = nil
 end
 
@@ -809,13 +856,20 @@ local function UpdateBarPower(def, rdb)
 end
 
 local UpdateMonkStagger -- forward declaration (defined in stagger overlay section below)
+local Rebuild -- forward declaration (defined below; UpdatePower may trigger a rebuild)
 
 local function UpdatePower()
 	if not activeKey then return end
 	local gdb = GetGlobalDB()
 	if not gdb or not gdb.enable then return end
-	local def = DefByKey[activeKey]
+	local def = DefByKey[activeBaseKey]
 	if not def then return end
+	-- Per-max resources: if the live maximum changed (e.g. a talent swap), the
+	-- config variant changed too → rebuild against the new variant's frames.
+	if def.perMaxConfig and GetConfigKey(activeBaseKey, def) ~= activeKey then
+		Rebuild()
+		return
+	end
 	local rdb = GetResourceDB(activeKey)
 	if not rdb then return end
 
@@ -907,31 +961,37 @@ end
 ----------------------------------------------------------------
 -- Full rebuild
 ----------------------------------------------------------------
-local function Rebuild()
+Rebuild = function()
 	if not container then return end
 	HideActive()
 
-	local key = GetCurrentResourceKey()
-	if not key then
+	local baseKey = GetCurrentResourceKey()
+	if not baseKey then
 		container:Hide()
 		return
 	end
-	local def = DefByKey[key]
-	local rdb = GetResourceDB(key)
-	if not def or not rdb then
+	local def = DefByKey[baseKey]
+	if not def then
+		container:Hide()
+		return
+	end
+	local cfgKey = GetConfigKey(baseKey, def)
+	local rdb = GetResourceDB(cfgKey)
+	if not rdb then
 		container:Hide()
 		return
 	end
 
-	activeKey = key
+	activeBaseKey = baseKey
+	activeKey = cfgKey
 	activeMode = rdb.mode or "separated"
 
 	if activeMode == "bar" then
-		activeBar = GetOrCreateBar(key)
-		LayoutBar(key, def, rdb)
+		activeBar = GetOrCreateBar(cfgKey)
+		LayoutBar(cfgKey, def, rdb)
 	else
-		activeSegs = GetOrCreateSegs(key, def)
-		LayoutSegs(key, def, rdb)
+		activeSegs = GetOrCreateSegs(cfgKey, def)
+		LayoutSegs(cfgKey, def, rdb)
 	end
 
 	UpdatePower()
@@ -939,7 +999,7 @@ end
 
 local function RefreshActive()
 	if not activeKey then return end
-	local def = DefByKey[activeKey]
+	local def = DefByKey[activeBaseKey]
 	if not def then return end
 	local rdb = GetResourceDB(activeKey)
 	if not rdb then return end
@@ -1013,12 +1073,11 @@ end
 ----------------------------------------------------------------
 -- Options helpers
 ----------------------------------------------------------------
-local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
+local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder, isActive)
 	local o = startOrder or 30
 	local args = { colorHeader = { order = o, type = "header", name = "Colors" } }
 	o = o + 1
 	local s = def.colorStyle or "standard"
-	local key = def.key
 
 	if s == "stagger" then
 		args.colorLow = {
@@ -1037,7 +1096,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorDefaultR, d.colorDefaultG, d.colorDefaultB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 		o = o + 1
@@ -1057,7 +1116,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorNearMaxR, d.colorNearMaxG, d.colorNearMaxB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 		o = o + 1
@@ -1077,7 +1136,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorMaxR, d.colorMaxG, d.colorMaxB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 		o = o + 1
@@ -1097,7 +1156,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorPausedR, d.colorPausedG, d.colorPausedB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 		o = o + 1
@@ -1117,7 +1176,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorOver100R, d.colorOver100G, d.colorOver100B = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 		o = o + 1
@@ -1137,7 +1196,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorOver150R, d.colorOver150G, d.colorOver150B = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 	elseif s == "binary" then
@@ -1156,7 +1215,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorDefaultR, d.colorDefaultG, d.colorDefaultB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 		o = o + 1
@@ -1175,7 +1234,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorMaxR, d.colorMaxG, d.colorMaxB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 	else -- standard (including Maelstrom)
@@ -1197,7 +1256,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorDefaultR, d.colorDefaultG, d.colorDefaultB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 		o = o + 1
@@ -1217,7 +1276,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorNearMaxR, d.colorNearMaxG, d.colorNearMaxB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 		o = o + 1
@@ -1237,7 +1296,7 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder)
 				if d then
 					d.colorMaxR, d.colorMaxG, d.colorMaxB = r, g, b
 				end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		}
 	end
@@ -1246,7 +1305,20 @@ end
 
 local function MakeResourceGroup(def, orderIdx)
 	local key = def.key
-	local function rdb() return GetResourceDB(key) end
+	-- For per-max resources, which max value the options panel is currently editing.
+	local function curEditMax()
+		if not def.perMaxConfig then return nil end
+		if not editMax[key] then
+			local m
+			if activeBaseKey == key then m = GetResourceMax(def) end
+			editMax[key] = (m and m > 0) and m or 5
+		end
+		return editMax[key]
+	end
+	local function cfgKey() return GetConfigKey(key, def, curEditMax()) end
+	local function rdb() return GetResourceDB(cfgKey()) end
+	-- True when the config being edited is the one currently displayed (live refresh).
+	local function isActive() return activeKey == cfgKey() end
 	local function isDisabled()
 		local gdb = GetGlobalDB()
 		return not (gdb and gdb.enable)
@@ -1270,7 +1342,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.mode = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		barWidth = {
@@ -1289,7 +1361,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.barWidth = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		barHeight = {
@@ -1308,7 +1380,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.barHeight = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		showTicks = {
@@ -1325,7 +1397,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.showTicks = v end
-				if activeKey == key then UpdatePower() end
+				if isActive() then UpdatePower() end
 			end,
 		},
 		widthOpt = {
@@ -1344,7 +1416,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.width = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		heightOpt = {
@@ -1363,7 +1435,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.height = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		spacing = {
@@ -1383,7 +1455,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.spacing = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		showLabel = {
@@ -1399,7 +1471,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.showLabel = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		orientation = {
@@ -1417,7 +1489,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.orientation = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		fillDirection = {
@@ -1435,7 +1507,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.fillDirection = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		-- ── Label text position ────────────────────────────────────────
@@ -1460,7 +1532,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.labelAnchor = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		labelOffsetX = {
@@ -1479,7 +1551,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.labelOffsetX = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		labelOffsetY = {
@@ -1498,7 +1570,7 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.labelOffsetY = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 		labelFontSize = {
@@ -1517,12 +1589,36 @@ local function MakeResourceGroup(def, orderIdx)
 			set = function(_, v)
 				local d = rdb()
 				if d then d.labelFontSize = v end
-				if activeKey == key then RefreshActive() end
+				if isActive() then RefreshActive() end
 			end,
 		},
 	}
 
-	for k, v in pairs(MakeColorArgs(def, rdb, isDisabled, 30)) do
+	-- Per-max variant selector (combo points): choose which max-count profile to edit.
+	if def.perMaxConfig then
+		gArgs.maxVariant = {
+			order = -1,
+			type = "select",
+			name = "Max Combo Points",
+			desc = "Combo-point maximum this profile applies to. Talents can raise your max; "
+				.. "at runtime the profile matching your current max is shown automatically. "
+				.. "A newly reached max starts as a copy of your existing settings.",
+			disabled = isDisabled,
+			values = function()
+				local vals = {}
+				local liveMax = (activeBaseKey == key) and GetResourceMax(def) or 0
+				local hi = max(8, liveMax)
+				for n = 5, hi do
+					vals[n] = n .. " points" .. ((n == liveMax) and " (current)" or "")
+				end
+				return vals
+			end,
+			get = function() return curEditMax() end,
+			set = function(_, v) editMax[key] = v end,
+		}
+	end
+
+	for k, v in pairs(MakeColorArgs(def, rdb, isDisabled, 30, isActive)) do
 		gArgs[k] = v
 	end
 
