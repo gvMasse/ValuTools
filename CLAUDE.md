@@ -315,7 +315,7 @@ hooksecurefunc(paModule, "Update", function() ... end)
 
 ### SoundAlerts
 
-**Purpose:** custom sounds for ready checks, queue pops, low HP, Bloodlust, suppress raid warning audio.
+**Purpose:** custom sounds for ready checks, queue pops, Bloodlust, suppress raid warning audio.
 
 #### Raid warning sound IDs (CRITICAL)
 
@@ -338,35 +338,32 @@ C_Timer.After(0, function()
 end)
 ```
 
-#### Low HP detection (12.x)
+#### Low HP alert — REMOVED (impossible in 12.x). Do NOT re-add.
 
 ```lua
--- [healthpercent<X] is NOT a valid RegisterAttributeDriver condition in 12.x.
--- Use UNIT_HEALTH event with manual unit filter:
-frame:RegisterEvent("UNIT_HEALTH")
-frame:SetScript("OnEvent", function(_, _, unit)
-    if unit ~= "player" then return end
-    local ok, pct = pcall(function()
-        return UnitHealth("player") / UnitHealthMax("player") * 100
-    end)
-    if not ok then return end  -- guard taint
-    -- track lowHPWasLow state; reset on PLAYER_REGEN_ENABLED so alert re-fires next combat
-end)
+-- A low-HP SOUND alert cannot be built in 12.x and was removed (2026-07). Confirmed
+-- in-game: the player's own health % comes back a SECRET value (even /vtlhp showed
+-- lastReadablePct=nil(secret in combat) with the check loop running fine, checks=778).
+-- You CANNOT compare a secret in Lua (pct < threshold throws), and there is no
+-- "play sound from a secret" path — *FromBoolean (SetAlphaFromBoolean/…) only drive
+-- WIDGETS. UnitHealthPercent(unit,true,ScaleTo100) also returns a SECRET number in
+-- combat (it's display-only, fed to C). DBM reached the same conclusion: its
+-- UnitHealth("player") low-health warning is gated `not private.isRetail` (Classic only).
+-- If a future build makes player health plain, the only viable trigger is raw
+-- hp/maxHp guarded by issecretvalue — but assume NOT possible until proven otherwise.
 ```
 
 #### Bloodlust spell IDs
 
 ```lua
-local BLOODLUST_IDS = {
-    2825,   -- Bloodlust (Shaman)
-    32182,  -- Heroism (Shaman)
-    80353,  -- Time Warp (Mage)
-    90355,  -- Ancient Hysteria (Hunter Spirit Beast pet)
-    264667, -- Primal Rage (Hunter Ferocity pet)
-    178207, -- Drums of Fury (Leatherworking)
-    390386, -- Fury of the Aspects (Evoker)
-}
--- Detect via UNIT_AURA + C_UnitAuras.GetAuraDataBySpellID("player", id, "HELPFUL")
+-- Core IDs: 2825 Bloodlust, 32182 Heroism, 80353 Time Warp,
+-- 90355 Ancient Hysteria, 264667 Primal Rage, 390386 Fury of the Aspects.
+-- Plus LW drums: 146555, 178207, 230935, 256740, 292686, 309658, 381301.
+-- DETECT with C_UnitAuras.GetPlayerAuraBySpellID(id) — NOT GetAuraDataBySpellID.
+-- GetAuraDataBySpellID is restricted in combat (returns nil for non-whitelisted
+-- IDs), and Bloodlust is *only* ever up in combat, so the old call never fired.
+-- GetPlayerAuraBySpellID is the canonical player-buff API (BigWigs/DBM/ElvUI use
+-- it) and works in combat. Trigger on UNIT_AURA (unit == "player").
 ```
 
 #### Stagger battle text (Monk)
@@ -390,6 +387,21 @@ local BLOODLUST_IDS = {
 local function HasBuff(unit, spellID)
     return C_UnitAuras.GetUnitAuraBySpellID(unit, spellID, "HELPFUL") ~= nil
 end
+```
+
+#### Combat aura checks on GROUP MEMBERS (do NOT blanket-skip)
+
+```lua
+-- Friendly party/raid auras are NOT secret in 12.x — WeakAuras/raid frames read
+-- them in combat. Blizzard whitelists the core raid buffs (COMBAT_SAFE_SPELLS:
+-- 21562 Fortitude, 6673 Battle Shout, 1126 MotW, 1459 Int, 462854 Skyfury, …) so
+-- they CAN be queried on party/raid units mid-combat. This is what makes the
+-- "rebuff the battle-rezzed ally" reminder appear during a boss fight.
+-- BUG that was here: HasBuff did `if unit ~= "player" and inCombat then return true`,
+-- which treated every group member as buffed in combat → the reminder only showed
+-- AFTER combat and vanished on the next pull. Fix: query whitelisted IDs per-unit
+-- in combat (gate each id on COMBAT_SAFE_SPELLS[id]); only treat NON-whitelisted
+-- ids as "present". GetAuraDataByIndex scan is out-of-combat only.
 ```
 
 #### Spec exclusion (12.x gotcha)
@@ -633,7 +645,17 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 ### LootRollHistory
 
 ```lua
--- Hooks LootHistoryFrame or equivalent → auto-close on show
+-- The loot roll window is _G.GroupLootHistoryFrame, in the lazy addon
+-- Blizzard_GroupLootHistoryFrame (does not exist at login). Load it on demand
+-- with (C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn — _G.LoadAddOn is
+-- deprecated/absent in 12.x, so relying on it alone is why /vtloot silently
+-- did nothing. VT.OpenLootHistory() loads+shows it regardless of block state.
+-- Block on show: HookScript("OnShow") → self:Hide() unless allowShow was armed.
+-- [Loot] chat-link open: SetItemRef post-hook. Don't string-match the link type
+-- (changes between versions). Instead stamp lastBlocked=GetTime() when OnShow
+-- hides the frame; the click's Show→OnShow→Hide runs in the SAME frame as
+-- SetItemRef, so lastBlocked == GetTime() ⇒ the user clicked ⇒ re-open.
+-- Options live under the blizzardTweaks group (loads earlier in the TOC).
 ```
 
 ---
@@ -1106,6 +1128,15 @@ local myVar = 42                       -- captured too late!
 -- Using .unit to detect oUF frames false-positives on GameTooltipStatusBar,
 -- spreading taint into MoneyFrame and UIWidget layout.
 -- Use .__elements check instead.
+
+-- UGLY: NEVER override a secure C method on GameTooltip (or any Blizzard frame)
+-- with a Lua closure, e.g. GameTooltip.GetFrameLevel = function(self) ... end.
+-- A Lua function returns ADDON-TAINTED values, so Blizzard's own secure widget
+-- layout (GameTooltip_ClearWidgetSet -> UpdateWidgetLayout -> LayoutFrame) then
+-- compares a "secret number tainted by ElvUI_ValuTools" and throws thousands of
+-- errors whenever a tooltip with a widget set is hidden (e.g. HandyNotes pins).
+-- If a third-party addon does unsafe arithmetic on a secret GetFrameLevel/etc.,
+-- wrap THAT addon's own entry method in pcall instead (see AddonTweaks TSV fix).
 ```
 
 ---
@@ -1125,7 +1156,6 @@ local myVar = 42                       -- captured too late!
 /vtbuff       — BuffReminders aura scan (all player buffs with spellIDs)
 /vtcdm2       — CooldownManager frame research (enumerate viewers)
 /vtdebuguf    — GlobalStyle UF backdrop debug
-/vtlhp        — SoundAlerts low-HP debug + force play
 /vtlogger     — AutoLogger debug + force StartLogging()
 /vtcastbar    — (from prior sessions) cast bar children dump
 ```
