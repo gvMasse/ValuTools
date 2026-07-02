@@ -1,19 +1,27 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
--- Architecture: two separate concerns with different APIs.
+-- Architecture: the player's own interrupt cooldown is a SECRET value in 12.x
+-- (C_Spell.GetSpellCooldownDuration():GetRemainingDuration()/:IsZero() are safe for
+-- Blizzard C fns but throw in Lua < > == math / boolean tests). So both the colour
+-- and the tick are driven straight off that duration object — never compared in Lua.
 --
--- COLOR DECISION (kickDown): event-based tracking only.
--- GetTime() arithmetic on plain timestamps — no secret values.
--- C_Spell.GetSpellCooldownDuration():GetRemainingDuration() returns a secret
--- number (safe for Blizzard C fns like SetValue but throws in Lua < > == math).
--- Same for UnitCastingDuration():GetRemainingDuration(). Never compare them.
+-- COLOR DECISION (kickDown): secret-safe.
+-- Each colour channel = C_CurveUtil.EvaluateColorValueFromBoolean chained on the
+-- kick-ready (icd:IsZero) and notInterruptible secret booleans, fed to
+-- SetStatusBarColor (a C fn). So the colour always reflects the TRUE, talent-adjusted
+-- cooldown — no hardcoded CD, no Lua comparison. (A plain event-based KICK_BASE_CD
+-- estimate remains only as a fallback for builds where the object API is missing.)
 --
 -- TICK POSITION: duration-object APIs only.
 -- :GetElapsedDuration() / :GetRemainingDuration() passed directly to StatusBar
 -- SetValue() — Blizzard C fn, no Lua arithmetic, no taint.
 -- The geometry trick self-hides the tick when kick won't be ready in time,
 -- with zero Lua comparison of secret values.
+--
+-- notInterruptible is a secret boolean: select it with a PLAIN branch and pass it
+-- straight to EvaluateColorValueFromBoolean. NEVER use `and`/`or` on it (that threw
+-- for channels and wrongly showed the ready-window fill on uninterruptible casts).
 
 ----------------------------------------------------------------
 -- Defaults
@@ -166,10 +174,44 @@ local KICK_BASE_CD = {
 }
 
 local activeKickSpell
-local kickCooldownEndTime = 0 -- 0 = ready; GetTime()+CD when kick is cast
+local kickCooldownEndTime = 0 -- 0 = ready; GetTime()+baseCD when kick is cast (FALLBACK only)
+
+-- Primary source of truth for the colour decision: the player's OWN interrupt
+-- cooldown read as PLAIN numbers.  Unlike the enemy-side duration objects, the
+-- player's own C_Spell.GetSpellCooldown() returns plain startTime/duration, so it
+-- can be compared in Lua — and it already reflects spec/talent CD reductions
+-- (e.g. Evoker's Imposing Presence cutting Quell 40s -> 20s), which the static
+-- KICK_BASE_CD table cannot.  Guarded so that if a build ever marks these secret
+-- we fall back to the event-tracked estimate instead of throwing.
+--
+-- Returns kick remaining in seconds (0 = ready), or nil when unavailable/secret.
+local function ReadRealKickRemaining()
+	if not activeKickSpell then return nil end
+	if not (C_Spell and C_Spell.GetSpellCooldown) then return nil end -- luacheck: ignore 113
+	local ok, info = pcall(C_Spell.GetSpellCooldown, activeKickSpell) -- luacheck: ignore 113
+	if not ok or type(info) ~= "table" then return nil end
+	local startTime, duration = info.startTime, info.duration
+	if type(startTime) ~= "number" or type(duration) ~= "number" then return nil end
+	if issecretvalue(startTime) or issecretvalue(duration) then return nil end -- luacheck: ignore 113
+	-- duration 0 = ready.  Interrupts are off-GCD, but if an on-GCD one ever slips
+	-- through, a <=1.6s "cooldown" is just GCD bleed, not the real interrupt CD.
+	if duration <= 1.6 then return 0 end
+	local remaining = (startTime + duration) - GetTime() -- luacheck: ignore 113
+	if remaining < 0 then remaining = 0 end
+	return remaining
+end
 
 local function GetKickState()
 	if not activeKickSpell then return nil, nil end
+
+	-- Preferred: real, talent-adjusted cooldown (plain numbers).
+	local realRem = ReadRealKickRemaining()
+	if realRem ~= nil then
+		if realRem <= 0 then return true, 0 end
+		return false, realRem
+	end
+
+	-- Fallback: event-tracked estimate from KICK_BASE_CD.
 	if kickCooldownEndTime == 0 then return true, 0 end
 	local remaining = kickCooldownEndTime - GetTime() -- luacheck: ignore 113
 	if remaining <= 0 then
@@ -179,10 +221,34 @@ local function GetKickState()
 	return false, remaining
 end
 
+-- True when the player (or their active pet, for Warlock) actually knows this
+-- interrupt.  Lets us pick the right spell per spec/talent/pet instead of always
+-- assuming the first id listed for the class.
+local function IsKickKnown(id)
+	if IsPlayerSpell and IsPlayerSpell(id) then return true end -- luacheck: ignore 113
+	if IsSpellKnown then -- luacheck: ignore 113
+		if IsSpellKnown(id) then return true end -- luacheck: ignore 113
+		local ok, known = pcall(IsSpellKnown, id, true) -- pet spellbook -- luacheck: ignore 113
+		if ok and known then return true end
+	end
+	return false
+end
+
 local function RefreshKickAbility()
 	local playerClass = UnitClassBase("player") -- luacheck: ignore 113
 	local classKicks = KICK_SPELLS[playerClass]
-	activeKickSpell = classKicks and classKicks[1] or nil
+	if not classKicks then
+		activeKickSpell = nil
+		return
+	end
+	-- Prefer the interrupt the player currently knows (spec/talent/pet aware).
+	for _, id in ipairs(classKicks) do
+		if IsKickKnown(id) then
+			activeKickSpell = id
+			return
+		end
+	end
+	activeKickSpell = classKicks[1] -- fallback: first listed for the class
 end
 
 ----------------------------------------------------------------
@@ -207,6 +273,24 @@ local function GetCastDurObj(unit)
 		if not d then d = UnitChannelDuration and UnitChannelDuration(unit) end -- luacheck: ignore 113
 		return d
 	end
+end
+
+-- Secret notInterruptible boolean for the unit's current cast/channel.
+-- CRITICAL: never use `and`/`or` on the result — a secret boolean throws the
+-- instant Lua tests its truthiness (that bug made uninterruptible channels show
+-- the ready-window fill).  We select the field with a PLAIN branch (castIsChannel
+-- is our own plain flag) and hand the secret value straight to Blizzard's
+-- EvaluateColorValueFromBoolean.
+local function GetNotInterruptible(unit)
+	local ni
+	pcall(function()
+		if castIsChannel[unit] then
+			ni = select(7, UnitChannelInfo(unit)) -- luacheck: ignore 113
+		else
+			ni = select(8, UnitCastingInfo(unit)) -- luacheck: ignore 113
+		end
+	end)
+	return ni
 end
 
 ----------------------------------------------------------------
@@ -341,7 +425,9 @@ local function HideTickOnCastbar(castbar)
 end
 
 -- castDur / icd are duration objects — values passed only to Blizzard C fns.
-local function UpdateTickPosition(castbar, unit, castDur, icd)
+-- ni (optional) = the secret notInterruptible bool, passed in by UpdateCastbar so
+-- it is only fetched once per update.
+local function UpdateTickPosition(castbar, unit, castDur, icd, ni)
 	local db = GetDB()
 	local ktdb = db and db.kickTick
 	local rfdb = db and db.kickReadyFill
@@ -448,13 +534,9 @@ local function UpdateTickPosition(castbar, unit, castDur, icd)
 	-- comparison of secret values is needed.
 	local visAlpha = 0
 	if C_CurveUtil and C_CurveUtil.EvaluateColorValueFromBoolean and icd.IsZero then
-		local notInterruptible
-		pcall(function()
-			notInterruptible = castIsChannel[unit] and select(7, UnitChannelInfo(unit)) -- luacheck: ignore 113
-				or select(8, UnitCastingInfo(unit)) -- luacheck: ignore 113
-		end)
+		if ni == nil then ni = GetNotInterruptible(unit) end
 		-- interruptible secret num: 0 when notInterruptible=true, 1 when false/nil
-		local interruptible = C_CurveUtil.EvaluateColorValueFromBoolean(notInterruptible, 0, 1)
+		local interruptible = C_CurveUtil.EvaluateColorValueFromBoolean(ni, 0, 1)
 		-- visAlpha: 0 when kick is ready (off CD), interruptible when kick is on CD
 		visAlpha = C_CurveUtil.EvaluateColorValueFromBoolean(icd:IsZero(), 0, interruptible)
 	end
@@ -467,8 +549,8 @@ end
 
 ----------------------------------------------------------------
 -- Core update.
--- Color: event-based plain-number comparison (works).
--- Tick: duration-object SetValue only (no Lua comparison of secret values).
+-- Colour + tick both derive from the secret interrupt-cooldown duration object
+-- via EvaluateColorValueFromBoolean / SetValue — no Lua comparison of secret values.
 ----------------------------------------------------------------
 local function UpdateCastbar(castbar, unit)
 	local db = GetDB()
@@ -487,22 +569,9 @@ local function UpdateCastbar(castbar, unit)
 		return
 	end
 
-	-- Color decision — all plain GetTime() math.
+	-- Cast must be active (plain event/timestamp tracking — no secret values).
 	local _, startSec, endSec = GetCastInfo(unit)
 	if not startSec then
-		ClearCastbarColor(castbar)
-		HideTickOnCastbar(castbar)
-		return
-	end
-
-	local kickReady = GetKickState()
-	if kickReady == nil then
-		ClearCastbarColor(castbar)
-		HideTickOnCastbar(castbar)
-		return
-	end
-
-	if kickReady then
 		ClearCastbarColor(castbar)
 		HideTickOnCastbar(castbar)
 		return
@@ -515,15 +584,51 @@ local function UpdateCastbar(castbar, unit)
 		return
 	end
 
-	SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
+	-- No tracked interrupt for this class/spec → leave the bar's colour alone.
+	if not activeKickSpell then
+		ClearCastbarColor(castbar)
+		HideTickOnCastbar(castbar)
+		return
+	end
 
-	-- Tick/fill: EvaluateColorValueFromBoolean gates alpha on the secret
-	-- notInterruptible + kick-ready booleans directly — no event state needed.
 	local icd = GetInterruptCD()
 	local castDur = GetCastDurObj(unit)
-	if icd and castDur then
-		UpdateTickPosition(castbar, unit, castDur, icd)
+	local ev = C_CurveUtil and C_CurveUtil.EvaluateColorValueFromBoolean -- luacheck: ignore 113
+
+	if icd and icd.IsZero and ev then
+		-- SECRET-SAFE colour decision.  The player's own interrupt cooldown is a
+		-- secret value in 12.x, so it cannot be compared in Lua (that is why the old
+		-- event-based path fell back to a hardcoded CD and left the bar pink after a
+		-- talent-shortened kick — e.g. Quell 40->20 — was already back up).  Instead
+		-- derive each colour channel from the SAME real cooldown object the tick/fill
+		-- use, so colour and marker always agree and track the true cooldown:
+		--   kick ready (icd:IsZero)      → base colour (bar unchanged)
+		--   on CD but not interruptible  → base colour
+		--   on CD and interruptible      → kickDown colour
+		-- Secret values only ever flow into Blizzard C fns (Evaluate…, SetStatusBarColor).
+		local ni = GetNotInterruptible(unit)
+		local zero = icd:IsZero()
+		local baseR, baseG, baseB = castbar._vtBaseR or 1, castbar._vtBaseG or 1, castbar._vtBaseB or 1
+		local pr, pg, pb = db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1
+		local r = ev(zero, baseR, ev(ni, baseR, pr))
+		local g = ev(zero, baseG, ev(ni, baseG, pg))
+		local b = ev(zero, baseB, ev(ni, baseB, pb))
+		SetCastbarColor(castbar, r, g, b)
+
+		if castDur then
+			UpdateTickPosition(castbar, unit, castDur, icd, ni)
+		else
+			HideTickOnCastbar(castbar)
+		end
 	else
+		-- Fallback (cooldown object API unavailable): best-effort plain decision
+		-- using event tracking + KICK_BASE_CD.  No tick/fill without the object.
+		local kickReady = GetKickState()
+		if kickReady == nil or kickReady then
+			ClearCastbarColor(castbar)
+		else
+			SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
+		end
 		HideTickOnCastbar(castbar)
 	end
 end
@@ -586,6 +691,16 @@ local function OnEventBody(event, unit, ...)
 		kickCooldownEndTime = 0
 		RefreshKickAbility()
 		StartTickerIfNeeded()
+	elseif
+		event == "PLAYER_ENTERING_WORLD"
+		or event == "PLAYER_SPECIALIZATION_CHANGED"
+		or event == "ACTIVE_TALENT_GROUP_CHANGED"
+		or event == "TRAIT_CONFIG_UPDATED"
+		or event == "UNIT_PET"
+	then
+		-- Spec / talent / pet changes can swap which interrupt the player has
+		-- (Balance -> Solar Beam, BM -> Counter Shot, Warlock pet swaps, etc.).
+		RefreshKickAbility()
 	elseif event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_FOCUS_CHANGED" then
 		StartTickerIfNeeded()
 	elseif event == "NAME_PLATE_UNIT_ADDED" then
@@ -655,6 +770,11 @@ VT:RegisterSubModule({
 	init = function()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_LOGIN")
+		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+		ef:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
+		pcall(ef.RegisterEvent, ef, "TRAIT_CONFIG_UPDATED")
+		ef:RegisterEvent("UNIT_PET")
 		ef:RegisterEvent("PLAYER_TARGET_CHANGED")
 		ef:RegisterEvent("PLAYER_FOCUS_CHANGED")
 		ef:RegisterEvent("NAME_PLATE_UNIT_ADDED")
@@ -874,9 +994,22 @@ VT:RegisterSubModule({
 					name = "Print State",
 					desc = "Print kick tracking state to chat.",
 					func = function()
-						local kick = activeKickSpell and tostring(activeKickSpell) or "nil"
-						local cd = kickCooldownEndTime > 0 and string.format("%.1fs", kickCooldownEndTime - GetTime()) -- luacheck: ignore 113
-							or "ready"
+						local kickName = activeKickSpell
+							and C_Spell
+							and C_Spell.GetSpellName -- luacheck: ignore 113
+							and C_Spell.GetSpellName(activeKickSpell) -- luacheck: ignore 113
+						local kick = activeKickSpell and (tostring(activeKickSpell) .. (kickName and (" (" .. kickName .. ")") or "")) or "nil"
+						local realRem = ReadRealKickRemaining()
+						local ready, rem = GetKickState()
+						local cd
+						if ready == nil then
+							cd = "n/a"
+						elseif ready then
+							cd = "ready"
+						else
+							cd = string.format("%.1fs", rem or 0)
+						end
+						cd = cd .. (realRem ~= nil and " [live]" or " [fallback]")
 						local ticker = castColorTicker and "running" or "stopped"
 						local cb = GetCastbarForUnit("target")
 						local tCast = castActive["target"] and string.format("%.1fs rem", (castEndSec["target"] or 0) - GetTime()) -- luacheck: ignore 113
