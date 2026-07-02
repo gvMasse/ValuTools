@@ -8,6 +8,7 @@ P.ValuTools.addonTweaks = {
 	immersionFix = true,
 	waypointUITooltipFix = true,
 	trueStatValuesFix = true,
+	windToolsFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -110,39 +111,34 @@ local function SetupWaypointUIFix()
 end
 
 ----------------------------------------------------------------
--- TrueStatValues: three 12.x tooltip fixes.
---   1. GetFrameLevel() can return a secret value; TSV does arithmetic on it
---      and throws. Override it on GameTooltip to pcall + fall back to a constant.
---   2. A leading color escape (10 bytes) pushes the stat-label match past the
+-- TrueStatValues: two 12.x tooltip fixes.
+--   1. A leading color escape (10 bytes) pushes the stat-label match past the
 --      hard-coded position<=11 guard, so no stats show. Strip escapes, drop guard.
---   3. tooltip:GetItem() can return a secret link; string.find on it throws.
---      Wrap OnTooltip in pcall.
+--   2. tooltip:GetItem() can return a secret link (and tooltip:GetFrameLevel()
+--      can return a secret number that TSV_ShowProgressBar does arithmetic on).
+--      Both throw. Wrap OnTooltip in pcall so the whole stat/progress-bar path
+--      fails soft: the True/Lost Rating lines are added before any throw, only
+--      the visual progress bar is skipped when the frame level is secret.
+--
+-- NB: we deliberately do NOT override GameTooltip.GetFrameLevel to launder the
+-- secret frame level. Replacing a secure C method with a Lua closure makes every
+-- caller — including Blizzard's own secure widget-layout code (GameTooltip_Clear-
+-- WidgetSet -> UpdateWidgetLayout -> LayoutFrame) — receive a ValuTools-tainted
+-- number, which then throws "compare a secret number value (tainted by
+-- ElvUI_ValuTools)" whenever a tooltip with a widget set is hidden (e.g. HandyNotes
+-- map pins). The OnTooltip pcall below already prevents TSV's own throw, so the
+-- override was pure taint for no benefit.
 ----------------------------------------------------------------
 local function ApplyTrueStatValuesFix()
 	if not IsEnabled("trueStatValuesFix") then return end
 	if not C_AddOns.IsAddOnLoaded("TrueStatValues") then return end
 
-	-- Bug 1: patch GameTooltip.GetFrameLevel to never return a secret value.
-	-- Setting a method directly on a Frame userdata creates a per-instance
-	-- override; other frames and other callers are unaffected.
-	if GameTooltip and not GameTooltip._vtTSVFrameLevelFixed then
-		local origGetFL = GameTooltip.GetFrameLevel
-		if origGetFL then
-			GameTooltip._vtTSVFrameLevelFixed = true
-			GameTooltip.GetFrameLevel = function(self)
-				local ok, lvl = pcall(origGetFL, self)
-				if ok and lvl ~= nil and not issecretvalue(lvl) then return lvl end
-				return 5
-			end
-		end
-	end
-
-	-- Bugs 2+3: patch the tsv AceAddon object methods.
+	-- Both fixes patch the tsv AceAddon object methods.
 	local AceAddon = LibStub and LibStub("AceAddon-3.0", true)
 	local tsv = AceAddon and AceAddon:GetAddon("TrueStatValues", true)
 	if not tsv then return end
 
-	-- Bug 2: strip color escapes before searching so the label still matches,
+	-- Bug 1: strip color escapes before searching so the label still matches,
 	-- and remove the fragile s<=11 position guard.
 	if tsv.HandleLabel and not tsv._vtHandleLabelFixed then
 		tsv._vtHandleLabelFixed = true
@@ -156,8 +152,9 @@ local function ApplyTrueStatValuesFix()
 		end
 	end
 
-	-- Bug 3: wrap OnTooltip in pcall to suppress secret-link errors in the
-	-- item tooltip path without affecting the stat tooltip path's output.
+	-- Bug 2: wrap OnTooltip in pcall to suppress secret-link errors in the item
+	-- tooltip path AND the secret frame-level arithmetic in the progress-bar path,
+	-- without affecting the stat tooltip path's already-added output lines.
 	if tsv.OnTooltip and not tsv._vtOnTooltipFixed then
 		tsv._vtOnTooltipFixed = true
 		local orig = tsv.OnTooltip
@@ -167,9 +164,9 @@ end
 
 local function SetupTrueStatValuesFix()
 	if not IsEnabled("trueStatValuesFix") then return end
-	-- Bug 1 can be applied immediately (patches GameTooltip, no TSV dependency).
-	-- Bugs 2+3 need TSV's AceAddon object, which exists after PLAYER_ENTERING_WORLD.
-	ApplyTrueStatValuesFix() -- catches the case where TSV is already loaded at init time
+	-- Both fixes need TSV's AceAddon object, which usually exists only after
+	-- PLAYER_ENTERING_WORLD; try once now in case TSV is already loaded at init time.
+	ApplyTrueStatValuesFix()
 
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -180,6 +177,116 @@ local function SetupTrueStatValuesFix()
 end
 
 ----------------------------------------------------------------
+-- WindTools (ElvUI_WindTools): two 12.x fixes, patched from the outside so we
+-- never edit WindTools' own files (which get overwritten on update).
+--   1. Keystone tooltip: KeystoneInfo:UnitData() -> LibOpenRaid -> GetUnitName()
+--      on an inspected party/raid unit. In 12.x the unit's realm is a secret
+--      string, and Blizzard's GetUnitName does `server ~= ""` on it and throws.
+--      Wrap UnitData in pcall: on throw it returns nil, so the keystone line is
+--      just skipped for that unit instead of spamming errors.
+--   2. MoveFrames: Frame_StartMoving() calls moveTarget:StartMoving() on the
+--      PROTECTED PlayerSpellsFrame -> ADDON_ACTION_BLOCKED. That block is a
+--      security event, not a catchable Lua error, so it must be PREVENTED, not
+--      pcall'd. WindTools only skips protected frames while in combat and checks
+--      the wrong frame (the drag surface, not the move target); we skip whenever
+--      the move target itself is protected, closing the out-of-combat gap.
+--
+-- Reachability: WindTools publishes _G.WindTools = { W, ... } (W is its AceAddon),
+-- so W:GetModule(name, true) gives us KeystoneInfo / MoveFrames. Method swaps take
+-- effect because WindTools calls these by name (SecureHookScript / direct method
+-- calls resolve self[method] at call time).
+----------------------------------------------------------------
+local function GetWindToolsAddon()
+	local wt = _G.WindTools
+	local W = wt and wt[1]
+	if W and type(W.GetModule) == "function" then return W end
+	return nil
+end
+
+local function ApplyWindToolsFix()
+	if not IsEnabled("windToolsFix") then return true end
+	if not C_AddOns.IsAddOnLoaded("ElvUI_WindTools") then return true end -- nothing to patch
+	local W = GetWindToolsAddon()
+	if not W then return false end
+
+	local done = true
+
+	-- Fix 1: guard KeystoneInfo:UnitData against the secret-server GetUnitName throw.
+	local KI = W:GetModule("KeystoneInfo", true)
+	if KI then
+		if not KI._vtUnitDataGuarded and type(KI.UnitData) == "function" then
+			KI._vtUnitDataGuarded = true
+			local origUnitData = KI.UnitData
+			KI.UnitData = function(self, unit)
+				if not IsEnabled("windToolsFix") then return origUnitData(self, unit) end
+				local ok, data = pcall(origUnitData, self, unit)
+				if ok then return data end
+				return nil
+			end
+		end
+	else
+		done = false
+	end
+
+	-- Fix 2: stop MoveFrames from StartMoving a protected move target.
+	local MF = W:GetModule("MoveFrames", true)
+	if MF then
+		if not MF._vtStartMovingGuarded and type(MF.Frame_StartMoving) == "function" then
+			MF._vtStartMovingGuarded = true
+			local origStart = MF.Frame_StartMoving
+			MF.Frame_StartMoving = function(self, this, button)
+				if IsEnabled("windToolsFix") then
+					-- GetMoveTarget is WindTools' own public getter (moveTargets[this]).
+					local mt = type(self.GetMoveTarget) == "function" and self:GetMoveTarget(this)
+					if mt then
+						local okp, prot = pcall(mt.IsProtected, mt)
+						if okp and prot then return end -- protected: StartMoving would be blocked
+					end
+				end
+				return origStart(self, this, button)
+			end
+		end
+	else
+		done = false
+	end
+
+	-- Fix 3: ChatText:INITIAL_CLUBS_LOADED iterates C_Club.GetClubMembers(), which
+	-- returns a secret table in 12.x, so ipairs() throws "table expected, got secret".
+	-- Wrap in pcall so the guild class-colour cache just stays empty instead of
+	-- erroring on login.  origClubs throws before it can UnregisterEvent itself, so
+	-- on failure we unregister to stop it re-firing (and re-erroring) each broadcast.
+	local CT = W:GetModule("ChatText", true)
+	if CT then
+		if not CT._vtClubsGuarded and type(CT.INITIAL_CLUBS_LOADED) == "function" then
+			CT._vtClubsGuarded = true
+			local origClubs = CT.INITIAL_CLUBS_LOADED
+			CT.INITIAL_CLUBS_LOADED = function(self, ...)
+				if not IsEnabled("windToolsFix") then return origClubs(self, ...) end
+				local ok = pcall(origClubs, self, ...)
+				if not ok then pcall(self.UnregisterEvent, self, "INITIAL_CLUBS_LOADED") end
+			end
+		end
+	else
+		done = false
+	end
+
+	return done
+end
+
+local function SetupWindToolsFix()
+	if not IsEnabled("windToolsFix") then return end
+	-- WindTools' modules may not exist at our init; try now, then retry after
+	-- PLAYER_ENTERING_WORLD (and once more shortly after) until both land.
+	if ApplyWindToolsFix() then return end
+	local ef = CreateFrame("Frame")
+	ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+	ef:SetScript("OnEvent", function(f)
+		if ApplyWindToolsFix() then f:UnregisterEvent("PLAYER_ENTERING_WORLD") end
+	end)
+	C_Timer.After(3, ApplyWindToolsFix)
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -187,6 +294,7 @@ VT:RegisterSubModule({
 		SetupImmersionFix()
 		SetupWaypointUIFix()
 		SetupTrueStatValuesFix()
+		SetupWindToolsFix()
 	end,
 
 	options = function(args)
@@ -245,10 +353,10 @@ VT:RegisterSubModule({
 				trueStatValuesDesc = {
 					order = 31,
 					type = "description",
-					name = "Fixes three WoW 12.x compatibility bugs in TrueStatValues:\n"
-						.. "  \u{2022} GetFrameLevel() arithmetic throws on secret frame levels — progress bar fails to render.\n"
+					name = "Fixes WoW 12.x compatibility bugs in TrueStatValues:\n"
 						.. "  \u{2022} Color-code prefixes break the stat-label position check — TSV silently shows nothing.\n"
-						.. "  \u{2022} tooltip:GetItem() can return a secret link — string.find on it throws for item tooltips.\n",
+						.. "  \u{2022} Secret item links / frame levels throw — the tooltip callback is pcall-wrapped so the\n"
+						.. "     True/Lost Rating lines still show (progress bar skipped only when the frame level is secret).\n",
 				},
 				trueStatValuesFix = {
 					order = 32,
@@ -258,6 +366,30 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.addonTweaks.trueStatValuesFix = v
 						if v then ApplyTrueStatValuesFix() end
+					end,
+				},
+
+				-- ── WindTools ──────────────────────────────────────────
+				windToolsHeader = { order = 40, type = "header", name = "WindTools" },
+				windToolsDesc = {
+					order = 41,
+					type = "description",
+					name = "Fixes WoW 12.x compatibility bugs in ElvUI_WindTools:\n"
+						.. "  \u{2022} Keystone tooltip throws on inspected units whose realm is a secret string "
+						.. "(GetUnitName) — the keystone line is skipped for that unit instead of erroring.\n"
+						.. "  \u{2022} Dragging the protected PlayerSpellsFrame triggers ADDON_ACTION_BLOCKED — "
+						.. "WindTools no longer tries to move protected frames.\n"
+						.. "  \u{2022} Chat guild class-colours throw on login (C_Club member IDs are a secret table) — "
+						.. "the cache is skipped instead of erroring.\n",
+				},
+				windToolsFix = {
+					order = 42,
+					type = "toggle",
+					name = "Fix WindTools",
+					get = function() return E.db.ValuTools.addonTweaks.windToolsFix end,
+					set = function(_, v)
+						E.db.ValuTools.addonTweaks.windToolsFix = v
+						if v then ApplyWindToolsFix() end
 					end,
 				},
 			},
