@@ -27,7 +27,6 @@ end
 P.ValuTools.soundAlerts = {
 	readyCheck = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	queuePop = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
-	lowHP = { enable = false, threshold = 30, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	suppressRaidWarningSound = false,
 	bloodlust = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master" },
 	timerBar = {
@@ -276,16 +275,33 @@ local BLOODLUST_IDS = {
 	80353, -- Time Warp (Mage)
 	90355, -- Ancient Hysteria (Hunter Spirit Beast pet)
 	264667, -- Primal Rage (Hunter Ferocity pet)
-	178207, -- Drums of Fury (Leatherworking)
 	390386, -- Fury of the Aspects (Evoker)
+	-- Leatherworking drums (all rank variants)
+	146555, -- Drums of Rage
+	178207, -- Drums of Fury
+	230935, -- Drums of the Mountain
+	256740, -- Drums of the Maelstrom
+	292686, -- Mallet of Thunderous Skins
+	309658, -- Drums of Deathly Ferocity
+	381301, -- Feral Hide Drums
 }
 
 local bloodlustWasActive = false
 
+-- Player self-buff lookup. GetPlayerAuraBySpellID is the canonical player API
+-- (used by BigWigs/DBM/ElvUI) and, unlike GetAuraDataBySpellID, is NOT restricted
+-- in combat — which is exactly when Bloodlust is active, so the old call always
+-- returned nil mid-fight and the alert never fired.
+local function GetPlayerBuff(spellID)
+	if not C_UnitAuras then return nil end
+	if C_UnitAuras.GetPlayerAuraBySpellID then return C_UnitAuras.GetPlayerAuraBySpellID(spellID) end
+	if C_UnitAuras.GetUnitAuraBySpellID then return C_UnitAuras.GetUnitAuraBySpellID("player", spellID, "HELPFUL") end
+	return nil
+end
+
 local function IsBloodlustActive()
-	if not C_UnitAuras or not C_UnitAuras.GetAuraDataBySpellID then return false end
 	for _, id in ipairs(BLOODLUST_IDS) do
-		if C_UnitAuras.GetAuraDataBySpellID("player", id, "HELPFUL") then return true end
+		if GetPlayerBuff(id) then return true end
 	end
 	return false
 end
@@ -311,66 +327,6 @@ local function SetupBloodlustAlert()
 end
 
 ----------------------------------------------------------------
--- Low HP alert
--- Uses RegisterAttributeDriver with [healthpercent<X] — Blizzard's own macro condition
--- engine, runs in secure context, no secret-value arithmetic in addon code at all.
--- OnAttributeChanged fires in normal addon context when the state transitions.
-----------------------------------------------------------------
-local lastLowHPTime = 0
-local LOW_HP_COOLDOWN = 5
-local lowHPTriggeredCount = 0
-local lowHPSecureFrame -- event frame set in SetupLowHPAlert
-local lowHPWasLow = false
-
--- Kept for API compat (called by the threshold slider); threshold is now read dynamically.
-local function LowHPApplyDriver(_threshold) end -- luacheck: ignore 212
-
-local function SetupLowHPAlert()
-	-- [healthpercent<X] is not a valid RegisterAttributeDriver condition in WoW 12.x.
-	-- Use UNIT_HEALTH_FREQUENT instead. Our init path never calls SetScript on protected
-	-- Blizzard frames, so the execution context is clean and UnitHealth returns plain numbers.
-	lowHPSecureFrame = CreateFrame("Frame")
-	lowHPSecureFrame:RegisterEvent("UNIT_HEALTH")
-	lowHPSecureFrame:SetScript("OnEvent", function(_, _, unit)
-		if unit ~= "player" then return end
-		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-		if not db or not db.lowHP or not db.lowHP.enable then
-			lowHPWasLow = false
-			return
-		end
-		local hp = UnitHealth("player") -- luacheck: ignore 113
-		local maxHp = UnitHealthMax("player") -- luacheck: ignore 113
-		local threshold = db.lowHP.threshold or 30
-		local isLow
-		local ok = pcall(function() isLow = maxHp and maxHp > 0 and (hp / maxHp * 100) < threshold end)
-		if not ok then return end
-		if isLow and not lowHPWasLow then
-			local now = GetTime() -- luacheck: ignore 113
-			if now - lastLowHPTime >= LOW_HP_COOLDOWN then
-				lastLowHPTime = now
-				lowHPTriggeredCount = lowHPTriggeredCount + 1
-				PlaySoundID(GetSoundForAlert("lowHP"), db.lowHP.channel or "Master")
-			end
-		end
-		lowHPWasLow = isLow or false
-	end)
-
-	-- Reset transition state on combat exit so alert re-fires next combat if still low.
-	local resetF = CreateFrame("Frame")
-	resetF:RegisterEvent("PLAYER_REGEN_ENABLED")
-	resetF:SetScript("OnEvent", function() lowHPWasLow = false end)
-end
-
-function VT.GetLowHPSoundPath() return GetSoundForAlert("lowHP") end
-function VT.GetLowHPState() return lowHPTriggeredCount end
-
--- Force-play low HP sound (bypasses enable/threshold — for testing).
-function VT.ForceLowHPSound()
-	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-	PlaySoundID(GetSoundForAlert("lowHP"), (db and db.lowHP and db.lowHP.channel) or "Master")
-end
-
-----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -389,7 +345,6 @@ VT:RegisterSubModule({
 			self:UnregisterAllEvents()
 			ApplyRaidMuteFromDB()
 		end)
-		SetupLowHPAlert()
 		SetupBloodlustAlert()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("READY_CHECK")
@@ -568,50 +523,7 @@ VT:RegisterSubModule({
 				readyCheck = MakeAlertGroup("readyCheck", 2, "Ready Check", "ready checks"),
 				queuePop = MakeAlertGroup("queuePop", 3, "Queue Pop", "dungeon, raid, and PvP queue pops"),
 
-				-- Low HP
-				lowHPHeader = { order = 4, type = "header", name = "Low Health Warning" },
-				lowHP = (function()
-					local g = MakeAlertGroup("lowHP", 4.5, "Low Health", "low health warnings")
-					g.args.threshold = {
-						order = 1.5,
-						type = "range",
-						name = "Threshold (%)",
-						desc = "Play the alert when your HP falls below this percentage.",
-						min = 5,
-						max = 90,
-						step = 1,
-						disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
-						get = function() return E.db.ValuTools.soundAlerts.lowHP.threshold or 30 end,
-						set = function(_, v)
-							E.db.ValuTools.soundAlerts.lowHP.threshold = v
-							LowHPApplyDriver(v)
-						end,
-					}
-					g.args.forceTest = {
-						order = 4.5,
-						type = "execute",
-						name = "Test Sound",
-						desc = "Play the low-health sound immediately regardless of HP level.",
-						disabled = function() return not E.db.ValuTools.soundAlerts.lowHP.enable end,
-						func = function()
-							local db2 = E.db.ValuTools and E.db.ValuTools.soundAlerts
-							if db2 and db2.lowHP then
-								E:Print(
-									string.format(
-										"VT LowHP: preset=%s fired=%d driver=%s",
-										tostring(db2.lowHP.soundPreset or "?"),
-										lowHPTriggeredCount,
-										lowHPSecureFrame and "ok" or "missing"
-									)
-								)
-							end
-							VT.ForceLowHPSound()
-						end,
-					}
-					return g
-				end)(),
-
-				-- ── Timer bar ──────────────────────────────────────────────
+				-- ── Raid Warnings ──────────────────────────────────────────
 				raidWarningHeader = { order = 5, type = "header", name = "Raid Warnings" },
 				suppressRaidWarningSound = {
 					order = 6,
