@@ -49,6 +49,7 @@ local suppressHook = {} -- [unit] = true while we call SetPoint ourselves
 local portraitHooked = {} -- [unit] = true once hooks are installed (per session)
 local portraitAttached = {} -- [unit] = true while Portrait3D lives in our anchor
 local savedPortraitDB = {} -- [unit] = { enable = <original> } saved before we mutate ElvUI DB
+local pendingUFUpdate = {} -- [unit] = true when CreateAndUpdateUF was deferred out of combat
 
 local MoverInfo = {
 	player = { key = "VTPlayerPortraitMover", label = "ValuTools: Player Portrait" },
@@ -159,8 +160,21 @@ local function AttachElvUIPortrait(unit)
 	-- Trigger ElvUI to recalculate bar widths (PORTRAIT_WIDTH = 0).
 	-- Configure_Portrait will run with USE_PORTRAIT = true, so the element is
 	-- enabled and portrait:SetPoint is called — our hook repositions to anchor.
+	--
+	-- CreateAndUpdateUF re-runs the full frame build, which performs PROTECTED
+	-- secure state-driver (SecureStateDriverManager:SetAttribute via oUF SetEnabled)
+	-- and SetSize calls.  Fired from our insecure execution during combat (e.g. a
+	-- /reload mid-fight, or first-targeting an enemy in combat) those are blocked
+	-- with ADDON_ACTION_BLOCKED — and pcall does NOT catch an action block.  So run
+	-- it only out of combat; if we're in combat, defer to PLAYER_REGEN_ENABLED.
 	local UF = E:GetModule("UnitFrames")
-	if UF then pcall(UF.CreateAndUpdateUF, UF, unit) end
+	if UF then
+		if InCombatLockdown() then
+			pendingUFUpdate[unit] = true
+		else
+			pcall(UF.CreateAndUpdateUF, UF, unit)
+		end
+	end
 
 	-- Reparent Portrait3D into our anchor.
 	portrait:SetParent(anchor)
@@ -434,6 +448,19 @@ VT:RegisterSubModule({
 
 		-- Defer one frame so ElvUI unit frames are fully initialised.
 		C_Timer.After(0, function() UpdateAll() end)
+
+		-- Flush any CreateAndUpdateUF calls that were deferred because we were in
+		-- combat (see AttachElvUIPortrait).  Forcing a full re-attach re-runs the
+		-- now-safe protected build and re-applies our reparent/positioning.
+		local combatFrame = CreateFrame("Frame")
+		combatFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+		combatFrame:SetScript("OnEvent", function()
+			for unit in pairs(pendingUFUpdate) do
+				pendingUFUpdate[unit] = nil
+				portraitAttached[unit] = nil -- force full re-attach so the deferred update runs
+				Update(unit)
+			end
+		end)
 
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_TARGET_CHANGED")
