@@ -18,15 +18,14 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Cooldown Manager** | Square icons, centered rows, custom text positioning, and Tracked Bar skinning for Blizzard's Cooldown Manager |
 | **Ability Timeline** | ElvUI-styled encounter ability timeline; includes a pull-countdown overlay for manual pull timers, M+ key starts, and arena/scenario built-in countdowns |
 | **Cast Colors** | Colors enemy cast bars based on your interrupt cooldown state; shows a tick mark on the bar where your kick comes off cooldown |
-| **Sound Alerts** | Custom sounds for ready checks, queue pops, low health warnings, and Bloodlust/Heroism; suppress raid warning audio; configurable timer bar overlay |
+| **Sound Alerts** | Custom sounds for ready checks, queue pops, and Bloodlust/Heroism; suppress raid warning audio; configurable timer bar overlay |
 | **Floating Combat Text** | Override `WorldTextScale_v2` and `WorldTextScreenY_v2` to control floating combat text size and vertical position |
 | **Buff Reminders** | Icon reminders for missing raid buffs and personal consumables with per-spec filtering and combat gating |
 | **Friendly Nameplates** | Name-only nameplates for friendly players and NPCs; configurable font, class colors, and instance context |
 | **Private Auras** | Reposition private aura icons to a freely placed ElvUI mover with configurable size, direction, and display options; supports player and tank sections |
-| **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; reanchor unit frame info panel; dim non-targeted enemy nameplates |
+| **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; reanchor unit frame info panel; dim non-targeted enemy nameplates; block the loot roll window from auto-opening (open it manually with `/vtloot` or a chat `[Loot]` link) |
 | **Boss Mod Tweaks** | Hide the BigWigs "Who Has a Key?" frame; suppress BigWigs message overlays; hide BigWigs dungeon-name labels in the Mythic+ weekly panel |
 | **Auto Logger** | Automatically start combat logging at the beginning of a raid pull timer or M+ countdown and stop when the encounter or run ends |
-| **Loot Roll History Hider** | Auto-close the loot roll history frame that appears after boss fights |
 
 ---
 
