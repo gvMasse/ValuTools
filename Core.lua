@@ -837,38 +837,6 @@ SlashCmdList["VTCDM2"] = function()
 end
 
 ----------------------------------------------------------------
--- Debug: Low HP sound
-----------------------------------------------------------------
-SLASH_VTLHP1 = "/vtlhp" -- luacheck: ignore 111
-SlashCmdList["VTLHP"] = function()
-	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-	local lhp = db and db.lowHP
-	print("=== VT LowHP Debug ===")
-	print("  enable=" .. tostring(lhp and lhp.enable))
-	print("  threshold=" .. tostring(lhp and lhp.threshold))
-	print("  soundPreset=" .. tostring(lhp and lhp.soundPreset))
-	print("  soundMedia=" .. tostring(lhp and lhp.soundMedia))
-	print("  channel=" .. tostring(lhp and lhp.channel))
-	if lhp and lhp.soundPreset == "media" and (not lhp.soundMedia or lhp.soundMedia == "") then
-		print("  !! soundPreset=media but no media file selected — pick a sound in the options or change preset")
-	end
-	local hp = UnitHealth("player")
-	local maxHp = UnitHealthMax("player")
-	local pctOk, pct = pcall(function() return hp / maxHp * 100 end)
-	local pctStr = pctOk and string.format("%.1f%%", pct) or "tainted"
-	print("  current HP: " .. tostring(hp) .. "/" .. tostring(maxHp) .. " (" .. pctStr .. ")")
-	if VT.GetLowHPSoundPath then print("  resolved path=" .. tostring(VT.GetLowHPSoundPath())) end
-	if VT.GetLowHPState then
-		local prevLow, ticks, triggered = VT.GetLowHPState()
-		print("  prevIsLow=" .. tostring(prevLow) .. "  events=" .. tostring(ticks) .. "  triggered=" .. tostring(triggered))
-	end
-	if lhp then
-		print("  >> forcing sound now")
-		if VT.ForceLowHPSound then VT.ForceLowHPSound() end
-	end
-end
-
-----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------
 function VT:InsertOptions()
