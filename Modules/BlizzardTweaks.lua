@@ -12,6 +12,8 @@ P.ValuTools.blizzardTweaks = {
 	infoPanelAbove = false,
 	nameplateNTEnable = false,
 	nameplateNTAlpha = 0.6,
+	focusTexEnable = false,
+	focusTexture = "", -- LSM statusbar key; empty = default to the texture named "Focus"
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
@@ -208,18 +210,45 @@ VT:RegisterSubModule({
 		-- ── ElvUI NP:NamePlateCallBack unit-token guard ──────────────
 		-- In 12.x C_NamePlate.GetNamePlateForUnit throws (instead of returning nil)
 		-- for boss<n>/party<n>/raid<n>/partypet<n> tokens.  ElvUI registers
-		-- UNIT_FACTION broadly and calls that API before its own nil-guard runs.
-		-- Deferred so this can't abort the rest of init if it fails.
-		C_Timer.After(0, function() -- luacheck: ignore 113
+		-- UNIT_FACTION broadly (NP:RegisterEvent('UNIT_FACTION','NamePlateCallBack'))
+		-- and calls that API before its own `if not plate` nil-guard can catch it.
+		--
+		-- ElvUI registers by METHOD NAME, and CallbackHandler resolves self[method]
+		-- at fire time, so swapping NP.NamePlateCallBack takes effect even though we
+		-- wrap it after ElvUI's RegisterEvent — BUT only once the (newer Game/Shared)
+		-- NamePlates module actually exists.  A single C_Timer.After(0) can fire
+		-- before that module is registered, silently no-opping the guard (this was
+		-- the cause of the party<n> GetNamePlateForUnit errors).  So install
+		-- idempotently and retry until it lands.
+		local function InstallNameplateTokenGuard()
 			local ok, NP = pcall(E.GetModule, E, "NamePlates", true) -- luacheck: ignore 113
-			if not ok or not NP then return end
-			if type(NP.NamePlateCallBack) ~= "function" then return end
+			if not ok or not NP then return false end
+			if NP._vtTokenGuarded then return true end
+			if type(NP.NamePlateCallBack) ~= "function" then return false end
 			local orig = NP.NamePlateCallBack
+			NP._vtTokenGuarded = true
 			NP.NamePlateCallBack = function(self, event, unit, ...)
-				if unit and not unit:find("^nameplate") then return end
+				-- Only real "nameplateN" units are valid for GetNamePlateForUnit;
+				-- party/raid/boss/target/etc. tokens throw in 12.x.  unit can also be
+				-- nil on some refreshes, or (defensively) a secret string we must not
+				-- pattern-match — skip all of those before ElvUI touches the API.
+				if unit ~= nil and (issecretvalue(unit) or not unit:find("^nameplate")) then return end
 				return orig(self, event, unit, ...)
 			end
-		end)
+			return true
+		end
+
+		if not InstallNameplateTokenGuard() then
+			-- Module not ready yet: retry a couple of frames later, and once more on
+			-- PLAYER_ENTERING_WORLD, by when the NamePlates module is guaranteed to exist.
+			C_Timer.After(0, InstallNameplateTokenGuard) -- luacheck: ignore 113
+			C_Timer.After(2, InstallNameplateTokenGuard) -- luacheck: ignore 113
+			local npGuardFrame = CreateFrame("Frame")
+			npGuardFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+			npGuardFrame:SetScript("OnEvent", function(gf)
+				if InstallNameplateTokenGuard() then gf:UnregisterEvent("PLAYER_ENTERING_WORLD") end
+			end)
+		end
 
 		-- ── Boss Banner ──────────────────────────────────────────────
 		for _, name in ipairs(BOSS_BANNER_FRAMES) do
@@ -507,6 +536,87 @@ VT:RegisterSubModule({
 			end
 		end
 
+		-- ── Focus Nameplate Custom Texture ───────────────────────────
+		-- Give the focus unit's nameplate health bar a chosen LSM statusbar
+		-- texture so it stands out. Cosmetic only — a status-bar texture never
+		-- reads the (secret) health value, so no taint. Re-applied on focus/plate
+		-- changes; the previously styled plate is restored so a recycled plate
+		-- never keeps the texture on a later unit.
+		do
+			local LSM = E.Libs and E.Libs.LSM
+			local styledUF -- the unitFrame we last applied the focus texture to
+
+			-- ElvUI's normal nameplate statusbar texture (restored on unstyle).
+			local function GetElvNPTexture()
+				local ok, NP = pcall(E.GetModule, E, "NamePlates", true)
+				if ok and NP and NP.db and NP.db.statusbar and LSM then
+					local p = LSM:Fetch("statusbar", NP.db.statusbar)
+					if p then return p end
+				end
+				return E.media.normTex
+			end
+
+			-- The "Focus" texture is registered with color codes in its LSM key,
+			-- so match on the plain (stripped) name to find the default key.
+			local function ResolveDefaultFocusTexKey()
+				if not LSM then return "" end
+				for key in pairs(LSM:HashTable("statusbar")) do
+					local plain = key:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+					if plain == "Focus" then return key end
+				end
+				return ""
+			end
+			VT._ResolveDefaultFocusTexKey = ResolveDefaultFocusTexKey
+
+			local function GetFocusTexturePath()
+				if not LSM then return nil end
+				local db = GetDB()
+				local key = db and db.focusTexture
+				if not key or key == "" then key = ResolveDefaultFocusTexKey() end
+				if not key or key == "" then return nil end
+				return LSM:Fetch("statusbar", key)
+			end
+
+			local function SetUFTexture(uf, path)
+				if uf and uf.Health and path then pcall(uf.Health.SetStatusBarTexture, uf.Health, path) end
+			end
+
+			local function GetFocusUF()
+				if not UnitExists("focus") then return nil end
+				local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, "focus") -- luacheck: ignore 113
+				if ok and plate and plate.unitFrame and plate.unitFrame.Health then return plate.unitFrame end
+				return nil
+			end
+
+			local function ApplyFocusTexture()
+				local db = GetDB()
+				local newUF
+				if db and db.focusTexEnable then newUF = GetFocusUF() end
+				-- Restore the previously styled plate when it is no longer the focus.
+				if styledUF and styledUF ~= newUF then
+					SetUFTexture(styledUF, GetElvNPTexture())
+					styledUF = nil
+				end
+				if newUF then
+					SetUFTexture(newUF, GetFocusTexturePath())
+					styledUF = newUF
+				end
+			end
+			VT._ApplyFocusTexture = ApplyFocusTexture
+
+			local focusEv = CreateFrame("Frame")
+			focusEv:RegisterEvent("PLAYER_FOCUS_CHANGED")
+			focusEv:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+			focusEv:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+			focusEv:RegisterEvent("PLAYER_ENTERING_WORLD")
+			focusEv:SetScript("OnEvent", function()
+				-- All cases funnel through ApplyFocusTexture: it finds the current
+				-- focus plate, styles it, and restores any stale one. On UNIT_REMOVED
+				-- it fires before the plate is recycled, so the restore is timely.
+				ApplyFocusTexture()
+			end)
+		end
+
 		-- ── M+ End-of-Run Banner ────────────────────────────────────
 		-- Frame appears asynchronously after CHALLENGE_MODE_COMPLETED, so retry
 		-- at 0.5 s and 1.0 s in case it shows slightly after the event fires.
@@ -641,6 +751,45 @@ VT:RegisterSubModule({
 				},
 
 				-- ── Nameplate Non-Target Alpha ───────────────────────────
+				-- ── Focus Nameplate Texture (rendered after Enemy Nameplates via order) ──
+				focusTexHeader = { order = 70, type = "header", name = "Focus Nameplate" },
+				focusTexDesc = {
+					order = 71,
+					type = "description",
+					name = "Give the focus target's nameplate health bar a custom texture so it stands out.\n",
+				},
+				focusTexEnable = {
+					order = 72,
+					type = "toggle",
+					name = "Custom Focus Texture",
+					desc = "Apply a chosen status bar texture to the focus unit's nameplate health bar.",
+					get = function() return E.db.ValuTools.blizzardTweaks.focusTexEnable end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.focusTexEnable = v
+						pcall(VT._ApplyFocusTexture)
+					end,
+				},
+				focusTexture = {
+					order = 73,
+					type = "select",
+					name = "Focus Texture",
+					desc = 'Status bar texture for the focus nameplate. Defaults to the texture named "Focus".',
+					dialogControl = "LSM30_Statusbar",
+					disabled = function() return not E.db.ValuTools.blizzardTweaks.focusTexEnable end,
+					values = function()
+						local LSM = E.Libs and E.Libs.LSM
+						return LSM and LSM:HashTable("statusbar") or {}
+					end,
+					get = function()
+						local v = E.db.ValuTools.blizzardTweaks.focusTexture
+						if v and v ~= "" then return v end
+						return (VT._ResolveDefaultFocusTexKey and VT._ResolveDefaultFocusTexKey()) or ""
+					end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.focusTexture = v
+						pcall(VT._ApplyFocusTexture)
+					end,
+				},
 				npHeader = { order = 60, type = "header", name = "Enemy Nameplates" },
 				npDesc = {
 					order = 61,
