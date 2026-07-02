@@ -11,7 +11,9 @@ local GetRuneCooldown = GetRuneCooldown
 local GetShapeshiftForm = GetShapeshiftForm
 local GetSpecialization = GetSpecialization
 local GetTime = GetTime
+local GetPowerRegenForPowerType = GetPowerRegenForPowerType
 local max = math.max
+local min = math.min
 local ipairs = ipairs
 
 -- Maelstrom Weapon (Enhancement Shaman aura stack)
@@ -56,11 +58,32 @@ local ResourceDefs = {
 		isStagger = true,
 		colorStyle = "stagger",
 	},
-	{ key = "CHI", count = 5, label = "Monk: Chi", colorStyle = "standard" },
+	{
+		key = "CHI",
+		count = 6,
+		label = "Monk: Chi",
+		colorStyle = "standard",
+		perMaxConfig = true,
+		perMaxHi = 6,
+		perMaxLabel = "Max Chi",
+		perMaxNoun = "chi",
+	},
 	{ key = "HOLYPOWER", count = 5, label = "Paladin: Holy Power", colorStyle = "standard" },
 	{ key = "SOULSHARDS", count = 5, label = "Warlock: Soul Shards", colorStyle = "standard" },
 	{ key = "ARCANECHARGES", count = 4, label = "Mage: Arcane Charges", colorStyle = "standard" },
-	{ key = "ESSENCE", count = 6, label = "Evoker: Essence", colorStyle = "binary", colorMinLabel = "Recharging", colorMaxLabel = "Full" },
+	{
+		key = "ESSENCE",
+		count = 6,
+		label = "Evoker: Essence",
+		colorStyle = "binary",
+		colorMinLabel = "Recharging",
+		colorMaxLabel = "Full",
+		isEssence = true,
+		perMaxConfig = true,
+		perMaxHi = 6,
+		perMaxLabel = "Max Essence",
+		perMaxNoun = "essence",
+	},
 	{ key = "COMBOPOINTS_ROGUE", count = 8, label = "Rogue: Combo Points", colorStyle = "standard", perMaxConfig = true },
 	{ key = "COMBOPOINTS_DRUID", count = 8, label = "Druid: Combo Points", colorStyle = "standard", perMaxConfig = true },
 	{ key = "MAELSTROMWEAPON", count = 10, label = "Shaman (Enh): Maelstrom Weapon", isMaelstrom = true, colorStyle = "standard" },
@@ -689,6 +712,68 @@ local function LayoutBar(key, def, rdb)
 end
 
 ----------------------------------------------------------------
+-- Evoker Essence recharge state
+--   UnitPower reports only whole essences for Evokers (its partial/unmodified
+--   value doesn't advance like combo points or Destruction shards do), so the
+--   charging pip is animated from the essence regen rate on a timer instead.
+----------------------------------------------------------------
+local essenceNextTick -- GetTime() when the next essence completes
+local essenceLastCount -- last observed whole-essence count
+local essenceTickDur = 0 -- seconds to recharge one essence
+
+local function ResetEssenceState()
+	essenceNextTick = nil
+	essenceLastCount = nil
+	essenceTickDur = 0
+end
+
+-- Seconds to recharge one essence. Regen (essences/sec) can be a secret value in
+-- combat under the 12.0 restrictions, so fall back to the last known duration.
+local function EssenceTickDuration(pt)
+	local fn = GetPowerRegenForPowerType
+	if not fn then return essenceTickDur > 0 and essenceTickDur or 5 end
+	local regen = fn(pt)
+	local sv = issecretvalue -- luacheck: ignore 113
+	if not regen or (sv and sv(regen)) then return essenceTickDur > 0 and essenceTickDur or 5 end
+	return regen > 0 and (1 / regen) or 5
+end
+
+-- Returns cur (whole essences), maxE, frac (0..1 fill of the recharging pip).
+local function GetEssenceState()
+	local pt = GetCurrentPowerType()
+	if not pt then return 0, 6, 0 end
+	local cur = UnitPower("player", pt) or 0
+	local maxE = UnitPowerMax("player", pt) or 6
+	local sv = issecretvalue -- luacheck: ignore 113
+	if (sv and sv(maxE)) or maxE <= 0 then maxE = 6 end
+	local now = GetTime()
+
+	-- Seed / detect a change in the whole-essence count and (re)start the timer.
+	if essenceLastCount == nil then essenceLastCount = cur end
+	if cur ~= essenceLastCount then
+		if cur < maxE then
+			essenceTickDur = EssenceTickDuration(pt)
+			essenceNextTick = now + essenceTickDur
+		else
+			essenceNextTick = nil
+		end
+		essenceLastCount = cur
+	end
+	if cur < maxE and not essenceNextTick then
+		essenceTickDur = EssenceTickDuration(pt)
+		essenceNextTick = now + essenceTickDur
+	end
+	if cur >= maxE then essenceNextTick = nil end
+
+	local frac = 0
+	if essenceNextTick and essenceTickDur > 0 then
+		local remaining = max(0, essenceNextTick - now)
+		frac = max(0, min(1, 1 - (remaining / essenceTickDur)))
+	end
+	return cur, maxE, frac
+end
+
+----------------------------------------------------------------
 -- Power update — separated mode
 ----------------------------------------------------------------
 local function UpdateSepPower(def, rdb)
@@ -739,8 +824,30 @@ local function UpdateSepPower(def, rdb)
 			local seg = activeSegs[i]
 			if seg then UpdateSegmentFill(seg, (i <= stacks) and 1 or 0, r, g, b, fillHoriz) end
 		end
+	elseif def.isEssence then
+		-- Evoker Essence: full pips use the "Full" colour; the single recharging
+		-- pip fills partially in the "Recharging" colour driven by the regen timer.
+		local cur, maxE, frac = GetEssenceState()
+		for i = 1, #activeSegs do
+			local seg = activeSegs[i]
+			if seg then
+				if i <= maxE then
+					seg:Show()
+					if i <= cur then
+						UpdateSegmentFill(seg, 1, rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB, fillHoriz)
+					elseif i == cur + 1 and frac > 0 then
+						UpdateSegmentFill(seg, frac, rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB, fillHoriz)
+					else
+						UpdateSegmentFill(seg, 0, rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB, fillHoriz)
+					end
+				else
+					seg:Hide()
+				end
+			end
+		end
+		ApplyVisibleLayout(rdb)
 	elseif def.colorStyle == "binary" then
-		-- Essence and similar: discrete, binary colour
+		-- Discrete, binary colour (non-Essence binary resources)
 		local pt = GetCurrentPowerType()
 		if not pt then return end
 		local cur = UnitPower("player", pt)
@@ -832,6 +939,12 @@ local function UpdateBarPower(def, rdb)
 		fillPct = stacks / def.count
 		r, g, b = GetMaelstromColor(stacks, def.count, rdb)
 		numDivisions = def.count
+	elseif def.isEssence then
+		-- Smooth fill including the partial recharge of the pending essence.
+		local cur, maxE, frac = GetEssenceState()
+		fillPct = maxE > 0 and ((cur + frac) / maxE) or 0
+		r, g, b = rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB
+		numDivisions = maxE
 	elseif def.colorStyle == "binary" then
 		local pt = GetCurrentPowerType()
 		if not pt then return end
@@ -986,6 +1099,9 @@ Rebuild = function()
 	activeKey = cfgKey
 	activeMode = rdb.mode or "separated"
 
+	-- Start the essence recharge timer fresh whenever the display is (re)built.
+	if def.isEssence then ResetEssenceState() end
+
 	if activeMode == "bar" then
 		activeBar = GetOrCreateBar(cfgKey)
 		LayoutBar(cfgKey, def, rdb)
@@ -1053,7 +1169,8 @@ local function Update()
 	local def = key and DefByKey[key]
 	-- Runes and stagger need OnUpdate polling — UnitStagger/GetRuneCooldown return
 	-- secret values when called from a UNIT_AURA event fired in tainted combat context.
-	if def and (def.isRunes or def.isStagger) then
+	-- Essence polls too so its recharging pip animates smoothly between power events.
+	if def and (def.isRunes or def.isStagger or def.isEssence) then
 		container:SetScript("OnUpdate", function()
 			if ShouldShow() then UpdatePower() end
 		end)
@@ -1594,22 +1711,27 @@ local function MakeResourceGroup(def, orderIdx)
 		},
 	}
 
-	-- Per-max variant selector (combo points): choose which max-count profile to edit.
+	-- Per-max variant selector (combo points, chi, essence): choose which
+	-- max-count profile to edit. Labels/range come from the resource def so the
+	-- same mechanism serves each resource whose max can change via talents.
 	if def.perMaxConfig then
+		local low = def.perMaxLow or 5
+		local defHi = def.perMaxHi or 8
+		local noun = def.perMaxNoun or "points"
 		gArgs.maxVariant = {
 			order = -1,
 			type = "select",
-			name = "Max Combo Points",
-			desc = "Combo-point maximum this profile applies to. Talents can raise your max; "
+			name = def.perMaxLabel or "Max Combo Points",
+			desc = "Resource maximum this profile applies to. Talents can raise your max; "
 				.. "at runtime the profile matching your current max is shown automatically. "
 				.. "A newly reached max starts as a copy of your existing settings.",
 			disabled = isDisabled,
 			values = function()
 				local vals = {}
 				local liveMax = (activeBaseKey == key) and GetResourceMax(def) or 0
-				local hi = max(8, liveMax)
-				for n = 5, hi do
-					vals[n] = n .. " points" .. ((n == liveMax) and " (current)" or "")
+				local hi = max(defHi, liveMax)
+				for n = low, hi do
+					vals[n] = n .. " " .. noun .. ((n == liveMax) and " (current)" or "")
 				end
 				return vals
 			end,
