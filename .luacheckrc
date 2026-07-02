@@ -75,6 +75,7 @@ read_globals = {
     -- Unit query
     "UnitExists",
     "UnitHealth",
+    "UnitHealthPercent",
     "UnitName",
     "UnitFullName",
     "UnitIsUnit",
@@ -85,6 +86,7 @@ read_globals = {
     "UnitGUID",
     "UnitIsPlayer",
     "UnitIsDeadOrGhost",
+    "DEAD",
     "IsInRaid",
     "GetNumGroupMembers",
     "UnitIsFriend",
@@ -103,6 +105,7 @@ read_globals = {
     "UnitStagger",
     "UnitHealthMax",
     "GetRuneCooldown",
+    "GetPowerRegenForPowerType",
     "GetShapeshiftForm",
     "GetSpecialization",
     "GetSpecializationInfo",
