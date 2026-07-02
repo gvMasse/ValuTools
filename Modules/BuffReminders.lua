@@ -204,6 +204,8 @@ local BUFF_DEFS = {
 		spellID = { 369459 },
 		class = "EVOKER",
 		checkAny = true,
+		requiresGroup = true, -- cast on an ally; nothing to buff when solo
+		requiresHealer = true, -- can only be placed on a healer
 		section = "group",
 	},
 	{
@@ -809,16 +811,22 @@ local function HasBuff(unit, def)
 	-- from "buff missing"). Skip the check and treat as present to avoid false reminders.
 	if inCombat and not IsIDsCombatSafe(buffIDs) then return true end
 
-	-- Non-player units: aura API is fully restricted during combat for party/raid
-	-- members regardless of spell ID whitelist. Treat as having the buff.
+	-- Non-player units (party/raid members). Blizzard whitelists the core raid buffs
+	-- (COMBAT_SAFE_SPELLS) so they CAN be queried on group members during combat — this
+	-- is what makes "so-and-so is missing Fortitude" work after a battle-rez mid-fight.
+	-- The earlier IsIDsCombatSafe gate already returned true for defs with no queryable
+	-- ID in combat, so any def reaching here in combat has at least one safe ID: query
+	-- those, and treat the non-safe IDs as present (their nil result is ambiguous).
 	if unit ~= "player" then
-		if inCombat then return true end
 		for _, id in ipairs(buffIDs) do
-			local data = C_UnitAuras.GetUnitAuraBySpellID(unit, id)
-			if data ~= nil then return true end
+			if not (inCombat and not COMBAT_SAFE_SPELLS[id]) then
+				local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
+				if ok and data ~= nil then return true end
+			end
 		end
-		-- Fallback: scan player-cast auras; pcall only around secret spellId comparison.
-		if C_UnitAuras.GetAuraDataByIndex then
+		-- Out-of-combat fallback: scan player-cast auras for a matching spellId.
+		-- (GetAuraDataByIndex is unreliable under combat/encounter lockdown.)
+		if not inCombat and C_UnitAuras.GetAuraDataByIndex then
 			local i = 1
 			while true do
 				local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL|PLAYER")
@@ -1091,6 +1099,28 @@ local function FindHealer()
 end
 
 ----------------------------------------------------------------
+-- GroupHasHealer — true when a group member (party or raid) other than the
+-- player is assigned the HEALER role. Used to gate ally buffs that can only be
+-- placed on a healer (e.g. Source of Magic), so they never nag when there is no
+-- healer to receive them.
+----------------------------------------------------------------
+local function GroupHasHealer()
+	if GetNumGroupMembers() < 1 then return false end
+	if IsInRaid() then
+		for i = 1, 40 do
+			local unit = "raid" .. i
+			if UnitExists(unit) and not UnitIsUnit(unit, "player") and UnitGroupRolesAssigned(unit) == "HEALER" then return true end
+		end
+	else
+		for i = 1, 4 do
+			local unit = "party" .. i
+			if UnitExists(unit) and UnitGroupRolesAssigned(unit) == "HEALER" then return true end
+		end
+	end
+	return false
+end
+
+----------------------------------------------------------------
 -- CheckBuff — compute (providerInGroup, buffMissing) for a def
 ----------------------------------------------------------------
 local function CheckBuff(def)
@@ -1102,6 +1132,9 @@ local function CheckBuff(def)
 
 	-- Group gate: hide when solo (no group members present)
 	if def.requiresGroup and GetNumGroupMembers() < 1 then return false, false end
+
+	-- Healer gate: hide when there is no healer in the group to place it on.
+	if def.requiresHealer and not GroupHasHealer() then return false, false end
 
 	-- Spec gate
 	if def.requireSpec then
@@ -1783,6 +1816,7 @@ VT:RegisterSubModule({
 		-- Main event frame
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
+		ef:RegisterEvent("PLAYER_ROLES_ASSIGNED") -- re-evaluate healer-gated reminders on role changes
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 		ef:RegisterEvent("SPELLS_CHANGED")
