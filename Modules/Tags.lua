@@ -98,11 +98,108 @@ E:AddTag("vt:curhp", VT_HP_EVENTS, function(unit)
 	return ShortValue(UnitHealth(unit))
 end)
 
+----------------------------------------------------------------
+-- [vt:name]
+-- Uncapped, instance-safe equivalent of ElvUI's [name:abbrev].
+--
+-- ElvUI's plain [name:abbrev] calls strfind(name, '%s') with NO secret guard.
+-- In 12.x, UnitName() returns a SECRET value for enemy units during instance
+-- encounters (this is why ElvUI registers INSTANCE_ENCOUNTER_ENGAGE_UNIT on the
+-- name tags). strfind — like every Lua string op inside Abbrev (gsub/strmatch/
+-- gmatch/utf8sub) — THROWS on a secret, so [name:abbrev] breaks in instances.
+--
+-- Abbreviating a secret name is impossible (no C fn abbreviates a secret string).
+-- Best achievable: abbreviate only when the name is plain; when it's secret,
+-- return it raw so Blizzard's SetText renders the FULL name (no error, no blank).
+-- ElvUI's [name:abbrev:short/medium/long] already do this but cap the length;
+-- [vt:name] is the uncapped version.
+----------------------------------------------------------------
+local strfind = strfind
+local Abbrev = E.TagFunctions and E.TagFunctions.Abbrev
+E:AddTag("vt:name", "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT", function(unit)
+	local name = UnitName(unit)
+	if Abbrev and E:NotSecretValue(name) and name and strfind(name, "%s") then name = Abbrev(name) end
+	return name
+end)
+
+----------------------------------------------------------------
+-- [vt:name:veryshort|short|medium|long]
+-- Same as [vt:name] but truncates to a character budget and appends "..." when
+-- clipped, so the text stays within a frame/nameplate.  Pick the bucket that fits
+-- the frame width (this is how ElvUI fits names too — by length, not pixels;
+-- true pixel-width fitting is impossible because a secret name can't be measured).
+--
+-- E:ShortenString uses #str/str:byte/strsub — all THROW on a secret — so we only
+-- abbreviate/truncate when the name is plain; a secret name (enemy in an instance
+-- encounter) is returned raw so Blizzard's SetText shows it in full without error.
+-- Unlike ElvUI's name:abbrev:<len> (no dots), these add "..." on truncation.
+----------------------------------------------------------------
+local VT_NAME_LENGTHS = { veryshort = 5, short = 10, medium = 15, long = 20 }
+for suffix, length in pairs(VT_NAME_LENGTHS) do
+	local len = length
+	E:AddTag("vt:name:" .. suffix, "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT", function(unit)
+		local name = UnitName(unit)
+		if E:NotSecretValue(name) and name then
+			if Abbrev and strfind(name, "%s") then name = Abbrev(name) end
+			return E:ShortenString(name, len, true) -- true = append "..." when clipped
+		end
+		return name
+	end)
+end
+
+----------------------------------------------------------------
+-- [vt:name:fit]
+-- Auto-truncates to APPROXIMATELY the frame width, with "...". No fixed length:
+-- the budget is derived per-frame, so the same tag fits a wide player frame and a
+-- narrow nameplate differently.
+--
+-- oUF sets _ENV._FRAME to the unit frame before each tag call (our function is
+-- setfenv'd into that env at registration, exactly like ElvUI's own tags), so we
+-- can read _FRAME:GetWidth(). Budget = floor((width - pad) / pxPerChar); pxPerChar
+-- is estimated from the name font size when we can find it (≈0.55×size, a typical
+-- average glyph advance), else a constant. Deliberately approximate — exact pixel
+-- fitting is impossible for a secret name and overkill otherwise.
+--
+-- Secret names (instance-encounter enemies) can't be measured or truncated, so
+-- they're returned raw (full name) like the other vt:name tags.
+----------------------------------------------------------------
+local floor = math.floor
+local NAME_FIT_PAD = 6 -- px kept clear at the frame edges
+local NAME_FIT_PX_RATIO = 0.55 -- avg glyph advance as a fraction of font size
+local NAME_FIT_FALLBACK_SIZE = 12 -- font size assumed when we can't read one
+E:AddTag("vt:name:fit", "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT", function(unit)
+	local name = UnitName(unit)
+	if not (E:NotSecretValue(name) and name) then return name end
+	if Abbrev and strfind(name, "%s") then name = Abbrev(name) end
+
+	local frame = _FRAME -- luacheck: ignore 113 (oUF sets this in the tag env)
+	if not frame then return name end
+	local okW, width = pcall(frame.GetWidth, frame)
+	if not okW or not width or width <= 0 then return name end
+
+	local pxPerChar = NAME_FIT_FALLBACK_SIZE * NAME_FIT_PX_RATIO
+	local nameFS = frame.Name -- oUF Name element (present on nameplates/UFs); best-effort
+	if nameFS and nameFS.GetFont then
+		local okF, _, size = pcall(nameFS.GetFont, nameFS)
+		if okF and size and size > 0 then pxPerChar = size * NAME_FIT_PX_RATIO end
+	end
+
+	local budget = floor((width - NAME_FIT_PAD) / pxPerChar)
+	if budget < 1 then budget = 1 end
+	return E:ShortenString(name, budget, true)
+end)
+
 -- Register tag metadata so the tags appear in ElvUI's tag selector UI.
 if E.AddTagInfo then
 	E:AddTagInfo("vt:smart-power-nosign", "ValuTools", "Power value without sign (hidden when 0); mana as %, others as raw value.")
 	E:AddTagInfo("vt:perhp", "ValuTools", "Health percent (hidden when 0).")
 	E:AddTagInfo("vt:curhp", "ValuTools", "Current health, short form e.g. 81k ('Dead' instead of 0).")
+	E:AddTagInfo("vt:name", "ValuTools", "Abbreviated name (like name:abbrev) but instance-safe: shows the full name when abbreviation isn't possible.")
+	E:AddTagInfo("vt:name:veryshort", "ValuTools", "vt:name truncated to ~5 chars with '...' (instance-safe).")
+	E:AddTagInfo("vt:name:short", "ValuTools", "vt:name truncated to ~10 chars with '...' (instance-safe).")
+	E:AddTagInfo("vt:name:medium", "ValuTools", "vt:name truncated to ~15 chars with '...' (instance-safe).")
+	E:AddTagInfo("vt:name:long", "ValuTools", "vt:name truncated to ~20 chars with '...' (instance-safe).")
+	E:AddTagInfo("vt:name:fit", "ValuTools", "vt:name auto-truncated to ~the frame width with '...' (instance-safe).")
 elseif E.TagInfo then
 	E.TagInfo["vt:smart-power-nosign"] = {
 		category = "ValuTools",
@@ -110,4 +207,18 @@ elseif E.TagInfo then
 	}
 	E.TagInfo["vt:perhp"] = { category = "ValuTools", description = "Health percent (hidden when 0)." }
 	E.TagInfo["vt:curhp"] = { category = "ValuTools", description = "Current health, short form e.g. 81k ('Dead' instead of 0)." }
+	E.TagInfo["vt:name"] = {
+		category = "ValuTools",
+		description = "Abbreviated name (like name:abbrev) but instance-safe: shows the full name when abbreviation isn't possible.",
+	}
+	for suffix, chars in pairs({ veryshort = 5, short = 10, medium = 15, long = 20 }) do
+		E.TagInfo["vt:name:" .. suffix] = {
+			category = "ValuTools",
+			description = "vt:name truncated to ~" .. chars .. " chars with '...' (instance-safe).",
+		}
+	end
+	E.TagInfo["vt:name:fit"] = {
+		category = "ValuTools",
+		description = "vt:name auto-truncated to ~the frame width with '...' (instance-safe).",
+	}
 end
