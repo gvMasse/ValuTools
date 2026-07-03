@@ -27,5 +27,6 @@ Modules/CastColors.lua
 Modules/FCT.lua
 Modules/BuffReminders.lua
 Modules/PrivateAuras.lua
+Modules/MacroBinds.lua
 Modules/Tags.lua
 
