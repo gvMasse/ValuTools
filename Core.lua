@@ -836,6 +836,50 @@ SlashCmdList["VTCDM2"] = function()
 	end
 end
 
+SLASH_VTPORTRAIT1 = "/vtportrait" -- luacheck: ignore 111
+SlashCmdList["VTPORTRAIT"] = function()
+	print("=== VT DetachedPortraits probe ===")
+	local isv = issecretvalue or function() return "?" end
+	local function fmt(label, ok, v)
+		if not ok then return label .. "=ERR" end
+		local secret = isv(v)
+		if secret == true then return label .. "=<secret>" end
+		return label .. "=" .. tostring(v)
+	end
+
+	for _, unit in ipairs({ "player", "target" }) do
+		print("-- unit:", unit)
+		local okE, exists = pcall(UnitExists, unit)
+		print("  " .. fmt("UnitExists", okE, exists))
+		if okE and exists then
+			print("  " .. fmt("UnitName", pcall(UnitName, unit)))
+			print("  " .. fmt("IsUnitModelReadyForUI", pcall(IsUnitModelReadyForUI, unit)))
+			print("  " .. fmt("UnitIsConnected", pcall(UnitIsConnected, unit)))
+			print("  " .. fmt("UnitIsVisible", pcall(UnitIsVisible, unit)))
+			print("  " .. fmt("UnitIsPlayer", pcall(UnitIsPlayer, unit)))
+		end
+
+		local model = _G["VT_PortraitModel_" .. unit]
+		if not model then
+			print("  model frame: MISSING")
+		else
+			print("  " .. fmt("model:IsShown", pcall(model.IsShown, model)))
+			print("  " .. fmt("model:IsVisible", pcall(model.IsVisible, model)))
+			print("  " .. fmt("model:GetAlpha", pcall(model.GetAlpha, model)))
+			print("  " .. fmt("GetModelFileID(before)", pcall(model.GetModelFileID, model)))
+			-- Force a fresh load and report what the model resolves to.
+			pcall(model.ClearModel, model)
+			pcall(model.SetPortraitZoom, model, 1)
+			pcall(model.SetPosition, model, 0, 0, 0)
+			local okSet = pcall(model.SetUnit, model, unit)
+			print("  SetUnit ok:", okSet)
+			print("  " .. fmt("GetModelFileID(after)", pcall(model.GetModelFileID, model)))
+		end
+	end
+	local _, itype = pcall(function() return select(2, IsInInstance()) end)
+	print("instanceType:", itype)
+end
+
 ----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------

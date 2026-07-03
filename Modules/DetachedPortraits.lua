@@ -2,6 +2,11 @@ local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
 local UnitExists = UnitExists
+local InCombatLockdown = InCombatLockdown
+local rad = rad
+local IsUnitModelReadyForUI = IsUnitModelReadyForUI
+local UnitIsConnected = UnitIsConnected
+local UnitIsVisible = UnitIsVisible
 
 ----------------------------------------------------------------
 -- Defaults
@@ -9,6 +14,7 @@ local UnitExists = UnitExists
 P.ValuTools.detachedPortraits = {
 	player = {
 		enable = false,
+		style = "3D", -- "3D" = live PlayerModel, "2D" = flat SetPortraitTexture icon
 		width = 64,
 		height = 64,
 		strata = "LOW",
@@ -18,13 +24,15 @@ P.ValuTools.detachedPortraits = {
 		bgAlpha = 0.8,
 		showCastIcon = true,
 		showStanceIcon = true,
-		-- Camera: SetCamDistanceScale where 1.0 = portrait default (face),
-		-- 2.0 = ElvUI default (waist).  Lower value = more zoomed in.
+		-- Camera: SetPortraitZoom(1) frames the face, then SetCamDistanceScale
+		-- fine-tunes distance.  1.0 = tight portrait, higher = further back.
 		camScale = 1.0,
 		camYOffset = 0.0, -- SetViewTranslation Y (ElvUI units, ×100 internally)
+		rotation = 0.0, -- model yaw in degrees
 	},
 	target = {
 		enable = false,
+		style = "3D",
 		width = 64,
 		height = 64,
 		strata = "LOW",
@@ -35,20 +43,27 @@ P.ValuTools.detachedPortraits = {
 		showCastIcon = true,
 		camScale = 1.0,
 		camYOffset = 0.0,
+		rotation = 0.0,
 	},
 }
 
 ----------------------------------------------------------------
 -- Locals
 ----------------------------------------------------------------
+-- This module renders its OWN PlayerModel per unit.  It never borrows ElvUI's
+-- oUF Portrait element, so nothing here calls the protected secure-frame rebuild
+-- on the display path — the 3D portrait works in combat AND inside instances.
+--
+-- The only protected operation left is hiding ElvUI's built-in portrait (so the
+-- unit frame's health/power bars reclaim its width).  That is a one-time layout
+-- change done via UF:CreateAndUpdateUF, deferred out of combat.  Our model shows
+-- regardless of whether that deferral has run yet.
 local anchors = {} -- [unit] = mover anchor frame
+local models = {} -- [unit] = our PlayerModel child of the anchor (3D style)
+local portTextures = {} -- [unit] = flat portrait Texture child of the anchor (2D style)
 local ovFrames = {} -- [unit] = overlay container
 local overlays = {} -- [unit] = icon Texture inside ovFrames
-local elvPortraits = {} -- [unit] = ElvUI Portrait3D frame (reparented to anchor)
-local suppressHook = {} -- [unit] = true while we call SetPoint ourselves
-local portraitHooked = {} -- [unit] = true once hooks are installed (per session)
-local portraitAttached = {} -- [unit] = true while Portrait3D lives in our anchor
-local savedPortraitDB = {} -- [unit] = { enable = <original> } saved before we mutate ElvUI DB
+local savedPortraitEnable = {} -- [unit] = ElvUI portrait.enable saved before we hid it
 local pendingUFUpdate = {} -- [unit] = true when CreateAndUpdateUF was deferred out of combat
 
 local MoverInfo = {
@@ -68,6 +83,8 @@ local function GetDB(unit)
 	if db.showStanceIcon == nil then db.showStanceIcon = (unit == "player") end
 	if db.camScale == nil then db.camScale = 1.0 end
 	if db.camYOffset == nil then db.camYOffset = 0.0 end
+	if db.rotation == nil then db.rotation = 0.0 end
+	if db.style == nil then db.style = "3D" end
 	return db
 end
 
@@ -81,6 +98,7 @@ local function GetSpellIconTexByID(spellID)
 	if ok3 and tex3 ~= nil then return tex3 end
 	return nil
 end
+local GetSpellIconTex = GetSpellIconTexByID
 
 local function GetFormIcon()
 	local form = GetShapeshiftForm()
@@ -91,189 +109,171 @@ local function GetFormIcon()
 end
 
 ----------------------------------------------------------------
--- Portrait positioning
+-- Model camera + content
 ----------------------------------------------------------------
-local function SetPortraitPosition(unit)
-	local portrait = elvPortraits[unit]
-	local anchor = anchors[unit]
-	if not portrait or not anchor then return end
-	local m = E.mult
-	suppressHook[unit] = true
-	portrait:ClearAllPoints()
-	portrait:SetPoint("TOPLEFT", anchor, "TOPLEFT", m, -m)
-	portrait:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", -m, m)
-	suppressHook[unit] = false
-end
-
-----------------------------------------------------------------
--- Content refresh
-----------------------------------------------------------------
--- Player-only: override ElvUI's default camera (camDistanceScale=2 → waist).
--- Scale=1.0 = portrait default distance (face).  Lower = closer, higher = farther.
-local function ApplyCameraSettings(portrait, unit)
+-- SetPortraitZoom(1) crops to the face (the standard oUF portrait framing).
+-- camScale then adjusts distance; camYOffset pans vertically; rotation yaws.
+local function ApplyCameraSettings(model, unit)
 	local db = GetDB(unit)
 	local scale = db and db.camScale or 1.0
 	local yOffset = db and db.camYOffset or 0.0
-	pcall(portrait.SetCamDistanceScale, portrait, scale)
-	pcall(portrait.SetViewTranslation, portrait, 0, yOffset * 100)
+	local rotation = db and db.rotation or 0.0
+	pcall(model.SetPortraitZoom, model, 1)
+	pcall(model.SetPosition, model, 0, 0, 0)
+	pcall(model.SetCamDistanceScale, model, scale)
+	pcall(model.SetViewTranslation, model, 0, yOffset * 100)
+	pcall(model.SetRotation, model, rad(rotation))
 end
 
-local function RefreshPortraitContent(unit)
-	local portrait = elvPortraits[unit]
-	if not portrait then return end
-	pcall(portrait.SetUnit, portrait, unit)
-	ApplyCameraSettings(portrait, unit)
-end
+-- Load the unit's 3D model into our own PlayerModel.  Faithfully mirrors ElvUI's
+-- oUF portrait element (the known-good enemy-model path), which is why enemy
+-- targets render here too:
+--   * gate on IsUnitModelReadyForUI + visibility + connection.  A freshly
+--     targeted enemy's model is still STREAMING IN and is not ready on the first
+--     call; SetUnit then would render nothing (the "empty square").  Show the
+--     question-mark model until it's ready — UNIT_MODEL_CHANGED re-fires and
+--     re-runs this once the real model has loaded.
+--   * set camera BEFORE SetUnit, and call SetUnit LAST (oUF's exact order).
+local function RefreshModel(unit)
+	local model = models[unit]
+	if not model then return end
 
-----------------------------------------------------------------
--- Attach ElvUI Portrait3D into VT anchor
-----------------------------------------------------------------
-local function AttachElvUIPortrait(unit)
-	-- Fast path: already attached, just ensure position/visibility.
-	if portraitAttached[unit] then
-		SetPortraitPosition(unit)
-		local p = elvPortraits[unit]
-		if p then p:Show() end
-		return
+	local okAvail, isAvailable = pcall(
+		function() return model:IsVisible() and IsUnitModelReadyForUI(unit) and UnitIsConnected(unit) and UnitIsVisible(unit) end
+	)
+	if not okAvail then isAvailable = false end
+
+	pcall(model.ClearModel, model)
+	pcall(model.SetCamDistanceScale, model, isAvailable and 1 or 0.25)
+	pcall(model.SetPortraitZoom, model, isAvailable and 1 or 0)
+	pcall(model.SetPosition, model, 0, 0, isAvailable and 0 or 0.25)
+
+	if isAvailable then
+		pcall(model.SetUnit, model, unit)
+		ApplyCameraSettings(model, unit) -- overlay the user's custom distance/pan/yaw
+	else
+		pcall(model.SetModel, model, [[Interface\Buttons\TalkToMeQuestionMark.m2]])
 	end
+end
 
-	local uf = _G[UF_NAMES[unit]]
-	if not uf then return end
-	-- Portrait3D is a PlayerModel Frame; always exists regardless of portrait setting.
-	local portrait = uf.Portrait3D
-	if not portrait then return end
+local function CreateModel(unit)
+	if models[unit] then return models[unit] end
 	local anchor = anchors[unit]
-	if not anchor then return end
+	if not anchor then return nil end
+	local m = E.mult
+	local model = CreateFrame("PlayerModel", "VT_PortraitModel_" .. unit, anchor)
+	model:SetPoint("TOPLEFT", anchor, "TOPLEFT", m, -m)
+	model:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", -m, m)
+	models[unit] = model
 
-	-- Keep portrait.enable = true so the oUF element stays active — this is what
-	-- drives SetUnit calls and the PostUpdate that applies camera settings
-	-- (SetCamDistanceScale, rotation, etc.).  Setting width = 0 is enough to make
-	-- PORTRAIT_WIDTH = 0, so the health/power bars reclaim the full unit frame width
-	-- without disabling the element.
-	local ufdb = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units[unit]
-	if ufdb and ufdb.portrait then
-		savedPortraitDB[unit] = { enable = ufdb.portrait.enable, width = ufdb.portrait.width }
-		ufdb.portrait.enable = true -- element must stay active for camera/SetUnit
-		ufdb.portrait.width = 0 -- PORTRAIT_WIDTH = 0 → bars expand to full width
+	-- Models load asynchronously; re-apply the camera once geometry is ready.
+	model:HookScript("OnModelLoaded", function(self)
+		if models[unit] == self then ApplyCameraSettings(self, unit) end
+	end)
+
+	return model
+end
+
+----------------------------------------------------------------
+-- 2D portrait (flat SetPortraitTexture icon)
+----------------------------------------------------------------
+-- SetPortraitTexture is a pure C texture fill: it never exposes unit identity to
+-- Lua, so unlike PlayerModel:SetUnit it MAY still render an enemy icon inside an
+-- instance where the unit is secret.  Works in combat too.
+local function Create2DPortrait(unit)
+	if portTextures[unit] then return portTextures[unit] end
+	local anchor = anchors[unit]
+	if not anchor then return nil end
+	local m = E.mult
+	-- ARTWORK layer: below the DIALOG-strata overlay frame, above the backdrop.
+	local tex = anchor:CreateTexture("VT_Portrait2D_" .. unit, "ARTWORK")
+	tex:SetPoint("TOPLEFT", anchor, "TOPLEFT", m, -m)
+	tex:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", -m, m)
+	tex:SetTexCoord(0.15, 0.85, 0.15, 0.85) -- crop the default portrait ring (ElvUI value)
+	portTextures[unit] = tex
+	return tex
+end
+
+local function RefreshPortrait2D(unit)
+	local tex = portTextures[unit]
+	if not tex then return end
+	pcall(SetPortraitTexture, tex, unit)
+end
+
+-- Style-aware refresh used by events: dispatch to the active portrait type.
+local function RefreshPortrait(unit)
+	local db = GetDB(unit)
+	if db and db.style == "2D" then
+		RefreshPortrait2D(unit)
+	else
+		RefreshModel(unit)
 	end
+end
 
-	-- Trigger ElvUI to recalculate bar widths (PORTRAIT_WIDTH = 0).
-	-- Configure_Portrait will run with USE_PORTRAIT = true, so the element is
-	-- enabled and portrait:SetPoint is called — our hook repositions to anchor.
-	--
-	-- CreateAndUpdateUF re-runs the full frame build, which performs PROTECTED
-	-- secure state-driver (SecureStateDriverManager:SetAttribute via oUF SetEnabled)
-	-- and SetSize calls.  Fired from our insecure execution during combat (e.g. a
-	-- /reload mid-fight, or first-targeting an enemy in combat) those are blocked
-	-- with ADDON_ACTION_BLOCKED — and pcall does NOT catch an action block.  So run
-	-- it only out of combat; if we're in combat, defer to PLAYER_REGEN_ENABLED.
-	local UF = E:GetModule("UnitFrames")
-	if UF then
-		if InCombatLockdown() then
-			pendingUFUpdate[unit] = true
-		else
-			pcall(UF.CreateAndUpdateUF, UF, unit)
+-- Show/hide the ACTIVE portrait (used by the cast/stance overlay).  For 3D the
+-- model bypasses frame strata, so we drive its alpha; for 2D the DIALOG overlay
+-- already covers it, but hide the texture too for cleanliness.
+local function SetActivePortraitShown(unit, shown)
+	local db = GetDB(unit)
+	if db and db.style == "2D" then
+		local tex = portTextures[unit]
+		if tex then tex:SetShown(shown) end
+	else
+		local model = models[unit]
+		if model then
+			model:SetAlpha(shown and 1 or 0)
+			pcall(model.SetModelAlpha, model, shown and 1 or 0)
 		end
-	end
-
-	-- Reparent Portrait3D into our anchor.
-	portrait:SetParent(anchor)
-	elvPortraits[unit] = portrait
-	portraitAttached[unit] = true
-	portrait:Show()
-	SetPortraitPosition(unit)
-
-	-- portrait.backdrop is a child of Portrait3D and has SetPoint calls that
-	-- reference unit-frame elements (Health.backdrop etc.).  After reparenting,
-	-- those anchors resolve to the wrong screen position, so hide the backdrop.
-	-- The VT anchor's own SetBackdrop provides the visible border instead.
-	if portrait.backdrop then portrait.backdrop:Hide() end
-
-	-- Initial model load.
-	RefreshPortraitContent(unit)
-
-	-- Install per-frame hooks once.  Re-anchor and re-show if ElvUI repositions
-	-- or hides the portrait (e.g. on layout updates or zone transitions).
-	if not portraitHooked[unit] then
-		portraitHooked[unit] = true
-
-		hooksecurefunc(portrait, "SetPoint", function(self)
-			if suppressHook[unit] then return end
-			if elvPortraits[unit] ~= self then return end
-			C_Timer.After(0, function()
-				if elvPortraits[unit] == self then
-					SetPortraitPosition(unit)
-					self:Show()
-				end
-			end)
-		end)
-
-		hooksecurefunc(portrait, "Hide", function(self)
-			if elvPortraits[unit] ~= self then return end
-			C_Timer.After(0, function()
-				if elvPortraits[unit] == self then self:Show() end
-			end)
-		end)
-
-		-- Replace PostUpdate so ElvUI's SetCamDistanceScale(2) (waist-origin zoom)
-		-- is never called; we drive the camera via ApplyCameraSettings instead.
-		local prevPostUpdate = portrait.PostUpdate
-		portrait.PostUpdate = function(self, unitArg, hasStateChanged) -- luacheck: ignore 122
-			if elvPortraits[unit] ~= self then
-				if prevPostUpdate then prevPostUpdate(self, unitArg, hasStateChanged) end
-				return
-			end
-			if not hasStateChanged then return end
-			local db = self.db
-			if not db or not self.playerModel then return end
-			if self.state then ApplyCameraSettings(self, unit) end
-			pcall(self.SetDesaturation, self, db.desaturation or 0)
-			pcall(self.SetPaused, self, db.paused or false)
-		end
-
-		portrait:HookScript("OnModelLoaded", function(self)
-			if elvPortraits[unit] ~= self then return end
-			ApplyCameraSettings(self, unit)
-		end)
 	end
 end
 
 ----------------------------------------------------------------
--- Detach — restore Portrait3D to the ElvUI unit frame
+-- ElvUI built-in portrait suppression (the only protected path)
 ----------------------------------------------------------------
-local function DetachElvUIPortrait(unit)
-	if not portraitAttached[unit] then return end
+local function RebuildUF(unit)
+	local UF = E:GetModule("UnitFrames")
+	if not UF then return end
+	-- CreateAndUpdateUF re-runs a PROTECTED secure state-driver / SetSize build.
+	-- Fired from insecure code during combat it is blocked with ADDON_ACTION_BLOCKED
+	-- (pcall does NOT catch an action block), so defer to PLAYER_REGEN_ENABLED.
+	if InCombatLockdown() then
+		pendingUFUpdate[unit] = true
+	else
+		pcall(UF.CreateAndUpdateUF, UF, unit)
+	end
+end
 
-	local portrait = elvPortraits[unit]
+-- Disable ElvUI's own portrait so it stops rendering AND the health/power bars
+-- reclaim its width (PORTRAIT_WIDTH → 0).  Save the original so we can restore.
+local function HideElvUIPortrait(unit)
+	local ufdb = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units[unit]
+	if not (ufdb and ufdb.portrait) then return end
+	if savedPortraitEnable[unit] == nil then savedPortraitEnable[unit] = ufdb.portrait.enable end
+	if ufdb.portrait.enable ~= false then
+		ufdb.portrait.enable = false
+		RebuildUF(unit)
+	end
+	-- Best-effort immediate hide so no double portrait flashes if we deferred the
+	-- rebuild in combat.  Non-protected; safe to call anytime.
 	local uf = _G[UF_NAMES[unit]]
-
-	if portrait and uf then
-		portrait:SetParent(uf)
-		if portrait.backdrop then portrait.backdrop:Show() end
-		portrait:Hide() -- ElvUI will re-show it via its own Configure_Portrait
+	if uf then
+		if uf.Portrait3D then pcall(uf.Portrait3D.Hide, uf.Portrait3D) end
+		if uf.Portrait2D then pcall(uf.Portrait2D.Hide, uf.Portrait2D) end
 	end
+end
 
-	elvPortraits[unit] = nil
-	portraitAttached[unit] = false
-
-	-- Restore ElvUI's portrait DB state.
+local function RestoreElvUIPortrait(unit)
 	local ufdb = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units[unit]
-	if ufdb and ufdb.portrait and savedPortraitDB[unit] then
-		ufdb.portrait.enable = savedPortraitDB[unit].enable
-		ufdb.portrait.width = savedPortraitDB[unit].width
-		savedPortraitDB[unit] = nil
+	if ufdb and ufdb.portrait and savedPortraitEnable[unit] ~= nil then
+		ufdb.portrait.enable = savedPortraitEnable[unit]
+		savedPortraitEnable[unit] = nil
+		RebuildUF(unit)
 	end
-
-	-- Rebuild ElvUI layout so bar widths reflect the restored portrait state.
-	local UF = E:GetModule("UnitFrames")
-	if UF then pcall(UF.CreateAndUpdateUF, UF, unit) end
 end
 
 ----------------------------------------------------------------
--- Overlay management
+-- Overlay management (cast / stance icon over the model)
 ----------------------------------------------------------------
-local GetSpellIconTex = GetSpellIconTexByID
-
 local function ShowOverlay(unit, texture, useAtlas)
 	local ov = overlays[unit]
 	local ovf = ovFrames[unit]
@@ -284,26 +284,15 @@ local function ShowOverlay(unit, texture, useAtlas)
 		ov:SetTexture(texture)
 		ov:SetTexCoord(unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
 	end
-	-- Make the portrait invisible so the icon is unobstructed.
-	-- PlayerModel 3D rendering bypasses strata in WoW 12.x; alpha is the only
-	-- reliable way to hide it without unloading the model.
-	local portrait = elvPortraits[unit]
-	if portrait then
-		portrait:SetAlpha(0)
-		pcall(portrait.SetModelAlpha, portrait, 0)
-	end
+	-- Hide the active portrait so the icon is unobstructed (3D bypasses strata).
+	SetActivePortraitShown(unit, false)
 	ovf:Show()
 end
 
 local function HideOverlay(unit)
 	local ovf = ovFrames[unit]
 	if ovf then ovf:Hide() end
-	-- Restore portrait visibility.
-	local portrait = elvPortraits[unit]
-	if portrait then
-		portrait:SetAlpha(1)
-		pcall(portrait.SetModelAlpha, portrait, 1)
-	end
+	SetActivePortraitShown(unit, true)
 end
 
 local function RefreshOverlay(unit)
@@ -380,17 +369,32 @@ local function Update(unit)
 		anchor:SetBackdropColor(db.bgR or 0, db.bgG or 0, db.bgB or 0, db.bgAlpha or 0.8)
 		anchor:SetBackdropBorderColor(unpack(E.media.bordercolor))
 
-		AttachElvUIPortrait(unit)
+		local is2D = db.style == "2D"
+		if is2D then
+			Create2DPortrait(unit)
+			if models[unit] then models[unit]:Hide() end
+		else
+			CreateModel(unit)
+			if portTextures[unit] then portTextures[unit]:Hide() end
+		end
+		HideElvUIPortrait(unit)
 
 		if unit == "target" and not UnitExists("target") then
 			anchor:Hide()
 			HideOverlay(unit)
 		else
 			anchor:Show()
+			if is2D then
+				portTextures[unit]:Show()
+				RefreshPortrait2D(unit)
+			else
+				if models[unit] then models[unit]:Show() end
+				RefreshModel(unit)
+			end
 			RefreshOverlay(unit)
 		end
 	else
-		DetachElvUIPortrait(unit)
+		RestoreElvUIPortrait(unit)
 		anchor:Hide()
 		HideOverlay(unit)
 	end
@@ -426,8 +430,8 @@ VT:RegisterSubModule({
 			anchor:SetBackdropBorderColor(unpack(E.media.bordercolor))
 
 			-- Overlay frame sits at DIALOG strata.  PlayerModel (3D) frames can
-			-- render above HIGH-strata 2D frames in WoW 12.x; DIALOG is required
-			-- to guarantee the cast/stance icon appears on top of the model.
+			-- render above HIGH-strata 2D frames in WoW 12.x; DIALOG guarantees the
+			-- cast/stance icon appears on top of the model.
 			local ovFrame = CreateFrame("Frame", "VT_PortraitOverlay_" .. unit, anchor)
 			ovFrame:SetAllPoints()
 			ovFrame:SetFrameStrata("DIALOG")
@@ -449,16 +453,17 @@ VT:RegisterSubModule({
 		-- Defer one frame so ElvUI unit frames are fully initialised.
 		C_Timer.After(0, function() UpdateAll() end)
 
-		-- Flush any CreateAndUpdateUF calls that were deferred because we were in
-		-- combat (see AttachElvUIPortrait).  Forcing a full re-attach re-runs the
-		-- now-safe protected build and re-applies our reparent/positioning.
+		-- Flush any CreateAndUpdateUF calls deferred because we were in combat
+		-- (see RebuildUF).  Only the ElvUI-side layout was waiting — our models
+		-- have been visible the whole time.
 		local combatFrame = CreateFrame("Frame")
 		combatFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 		combatFrame:SetScript("OnEvent", function()
+			if not next(pendingUFUpdate) then return end
+			local UF = E:GetModule("UnitFrames")
 			for unit in pairs(pendingUFUpdate) do
 				pendingUFUpdate[unit] = nil
-				portraitAttached[unit] = nil -- force full re-attach so the deferred update runs
-				Update(unit)
+				if UF then pcall(UF.CreateAndUpdateUF, UF, unit) end
 			end
 		end)
 
@@ -468,6 +473,8 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
 		ef:RegisterEvent("UNIT_PORTRAIT_UPDATE")
 		ef:RegisterEvent("UNIT_MODEL_CHANGED")
+		ef:RegisterEvent("UNIT_CONNECTION")
+		ef:RegisterEvent("PORTRAITS_UPDATED")
 		-- Global spellcast events: RegisterUnitEvent("...", "player") silently fails in 12.x.
 		ef:RegisterEvent("UNIT_SPELLCAST_START")
 		ef:RegisterEvent("UNIT_SPELLCAST_STOP")
@@ -485,22 +492,18 @@ VT:RegisterSubModule({
 		ef:SetScript("OnEvent", function(_, event, unit, _, spellID)
 			local ok, err = pcall(function()
 				if event == "PLAYER_TARGET_CHANGED" then
-					C_Timer.After(0, function()
-						RefreshPortraitContent("target")
-						Update("target")
-					end)
+					C_Timer.After(0, function() Update("target") end)
 				elseif event == "UPDATE_SHAPESHIFT_FORM" then
 					RefreshOverlay("player")
-				elseif event == "PLAYER_ENTERING_WORLD" then
-					C_Timer.After(0, function()
-						for u in pairs(MoverInfo) do
-							RefreshPortraitContent(u)
-						end
-						UpdateAll()
-					end)
-				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
-					-- Keep portrait content fresh while the element is disabled for layout reasons.
-					if anchors[unit] then RefreshPortraitContent(unit) end
+				elseif event == "PLAYER_ENTERING_WORLD" or event == "PORTRAITS_UPDATED" then
+					C_Timer.After(0, function() UpdateAll() end)
+				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" or event == "UNIT_CONNECTION" then
+					-- Reload the affected unit's portrait if we own an anchor for it.
+					-- UNIT_PORTRAIT_UPDATE drives 2D; UNIT_MODEL_CHANGED drives 3D.
+					if unit and anchors[unit] then
+						local db = GetDB(unit)
+						if db and db.enable then RefreshPortrait(unit) end
+					end
 				elseif
 					event == "UNIT_SPELLCAST_START"
 					or event == "UNIT_SPELLCAST_CHANNEL_START"
@@ -529,8 +532,9 @@ VT:RegisterSubModule({
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Detaches ElvUI's 3D portrait from the unit frame into a freely moveable window.\n"
-						.. "Health and power bars expand to full width automatically when the portrait is detached.\n"
+					name = "Renders an independent 3D portrait in a freely moveable window and hides "
+						.. "ElvUI's built-in portrait so the health/power bars expand to full width.\n"
+						.. "The portrait uses its own model frame, so it keeps working in combat and inside instances.\n"
 						.. "Position each portrait with /moveui → ValuTools: Player/Target Portrait.\n",
 				},
 			},
@@ -563,6 +567,25 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = udb()
 							if d then d.enable = v end
+							Update(u)
+						end,
+					},
+					style = {
+						order = 1.5,
+						type = "select",
+						name = "Portrait Style",
+						desc = "3D shows a live model but is BLANK for enemy targets inside instances "
+							.. "(a Blizzard restriction — the unit's model is withheld). "
+							.. "2D shows the flat portrait icon and works in more situations.",
+						values = { ["3D"] = "3D Model", ["2D"] = "2D Icon" },
+						disabled = dis,
+						get = function()
+							local d = udb()
+							return d and d.style or "3D"
+						end,
+						set = function(_, v)
+							local d = udb()
+							if d then d.style = v end
 							Update(u)
 						end,
 					},
@@ -643,7 +666,7 @@ VT:RegisterSubModule({
 						order = 7,
 						type = "range",
 						name = "Camera Distance",
-						desc = "Lower = more zoomed in. 1.0 = portrait default (face). 2.0 = ElvUI default (waist).",
+						desc = "Lower = more zoomed in. 1.0 = tight portrait (face). Higher = further back.",
 						min = 0.1,
 						max = 4.0,
 						step = 0.05,
@@ -655,8 +678,8 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = udb()
 							if d then d.camScale = v end
-							local p = elvPortraits[u]
-							if p then ApplyCameraSettings(p, u) end
+							local m = models[u]
+							if m then ApplyCameraSettings(m, u) end
 						end,
 					},
 					camYOffset = {
@@ -675,8 +698,28 @@ VT:RegisterSubModule({
 						set = function(_, v)
 							local d = udb()
 							if d then d.camYOffset = v end
-							local p = elvPortraits[u]
-							if p then ApplyCameraSettings(p, u) end
+							local m = models[u]
+							if m then ApplyCameraSettings(m, u) end
+						end,
+					},
+					rotation = {
+						order = 9,
+						type = "range",
+						name = "Rotation",
+						desc = "Yaw the model left/right (degrees).",
+						min = -180,
+						max = 180,
+						step = 1,
+						disabled = dis,
+						get = function()
+							local d = udb()
+							return d and d.rotation or 0.0
+						end,
+						set = function(_, v)
+							local d = udb()
+							if d then d.rotation = v end
+							local m = models[u]
+							if m then ApplyCameraSettings(m, u) end
 						end,
 					},
 					iconHeader = { order = 10, type = "header", name = "Icon Overlays" },

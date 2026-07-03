@@ -277,7 +277,33 @@ Buttons use slots 1–6 and 12 (slot 12 = vehicle exit/dismount button).
 
 ### DetachedPortraits
 
-**Purpose:** detach ElvUI's Portrait3D frames to independently positioned anchors.
+**Purpose:** render an independent 3D portrait (own `PlayerModel` per unit) in a
+freely-placed anchor, hide ElvUI's built-in portrait, let bars reclaim the width.
+
+> Rewritten 2026-07: no longer reparents ElvUI's oUF Portrait3D element (that forced
+> the protected `UF:CreateAndUpdateUF` rebuild, blocked in combat). Now creates its
+> own `PlayerModel` and drives it via the stock oUF sequence (ClearModel → cam/zoom →
+> `SetUnit` last, gated on `IsUnitModelReadyForUI`). Debug: `/vtportrait`.
+
+#### 3D enemy portraits in INSTANCES — IMPOSSIBLE in 12.x. Do NOT re-attempt.
+
+```lua
+-- CONFIRMED in-game (scenario, /vtportrait): for an enemy target inside instanced
+-- content, UnitName(target) is a SECRET value AND PlayerModel:SetUnit("target")
+-- loads NOTHING — GetModelFileID() stays nil after SetUnit even though SetUnit
+-- returns ok=true and IsUnitModelReadyForUI(target)==true (misleading; not a
+-- "retry later" — the model is WITHHELD, not pending).
+--   * player model loads fine (own identity, not secret).
+--   * ElvUI's OWN native 3D target portrait is ALSO blank for the same enemy —
+--     it uses the identical SetUnit path, so this is a Blizzard restriction, not
+--     a bug we can fix. The 12.x secret-value regime that makes enemy UnitName
+--     secret also hides the creature's model from any addon-created PlayerModel.
+-- A readiness/GetModelFileID retry loop does NOT help (model never resolves).
+-- Open-world enemies (identity NOT secret) DO load — the block is instance-only.
+-- Possible fallback (untested): 2D SetPortraitTexture(tex, unit) is a pure C
+-- texture fill and MAY still render for secret units. If a future build is tried,
+-- test that before assuming 2D works either.
+```
 
 #### Overlay priority (highest → lowest)
 

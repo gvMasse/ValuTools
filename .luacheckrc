@@ -58,6 +58,7 @@ read_globals = {
 
     -- Lua math aliases available as globals in WoW
     "floor",
+    "rad",
 
     -- Portrait
     "SetPortraitTexture",
@@ -245,6 +246,12 @@ read_globals = {
     "UnitCreatureFamily",
     "UnitCastingInfo",
     "UnitChannelInfo",
+    "UnitIsConnected",
+    "IsUnitModelReadyForUI",
+
+    -- Key bindings (override bindings for MacroBinds)
+    "ClearOverrideBindings",
+    "SetOverrideBindingClick",
 
     -- Spells (extended)
     "IsPlayerSpell",
