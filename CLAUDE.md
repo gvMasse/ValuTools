@@ -300,9 +300,17 @@ freely-placed anchor, hide ElvUI's built-in portrait, let bars reclaim the width
 --     secret also hides the creature's model from any addon-created PlayerModel.
 -- A readiness/GetModelFileID retry loop does NOT help (model never resolves).
 -- Open-world enemies (identity NOT secret) DO load — the block is instance-only.
--- Possible fallback (untested): 2D SetPortraitTexture(tex, unit) is a pure C
--- texture fill and MAY still render for secret units. If a future build is tried,
--- test that before assuming 2D works either.
+```
+
+#### 2D portrait DOES work in instances (confirmed 2026-07)
+
+```lua
+-- SetPortraitTexture(texture, unit) is a pure C texture fill — it never hands unit
+-- identity back to Lua, so it still renders an enemy icon inside an instance where
+-- the 3D model is withheld.  ElvUI's own 2D portrait works there for the same reason.
+-- VT uses this: target.instance2D (default true) makes the target portrait fall back
+-- from 3D to 2D while IsInInstance(), and return to 3D outside.  EffectiveStyle(unit)
+-- is the single source of truth — never branch on db.style directly.
 ```
 
 #### Overlay priority (highest → lowest)

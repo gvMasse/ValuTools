@@ -7,6 +7,7 @@ local rad = rad
 local IsUnitModelReadyForUI = IsUnitModelReadyForUI
 local UnitIsConnected = UnitIsConnected
 local UnitIsVisible = UnitIsVisible
+local IsInInstance = IsInInstance
 
 ----------------------------------------------------------------
 -- Defaults
@@ -33,6 +34,7 @@ P.ValuTools.detachedPortraits = {
 	target = {
 		enable = false,
 		style = "3D",
+		instance2D = true, -- 3D enemy models are withheld inside instances; fall back to 2D there
 		width = 64,
 		height = 64,
 		strata = "LOW",
@@ -85,7 +87,20 @@ local function GetDB(unit)
 	if db.camYOffset == nil then db.camYOffset = 0.0 end
 	if db.rotation == nil then db.rotation = 0.0 end
 	if db.style == nil then db.style = "3D" end
+	if db.instance2D == nil then db.instance2D = (unit == "target") end
 	return db
+end
+
+-- The style actually rendered right now.  A 3D target inside an instance renders
+-- an empty square (Blizzard withholds the enemy's model there — ElvUI's own 3D
+-- portrait is blank too), so the target silently falls back to the 2D icon, which
+-- SetPortraitTexture still fills for secret units.
+local function EffectiveStyle(unit)
+	local db = GetDB(unit)
+	if not db then return "3D" end
+	if db.style == "2D" then return "2D" end
+	if unit == "target" and db.instance2D and IsInInstance() then return "2D" end
+	return "3D"
 end
 
 local function GetSpellIconTexByID(spellID)
@@ -202,8 +217,7 @@ end
 
 -- Style-aware refresh used by events: dispatch to the active portrait type.
 local function RefreshPortrait(unit)
-	local db = GetDB(unit)
-	if db and db.style == "2D" then
+	if EffectiveStyle(unit) == "2D" then
 		RefreshPortrait2D(unit)
 	else
 		RefreshModel(unit)
@@ -214,8 +228,7 @@ end
 -- model bypasses frame strata, so we drive its alpha; for 2D the DIALOG overlay
 -- already covers it, but hide the texture too for cleanliness.
 local function SetActivePortraitShown(unit, shown)
-	local db = GetDB(unit)
-	if db and db.style == "2D" then
+	if EffectiveStyle(unit) == "2D" then
 		local tex = portTextures[unit]
 		if tex then tex:SetShown(shown) end
 	else
@@ -369,7 +382,7 @@ local function Update(unit)
 		anchor:SetBackdropColor(db.bgR or 0, db.bgG or 0, db.bgB or 0, db.bgAlpha or 0.8)
 		anchor:SetBackdropBorderColor(unpack(E.media.bordercolor))
 
-		local is2D = db.style == "2D"
+		local is2D = EffectiveStyle(unit) == "2D"
 		if is2D then
 			Create2DPortrait(unit)
 			if models[unit] then models[unit]:Hide() end
@@ -532,9 +545,9 @@ VT:RegisterSubModule({
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Renders an independent 3D portrait in a freely moveable window and hides "
+					name = "Renders an independent portrait in a freely moveable window and hides "
 						.. "ElvUI's built-in portrait so the health/power bars expand to full width.\n"
-						.. "The portrait uses its own model frame, so it keeps working in combat and inside instances.\n"
+						.. "The portrait uses its own model frame, so it keeps working in combat.\n"
 						.. "Position each portrait with /moveui → ValuTools: Player/Target Portrait.\n",
 				},
 			},
@@ -576,7 +589,8 @@ VT:RegisterSubModule({
 						name = "Portrait Style",
 						desc = "3D shows a live model but is BLANK for enemy targets inside instances "
 							.. "(a Blizzard restriction — the unit's model is withheld). "
-							.. "2D shows the flat portrait icon and works in more situations.",
+							.. "2D shows the flat portrait icon and works in more situations.\n"
+							.. "The target portrait can switch to 2D automatically while you are in an instance.",
 						values = { ["3D"] = "3D Model", ["2D"] = "2D Icon" },
 						disabled = dis,
 						get = function()
@@ -740,6 +754,31 @@ VT:RegisterSubModule({
 					},
 				},
 			}
+
+			if u == "target" then
+				grp.args.instance2D = {
+					order = 1.6,
+					type = "toggle",
+					name = "Use 2D In Instances",
+					desc = "Inside dungeons/raids the 3D model of an enemy target is withheld by Blizzard "
+						.. "and renders as an empty square. With this on, the target portrait falls back "
+						.. "to the 2D icon while you are in an instance and returns to 3D outside.",
+					width = "double",
+					disabled = function()
+						local d = udb()
+						return not (d and d.enable) or (d.style == "2D")
+					end,
+					get = function()
+						local d = udb()
+						return d and d.instance2D
+					end,
+					set = function(_, v)
+						local d = udb()
+						if d then d.instance2D = v end
+						Update(u)
+					end,
+				}
+			end
 
 			if u == "player" then
 				grp.args.showStanceIcon = {
