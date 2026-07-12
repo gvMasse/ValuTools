@@ -12,6 +12,7 @@ Modules/DetachedDebuffs.lua
 Modules/BlizzardTweaks.lua
 Modules/CustomBackgrounds.lua
 Modules/DetachedPortraits.lua
+Modules/HealerLayout.lua
 Modules/ClassResources.lua
 Modules/VehicleBar.lua
 
