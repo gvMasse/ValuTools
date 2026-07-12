@@ -245,6 +245,62 @@ swipe:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 0, 0)
 swipe:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
 ```
 
+### HealerLayout
+
+**Purpose:** while in a HEALER spec, show the player in the party grid (solo too) and
+reduce the player frame to its power bar. Reverts on spec change. Confirmed working in-game.
+
+#### ElvUI unit frame facts this relies on
+
+```lua
+-- There is NO health.enable in ElvUI: the health bar is anchored to fill whatever the
+-- power bar leaves over (Health.lua Configure_HealthBar), so it CANNOT be disabled via
+-- the profile.  Hide it with alpha 0 on the bar — that also takes its backdrop, bg,
+-- absorbs and heal-prediction (all children).  The health TEXT is NOT a child: it is
+-- created on the FRAME's RaisedElementParent (Health.lua:47), so parent alpha never
+-- reaches it and it must be alpha'd separately.
+
+-- Custom texts: frame.customTexts[name] FontStrings, driven by
+-- frame.db.customTexts[name].enable.  Configure_CustomTexts re-Shows them from the
+-- profile on EVERY frame update — re-hide from a hook, not once.
+
+-- Party header ALREADY carries showSolo=true (UnitFrames.lua:1168).  The only thing
+-- hiding party frames when alone is the visibility state driver
+-- ("[group:raid] hide; [group:party] show; hide").  Swap it for "[group:raid] hide; show".
+```
+
+#### Power-bar-fills-frame geometry (exact, do not eyeball)
+
+```lua
+-- With B = UF.BORDER, S = UF.SPACING, PH = frame.POWERBAR_HEIGHT:
+--   health bottom = (B+S) + BOTTOM_OFFSET, BOTTOM_OFFSET = PH - (B-S)   [Health.lua]
+--   power  bottom = (B+S)                                                [Power.lua]
+-- So power's bottom is exactly BOTTOM_OFFSET below health's bottom.  To make power
+-- cover health+power (frame keeps its footprint — needed for frame alignment):
+local drop = frame.POWERBAR_HEIGHT - (UF.BORDER - UF.SPACING)
+power:ClearAllPoints()
+power:Point("TOPLEFT",     health, "TOPLEFT",     0, 0)
+power:Point("TOPRIGHT",    health, "TOPRIGHT",    0, 0)
+power:Point("BOTTOMLEFT",  health, "BOTTOMLEFT",  0, -drop)
+power:Point("BOTTOMRIGHT", health, "BOTTOMRIGHT", 0, -drop)
+-- Anchored to HEALTH (not the frame) so a later Configure_HealthBar carries power with it.
+-- Skip when POWERBAR_DETACHED / USE_INSET_POWERBAR / USE_MINI_POWERBAR / USE_POWERBAR_OFFSET —
+-- those layouts do not reserve the bottom strip.
+```
+
+#### Hooks + protected paths
+
+```lua
+-- Re-apply after ElvUI rebuilds: Configure_HealthBar (resets alpha), Configure_Power
+-- (re-anchors), Configure_CustomTexts (re-Shows texts).
+-- PROTECTED, defer to PLAYER_REGEN_ENABLED:
+--   UF:CreateAndUpdateHeaderGroup("party")  -- secure header state driver
+--   UF:CreateAndUpdateUF("player")          -- SetSize on a secure frame
+-- Originals of overwritten ElvUI settings are saved in the PROFILE (healerLayout.saved
+-- + .applied), NOT a Lua upvalue: a /reload while applied would otherwise re-capture our
+-- own overrides as the "originals" and they could never be restored.
+```
+
 ### VehicleBar
 
 **Purpose:** custom action bar for vehicle/override bar states.
