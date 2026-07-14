@@ -443,17 +443,55 @@ end)
 -- hp/maxHp guarded by issecretvalue — but assume NOT possible until proven otherwise.
 ```
 
-#### Bloodlust spell IDs
+#### Bloodlust — detect the SATED DEBUFF, never the lust BUFF
 
 ```lua
--- Core IDs: 2825 Bloodlust, 32182 Heroism, 80353 Time Warp,
--- 90355 Ancient Hysteria, 264667 Primal Rage, 390386 Fury of the Aspects.
--- Plus LW drums: 146555, 178207, 230935, 256740, 292686, 309658, 381301.
--- DETECT with C_UnitAuras.GetPlayerAuraBySpellID(id) — NOT GetAuraDataBySpellID.
--- GetAuraDataBySpellID is restricted in combat (returns nil for non-whitelisted
--- IDs), and Bloodlust is *only* ever up in combat, so the old call never fired.
--- GetPlayerAuraBySpellID is the canonical player-buff API (BigWigs/DBM/ElvUI use
--- it) and works in combat. Trigger on UNIT_AURA (unit == "player").
+-- The lust BUFF (2825 Bloodlust, 32182 Heroism, 80353 Time Warp, 264667 Primal
+-- Rage, 390386 Fury of the Aspects, LW drums …) is a SECRET aura in 12.x.
+-- GetPlayerAuraBySpellID(2825) returns nil in combat — and combat is the ONLY
+-- time lust is ever up, so a buff-based check can never fire when it matters.
+-- (GetPlayerAuraBySpellID is fine as an API; 2825 is simply not on Blizzard's
+-- non-secret whitelist. Ayije_CDM's NON_SECRET_SPELL_IDS omits it too.)
+
+-- DETECT the lockout DEBUFF instead. It lands in the same instant as the buff,
+-- is NOT secret, and reads fine mid-fight:
+local SATED_DEBUFFS = {
+    [57723]=true,  -- Exhaustion (Heroism, Drums)
+    [57724]=true,  -- Sated (Bloodlust)
+    [80354]=true,  -- Temporal Displacement (Time Warp)
+    [95809]=true,  -- Insanity (Ancient Hysteria)
+    [160455]=true, -- Fatigued (Netherwinds)
+    [264689]=true, -- Fatigued (Primal Rage)
+    [390435]=true, -- Exhaustion (Fury of the Aspects)
+    [428628]=true, -- Exhaustion (variant)
+}
+-- Rising edge = lust was just cast on you. Read UNIT_AURA's updateInfo.addedAuras
+-- (RegisterUnitEvent "player"); SKIP updateInfo.isFullUpdate — zoning/login resend
+-- the whole aura table and would re-fire on a debuff you already carry. Add a short
+-- PLAYER_ENTERING_WORLD guard (~1.5s) and a 40s dedupe (lust lasts 40s).
+-- The debuff outlives the buff (~10 min), so NEVER treat "debuff present" as
+-- "lust active" — only the ADD edge means anything.
+
+-- Cross-checked: EllesmereUIQoL_Bloodlust.lua and Ayije_CDM/CustomBuffs.lua both
+-- track the Sated debuff and self-time the 40s buff window ("we cannot read the
+-- actual buff"). BigWigs_CommonAuras reaches the same result from the other side:
+-- COMBAT_LOG_EVENT_UNFILTERED / SPELL_CAST_SUCCESS, keying combatLogMap[event][spellId]
+-- (CLEU spellId is PLAIN) — use that instead if you ever need to catch a lust cast
+-- by ANY group member rather than one that actually landed on you.
+```
+
+#### C_Secrets.ShouldSpellAuraBeSecret(spellID)
+
+```lua
+-- 12.x runtime probe: returns true if that spell's aura will come back secret.
+-- Lets you branch BEFORE querying instead of hardcoding a whitelist.
+-- Guard for existence (absent pre-12.0):
+local function IsAuraReadable(id)
+    if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret then
+        return not C_Secrets.ShouldSpellAuraBeSecret(id)
+    end
+    return true
+end
 ```
 
 #### Stagger battle text (Monk)
@@ -835,8 +873,11 @@ end)
 -- Use GetUnitAuraBySpellID instead.
 -- GetAuraDataByIndex is NOT safe in combat (may throw or return nil).
 
--- Exception: C_UnitAuras.GetAuraDataBySpellID("player", id, "HELPFUL") works fine
--- for bloodlust detection via UNIT_AURA (outside combat, or whitelisted IDs).
+-- Whether an aura is readable is a property of the SPELL ID, not of the API you
+-- call: a secret aura (e.g. Bloodlust 2825) comes back nil from every query path
+-- in combat. Probe with C_Secrets.ShouldSpellAuraBeSecret(id) rather than guessing,
+-- and if the aura you want is secret, find a NON-secret proxy for it — for lust
+-- that's the Sated debuff. See the SoundAlerts → Bloodlust section.
 ```
 
 ---

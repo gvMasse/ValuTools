@@ -269,59 +269,60 @@ end
 ----------------------------------------------------------------
 -- Bloodlust / Heroism detection
 ----------------------------------------------------------------
-local BLOODLUST_IDS = {
-	2825, -- Bloodlust (Shaman)
-	32182, -- Heroism (Shaman)
-	80353, -- Time Warp (Mage)
-	90355, -- Ancient Hysteria (Hunter Spirit Beast pet)
-	264667, -- Primal Rage (Hunter Ferocity pet)
-	390386, -- Fury of the Aspects (Evoker)
-	-- Leatherworking drums (all rank variants)
-	146555, -- Drums of Rage
-	178207, -- Drums of Fury
-	230935, -- Drums of the Mountain
-	256740, -- Drums of the Maelstrom
-	292686, -- Mallet of Thunderous Skins
-	309658, -- Drums of Deathly Ferocity
-	381301, -- Feral Hide Drums
+-- The lust BUFF (2825 Bloodlust, 32182 Heroism, 80353 Time Warp, …) is a SECRET
+-- aura in 12.x: GetPlayerAuraBySpellID returns nil for it in combat, which is the
+-- only time it is ever up — so the buff can never be detected when it matters.
+-- Detect the lockout DEBUFF instead: Sated / Exhaustion / … lands on the player in
+-- the same instant as the buff, is not secret, and reads fine mid-fight.
+local SATED_DEBUFFS = {
+	[57723] = true, -- Exhaustion (Heroism, Drums)
+	[57724] = true, -- Sated (Bloodlust)
+	[80354] = true, -- Temporal Displacement (Time Warp)
+	[95809] = true, -- Insanity (Ancient Hysteria)
+	[160455] = true, -- Fatigued (Netherwinds)
+	[264689] = true, -- Fatigued (Primal Rage)
+	[390435] = true, -- Exhaustion (Fury of the Aspects)
+	[428628] = true, -- Exhaustion (variant)
 }
 
-local bloodlustWasActive = false
-
--- Player self-buff lookup. GetPlayerAuraBySpellID is the canonical player API
--- (used by BigWigs/DBM/ElvUI) and, unlike GetAuraDataBySpellID, is NOT restricted
--- in combat — which is exactly when Bloodlust is active, so the old call always
--- returned nil mid-fight and the alert never fired.
-local function GetPlayerBuff(spellID)
-	if not C_UnitAuras then return nil end
-	if C_UnitAuras.GetPlayerAuraBySpellID then return C_UnitAuras.GetPlayerAuraBySpellID(spellID) end
-	if C_UnitAuras.GetUnitAuraBySpellID then return C_UnitAuras.GetUnitAuraBySpellID("player", spellID, "HELPFUL") end
-	return nil
-end
-
-local function IsBloodlustActive()
-	for _, id in ipairs(BLOODLUST_IDS) do
-		if GetPlayerBuff(id) then return true end
-	end
-	return false
-end
+-- A lust lasts 40s and its lockout debuff far longer, so one alert per 40s can
+-- never swallow a real second lust.
+local BLOODLUST_DEDUPE = 40
+local bloodlustLastAlert = 0
+local bloodlustZoneGuard = 0
 
 local function SetupBloodlustAlert()
 	local bf = CreateFrame("Frame")
-	bf:RegisterEvent("UNIT_AURA")
-	bf:SetScript("OnEvent", function(_, _, unit)
-		if unit ~= "player" then return end
-		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-		if not db or not db.bloodlust or not db.bloodlust.enable then
-			bloodlustWasActive = false
+	bf:RegisterUnitEvent("UNIT_AURA", "player")
+	bf:RegisterEvent("PLAYER_ENTERING_WORLD")
+	bf:SetScript("OnEvent", function(_, event, _, updateInfo)
+		if event == "PLAYER_ENTERING_WORLD" then
+			-- Zoning re-sends the aura table; ignore edges until it settles so a
+			-- lockout debuff already carried in cannot re-fire the alert.
+			bloodlustZoneGuard = GetTime() + 1.5
 			return
 		end
-		local active = IsBloodlustActive()
-		if active and not bloodlustWasActive then
-			bloodlustWasActive = true
-			PlayAlert("bloodlust")
-		elseif not active then
-			bloodlustWasActive = false
+
+		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+		if not db or not db.bloodlust or not db.bloodlust.enable then return end
+
+		-- Only a genuine incremental application means "lust was just cast on me".
+		-- A full update is a resend of auras we already have.
+		if not updateInfo or updateInfo.isFullUpdate then return end
+		local added = updateInfo.addedAuras
+		if not added then return end
+
+		local now = GetTime()
+		if now < bloodlustZoneGuard then return end
+		if now - bloodlustLastAlert < BLOODLUST_DEDUPE then return end
+
+		for i = 1, #added do
+			local sid = added[i].spellId
+			if sid and not issecretvalue(sid) and SATED_DEBUFFS[sid] then
+				bloodlustLastAlert = now
+				PlayAlert("bloodlust")
+				return
+			end
 		end
 	end)
 end
