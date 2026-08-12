@@ -609,7 +609,7 @@ VT:RegisterSubModule({
 						name = "Width",
 						min = 16,
 						max = 256,
-						step = 0.5,
+						step = 0.1,
 						disabled = dis,
 						get = function()
 							local d = udb()
@@ -627,7 +627,7 @@ VT:RegisterSubModule({
 						name = "Height",
 						min = 16,
 						max = 256,
-						step = 0.5,
+						step = 0.1,
 						disabled = dis,
 						get = function()
 							local d = udb()
