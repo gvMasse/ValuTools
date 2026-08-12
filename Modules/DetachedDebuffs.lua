@@ -20,9 +20,25 @@ local detachApplied = false -- recursion guard for SetPoint hook
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.detachedDebuffs end
 
--- Stagger's spellId is a secret value in 12.x, so the aura blocklist guard skips the
--- lookup and lets the aura through. Match by name instead.
-local STAGGER_NAMES = { ["Light Stagger"] = true, ["Moderate Stagger"] = true, ["Heavy Stagger"] = true }
+-- 12.1 rewrote ElvUI's Retail unit-frame auras onto the Blizzard AuraContainer widget
+-- (E:Auras_Create). Buttons no longer carry a readable .name field (that only exists
+-- on the old oUF-style Classic element), and Stagger's spellId is a secret value in
+-- 12.x anyway, so neither the aura blocklist nor a name/id compare works. Match by
+-- icon texture instead - button.texture is our own Texture object (set via
+-- button:SetIcon in E:Auras_UpdateButton) and spell icon lookups on our own hardcoded
+-- spell IDs are plain, not secret.
+local STAGGER_SPELL_IDS = { 124273, 124274, 124275 } -- Light, Moderate, Heavy Stagger
+local staggerTextures
+
+local function GetStaggerTextures()
+	if staggerTextures then return staggerTextures end
+	staggerTextures = {}
+	for _, spellID in ipairs(STAGGER_SPELL_IDS) do
+		local ok, tex = pcall(C_Spell.GetSpellTexture, spellID)
+		if ok and tex then staggerTextures[tex] = true end
+	end
+	return staggerTextures
+end
 
 local function GetPlayerDebuffs()
 	local player = _G["ElvUF_Player"]
@@ -68,21 +84,46 @@ local function SyncAnchorSize()
 	local debuffs = GetPlayerDebuffs()
 	if not debuffs or not anchorFrame then return end
 
+	-- The Retail AuraContainer's GetSize() can return secret numbers (its dimensions
+	-- depend on secret aura state in some execution contexts) - never compare directly.
 	local w, h = debuffs:GetSize()
-	if w and w > 0 and h and h > 0 then anchorFrame:SetSize(w, h) end
+	if w and h and not issecretvalue(w) and not issecretvalue(h) and w > 0 and h > 0 then
+		anchorFrame:SetSize(w, h)
+	end
 end
 
 ----------------------------------------------------------------
 -- Duration font override
 ----------------------------------------------------------------
+-- Blizzard's own AuraButton widget re-applies its own font to this FontString every
+-- time the duration text refreshes (i.e. every tick while a debuff is counting down),
+-- which stomps a one-time SetFont from us moments after it lands - the size visibly
+-- "doesn't stick". Hook SetFont on the text itself so any future call (from Blizzard,
+-- from us, from anywhere) re-snaps to our chosen size. Guarded by size == fontSize so
+-- our own corrective call doesn't recurse into the hook.
+local hookedTimeTexts = setmetatable({}, { __mode = "k" })
+
+local function InstallDurationFontHook(text)
+	if not text or not text.SetFont or hookedTimeTexts[text] then return end
+	hookedTimeTexts[text] = true
+
+	hooksecurefunc(text, "SetFont", function(self, font, size, flags)
+		local db = GetDB()
+		local fontSize = db and db.durationFontSize
+		if not fontSize or fontSize == 0 or not font or size == fontSize then return end
+		self:SetFont(font, fontSize, flags)
+	end)
+end
+
 local function OverrideDurationFont(button)
+	local text = button and button.textFrame and button.textFrame.time
+	if not text or not text.GetFont then return end
+
+	InstallDurationFontHook(text)
+
 	local db = GetDB()
 	local fontSize = db and db.durationFontSize
 	if not fontSize or fontSize == 0 then return end
-
-	local cd = button and button.Cooldown
-	local text = cd and cd.Text
-	if not text or not text.GetFont then return end
 
 	local font, _, flags = text:GetFont()
 	if font then text:SetFont(font, fontSize, flags) end
@@ -90,44 +131,75 @@ end
 
 local function ApplyDurationFontToAll()
 	local debuffs = GetPlayerDebuffs()
-	if not debuffs then return end
+	if not debuffs or not debuffs.buttons then return end
 
-	local i = 1
-	while debuffs[i] do
-		OverrideDurationFont(debuffs[i])
-		i = i + 1
+	for button in next, debuffs.buttons do
+		OverrideDurationFont(button)
 	end
 end
 
-local function HookPostUpdate()
-	local debuffs = GetPlayerDebuffs()
-	if not debuffs or debuffs._vtPostHooked then return end
+-- E:Auras_UpdateButton is the shared per-button update function for every Retail
+-- AuraContainer (unit frames, nameplates, top auras) - filter on container identity
+-- so we only ever touch the detached player Debuffs container. Hooked once on the
+-- shared engine function rather than per-frame, since the container instance can be
+-- rebuilt (e.g. on profile change) while E persists for the addon's lifetime.
+local auraUpdateHooked = false
 
-	hooksecurefunc(debuffs, "PostUpdateButton", function(_, _, button)
+local function HookPostUpdate()
+	if auraUpdateHooked then return end
+	auraUpdateHooked = true
+
+	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
+		if container ~= GetPlayerDebuffs() then return end
 		local db = GetDB()
 		if db and db.enable then OverrideDurationFont(button) end
 	end)
-
-	debuffs._vtPostHooked = true
 end
 
 ----------------------------------------------------------------
 -- Stagger filter (workaround for the aura blocklist being bypassed)
 ----------------------------------------------------------------
-local function HookStaggerFilter()
-	local debuffs = GetPlayerDebuffs()
-	if not debuffs or debuffs._vtStaggerHooked then return end
+local staggerUpdateHooked = false
 
-	hooksecurefunc(debuffs, "PostUpdateButton", function(_, _, button)
+local function HookStaggerFilter()
+	if staggerUpdateHooked then return end
+	staggerUpdateHooked = true
+
+	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
+		if container ~= GetPlayerDebuffs() then return end
 		local db = GetDB()
 		if not (db and db.hideStagger) then return end
-		if not button or not button:IsShown() then return end
-		local name = button.name
-		if not name or issecretvalue(name) then return end
-		if STAGGER_NAMES[name] then button:Hide() end
-	end)
+		if not button then return end
 
-	debuffs._vtStaggerHooked = true
+		-- No IsShown() pre-check: on the Retail AuraContainer that can return a secret
+		-- boolean, and `not secretBool` throws (same class of bug as SyncAnchorSize's
+		-- GetSize compare above). Hide() on an already-hidden button is a harmless
+		-- no-op, so just always attempt it on a texture match.
+		local tex = button.texture and button.texture.GetTexture and button.texture:GetTexture()
+		if tex and GetStaggerTextures()[tex] then pcall(button.Hide, button) end
+	end)
+end
+
+----------------------------------------------------------------
+-- Click-through (ElvUI's own regression: UF:Configure_Auras only maps
+-- settings.clickThrough -> auras.noMouse on the non-Retail branch; the Retail
+-- AuraContainer branch never sets it, so ElvUI's "Click Through" toggle under
+-- Unitframes > Player > Debuffs silently does nothing on Retail. Enforce it here.)
+----------------------------------------------------------------
+local clickThroughHooked = false
+
+local function HookClickThrough()
+	if clickThroughHooked then return end
+	clickThroughHooked = true
+
+	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
+		if container ~= GetPlayerDebuffs() then return end
+		if not button or not button.SetMouseMotionEnabled then return end
+
+		local settings = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player
+		local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough
+		button:SetMouseMotionEnabled(not clickThrough)
+	end)
 end
 
 ----------------------------------------------------------------
@@ -137,6 +209,7 @@ local function Update()
 	if not anchorFrame then return end
 
 	HookStaggerFilter()
+	HookClickThrough()
 
 	local db = GetDB()
 	if db and db.enable then
