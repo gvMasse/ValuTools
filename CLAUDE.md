@@ -456,11 +456,26 @@ for button in next, container.indicators do ... end    -- highlight/indicator ov
 -- dump live button fields if you need to extend this beyond what's documented here.
 
 -- Workaround used for Stagger filtering (name-compare is unavailable): match by icon
--- TEXTURE instead. C_Spell.GetSpellTexture(spellID) on our own hardcoded IDs is plain
--- (we're not reading anything off a secret aura), and button.texture:GetTexture() after
--- SetIcon has run should be the plain icon fileID too - UNVERIFIED in-game as of this
--- writing, confirm with /vtdebuffs + hideStagger enabled if it doesn't hide.
+-- TEXTURE instead. C_Spell.GetSpellTexture(spellID) on our own hardcoded IDs is plain,
+-- but button.texture:GetTexture() itself CAN be secret even for the player's own
+-- debuff icon (confirmed in-game - the earlier "should be plain" note was wrong).
+-- issecretvalue(tex) is safe to call on it; only USING a secret value as a table key
+-- throws ("attempted to index a table that cannot be indexed with secret keys"):
 local STAGGER_SPELL_IDS = { 124273, 124274, 124275 } -- Light, Moderate, Heavy Stagger
+local tex = button.texture:GetTexture()
+if tex and not issecretvalue(tex) and STAGGER_TEXTURES[tex] then ... end -- guarded
+
+-- CRITICAL: an uncaught error from that unguarded index (before the fix above) did
+-- not just break this one hook. Confirmed in-game: it cascaded into UNRELATED
+-- Blizzard code running later in the SAME update tick (Blizzard_MawBuffs,
+-- ObjectiveTracker) throwing "GetAuraDataByIndex(): Auras cannot be accessed when
+-- secret while tainted by 'ElvUI_ValuTools'" - i.e. the crash inside our
+-- hooksecurefunc(E, "Auras_UpdateButton", ...) callback (itself running synchronously
+-- inside Blizzard's Configure_Auras -> Auras_UpdateButtons chain) left the rest of
+-- that execution tick tainted by our addon, poisoning Blizzard's own later aura reads
+-- that tick. Lesson: pcall-wrap the BODY of every Auras_UpdateButton hook (all three
+-- in this module do, as of this fix) - an error here is not contained to "this hook
+-- breaks", it can break other addons'/Blizzard's UI for the rest of that tick.
 
 -- Container geometry/visibility can be SECRET on the Retail AuraContainer too, not
 -- just aura identity. Confirmed in-game: debuffs:GetSize() threw "attempt to compare
@@ -930,6 +945,10 @@ string.format("%s", secret)    -- propagates taint (Lua C functions taint output
 FontString:GetText()           -- returns secret if SetText(secret) was called
 frame:GetAlpha()               -- returns secret after SetEventIconTextures
 tostring(secretBool)           -- sometimes throws (not always safe)
+someTable[secretValue]         -- ERROR: "attempted to index a table that cannot be
+                                --  indexed with secret keys" - confirmed in-game via
+                                --  button.texture:GetTexture() (see DetachedDebuffs)
+                                --  returning secret even for the PLAYER'S OWN aura icon
 ```
 
 ### Safe operations on secret values
@@ -942,6 +961,23 @@ C_CurveUtil.EvaluateColorValueFromBoolean(secretBool, v_true, v_false)  -- retur
 frame:SetAlphaFromBoolean(secretBool, a_true, a_false)                   -- safe Blizzard method
 not v                                        -- SAFE on secret numbers, NOT on secret booleans
 -- Passing secret values to Blizzard C functions (SetText, etc.) is safe
+```
+
+### An uncaught error touching a secret value can cascade into UNRELATED Blizzard code
+
+```lua
+-- Confirmed in-game (DetachedDebuffs stagger filter): an unguarded someTable[secretTex]
+-- inside a hooksecurefunc(E, "Auras_UpdateButton", ...) callback threw - and that
+-- callback runs synchronously INSIDE Blizzard's own update chain (Configure_Auras ->
+-- Auras_UpdateButtons -> Auras_UpdateButton). The uncaught error left the REST of that
+-- execution tick tainted by our addon, and later, unrelated Blizzard code running in
+-- the same tick (Blizzard_MawBuffs, ObjectiveTracker) started throwing too:
+--   "GetAuraDataByIndex(): Auras cannot be accessed when secret while tainted by
+--    'ElvUI_ValuTools'"
+-- The lesson generalizes beyond this one hook: ANY hooksecurefunc callback that runs
+-- inside a Blizzard update chain (not just Auras_UpdateButton) should pcall-wrap its
+-- body. An error there isn't contained to "this hook breaks" - it can break other
+-- addons' and Blizzard's own UI for the rest of that tick.
 ```
 
 ### Key patterns

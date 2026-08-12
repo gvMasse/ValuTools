@@ -145,14 +145,22 @@ end
 -- rebuilt (e.g. on profile change) while E persists for the addon's lifetime.
 local auraUpdateHooked = false
 
+-- All three Auras_UpdateButton hooks below pcall-wrap their body: this function runs
+-- inside Blizzard's own update cycle (Configure_Auras -> Auras_UpdateButtons), and an
+-- uncaught error here doesn't just fail quietly - it was confirmed in-game to poison
+-- the REST of that update cycle with ElvUI_ValuTools taint, breaking unrelated
+-- Blizzard code (Blizzard_MawBuffs, ObjectiveTracker) later in the same tick.
 local function HookPostUpdate()
 	if auraUpdateHooked then return end
 	auraUpdateHooked = true
 
 	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
 		if container ~= GetPlayerDebuffs() then return end
-		local db = GetDB()
-		if db and db.enable then OverrideDurationFont(button) end
+		local ok, err = pcall(function()
+			local db = GetDB()
+			if db and db.enable then OverrideDurationFont(button) end
+		end)
+		if not ok then E:Print("|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)) end
 	end)
 end
 
@@ -167,16 +175,25 @@ local function HookStaggerFilter()
 
 	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
 		if container ~= GetPlayerDebuffs() then return end
-		local db = GetDB()
-		if not (db and db.hideStagger) then return end
-		if not button then return end
+		local ok, err = pcall(function()
+			local db = GetDB()
+			if not (db and db.hideStagger) then return end
+			if not button then return end
 
-		-- No IsShown() pre-check: on the Retail AuraContainer that can return a secret
-		-- boolean, and `not secretBool` throws (same class of bug as SyncAnchorSize's
-		-- GetSize compare above). Hide() on an already-hidden button is a harmless
-		-- no-op, so just always attempt it on a texture match.
-		local tex = button.texture and button.texture.GetTexture and button.texture:GetTexture()
-		if tex and GetStaggerTextures()[tex] then pcall(button.Hide, button) end
+			-- No IsShown() pre-check: on the Retail AuraContainer that can return a
+			-- secret boolean, and `not secretBool` throws (same class of bug as
+			-- SyncAnchorSize's GetSize compare above). Hide() on an already-hidden
+			-- button is a harmless no-op, so just always attempt it on a texture match.
+			--
+			-- button.texture:GetTexture() can ALSO return a secret value (confirmed
+			-- in-game) - indexing GetStaggerTextures() with a secret key throws
+			-- "attempted to index a table that cannot be indexed with secret keys".
+			-- issecretvalue() itself is safe to call on a secret value; only the
+			-- subsequent table-index was the problem.
+			local tex = button.texture and button.texture.GetTexture and button.texture:GetTexture()
+			if tex and not issecretvalue(tex) and GetStaggerTextures()[tex] then pcall(button.Hide, button) end
+		end)
+		if not ok then E:Print("|cffff0000VT DetachedDebuffs (stagger filter):|r " .. tostring(err)) end
 	end)
 end
 
@@ -194,11 +211,14 @@ local function HookClickThrough()
 
 	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
 		if container ~= GetPlayerDebuffs() then return end
-		if not button or not button.SetMouseMotionEnabled then return end
+		local ok, err = pcall(function()
+			if not button or not button.SetMouseMotionEnabled then return end
 
-		local settings = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player
-		local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough
-		button:SetMouseMotionEnabled(not clickThrough)
+			local settings = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player
+			local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough
+			button:SetMouseMotionEnabled(not clickThrough)
+		end)
+		if not ok then E:Print("|cffff0000VT DetachedDebuffs (click-through):|r " .. tostring(err)) end
 	end)
 end
 
