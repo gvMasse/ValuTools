@@ -779,27 +779,60 @@ end)
 
 **Purpose:** color enemy cast bars by interrupt cooldown state.
 
-#### Color logic
+> The module was rewritten at some point from an older 3-color design (kickReady /
+> kickComing / kickDown, with separate per-context "unitframes"/"nameplates" color
+> tables) to the current 2-state design below. This doc previously still described
+> the old design — if behavior and docs disagree, trust the code and fix the doc.
+
+#### Color logic (current)
 
 ```lua
--- 1. kickReady     → no color override (ElvUI default color)
--- 2. kickOnCD + will make it (kickRemaining < castRem) → kickComing color + tick marker
--- 3. kickRemaining <= KICK_COMING_WINDOW (3.0s fallback) → kickComing color, no tick
--- 4. otherwise → kickDown color
+-- kick on CD AND cast interruptible → kickDown color (the only real override)
+-- everything else (kick ready, OR cast not interruptible)  → defer to ElvUI's own
+--   color entirely - do NOT re-paint it, see the staleness bug below.
 ```
 
-#### castTime restriction (12.x — THE UGLY)
+#### ElvUI's OWN nameplate cast color scheme (counter-intuitive — check before assuming a bug)
 
 ```lua
--- C_Spell.GetSpellInfo.castTime is a restricted secret value.
--- Any comparison throws. Wrap in pcall:
-local castRem
-local ok, ct = pcall(function() return C_Spell.GetSpellInfo(spellID).castTime end)
-if ok and ct then
-    castRem = ct / 1000 - elapsed
+-- ElvUI/Game/Shared/Modules/Nameplates/Elements/Castbar.lua NP:Castbar_CheckInterrupt:
+--   interruptible cast     → NP.db.colors.castColor            (default grey  0.4/0.4/0.4)
+--   NOT interruptible cast → NP.db.colors.castNoInterruptColor  (default red   0.78/0.25/0.25)
+-- i.e. grey = normal/interruptible, red = warning/can't-interrupt - backwards from
+-- what most people expect. "The cast bar is grey when my kick is up" can be entirely
+-- correct, expected ElvUI behavior, not a ValuTools bug - check the user's actual
+-- configured castColor (Nameplates > Colors > Cast Color) before assuming otherwise.
+```
+
+#### BUG (fixed): SetCastbarColor latching froze a stale base color forever
+
+```lua
+-- UpdateCastbar used to call SetCastbarColor() UNCONDITIONALLY every update, even for
+-- the "no real override, just show ElvUI's color" case - computing r/g/b as the
+-- current _vtBase and calling SetCastbarColor(castbar, r, g, b) "to be safe". That
+-- call sets castbar._vtHasOverride = true, which makes the hooksecurefunc on
+-- SetStatusBarColor (see below) intercept and discard EVERY subsequent call to it -
+-- including ElvUI's own legitimate color updates. Once _vtHasOverride latched true,
+-- _vtBase could never be refreshed again: it stayed frozen on whatever ElvUI's color
+-- happened to be at the moment it was last captured (e.g. ElvUI's brief post-interrupt
+-- "castInterruptedColor" tint), and every future "kick ready, show default" decision
+-- re-painted that stale, wrong color forever - confirmed in-game as a dark grey that
+-- matched NEITHER the user's configured kickDown color NOR their actual ElvUI
+-- castColor (traced by comparing hex values directly against E.db.nameplates.colors).
+--
+-- FIX: only call SetCastbarColor when a real override is wanted; call
+-- ClearCastbarColor() otherwise. ClearCastbarColor sets _vtHasOverride = false, which
+-- lets ElvUI's NEXT SetStatusBarColor call flow through untouched and get captured as
+-- the new (correct, live) _vtBase. The secret zero (kick ready)/ni (not interruptible)
+-- booleans still can't be compared in Lua, so the want-override decision is computed
+-- via the same EvaluateColorValueFromBoolean pattern used for colors, chained down to
+-- a single PLAIN float (its return is documented plain) that CAN be branched on:
+local wantOverride = ev(zero, 0, ev(ni, 0, 1)) > 0.5 -- plain: only 1 when on-CD AND interruptible
+if wantOverride then
+    SetCastbarColor(castbar, kickDownR, kickDownG, kickDownB)
+else
+    ClearCastbarColor(castbar) -- do NOT re-paint a remembered base color
 end
--- castRem is nil whenever the pcall succeeds but the comparison would error.
--- Use KICK_COMING_WINDOW = 3.0 as fallback: show kickComing when kickRemaining <= 3.0
 ```
 
 #### Per-castbar state (avoids taint on Blizzard frame fields)
@@ -810,6 +843,25 @@ castbar._vtBaseR    = r       -- ElvUI's original color saved here
 castbar._vtBaseG    = g
 castbar._vtBaseB    = b
 castbar._vtApplying = true    -- guard flag: skip our hook while we call SetStatusBarColor
+castbar._vtHasOverride = true -- INVARIANT: only ever true while we actively want an
+                               -- override. Leaving this true when we don't starves
+                               -- _vtBase of ElvUI's real color forever (see bug above).
+```
+
+#### Legacy SavedVariables cleanup
+
+```lua
+-- E.db.ValuTools.castColors accumulated dead keys from the old 3-color design over
+-- successive rewrites: kickComingR/G/B, a separate "unitframes"/"nameplates"
+-- sub-table each with noKick*/kickReady* colors, and an even older "kickIndicator"
+-- table. None are read by any current code path - AceDB's CopyDefaults only ever ADDS
+-- missing keys, never removes stale ones, so they just accumulate silently. A
+-- CleanupLegacyKeys() call in init() wipes them once. If you ever see a saved color
+-- value that doesn't match any current option, check here before assuming a live bug -
+-- compare the hex value directly against E.db.ValuTools.castColors and
+-- E.db.nameplates.colors / E.db.unitframe colors in the account SavedVariables
+-- (WTF/Account/<ACCT>/SavedVariables/ElvUI.lua) to find where a suspicious color
+-- actually lives.
 ```
 
 ### BossModTweaks
