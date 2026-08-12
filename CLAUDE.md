@@ -1,6 +1,6 @@
 # ElvUI_ValuTools — Developer Reference
 
-> **⚠️ Document last updated: 2026-05-06 (WoW 12.0 / Interface 120000)**
+> **⚠️ Document last updated: 2026-08-12 (WoW 12.1 / Interface 120100)**
 > This file captures findings from reading installed addon source code and in-game testing.
 > Other addons (BigWigs, ElvUI, etc.) may have changed since this snapshot. Treat anything
 > addon-specific as a strong hint, not a guarantee — re-read the source if behaviour diverges.
@@ -403,6 +403,111 @@ paModule = E:GetModule("PrivateAuras", true)  -- true = silent if not found
 hooksecurefunc(paModule, "Update", function() ... end)
 ```
 
+### DetachedDebuffs
+
+**Purpose:** detach the player-frame Debuffs display so it can be repositioned via
+`/moveui`; optional duration-font override and a Stagger icon filter.
+
+#### 12.1 BREAKING CHANGE: ElvUI Retail unit-frame auras moved to the AuraContainer widget
+
+```lua
+-- Confirmed via ElvUI/Game/Shared/Modules/Auras/Containers.lua and
+-- .../UnitFrames/Elements/Auras.lua as of 12.1. UF:Construct_Debuffs (and
+-- Construct_Buffs/Construct_Auras) now branch on E.Retail:
+--   Retail:     E:Auras_Create(frame, 'Debuffs')  -- Blizzard 'AuraContainer' frame type
+--               + 'CustomAuraContainerTemplate, DisableUntrustedLayoutScriptsTemplate'
+--   non-Retail: plain Frame with PostCreateButton/PostUpdateButton/etc (the OLD
+--               oUF-style element VT used to hook) - Classic/Wrath/Cata only now.
+--
+-- ElvUF_Player.Debuffs no longer has a .PostUpdateButton method at all on Retail -
+-- hooksecurefunc(debuffs, "PostUpdateButton", ...) throws
+-- "hooksecurefunc(): PostUpdateButton is not a function". Hook the shared engine
+-- function instead and filter by container identity:
+hooksecurefunc(E, "Auras_UpdateButton", function(self, container, button)
+    if container ~= playerDebuffsFrame then return end
+    -- ...
+end)
+-- NOTE the extra `self` (=E) first arg: E:Auras_UpdateButton(container, button) is a
+-- colon call, so the raw hooked function receives (E, container, button).
+-- This single hook covers every AuraContainer in the UI (unit frames, nameplates,
+-- top auras) - always gate on container identity, do not assume it only fires for
+-- the frame you care about.
+
+-- New button field names (Retail AuraContainer buttons, from E:Auras_CreateButton /
+-- E:Auras_UpdateButton):
+button.texture            -- Texture (lowercase) - set via button:SetIcon(button.texture)
+button.cooldown            -- Cooldown frame (lowercase)
+button.statusbar           -- StatusBar (aura-bar mode only)
+button.textFrame.time      -- FontString for duration text (was button.Cooldown.Text pre-12.1)
+button.textFrame.count     -- FontString for stack count
+button.textFrame.nameText  -- FontString for spell name (aura-bar mode only)
+-- button.buttons/.indicators live on the CONTAINER, keyed by button -> container:
+for button in next, container.buttons do ... end       -- normal aura icons
+for button in next, container.indicators do ... end    -- highlight/indicator overlays (different button shape)
+
+-- button.name (readable spell name) is GONE on Retail. It was set by
+-- UF:AuraPopulate, which is only wired up for the old non-Retail oUF element
+-- (UF.PostUpdateAura is assigned in Construct_Debuffs' non-Retail branch only - the
+-- E.Retail branches inside PostUpdateAura/GetAuraCurve are dead code for us since the
+-- function itself is never assigned on Retail). No auraInstanceID/aura-data field was
+-- found exposed on the Retail button either - Auras_Create's CustomAuraContainerTemplate
+-- is a Blizzard-provided template (not in ElvUI's own XML, not on-disk to grep), so its
+-- exact Lua surface can only be confirmed via in-game introspection. Use /vtdebuffs to
+-- dump live button fields if you need to extend this beyond what's documented here.
+
+-- Workaround used for Stagger filtering (name-compare is unavailable): match by icon
+-- TEXTURE instead. C_Spell.GetSpellTexture(spellID) on our own hardcoded IDs is plain
+-- (we're not reading anything off a secret aura), and button.texture:GetTexture() after
+-- SetIcon has run should be the plain icon fileID too - UNVERIFIED in-game as of this
+-- writing, confirm with /vtdebuffs + hideStagger enabled if it doesn't hide.
+local STAGGER_SPELL_IDS = { 124273, 124274, 124275 } -- Light, Moderate, Heavy Stagger
+
+-- Container geometry/visibility can be SECRET on the Retail AuraContainer too, not
+-- just aura identity. Confirmed in-game: debuffs:GetSize() threw "attempt to compare
+-- local 'w' (a secret number value...)" - guard every comparison:
+local w, h = debuffs:GetSize()
+if w and h and not issecretvalue(w) and not issecretvalue(h) and w > 0 and h > 0 then ... end
+-- Never call `not button:IsShown()` on one of these buttons either (same class of bug,
+-- `not secretBool` throws) - Hide() on an already-hidden button is a harmless no-op,
+-- so just skip the pre-check and always attempt Hide() on a match instead.
+
+-- Scope check (confirmed by grep, 2026-08-12): E:Auras_Create/AuraContainer is used
+-- uniformly across ElvUI on Retail - UnitFrames/Elements/Auras.lua AND
+-- Nameplates/Elements/Auras.lua both branch `if E.Retail then E:Auras_Create(...) else
+-- <old oUF-style Frame with PostUpdateButton> end` the same way. Any future VT module
+-- that touches ElvUI Buffs/Debuffs/Auras/nameplate-auras frames directly will hit the
+-- identical breakage this module did. Of VT's other modules, only PrivateAuras.lua
+-- references anything named `.Auras` (paModule.Auras - ElvUI's PRIVATE AURAS module's
+-- own mover-anchor frame for C_UnitAuras.AddPrivateAuraAnchor), a completely separate,
+-- Blizzard-native system untouched by this rewrite - not affected.
+
+-- Regression found in ElvUI itself (not a VT bug, but VT works around it here since
+-- this module already hooks every player-Debuffs button update): UF:Configure_Auras
+-- maps `settings.clickThrough -> auras.disableMouse` ONLY on the non-Retail branch.
+-- The Retail branch never sets `auras.noMouse`, so ElvUI's own "Click Through" toggle
+-- (Unitframes > Player > Debuffs > Click Through, E.db.unitframe.units.player.debuffs.
+-- clickThrough) silently does nothing on Retail. Enforced manually via
+-- button:SetMouseMotionEnabled(not clickThrough) in the same Auras_UpdateButton hook.
+
+-- Duration text font size "doesn't stick": Blizzard's own AuraButton widget
+-- re-applies its own font to button.textFrame.time on every duration-text refresh
+-- (i.e. every tick while the debuff counts down), stomping a one-time SetFont from us
+-- moments after it lands. Fix: hooksecurefunc the FontString's own SetFont method (not
+-- just Auras_UpdateButton) so any future caller's font gets corrected in place:
+hooksecurefunc(timeText, "SetFont", function(self, font, size, flags)
+    if size == ourFontSize then return end -- guards against our own corrective call recursing
+    self:SetFont(font, ourFontSize, flags)
+end)
+```
+
+#### Debug
+
+```
+/vtdebuffs — dumps ElvUF_Player.Debuffs container type + up to 5 live button fields
+             (shown/texture/time text). Use this to verify field names after any
+             future ElvUI aura-system change before touching this module blind.
+```
+
 ### SoundAlerts
 
 **Purpose:** custom sounds for ready checks, queue pops, Bloodlust, suppress raid warning audio.
@@ -469,6 +574,11 @@ local SATED_DEBUFFS = {
 -- (RegisterUnitEvent "player"); SKIP updateInfo.isFullUpdate — zoning/login resend
 -- the whole aura table and would re-fire on a debuff you already carry. Add a short
 -- PLAYER_ENTERING_WORLD guard (~1.5s) and a 40s dedupe (lust lasts 40s).
+-- 12.1 BREAKING CHANGE: updateInfo.isFullUpdate is now a secret boolean (was plain).
+-- `if updateInfo.isFullUpdate then` / `or updateInfo.isFullUpdate` throws "attempt to
+-- perform boolean test on ... a secret boolean value". Branch via EvalBool instead:
+--   local isFull = EvalBool and EvalBool(updateInfo.isFullUpdate, true, false)
+--   if isFull ~= false then return end -- missing EvalBool/nil field => treat as full
 -- The debuff outlives the buff (~10 min), so NEVER treat "debuff present" as
 -- "lust active" — only the ADD edge means anything.
 
@@ -539,6 +649,19 @@ end
 -- is not yet loaded. spec=0 means "unknown", NOT "has no spec".
 -- Treat spec=0 as includable (not excluded) — a false-positive reminder is
 -- less harmful than silently skipping members who definitely benefit.
+```
+
+#### Group NPCs (Delve companions etc.) must be excluded from the unit cache
+
+```lua
+-- BuildValidUnitCache() (the raid-buff scan) and the casterClass check in
+-- CheckConsumable() both used to gate group units on `UnitClass(unit) ~= nil` alone.
+-- NPC "party members" - Delve companions (Brann Bronzebeard), and other group content
+-- that puts an NPC in a party slot - can pass that check (UnitClass can return a
+-- non-nil value for them), get added as a real group member, and then be counted as
+-- permanently "missing" a raid buff they can structurally never receive → the
+-- rebuff reminder never clears. Fix: gate every non-"player" unit on UnitIsPlayer(unit)
+-- as well, in BOTH BuildValidUnitCache and the casterClass IterateGroup callback.
 ```
 
 #### Combat gating for food/flask
@@ -908,7 +1031,7 @@ UnitChannelInfo(unit)   -- 8 values: NO protected field
 -- C_Spell.GetSpellInfo.castTime: restricted secret value — comparisons always fail
 -- Use pcall + fallback window instead
 
--- Interface version: 120000
+-- Interface version: 120100 (WoW 12.1)
 ```
 
 ---
@@ -1285,6 +1408,7 @@ local myVar = 42                       -- captured too late!
 /vtwq         — BlizzardTweaks WQ frame visibility dump
 /vtloot       — open loot history (VT.OpenLootHistory)
 /vtbuff       — BuffReminders aura scan (all player buffs with spellIDs)
+/vtdebuffs    — DetachedDebuffs container/button field dump (post-12.1 AuraContainer)
 /vtcdm2       — CooldownManager frame research (enumerate viewers)
 /vtdebuguf    — GlobalStyle UF backdrop debug
 /vtlogger     — AutoLogger debug + force StartLogging()
