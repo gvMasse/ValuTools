@@ -5,6 +5,7 @@ local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local UnitIsConnected = UnitIsConnected -- luacheck: ignore 113
+local UnitIsPlayer = UnitIsPlayer
 local IsInRaid = IsInRaid
 local IsSpellKnown = IsSpellKnown
 local IsPlayerSpell = IsPlayerSpell
@@ -316,7 +317,9 @@ local BUFF_DEFS = {
 		defaultEnabled = false,
 		section = "personal",
 	},
-	-- Soulwell: show inside instances when spell is off cooldown
+	-- Soulwell: show inside instances when spell is off cooldown AND the player
+	-- doesn't already have a healthstone in hand. Purely personal — group size
+	-- doesn't factor in, since this only tracks whether *you* still need one.
 	{
 		key = "soulwell",
 		name = "Create Soulwell",
@@ -330,7 +333,12 @@ local BUFF_DEFS = {
 			local ok, info = pcall(C_Spell.GetSpellCooldown, 29893)
 			if not ok or not info then return nil end
 			local cmpOk, ready = pcall(function() return info.duration == 0 end)
-			return cmpOk and ready
+			if not (cmpOk and ready) then return false end
+
+			local hsOk, hsCount = pcall(GetItemCount, 5512) -- Healthstone
+			local dhsOk, dhsCount = pcall(GetItemCount, 224464) -- Demonic Healthstone
+			local hasHealthstone = (hsOk and hsCount and hsCount > 0) or (dhsOk and dhsCount and dhsCount > 0)
+			return not hasHealthstone
 		end,
 	},
 	-- Paladin Rites: enchant OR buff active = satisfied
@@ -1006,7 +1014,10 @@ local function BuildValidUnitCache()
 		local unit = inRaid and ("raid" .. i) or (i == 1 and "player" or ("party" .. (i - 1)))
 		if
 			UnitExists(unit)
-			and (unit == "player" or (UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitIsVisible(unit) and UnitPhaseReason(unit) == nil))
+			and (
+				unit == "player"
+				or (UnitIsPlayer(unit) and UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitIsVisible(unit) and UnitPhaseReason(unit) == nil)
+			)
 		then
 			local _, cls = UnitClass(unit)
 			if cls then
@@ -1267,9 +1278,12 @@ local function CheckConsumable(def)
 	end
 
 	-- casterClass: require this class in group (e.g. healthstone needs Warlock)
+	-- unit == "player" is always a real player; other units need UnitIsPlayer since
+	-- group NPCs (Delve companions, etc.) can otherwise pass a UnitClass() check.
 	if def.casterClass then
 		local found = false
 		IterateGroup(function(unit)
+			if unit ~= "player" and not UnitIsPlayer(unit) then return end
 			local _, cls = UnitClass(unit)
 			if cls == def.casterClass then
 				found = true
