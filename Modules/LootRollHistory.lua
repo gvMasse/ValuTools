@@ -26,10 +26,13 @@ local function GetDB() return E.db.ValuTools and E.db.ValuTools.lootRollHistory 
 -- When true the next Show() call is allowed through (set by OpenLootHistory).
 -- Reverts to false automatically so subsequent auto-shows are blocked again.
 local allowShow = false
--- GetTime() of the last blocked auto-show. Used to recognise a user click:
--- a [Loot] chat link click Shows the frame (which we block) synchronously in the
--- same frame that SetItemRef fires, so equal timestamps ⇒ the user opened it.
-local lastBlocked = 0
+-- GetTime() of the last chat hyperlink click while the block is enabled. A
+-- [Loot]/[View Loot Rolls] click Shows the frame via Blizzard's own code, but
+-- not always in the same instant SetItemRef runs (some link handlers defer the
+-- Show a frame or a C_Timer tick later), so we compare against a short window
+-- rather than requiring an exact GetTime() match.
+local lastLinkClick = 0
+local RECENT_CLICK_WINDOW = 1 -- seconds
 local hooked = {} -- frameName → true once HookScript is installed
 
 local function HookHistoryFrame(frameName)
@@ -42,8 +45,9 @@ local function HookHistoryFrame(frameName)
 		if not (db and db.enable) then return end
 		if allowShow then
 			allowShow = false -- consume the one-time allow
+		elseif GetTime() - lastLinkClick <= RECENT_CLICK_WINDOW then
+			return -- a chat link click just asked for this — let it stay open
 		else
-			lastBlocked = GetTime()
 			self:Hide()
 		end
 	end)
@@ -102,20 +106,15 @@ VT:RegisterSubModule({
 			if addonName == LAZY_ADDON then pcall(HookHistoryFrame, "GroupLootHistoryFrame") end
 		end)
 
-		-- Intercept [Loot] chat hyperlink clicks so the user can always open the
-		-- window manually even while auto-open is blocked. SetItemRef is a post-hook:
-		-- clicking a [Loot] link Shows the frame, our OnShow hides it and stamps
-		-- lastBlocked in this same frame, so an equal GetTime() means this very click
-		-- triggered the block — re-open it. This is link-type-agnostic (no fragile
-		-- string matching that breaks between WoW versions) and never fires for
-		-- ordinary item/spell links, which don't Show the loot window.
+		-- Record chat hyperlink clicks so the OnShow hook above can recognise a
+		-- [Loot]/[View Loot Rolls] click and let the resulting Show() through
+		-- instead of blocking it as an auto-open. This is link-type-agnostic (no
+		-- fragile string matching that breaks between WoW versions) and harmless
+		-- for ordinary item/spell links, which never Show the loot window anyway.
 		hooksecurefunc("SetItemRef", function() -- luacheck: ignore 113
 			local db = GetDB()
 			if not (db and db.enable) then return end
-			if lastBlocked == GetTime() then
-				lastBlocked = 0
-				VT.OpenLootHistory()
-			end
+			lastLinkClick = GetTime()
 		end)
 	end,
 
