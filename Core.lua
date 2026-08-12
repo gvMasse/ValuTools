@@ -792,13 +792,19 @@ SlashCmdList["VTDEBUFFS"] = function()
 	end
 
 	local ok, objType = pcall(debuffs.GetObjectType, debuffs)
-	print(string.format("  container type=%s buttons=%s indicators=%s",
-		tostring(ok and objType), tostring(debuffs.buttons and "table" or "nil"), tostring(debuffs.indicators and "table" or "nil")))
+	print(
+		string.format(
+			"  container type=%s buttons=%s indicators=%s",
+			tostring(ok and objType),
+			tostring(debuffs.buttons and "table" or "nil"),
+			tostring(debuffs.indicators and "table" or "nil")
+		)
+	)
 
 	-- tostring() on a secret value can itself throw, so every field is normalized to a
 	-- safe display string before it ever reaches string.format/print.
-	local function SafeStr(ok, v)
-		if not ok then return "err:" .. tostring(v) end
+	local function SafeStr(callOk, v)
+		if not callOk then return "err:" .. tostring(v) end
 		if v == nil then return "nil" end
 		if issecretvalue and issecretvalue(v) then return "<secret>" end
 		local ok2, s = pcall(tostring, v)
@@ -811,11 +817,9 @@ SlashCmdList["VTDEBUFFS"] = function()
 		if count > 5 then break end
 
 		local shown = SafeStr(pcall(button.IsShown, button))
-		local tex = button.texture and button.texture.GetTexture
-			and SafeStr(pcall(button.texture.GetTexture, button.texture)) or "n/a"
+		local tex = button.texture and button.texture.GetTexture and SafeStr(pcall(button.texture.GetTexture, button.texture)) or "n/a"
 		local timeText = button.textFrame and button.textFrame.time
-		local timeTxt = timeText and timeText.GetText
-			and SafeStr(pcall(timeText.GetText, timeText)) or "n/a"
+		local timeTxt = timeText and timeText.GetText and SafeStr(pcall(timeText.GetText, timeText)) or "n/a"
 		print(string.format("  [button %d] shown=%s texture=%s time=%s", count, shown, tex, timeTxt))
 	end
 	if count == 0 then print("  (no active debuff buttons)") end

@@ -87,9 +87,7 @@ local function SyncAnchorSize()
 	-- The Retail AuraContainer's GetSize() can return secret numbers (its dimensions
 	-- depend on secret aura state in some execution contexts) - never compare directly.
 	local w, h = debuffs:GetSize()
-	if w and h and not issecretvalue(w) and not issecretvalue(h) and w > 0 and h > 0 then
-		anchorFrame:SetSize(w, h)
-	end
+	if w and h and not issecretvalue(w) and not issecretvalue(h) and w > 0 and h > 0 then anchorFrame:SetSize(w, h) end
 end
 
 ----------------------------------------------------------------
