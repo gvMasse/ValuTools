@@ -6,12 +6,20 @@ local VT = E:GetModule("ValuTools")
 -- Blizzard C fns but throw in Lua < > == math / boolean tests). So both the colour
 -- and the tick are driven straight off that duration object — never compared in Lua.
 --
--- COLOR DECISION (kickDown): secret-safe.
--- Each colour channel = C_CurveUtil.EvaluateColorValueFromBoolean chained on the
--- kick-ready (icd:IsZero) and notInterruptible secret booleans, fed to
--- SetStatusBarColor (a C fn). So the colour always reflects the TRUE, talent-adjusted
--- cooldown — no hardcoded CD, no Lua comparison. (A plain event-based KICK_BASE_CD
--- estimate remains only as a fallback for builds where the object API is missing.)
+-- COLOR DECISION (kickDown): secret-safe, and DEFER rather than re-paint.
+-- Whether to override is decided by chaining C_CurveUtil.EvaluateColorValueFromBoolean
+-- on the kick-ready (icd:IsZero) and notInterruptible secret booleans into a single
+-- PLAIN float (EvaluateColorValueFromBoolean's return is documented plain), which can
+-- then be branched on in real Lua without ever comparing a secret value directly.
+-- Only when that says "on CD AND interruptible" do we call SetCastbarColor with the
+-- kickDown colour; every other case calls ClearCastbarColor, which does NOT re-paint a
+-- remembered base colour over ElvUI's own - it lets ElvUI's SetStatusBarColor calls
+-- flow through untouched so its own colour always reflects the TRUE, talent-adjusted
+-- cooldown state, no hardcoded CD, no Lua comparison. (A plain event-based
+-- KICK_BASE_CD estimate remains only as a fallback for builds where the object API is
+-- missing.) Calling SetCastbarColor even for the "just show ElvUI's colour" case used
+-- to permanently latch the hook below into intercept mode, freezing a stale colour
+-- forever (see HookCastbarIfNeeded) - never do that again.
 --
 -- TICK POSITION: duration-object APIs only.
 -- :GetElapsedDuration() / :GetRemainingDuration() passed directly to StatusBar
@@ -313,6 +321,16 @@ end
 
 ----------------------------------------------------------------
 -- Per-castbar color override.
+--
+-- INVARIANT: only call SetCastbarColor when a real override colour is wanted. While
+-- _vtHasOverride is true, the hook below intercepts and discards EVERY call to
+-- SetStatusBarColor on this bar - including ElvUI's own legitimate colour updates -
+-- so _vtBase can never refresh. Calling SetCastbarColor "just to paint the base
+-- colour back" latches that interception forever and freezes whatever _vtBase
+-- happened to hold at that moment (confirmed in-game: a stale post-interrupt grey
+-- that didn't match any configured colour, persisting indefinitely). When no override
+-- is wanted, call ClearCastbarColor instead - it lets ElvUI's own calls flow through
+-- and get captured as the new _vtBase.
 ----------------------------------------------------------------
 local function HookCastbarIfNeeded(castbar)
 	if castbar._vtHooked then return end
@@ -608,12 +626,25 @@ local function UpdateCastbar(castbar, unit)
 		-- Secret values only ever flow into Blizzard C fns (Evaluate…, SetStatusBarColor).
 		local ni = GetNotInterruptible(unit)
 		local zero = icd:IsZero()
-		local baseR, baseG, baseB = castbar._vtBaseR or 1, castbar._vtBaseG or 1, castbar._vtBaseB or 1
-		local pr, pg, pb = db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1
-		local r = ev(zero, baseR, ev(ni, baseR, pr))
-		local g = ev(zero, baseG, ev(ni, baseG, pg))
-		local b = ev(zero, baseB, ev(ni, baseB, pb))
-		SetCastbarColor(castbar, r, g, b)
+
+		-- Override ONLY when on-CD AND interruptible; otherwise defer to ElvUI's own
+		-- colour entirely. This used to always call SetCastbarColor (even to just
+		-- "re-paint" the base colour), which permanently latched _vtHasOverride=true -
+		-- once that happened, the SetStatusBarColor hook below silently swallowed
+		-- EVERY subsequent call, including ElvUI's own legitimate colour updates, so
+		-- _vtBase could never refresh again and stayed stuck on whatever stale colour
+		-- (e.g. ElvUI's brief post-interrupt tint) it last captured - confirmed
+		-- in-game as a dark grey that didn't match any configured colour. Converting
+		-- the secret zero/ni decision to a plain float via the same
+		-- EvaluateColorValueFromBoolean pattern already used for colours (documented
+		-- safe: "returns plain float") lets us branch in real Lua without ever
+		-- comparing a secret value directly.
+		local wantOverride = ev(zero, 0, ev(ni, 0, 1)) > 0.5
+		if wantOverride then
+			SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
+		else
+			ClearCastbarColor(castbar)
+		end
 
 		if castDur then
 			UpdateTickPosition(castbar, unit, castDur, icd, ni)
@@ -766,8 +797,25 @@ end
 ----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
+-- One-time cleanup of dead keys from an older, since-rewritten version of this module
+-- (separate "unitframes"/"nameplates" sub-tables with noKick*/kickReady* colors, plus
+-- a kickComing* 3-color-state design and an even older kickIndicator table). None of
+-- these are read by any current code path; CopyDefaults only ever ADDS missing keys,
+-- so nothing ever removed them. Harmless to leave, but confusing to find while
+-- debugging - wipe them if still present.
+local function CleanupLegacyKeys()
+	local db = GetDB()
+	if not db then return end
+	db.unitframes = nil
+	db.nameplates = nil
+	db.kickIndicator = nil
+	db.kickComingR, db.kickComingG, db.kickComingB = nil, nil, nil
+end
+
 VT:RegisterSubModule({
 	init = function()
+		CleanupLegacyKeys()
+
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_LOGIN")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
