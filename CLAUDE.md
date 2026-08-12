@@ -820,19 +820,38 @@ end)
 -- matched NEITHER the user's configured kickDown color NOR their actual ElvUI
 -- castColor (traced by comparing hex values directly against E.db.nameplates.colors).
 --
--- FIX: only call SetCastbarColor when a real override is wanted; call
--- ClearCastbarColor() otherwise. ClearCastbarColor sets _vtHasOverride = false, which
--- lets ElvUI's NEXT SetStatusBarColor call flow through untouched and get captured as
--- the new (correct, live) _vtBase. The secret zero (kick ready)/ni (not interruptible)
--- booleans still can't be compared in Lua, so the want-override decision is computed
--- via the same EvaluateColorValueFromBoolean pattern used for colors, chained down to
--- a single PLAIN float (its return is documented plain) that CAN be branched on:
-local wantOverride = ev(zero, 0, ev(ni, 0, 1)) > 0.5 -- plain: only 1 when on-CD AND interruptible
+-- FIX (v1, CONFIRMED STILL BROKEN - see v2 below): only call SetCastbarColor when a
+-- real override is wanted; call ClearCastbarColor() otherwise, so ElvUI's NEXT
+-- SetStatusBarColor call flows through and gets captured as the new _vtBase. The
+-- FIRST attempt computed the want-override decision by chaining
+-- EvaluateColorValueFromBoolean into a single float and comparing it in Lua, on the
+-- theory that its documented-plain return made that safe:
+--   local wantOverride = ev(zero, 0, ev(ni, 0, 1)) > 0.5  -- STILL THREW IN-GAME
+-- This looked identical in spirit to the SAFE pattern already used elsewhere in this
+-- file (chaining ev() and feeding the result to a Blizzard C fn) but is NOT the same
+-- operation: every other use only ever feeds the chained result to SetAlpha (a C fn);
+-- this one COMPARED it in Lua (`> 0.5`). That comparison threw despite the "returns
+-- plain float" doc, and the error was swallowed silently by the 0.2s ticker's
+-- fire-and-forget pcall (no print) - so the override simply never applied, AND it
+-- cascaded taint into unrelated Blizzard code (Blizzard_MawBuffs, ObjectiveTracker)
+-- every tick, same failure mode as DetachedDebuffs' secret-table-key bug.
+--
+-- FIX (v2, working): decide want-override from ALREADY-PLAIN sources only -
+-- ReadRealKickRemaining() / GetKickState(), both explicitly issecretvalue-guarded -
+-- never from icd/ni at all. icd/ni stay secret-only, fed exclusively to Blizzard C
+-- fns (UpdateTickPosition's Evaluate.../SetValue/SetAlpha) for the tick/fill geometry:
+local realRem = ReadRealKickRemaining()
+local kickReadyPlain = (realRem ~= nil) and (realRem <= 0) or (GetKickState() ~= false)
+local wantOverride = not kickReadyPlain
 if wantOverride then
     SetCastbarColor(castbar, kickDownR, kickDownG, kickDownB)
 else
     ClearCastbarColor(castbar) -- do NOT re-paint a remembered base color
 end
+-- LESSON: "this function's return is documented plain" does not make EVERY use of
+-- that return safe - only the SPECIFIC usage pattern that was actually verified
+-- (feed-to-C-fn) is proven. A new usage of an already-"safe" value (comparing it in
+-- Lua) is a NEW claim and needs its own in-game verification, not inherited trust.
 ```
 
 #### Per-castbar state (avoids taint on Blizzard frame fields)
@@ -1030,6 +1049,25 @@ not v                                        -- SAFE on secret numbers, NOT on s
 -- inside a Blizzard update chain (not just Auras_UpdateButton) should pcall-wrap its
 -- body. An error there isn't contained to "this hook breaks" - it can break other
 -- addons' and Blizzard's own UI for the rest of that tick.
+--
+-- CONFIRMED A SECOND TIME (CastColors, different mechanism): a C_Timer.NewTicker
+-- callback comparing an EvaluateColorValueFromBoolean-derived value in Lua threw on
+-- EVERY tick, and produced the IDENTICAL Blizzard_MawBuffs/ObjectiveTracker cascade -
+-- so this is not specific to hooksecurefunc/Auras_UpdateButton, it is a property of
+-- secret-value errors during ANY frequently-recurring addon callback (ticker, event
+-- handler, hook). ALSO: the ticker's own pcall wrapper swallowed the error SILENTLY
+-- (no E:Print), which is why the bug was invisible except via its cascade - prefer the
+-- ok/err-capturing pcall pattern (see "Common Patterns" below) over a bare
+-- pcall(function() ... end) with the result discarded, especially inside anything that
+-- runs on a timer.
+--
+-- "Documented plain" is not the same claim as "every usage is safe": a function whose
+-- return is confirmed plain for one usage pattern (e.g. feeding it straight to a
+-- Blizzard C fn like SetAlpha) is NOT thereby confirmed plain for a DIFFERENT usage
+-- (e.g. comparing that same return with `> 0.5` in Lua) - CastColors' kick-ready
+-- decision looked like it was reusing an already-proven-safe EvaluateColorValueFromBoolean
+-- pattern, but comparing its chained result in Lua was a new, never-verified claim
+-- that turned out to be false. Verify the SPECIFIC operation, not just the function.
 ```
 
 ### Key patterns

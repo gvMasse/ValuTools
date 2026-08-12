@@ -6,19 +6,21 @@ local VT = E:GetModule("ValuTools")
 -- Blizzard C fns but throw in Lua < > == math / boolean tests). So both the colour
 -- and the tick are driven straight off that duration object — never compared in Lua.
 --
--- COLOR DECISION (kickDown): secret-safe, and DEFER rather than re-paint.
--- Whether to override is decided by chaining C_CurveUtil.EvaluateColorValueFromBoolean
--- on the kick-ready (icd:IsZero) and notInterruptible secret booleans into a single
--- PLAIN float (EvaluateColorValueFromBoolean's return is documented plain), which can
--- then be branched on in real Lua without ever comparing a secret value directly.
--- Only when that says "on CD AND interruptible" do we call SetCastbarColor with the
--- kickDown colour; every other case calls ClearCastbarColor, which does NOT re-paint a
--- remembered base colour over ElvUI's own - it lets ElvUI's SetStatusBarColor calls
--- flow through untouched so its own colour always reflects the TRUE, talent-adjusted
--- cooldown state, no hardcoded CD, no Lua comparison. (A plain event-based
--- KICK_BASE_CD estimate remains only as a fallback for builds where the object API is
--- missing.) Calling SetCastbarColor even for the "just show ElvUI's colour" case used
--- to permanently latch the hook below into intercept mode, freezing a stale colour
+-- COLOR DECISION (kickDown): plain-only, and DEFER rather than re-paint.
+-- Whether to override is decided ENTIRELY from already-plain sources
+-- (ReadRealKickRemaining / GetKickState, both issecretvalue-guarded) - never from
+-- icd/ni. A prior version tried chaining EvaluateColorValueFromBoolean into a single
+-- float and comparing it (`> 0.5`) in Lua on the theory that its documented-plain
+-- return made that safe; it still threw in-game. Every OTHER use of that function in
+-- this file only ever feeds its result to a Blizzard C fn (SetAlpha) and never
+-- compares it in Lua - that turned out to be the load-bearing distinction, not the
+-- "plain float" claim itself. Only when the plain decision says "on CD AND
+-- interruptible" do we call SetCastbarColor with the kickDown colour; every other case
+-- calls ClearCastbarColor, which does NOT re-paint a remembered base colour over
+-- ElvUI's own - it lets ElvUI's SetStatusBarColor calls flow through untouched so its
+-- own colour always reflects the TRUE, talent-adjusted cooldown state, no hardcoded
+-- CD. Calling SetCastbarColor even for the "just show ElvUI's colour" case used to
+-- permanently latch the hook below into intercept mode, freezing a stale colour
 -- forever (see HookCastbarIfNeeded) - never do that again.
 --
 -- TICK POSITION: duration-object APIs only.
@@ -614,18 +616,15 @@ local function UpdateCastbar(castbar, unit)
 	local ev = C_CurveUtil and C_CurveUtil.EvaluateColorValueFromBoolean -- luacheck: ignore 113
 
 	if icd and icd.IsZero and ev then
-		-- SECRET-SAFE colour decision.  The player's own interrupt cooldown is a
+		-- The player's own interrupt cooldown is a
 		-- secret value in 12.x, so it cannot be compared in Lua (that is why the old
 		-- event-based path fell back to a hardcoded CD and left the bar pink after a
-		-- talent-shortened kick — e.g. Quell 40->20 — was already back up).  Instead
-		-- derive each colour channel from the SAME real cooldown object the tick/fill
-		-- use, so colour and marker always agree and track the true cooldown:
-		--   kick ready (icd:IsZero)      → base colour (bar unchanged)
-		--   on CD but not interruptible  → base colour
-		--   on CD and interruptible      → kickDown colour
-		-- Secret values only ever flow into Blizzard C fns (Evaluate…, SetStatusBarColor).
+		-- talent-shortened kick — e.g. Quell 40->20 — was already back up).
+		-- The override DECISION below uses only already-plain sources
+		-- (ReadRealKickRemaining / GetKickState); icd/ni stay secret and are only
+		-- ever fed to Blizzard C fns (UpdateTickPosition's Evaluate.../SetValue/
+		-- SetAlpha calls) for the tick/fill geometry, never compared in Lua.
 		local ni = GetNotInterruptible(unit)
-		local zero = icd:IsZero()
 
 		-- Override ONLY when on-CD AND interruptible; otherwise defer to ElvUI's own
 		-- colour entirely. This used to always call SetCastbarColor (even to just
@@ -634,12 +633,32 @@ local function UpdateCastbar(castbar, unit)
 		-- EVERY subsequent call, including ElvUI's own legitimate colour updates, so
 		-- _vtBase could never refresh again and stayed stuck on whatever stale colour
 		-- (e.g. ElvUI's brief post-interrupt tint) it last captured - confirmed
-		-- in-game as a dark grey that didn't match any configured colour. Converting
-		-- the secret zero/ni decision to a plain float via the same
-		-- EvaluateColorValueFromBoolean pattern already used for colours (documented
-		-- safe: "returns plain float") lets us branch in real Lua without ever
-		-- comparing a secret value directly.
-		local wantOverride = ev(zero, 0, ev(ni, 0, 1)) > 0.5
+		-- in-game as a dark grey that didn't match any configured colour.
+		--
+		-- CONFIRMED BROKEN in-game: comparing ev(...)'s result with `> 0.5` in Lua
+		-- (`local wantOverride = ev(zero, 0, ev(ni, 0, 1)) > 0.5`) still threw despite
+		-- the documented "returns plain float" - every existing use of this pattern in
+		-- the file only ever FEEDS the result to a Blizzard C fn (SetAlpha), never
+		-- compares it in Lua, and that turned out to be the load-bearing distinction.
+		-- The error was swallowed silently by TickBody's fire-and-forget pcall (no
+		-- print), so the override just never applied - and it cascaded taint into
+		-- unrelated Blizzard code (Blizzard_MawBuffs, ObjectiveTracker) every 0.2s tick,
+		-- same failure mode as the DetachedDebuffs secret-table-key bug. Use the file's
+		-- own already-proven-plain kick helpers instead (ReadRealKickRemaining /
+		-- GetKickState, both explicitly issecretvalue-guarded) - no secret value is
+		-- ever compared, not even indirectly through a "plain" chained return.
+		local realRem = ReadRealKickRemaining()
+		local kickReadyPlain
+		if realRem ~= nil then
+			kickReadyPlain = realRem <= 0
+		else
+			local ready = GetKickState()
+			kickReadyPlain = (ready == nil) or ready
+		end
+		-- castInterruptible[unit] == false already returned above, so the cast is
+		-- known-or-assumed interruptible here - no secret ni compare needed for the
+		-- branch decision (ni is still fetched below for UpdateTickPosition's geometry).
+		local wantOverride = not kickReadyPlain
 		if wantOverride then
 			SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
 		else
@@ -688,22 +707,36 @@ local function StopTicker()
 	end
 end
 
+-- A silently-discarded pcall() around a 0.2s ticker is how the SetCastbarColor
+-- staleness bug went unnoticed for so long - the error fired 5x/second with nothing
+-- ever printed. Capture and report it (rate-limited so a persistent error can't spam
+-- chat 5x/second) instead of swallowing it.
+local lastCastColorsErrorPrint = 0
+local function ReportCastColorsError(err)
+	local now = GetTime() -- luacheck: ignore 113
+	if now - lastCastColorsErrorPrint < 10 then return end
+	lastCastColorsErrorPrint = now
+	E:Print("|cffff0000VT CastColors:|r " .. tostring(err))
+end
+
 local function TickBody()
 	if not IsEnabled() then
 		StopTicker()
 		return
 	end
 	for unit in pairs(activePlateUnits) do
-		pcall(function()
+		local ok, err = pcall(function()
 			local cb = GetCastbarForUnit(unit)
 			if cb then UpdateCastbar(cb, unit) end
 		end)
+		if not ok then ReportCastColorsError(err) end
 	end
 	for _, unit in ipairs(UF_UNITS) do
-		pcall(function()
+		local ok, err = pcall(function()
 			local cb = GetCastbarForUnit(unit)
 			if cb then UpdateCastbar(cb, unit) end
 		end)
+		if not ok then ReportCastColorsError(err) end
 	end
 end
 
@@ -753,43 +786,50 @@ local function OnEventBody(event, unit, ...)
 		RecordCastStart(unit, spellID, false)
 		-- castInterruptible[unit] intentionally NOT reset here.
 		-- nil = unknown (assume interruptible until NOT_INTERRUPTIBLE fires).
-		pcall(function()
+		local ok, err = pcall(function()
 			local cb = GetCastbarForUnit(unit)
 			if cb then UpdateCastbar(cb, unit) end
 		end)
+		if not ok then ReportCastColorsError(err) end
 	elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
 		local _, spellID = ...
 		RecordCastStart(unit, spellID, true)
-		pcall(function()
+		local ok, err = pcall(function()
 			local cb = GetCastbarForUnit(unit)
 			if cb then UpdateCastbar(cb, unit) end
 		end)
+		if not ok then ReportCastColorsError(err) end
 	elseif event == "UNIT_SPELLCAST_INTERRUPTIBLE" then
 		castInterruptible[unit] = true
-		pcall(function()
+		local ok, err = pcall(function()
 			local cb = GetCastbarForUnit(unit)
 			if cb then UpdateCastbar(cb, unit) end
 		end)
+		if not ok then ReportCastColorsError(err) end
 	elseif event == "UNIT_SPELLCAST_NOT_INTERRUPTIBLE" then
 		castInterruptible[unit] = false
-		pcall(function()
+		local ok, err = pcall(function()
 			local cb = GetCastbarForUnit(unit)
 			if cb then ResetCastbar(cb) end
 		end)
+		if not ok then ReportCastColorsError(err) end
 	elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
-		pcall(ResetCastbarForUnit, unit)
+		local ok, err = pcall(ResetCastbarForUnit, unit)
+		if not ok then ReportCastColorsError(err) end
 	elseif event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_USABLE" then
 		for u in pairs(activePlateUnits) do
-			pcall(function()
+			local ok, err = pcall(function()
 				local cb = GetCastbarForUnit(u)
 				if cb then UpdateCastbar(cb, u) end
 			end)
+			if not ok then ReportCastColorsError(err) end
 		end
 		for _, u in ipairs(UF_UNITS) do
-			pcall(function()
+			local ok, err = pcall(function()
 				local cb = GetCastbarForUnit(u)
 				if cb then UpdateCastbar(cb, u) end
 			end)
+			if not ok then ReportCastColorsError(err) end
 		end
 	end
 end
@@ -848,23 +888,29 @@ VT:RegisterSubModule({
 			local function HookUFMethod(name, fn)
 				if type(UF_mod[name]) == "function" then hooksecurefunc(UF_mod, name, fn) end
 			end
+			-- These run inside ElvUI's own hooksecurefunc chain (same risk class as the
+			-- Castbar_CheckInterrupt hook below and DetachedDebuffs' Auras_UpdateButton
+			-- hook) - capture and report errors instead of silently discarding them.
 			HookUFMethod("PostCastStart", function(castbar, unit)
 				if not IsEnabled() then return end
 				if unit ~= "target" and unit ~= "focus" then return end
 				RecordCastStart(unit, nil, false)
-				pcall(UpdateCastbar, castbar, unit)
+				local ok, err = pcall(UpdateCastbar, castbar, unit)
+				if not ok then ReportCastColorsError(err) end
 			end)
 			HookUFMethod("PostCastChannelStart", function(castbar, unit)
 				if not IsEnabled() then return end
 				if unit ~= "target" and unit ~= "focus" then return end
 				RecordCastStart(unit, nil, true)
-				pcall(UpdateCastbar, castbar, unit)
+				local ok, err = pcall(UpdateCastbar, castbar, unit)
+				if not ok then ReportCastColorsError(err) end
 			end)
 			HookUFMethod("PostCastStop", function(castbar, unit)
 				if not IsEnabled() then return end
 				if unit ~= "target" and unit ~= "focus" then return end
 				RecordCastEnd(unit)
-				pcall(ResetCastbar, castbar)
+				local ok, err = pcall(ResetCastbar, castbar)
+				if not ok then ReportCastColorsError(err) end
 			end)
 		end
 
@@ -872,7 +918,8 @@ VT:RegisterSubModule({
 		if NP_mod and NP_mod.Castbar_CheckInterrupt then
 			hooksecurefunc(NP_mod, "Castbar_CheckInterrupt", function(castbar, unit)
 				if not IsEnabled() then return end
-				pcall(UpdateCastbar, castbar, unit)
+				local ok, err = pcall(UpdateCastbar, castbar, unit)
+				if not ok then ReportCastColorsError(err) end
 			end)
 		end
 	end,
