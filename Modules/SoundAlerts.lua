@@ -307,8 +307,13 @@ local function SetupBloodlustAlert()
 		if not db or not db.bloodlust or not db.bloodlust.enable then return end
 
 		-- Only a genuine incremental application means "lust was just cast on me".
-		-- A full update is a resend of auras we already have.
-		if not updateInfo or updateInfo.isFullUpdate then return end
+		-- A full update is a resend of auras we already have. updateInfo.isFullUpdate
+		-- is a secret boolean as of 12.1 - `or updateInfo.isFullUpdate` throws, so
+		-- branch via EvalBool instead. Missing EvalBool (or a nil field) is treated
+		-- as "is a full update" so we skip rather than risk a false alert.
+		if not updateInfo then return end
+		local isFull = EvalBool and EvalBool(updateInfo.isFullUpdate, true, false)
+		if isFull ~= false then return end
 		local added = updateInfo.addedAuras
 		if not added then return end
 
