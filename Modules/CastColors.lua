@@ -300,6 +300,14 @@ local function GetNotInterruptible(unit)
 			ni = select(8, UnitCastingInfo(unit)) -- luacheck: ignore 113
 		end
 	end)
+	-- CONFIRMED in-game: EvaluateColorValueFromBoolean requires an ACTUAL boolean and
+	-- throws on nil ("bad argument #1... Usage: ...(boolean, valueIfTrue, valueIfFalse)")
+	-- - it does NOT treat nil like false the way a plain Lua `if` would. ni is nil
+	-- whenever there's no active cast info at read time (pcall failed, or the unit
+	-- simply has nothing casting). Do NOT fix this with `ni or false` - and/or on this
+	-- secret value already caused a DIFFERENT bug once (see comment above). `== nil`
+	-- is a safe existence check (never tests truthiness), unlike `or`.
+	if ni == nil then ni = false end
 	return ni
 end
 

@@ -854,6 +854,27 @@ end
 -- Lua) is a NEW claim and needs its own in-game verification, not inherited trust.
 ```
 
+#### BUG (fixed): EvaluateColorValueFromBoolean throws on nil, not just secret
+
+```lua
+-- CONFIRMED in-game: "bad argument #1 to 'EvaluateColorValueFromBoolean' (Usage:
+-- ...(boolean, valueIfTrue, valueIfFalse))". This function requires an ACTUAL
+-- true/false - unlike a plain Lua `if`, it does NOT treat nil as falsy. GetNotInterruptible()
+-- returns nil whenever there's no active cast info at read time (pcall failed, or
+-- nothing is casting), and that nil was flowing straight into
+-- C_CurveUtil.EvaluateColorValueFromBoolean(ni, 0, 1) inside UpdateTickPosition.
+--
+-- Do NOT fix this with `ni or false` - see the "CRITICAL: never use and/or" comment
+-- on GetNotInterruptible itself: and/or on this exact secret value already caused a
+-- DIFFERENT bug once (uninterruptible channels wrongly showed the ready-window fill),
+-- contradicting the general "x or y is safe" claim in the top-level secret-value
+-- section below - that general claim is evidently not universal either. Use `ni ==
+-- nil` instead (a safe existence check per the same top-level section, since it never
+-- tests truthiness) and substitute a literal false, at the SOURCE (inside
+-- GetNotInterruptible) so every caller gets a real boolean:
+if ni == nil then ni = false end
+```
+
 #### Per-castbar state (avoids taint on Blizzard frame fields)
 
 ```lua
