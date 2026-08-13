@@ -979,6 +979,48 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 -- Non-target nameplate alpha: UNIT_NAMEPLATE_SHOW + hooksecurefunc(UpdateAlpha)
 ```
 
+#### WQ Popup ticker (fixed): repeated polling caused TWO separate bugs
+
+```lua
+-- Even the already-mitigated event+ticker design (see the file's own comments on why
+-- hooksecurefunc/HookScript were tried and abandoned for this feature) had a second-
+-- order problem: WQStartTicker polled every 0.1s for 5s (up to 50 calls) after every
+-- triggering event, and that repetition itself caused two confirmed in-game bugs:
+--
+-- 1. [ADDON_ACTION_BLOCKED] Button:SetPassThroughButtons(), firing LATER when the
+--    player opened the world map via a normal keybind (TOGGLEWORLDMAP) - a fully
+--    Blizzard-native action nowhere near our code. The un-deferred ClearSuperTrack()
+--    call inside the ticker appears to reach synchronously into
+--    WorldQuestDataProvider's pin-refresh machinery; that pin FramePool REUSES (not
+--    recreates) its Button objects, so taint attaches to those specific objects, not
+--    just the immediate call stack. A much later, fully legitimate action reusing a
+--    tainted pooled Button still gets blocked, with our addon still named as the
+--    cause even though we're nowhere in that later stack. Lesson: WoW taint can
+--    persist on a POOLED OBJECT well past the call that caused it - deferring a call
+--    via C_Timer only avoids nesting inside the SPECIFIC Blizzard function you're
+--    worried about, it does not make the call itself taint-free.
+--
+-- 2. Blizzard_BonusObjectiveTracker.lua: attempt to index local 'container' (a nil
+--    value), 669x - NOT a taint bug, a plain Lua error, no ValuTools frame in the
+--    stack at all. The ticker also called banner:StopBanner()/banner:Hide() every
+--    tick, entirely REDUNDANT with the OnShow hook (search "vtWQHooked") that already
+--    does the same thing synchronously, reliably, in a confirmed non-secure context
+--    the instant the banner shows. Calling Hide()/StopBanner() again up to 50x over
+--    the next 5 seconds raced Blizzard's own concurrent container/module bookkeeping
+--    for that same singleton frame and desynced it.
+--
+-- FIX: drop the banner Hide()/StopBanner() from the ticker entirely (OnShow already
+-- covers it - confirmed by the 669x count corresponding almost exactly to "every WQ
+-- event, times up to 50 ticks", independent of whether a WQ was even tracked).
+-- Reduced the ClearSuperTrack repeat rate from 0.1s/5s (50 calls) to 0.5s/2s (4
+-- calls) rather than removing it outright - GetTrackedQuestID() can lag a beat behind
+-- a zone change, and the OnShow-triggered path has no PurgeWQWatches call of its own
+-- (see the "late-bind" comment: OnShow exists specifically because zone/tracking
+-- events are NOT reliable for in-place WQ area entry), so some retry margin still
+-- earns its keep. This is a mitigation (12x fewer ClearSuperTrack calls), not a
+-- proven full elimination of error 1's mechanism - re-check in-game if it recurs.
+```
+
 ### LootRollHistory
 
 ```lua
