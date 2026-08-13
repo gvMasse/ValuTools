@@ -655,6 +655,25 @@ VT:RegisterSubModule({
 		-- non-secure context (objective tracker animation callback), so no taint risk.
 		-- Hooking OnShow is more reliable than any zone/tracking event since entering
 		-- a WQ area in-place does not always fire zone or super-track events in 12.x.
+		--
+		-- CONFIRMED STILL BROKEN in-game even after removing the ticker's redundant
+		-- copy of this call (see git history): this hook's OWN StopBanner()/Hide()
+		-- call is itself enough to cause the same
+		-- Blizzard_BonusObjectiveTracker.lua "container==nil" error (~670x), not just
+		-- the ticker's repetition of it. ObjectiveTrackerTopBannerFrame is managed as
+		-- a "module" inside Blizzard's generic objective-tracker container framework
+		-- (moduleToContainerMap/containers/poolCollection, visible in the error's
+		-- locals) - Hide()/StopBanner() called from OUTSIDE that framework's own
+		-- control flow desyncs its bookkeeping, exactly like this project's own
+		-- UIWidgetBelowMinimapFrame lesson (hiding it directly tainted Blizzard's
+		-- UIWidget layout system, 600+ LayoutFrame.lua errors - see this file's
+		-- comment near UIWidgetBelowMinimapFrame). "Fires in a non-secure context" is
+		-- about taint safety, not about container-bookkeeping safety - a different
+		-- hazard, and the one that matters here.
+		--
+		-- Fix: never call Hide()/StopBanner() on this frame at all. SetAlpha(0)
+		-- suppresses it visually without ever entering Blizzard's Show/Hide lifecycle,
+		-- so the container framework's own bookkeeping is never touched.
 		local lateFrame = CreateFrame("Frame")
 		lateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		lateFrame:SetScript("OnEvent", function()
@@ -665,8 +684,7 @@ VT:RegisterSubModule({
 					banner.vtWQHooked = true -- luacheck: ignore 122
 					banner:HookScript("OnShow", function(self)
 						if not IsWQPopupEnabled() then return end
-						if self.StopBanner then self:StopBanner() end
-						self:Hide()
+						self:SetAlpha(0)
 						if not wqActiveTicker then WQStartTicker() end
 					end)
 				end

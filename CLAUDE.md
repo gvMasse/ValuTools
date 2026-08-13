@@ -1022,24 +1022,36 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 --    worried about, it does not make the call itself taint-free.
 --
 -- 2. Blizzard_BonusObjectiveTracker.lua: attempt to index local 'container' (a nil
---    value), 669x - NOT a taint bug, a plain Lua error, no ValuTools frame in the
---    stack at all. The ticker also called banner:StopBanner()/banner:Hide() every
---    tick, entirely REDUNDANT with the OnShow hook (search "vtWQHooked") that already
---    does the same thing synchronously, reliably, in a confirmed non-secure context
---    the instant the banner shows. Calling Hide()/StopBanner() again up to 50x over
---    the next 5 seconds raced Blizzard's own concurrent container/module bookkeeping
---    for that same singleton frame and desynced it.
+--    value), ~670x - NOT a taint bug, a plain Lua error, no ValuTools frame in the
+--    stack at all. FIRST FIX ATTEMPT (WRONG): assumed this was purely the ticker's
+--    REPEATED banner:StopBanner()/banner:Hide() calls racing Blizzard, since the
+--    OnShow hook "fires in a non-secure context" was assumed safe. Removing the
+--    ticker's copy did NOT fix it - error kept recurring at ~the same rate.
+--    ROOT CAUSE (confirmed): the OnShow hook's OWN single StopBanner()/Hide() call is
+--    itself enough to break it. "Non-secure context" is about TAINT safety only, a
+--    completely different hazard from this one: ObjectiveTrackerTopBannerFrame is
+--    managed as a "module" inside Blizzard's generic objective-tracker container
+--    framework (moduleToContainerMap/containers/poolCollection, visible in the
+--    error's locals) - calling Hide()/StopBanner() on it from OUTSIDE that
+--    framework's own control flow desyncs its bookkeeping REGARDLESS of taint,
+--    exactly like this project's own UIWidgetBelowMinimapFrame lesson elsewhere in
+--    this file (hiding it directly tainted Blizzard's UIWidget layout system, 600+
+--    LayoutFrame.lua errors).
 --
--- FIX: drop the banner Hide()/StopBanner() from the ticker entirely (OnShow already
--- covers it - confirmed by the 669x count corresponding almost exactly to "every WQ
--- event, times up to 50 ticks", independent of whether a WQ was even tracked).
--- Reduced the ClearSuperTrack repeat rate from 0.1s/5s (50 calls) to 0.5s/2s (4
--- calls) rather than removing it outright - GetTrackedQuestID() can lag a beat behind
--- a zone change, and the OnShow-triggered path has no PurgeWQWatches call of its own
--- (see the "late-bind" comment: OnShow exists specifically because zone/tracking
--- events are NOT reliable for in-place WQ area entry), so some retry margin still
--- earns its keep. This is a mitigation (12x fewer ClearSuperTrack calls), not a
--- proven full elimination of error 1's mechanism - re-check in-game if it recurs.
+-- FIX (final): never call Hide()/StopBanner() on this frame AT ALL. Use
+-- self:SetAlpha(0) in the OnShow hook instead - suppresses it visually without ever
+-- entering Blizzard's Show/Hide lifecycle, so the container framework's bookkeeping
+-- is never touched. LESSON: "fires in a non-secure context" only rules out ONE
+-- specific hazard (taint) - a frame can still be unsafe to Hide()/Show() directly for
+-- an entirely different reason (breaking ITS OWN container/pool bookkeeping). Don't
+-- assume a fix for one hazard covers a different one just because both produce a
+-- similar-looking crash.
+--
+-- The ticker's ClearSuperTrack repeat rate was ALSO reduced from 0.1s/5s (50 calls)
+-- to 0.5s/2s (4 calls), as a mitigation (not a proven fix) for the SEPARATE
+-- ADDON_ACTION_BLOCKED Button:SetPassThroughButtons() error (~21x) described in item 1
+-- above - that one is a real taint issue, unrelated to the container-bookkeeping
+-- issue in item 2.
 ```
 
 ### LootRollHistory
