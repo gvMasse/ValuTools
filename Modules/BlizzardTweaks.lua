@@ -125,19 +125,37 @@ local function WQStopTicker()
 	end
 end
 
+-- CONFIRMED in-game: this ticker was the source of two separate bugs.
+--   1. [ADDON_ACTION_BLOCKED] Button:SetPassThroughButtons() when opening the world
+--      map later - the un-deferred, un-throttled ClearSuperTrack() call below ran up
+--      to 50x per triggering event (every 0.1s for 5s). C_SuperTrack.Clear* appears to
+--      reach synchronously into WorldQuestDataProvider's pin-refresh machinery, and
+--      that pin FramePool reuses (not recreates) its Button objects - taint attaches
+--      to those objects, not just the immediate call stack, so a much LATER, fully
+--      Blizzard-native action (opening the map) can trip ADDON_ACTION_BLOCKED on a
+--      pin Button our earlier call touched, with our addon still named as the cause.
+--   2. Blizzard_BonusObjectiveTracker.lua container==nil errors (669x) - the
+--      banner:StopBanner()/banner:Hide() calls below were REDUNDANT: the OnShow hook
+--      further down (search "vtWQHooked") already does the same thing synchronously,
+--      reliably, and in a confirmed non-secure context the instant the banner shows.
+--      Calling Hide()/StopBanner() AGAIN up to 50x over the next 5 seconds raced
+--      Blizzard's own concurrent container/module bookkeeping for that same singleton
+--      frame and desynced it.
+-- Fix: drop the banner Hide()/StopBanner() entirely (OnShow already covers it), and
+-- cut the ClearSuperTrack repeat rate drastically (0.1s/5s/50 calls -> 0.5s/2s/4
+-- calls) - kept as a short retry, not removed outright, since GetTrackedQuestID() can
+-- lag a beat behind a zone change and a single deferred PurgeWQWatches() call isn't
+-- always enough (see the "late-bind" OnShow hook comment below for why events alone
+-- are unreliable here). This reduces exposure to whatever taints the pin pool by
+-- ~12x; it is a mitigation, not a proven full fix - confirm in-game.
 local function WQStartTicker()
 	WQStopTicker()
 	if not IsWQPopupEnabled() then return end
-	local deadline = GetTime() + 5
-	wqActiveTicker = C_Timer.NewTicker(0.1, function()
+	local deadline = GetTime() + 2
+	wqActiveTicker = C_Timer.NewTicker(0.5, function()
 		if not IsWQPopupEnabled() or GetTime() > deadline then
 			WQStopTicker()
 			return
-		end
-		local banner = _G["ObjectiveTrackerTopBannerFrame"]
-		if banner and banner:IsShown() then
-			if banner.StopBanner then banner:StopBanner() end
-			banner:Hide()
 		end
 		local qid = GetTrackedQuestID()
 		if IsWorldQuest(qid) then ClearSuperTrack() end
