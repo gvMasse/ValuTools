@@ -345,20 +345,39 @@ VT:RegisterSubModule({
 				nt:SetAtlas(nil)
 				nt:Hide()
 			end
-			-- CONFIRMED in-game: btn:StyleButton() resolves to ElvUI's own
-			-- AB:StyleButton (ActionBars module), which calls
-			-- button:SetTemplate(AB.db.transparent and 'Transparent', true) -
-			-- re-templating the button from ElvUI's OWN "Transparent" actionbar
-			-- setting. Calling ApplySegmentStyle BEFORE StyleButton() meant ElvUI's
-			-- own template call ran straight after and silently overwrote it - if
-			-- AB.db.transparent is off, every button got ElvUI's default opaque
-			-- template instead of ours, deterministically, on every button.
-			-- Create the backdrop first (StyleButton doesn't need it yet), let
-			-- StyleButton() run and do its own (soon-to-be-overwritten) template,
-			-- THEN apply our style last so it's the one that actually sticks.
+			-- UNVERIFIED GUESS (previous attempt, did not fix the reported opaque-grey
+			-- backdrop - kept the reorder since it's harmless, but do not trust the
+			-- "btn:StyleButton() = ElvUI's AB:StyleButton" theory below without proof.
+			-- LibActionButton-1.0 itself defines no StyleButton at all; ElvUI's generic
+			-- AddAPI mixin (Toolkit.lua) only attaches a harmless version (hover/pushed
+			-- textures only, no backdrop) unless something ALREADY bound AB:StyleButton
+			-- directly onto this specific button, which was never confirmed for a bare
+			-- LAB button created outside ElvUI's own action bar system.
 			if btn.CreateBackdrop then btn:CreateBackdrop() end
+			-- TEMP DIAGNOSTIC: trace backdrop color at each step to find the real culprit.
+			-- Remove once root-caused.
+			local function DumpBD(label)
+				local bd = btn.backdrop
+				if not bd then
+					print(string.format("VT VBDebug btn[%d] %s: no .backdrop yet", i, label))
+					return
+				end
+				local ok, r, g, b, a = pcall(bd.GetBackdropColor, bd)
+				print(
+					string.format(
+						"VT VBDebug btn[%d] %s: bg=%s",
+						i,
+						label,
+						ok and string.format("%.2f,%.2f,%.2f,%.2f", r or -1, g or -1, b or -1, a or -1) or "err"
+					)
+				)
+			end
+			DumpBD("after CreateBackdrop")
+			print(string.format("VT VBDebug btn[%d] btn.StyleButton = %s", i, tostring(btn.StyleButton)))
 			btn:StyleButton()
+			DumpBD("after StyleButton")
 			if btn.backdrop then VT:ApplySegmentStyle(btn.backdrop) end
+			DumpBD("after ApplySegmentStyle")
 			if btn.icon then
 				btn.icon:ClearAllPoints()
 				btn.icon:SetAllPoints()
