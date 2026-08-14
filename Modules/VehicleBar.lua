@@ -345,12 +345,20 @@ VT:RegisterSubModule({
 				nt:SetAtlas(nil)
 				nt:Hide()
 			end
-			-- Per-button backdrop with GlobalStyle colors
-			if btn.CreateBackdrop then
-				btn:CreateBackdrop()
-				if btn.backdrop then VT:ApplySegmentStyle(btn.backdrop) end
-			end
+			-- CONFIRMED in-game: btn:StyleButton() resolves to ElvUI's own
+			-- AB:StyleButton (ActionBars module), which calls
+			-- button:SetTemplate(AB.db.transparent and 'Transparent', true) -
+			-- re-templating the button from ElvUI's OWN "Transparent" actionbar
+			-- setting. Calling ApplySegmentStyle BEFORE StyleButton() meant ElvUI's
+			-- own template call ran straight after and silently overwrote it - if
+			-- AB.db.transparent is off, every button got ElvUI's default opaque
+			-- template instead of ours, deterministically, on every button.
+			-- Create the backdrop first (StyleButton doesn't need it yet), let
+			-- StyleButton() run and do its own (soon-to-be-overwritten) template,
+			-- THEN apply our style last so it's the one that actually sticks.
+			if btn.CreateBackdrop then btn:CreateBackdrop() end
 			btn:StyleButton()
+			if btn.backdrop then VT:ApplySegmentStyle(btn.backdrop) end
 			if btn.icon then
 				btn.icon:ClearAllPoints()
 				btn.icon:SetAllPoints()
