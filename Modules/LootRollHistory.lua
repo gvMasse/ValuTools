@@ -26,11 +26,23 @@ local function GetDB() return E.db.ValuTools and E.db.ValuTools.lootRollHistory 
 -- When true the next Show() call is allowed through (set by OpenLootHistory).
 -- Reverts to false automatically so subsequent auto-shows are blocked again.
 local allowShow = false
--- GetTime() of the last chat hyperlink click while the block is enabled. A
--- [Loot]/[View Loot Rolls] click Shows the frame via Blizzard's own code, but
--- not always in the same instant SetItemRef runs (some link handlers defer the
--- Show a frame or a C_Timer tick later), so we compare against a short window
--- rather than requiring an exact GetTime() match.
+-- GetTime() of the last chat hyperlink click while the block is enabled.
+--
+-- CONFIRMED in-game (via temporary debug prints): a [Loot]/[View Loot Rolls] click
+-- Shows the frame SYNCHRONOUSLY, NESTED INSIDE Blizzard's own SetItemRef execution -
+-- our OnShow hook fired BEFORE a hooksecurefunc("SetItemRef", ...) post-hook ever got
+-- a chance to update lastLinkClick (post-hooks only run after the ENTIRE original
+-- call, including anything nested inside it, returns). Every OnShow saw a stale
+-- lastLinkClick from long before the actual click, so the "recent window" check
+-- always failed and every manual click got hidden as if it were an auto-open -
+-- confirmed by the print order itself: "OnShow fired" printed BEFORE "SetItemRef
+-- fired" for the SAME click. No amount of window-tuning could fix an ordering bug.
+-- Fix: wrap SetItemRef directly (not hooksecurefunc) so lastLinkClick updates BEFORE
+-- the original runs, and therefore before anything Show()n inside it. SetItemRef is
+-- a plain, addon-extensible global (the standard hyperlink-click entry point, not a
+-- secure/protected widget method) - wrapping it directly is the established, safe
+-- pattern many addons already use for chat-link interception, unlike overriding an
+-- actual secure method on a protected frame.
 local lastLinkClick = 0
 local RECENT_CLICK_WINDOW = 1 -- seconds
 local hooked = {} -- frameName → true once HookScript is installed
@@ -43,17 +55,11 @@ local function HookHistoryFrame(frameName)
 	frame:HookScript("OnShow", function(self)
 		local db = GetDB()
 		if not (db and db.enable) then return end
-		-- TEMP DIAGNOSTIC: "literally nothing happens" on link-click is consistent with
-		-- two different root causes (Blizzard never calling Show() for this link at
-		-- all, vs. our own block hiding it within the same synchronous tick, too fast
-		-- to see) - this print distinguishes them. Remove once root-caused.
-		print(string.format("|cff00ccffVT LootDebug:|r OnShow fired, delta=%.3fs allowShow=%s", GetTime() - lastLinkClick, tostring(allowShow)))
 		if allowShow then
 			allowShow = false -- consume the one-time allow
 		elseif GetTime() - lastLinkClick <= RECENT_CLICK_WINDOW then
 			return -- a chat link click just asked for this — let it stay open
 		else
-			print("|cff00ccffVT LootDebug:|r  -> hiding (outside click window)")
 			self:Hide()
 		end
 	end)
@@ -117,14 +123,14 @@ VT:RegisterSubModule({
 		-- instead of blocking it as an auto-open. This is link-type-agnostic (no
 		-- fragile string matching that breaks between WoW versions) and harmless
 		-- for ordinary item/spell links, which never Show the loot window anyway.
-		hooksecurefunc("SetItemRef", function(link) -- luacheck: ignore 113
+		-- Direct wrap, not hooksecurefunc - see the comment on lastLinkClick above for
+		-- why a post-hook can't work here.
+		local origSetItemRef = _G.SetItemRef -- luacheck: ignore 113
+		_G.SetItemRef = function(...) -- luacheck: ignore 111 113 122
 			local db = GetDB()
-			if not (db and db.enable) then return end
-			lastLinkClick = GetTime()
-			-- TEMP DIAGNOSTIC: confirms SetItemRef actually fires for this click, and
-			-- at what time relative to any OnShow print above. Remove once root-caused.
-			print("|cff00ccffVT LootDebug:|r SetItemRef fired, link=" .. tostring(link) .. " t=" .. tostring(lastLinkClick))
-		end)
+			if db and db.enable then lastLinkClick = GetTime() end
+			return origSetItemRef(...)
+		end
 	end,
 
 	-- Options live under the Blizzard UI Tweaks tab (blizzardTweaks loads first in
