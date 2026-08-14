@@ -55,6 +55,7 @@ read_globals = {
     "SetCVar",
     "GetCVar",
     "InCombatLockdown",
+    "issecurevariable",
 
     -- Lua math aliases available as globals in WoW
     "floor",
