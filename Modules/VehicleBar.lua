@@ -345,32 +345,35 @@ VT:RegisterSubModule({
 				nt:SetAtlas(nil)
 				nt:Hide()
 			end
-			-- RULED OUT by the previous round of diagnostic prints: StyleButton() does
-			-- NOT touch the backdrop color at all (bg was identical before and after
-			-- it), and ApplySegmentStyle DOES correctly land on 0,0,0,0.5 at the end
-			-- of this loop, every button, every time. Init is NOT the bug. Something
-			-- LATER reverts it back to ElvUI's own default (0.1,0.1,0.1,1) - the
-			-- earlier /vtvehiclebd tracer just missed it because it was installed well
-			-- after that reversion had already happened once.
-			if btn.CreateBackdrop then btn:CreateBackdrop() end
+			-- CONFIRMED in-game (via a from-birth SetBackdropColor/SetBackdrop tracer
+			-- with stack traces): init itself was never the bug - StyleButton() never
+			-- touches the backdrop, and ApplySegmentStyle correctly lands on 0,0,0,0.5
+			-- every time. What actually reverts it is ElvUI's OWN
+			-- E:UpdateFrameTemplate() (Core.lua), a generic per-frame refresh that
+			-- walks E.frames - ElvUI's global registry of every frame that has ever had
+			-- SetTemplate/CreateBackdrop called on it - and resets each one back to its
+			-- stored self.template, firing shortly after login (via ElvUI's own
+			-- coroutine-batched update system). btn:CreateBackdrop() is ElvUI's OWN
+			-- Toolkit function, so our buttons got swept into that registry
+			-- automatically. None of this addon's OTHER ApplySegmentStyle callers
+			-- (AbilityTimeline, BuffReminders, ClassResources, CooldownManagerCenter)
+			-- hit this: they set backdrop properties directly on plain CreateFrame()
+			-- frames and never call ElvUI's own SetTemplate, so they're never in
+			-- E.frames to begin with - this is a VehicleBar-specific interaction, not
+			-- a GlobalStyle-wide bug.
+			--
+			-- FIX: ElvUI provides an official per-frame opt-out for exactly this -
+			-- self.ignoreFrameTemplates skips the frame entirely in
+			-- E:UpdateFrameTemplate(). Set it once the backdrop is created (order
+			-- relative to StyleButton/ApplySegmentStyle no longer matters, since the
+			-- frame is now permanently excluded from ElvUI's refresh instead of merely
+			-- winning a temporary race against it).
+			if btn.CreateBackdrop then
+				btn:CreateBackdrop()
+				if btn.backdrop then btn.backdrop.ignoreFrameTemplates = true end
+			end
 			btn:StyleButton()
 			if btn.backdrop then VT:ApplySegmentStyle(btn.backdrop) end
-			-- TEMP DIAGNOSTIC: tracer installed from birth (not via a separately-run
-			-- debug command) so it cannot miss whatever happens next, whenever that is.
-			-- Remove once root-caused.
-			if btn.backdrop and not btn.backdrop._vtDebugHooked then
-				local bd = btn.backdrop
-				bd._vtDebugHooked = true
-				local idx = i
-				hooksecurefunc(bd, "SetBackdropColor", function(_, r, g, b, a)
-					print(string.format("VT VBDebug btn[%d] SetBackdropColor(%.2f,%.2f,%.2f,%s)", idx, r or -1, g or -1, b or -1, tostring(a)))
-					print("  " .. tostring(debugstack(3, 3, 0)):gsub("\n", " | ")) -- luacheck: ignore 113
-				end)
-				hooksecurefunc(bd, "SetBackdrop", function(_, tbl)
-					print(string.format("VT VBDebug btn[%d] SetBackdrop() bgFile=%s", idx, tostring(tbl and tbl.bgFile)))
-					print("  " .. tostring(debugstack(3, 3, 0)):gsub("\n", " | ")) -- luacheck: ignore 113
-				end)
-			end
 			if btn.icon then
 				btn.icon:ClearAllPoints()
 				btn.icon:SetAllPoints()
