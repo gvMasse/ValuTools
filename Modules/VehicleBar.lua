@@ -345,39 +345,32 @@ VT:RegisterSubModule({
 				nt:SetAtlas(nil)
 				nt:Hide()
 			end
-			-- UNVERIFIED GUESS (previous attempt, did not fix the reported opaque-grey
-			-- backdrop - kept the reorder since it's harmless, but do not trust the
-			-- "btn:StyleButton() = ElvUI's AB:StyleButton" theory below without proof.
-			-- LibActionButton-1.0 itself defines no StyleButton at all; ElvUI's generic
-			-- AddAPI mixin (Toolkit.lua) only attaches a harmless version (hover/pushed
-			-- textures only, no backdrop) unless something ALREADY bound AB:StyleButton
-			-- directly onto this specific button, which was never confirmed for a bare
-			-- LAB button created outside ElvUI's own action bar system.
+			-- RULED OUT by the previous round of diagnostic prints: StyleButton() does
+			-- NOT touch the backdrop color at all (bg was identical before and after
+			-- it), and ApplySegmentStyle DOES correctly land on 0,0,0,0.5 at the end
+			-- of this loop, every button, every time. Init is NOT the bug. Something
+			-- LATER reverts it back to ElvUI's own default (0.1,0.1,0.1,1) - the
+			-- earlier /vtvehiclebd tracer just missed it because it was installed well
+			-- after that reversion had already happened once.
 			if btn.CreateBackdrop then btn:CreateBackdrop() end
-			-- TEMP DIAGNOSTIC: trace backdrop color at each step to find the real culprit.
-			-- Remove once root-caused.
-			local function DumpBD(label)
-				local bd = btn.backdrop
-				if not bd then
-					print(string.format("VT VBDebug btn[%d] %s: no .backdrop yet", i, label))
-					return
-				end
-				local ok, r, g, b, a = pcall(bd.GetBackdropColor, bd)
-				print(
-					string.format(
-						"VT VBDebug btn[%d] %s: bg=%s",
-						i,
-						label,
-						ok and string.format("%.2f,%.2f,%.2f,%.2f", r or -1, g or -1, b or -1, a or -1) or "err"
-					)
-				)
-			end
-			DumpBD("after CreateBackdrop")
-			print(string.format("VT VBDebug btn[%d] btn.StyleButton = %s", i, tostring(btn.StyleButton)))
 			btn:StyleButton()
-			DumpBD("after StyleButton")
 			if btn.backdrop then VT:ApplySegmentStyle(btn.backdrop) end
-			DumpBD("after ApplySegmentStyle")
+			-- TEMP DIAGNOSTIC: tracer installed from birth (not via a separately-run
+			-- debug command) so it cannot miss whatever happens next, whenever that is.
+			-- Remove once root-caused.
+			if btn.backdrop and not btn.backdrop._vtDebugHooked then
+				local bd = btn.backdrop
+				bd._vtDebugHooked = true
+				local idx = i
+				hooksecurefunc(bd, "SetBackdropColor", function(_, r, g, b, a)
+					print(string.format("VT VBDebug btn[%d] SetBackdropColor(%.2f,%.2f,%.2f,%s)", idx, r or -1, g or -1, b or -1, tostring(a)))
+					print("  " .. tostring(debugstack(3, 3, 0)):gsub("\n", " | ")) -- luacheck: ignore 113
+				end)
+				hooksecurefunc(bd, "SetBackdrop", function(_, tbl)
+					print(string.format("VT VBDebug btn[%d] SetBackdrop() bgFile=%s", idx, tostring(tbl and tbl.bgFile)))
+					print("  " .. tostring(debugstack(3, 3, 0)):gsub("\n", " | ")) -- luacheck: ignore 113
+				end)
+			end
 			if btn.icon then
 				btn.icon:ClearAllPoints()
 				btn.icon:SetAllPoints()
