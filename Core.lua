@@ -781,52 +781,6 @@ SlashCmdList["VTBUFF"] = function()
 	if db then print("  buffReminders.enabled=" .. tostring(db.enabled)) end
 end
 
-SLASH_VTVEHICLEBD1 = "/vtvehiclebd" -- luacheck: ignore 111
-SlashCmdList["VTVEHICLEBD"] = function()
-	print("=== VT VehicleBar Backdrop Debug ===")
-	local container = _G["VT_VehicleBarFrame"]
-	if not container or not container.buttons then
-		print("  VT_VehicleBarFrame / .buttons not found (module not enabled/initialized?)")
-		return
-	end
-	for i, btn in ipairs(container.buttons) do
-		local bd = btn.backdrop
-		if not bd then
-			print(string.format("  btn[%d]: no .backdrop", i))
-		else
-			local ok, r, g, b, a = pcall(bd.GetBackdropColor, bd)
-			print(
-				string.format(
-					"  btn[%d] current bg = %s",
-					i,
-					ok and string.format("%.2f,%.2f,%.2f,%.2f", r or -1, g or -1, b or -1, a or -1) or "GetBackdropColor failed"
-				)
-			)
-			if not bd._vtDebugHooked then
-				bd._vtDebugHooked = true
-				local idx = i
-				hooksecurefunc(bd, "SetBackdropColor", function(_, rr, gg, bb, aa)
-					print(string.format("  [TRACE] btn[%d].backdrop:SetBackdropColor(%.2f,%.2f,%.2f,%s)", idx, rr or -1, gg or -1, bb or -1, tostring(aa)))
-					print("    " .. tostring(debugstack(3, 2, 0)):gsub("\n", " | ")) -- luacheck: ignore 113
-				end)
-				hooksecurefunc(bd, "SetBackdrop", function(_, tbl)
-					print(
-						string.format(
-							"  [TRACE] btn[%d].backdrop:SetBackdrop() bgFile=%s edgeFile=%s",
-							idx,
-							tostring(tbl and tbl.bgFile),
-							tostring(tbl and tbl.edgeFile)
-						)
-					)
-					print("    " .. tostring(debugstack(3, 2, 0)):gsub("\n", " | ")) -- luacheck: ignore 113
-				end)
-			end
-		end
-	end
-	print("Tracer installed on all button backdrops. Any future SetBackdropColor/SetBackdrop")
-	print("call will print here with a short stack trace showing who called it.")
-end
-
 SLASH_VTDEBUFFS1 = "/vtdebuffs" -- luacheck: ignore 111
 SlashCmdList["VTDEBUFFS"] = function()
 	print("=== VT DetachedDebuffs Container Research ===")

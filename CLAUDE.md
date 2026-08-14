@@ -352,26 +352,44 @@ Buttons use slots 1–6 and 12 (slot 12 = vehicle exit/dismount button).
 -- buttons - not confirmed as an actual problem, worth checking if it ever comes up.
 ```
 
-#### BUG (fixed): our button styling got silently overwritten by ElvUI's own
+#### BUG (fixed): ElvUI's own global frame-template registry kept resetting our backdrop
 
 ```lua
--- Button setup called VT:ApplySegmentStyle(btn.backdrop) BEFORE btn:StyleButton().
--- For a LAB button, :StyleButton() resolves to ElvUI's OWN AB:StyleButton (ActionBars
--- module), which - unless noBackdrop/useMasque were passed - calls:
---   button:SetTemplate(AB.db.transparent and 'Transparent', true)
--- This re-templates the button from ElvUI's OWN ActionBars "Transparent" setting,
--- running AFTER our styling and silently overwriting it. If AB.db.transparent is off,
--- EVERY button got ElvUI's default opaque template instead of ours - deterministically,
--- on all 7 buttons, every login. Confirmed by checking every OTHER ApplySegmentStyle
--- call site in this addon (AbilityTimeline, BuffReminders, ClassResources x2,
--- CooldownManagerCenter x2): all of them style plain, VT-created frames with no
--- ElvUI skinning call running afterward. VehicleBar is the only module creating
--- ElvUI/LAB buttons and calling ElvUI's own StyleButton() on them - this bug is
--- scoped to VehicleBar specifically, not a shared GlobalStyle problem.
+-- FIRST THEORY (WRONG, confirmed still broken in-game after "fixing" it): assumed
+-- btn:StyleButton() resolved to ElvUI's AB:StyleButton (ActionBars module), which
+-- calls button:SetTemplate(AB.db.transparent and 'Transparent', true), and that
+-- reordering ApplySegmentStyle to run AFTER StyleButton() would fix it. Root-caused
+-- with a live tracer instead of guessing a third time: installed
+-- hooksecurefunc(backdrop, "SetBackdropColor"/"SetBackdrop", ...) WITH a debugstack()
+-- trace, live from the moment each button's backdrop is created (a tracer installed
+-- later, via a separate debug command, missed the reversion - by the time you can run
+-- a slash command the damage has already happened once). The trace proved
+-- StyleButton() never touches the backdrop at all, and ApplySegmentStyle correctly
+-- lands on our colour every time - init was never the bug.
 --
--- FIX: create the backdrop, let StyleButton() run its own (soon-to-be-overwritten)
--- template, THEN call ApplySegmentStyle last so ours is the one that actually sticks:
-if btn.CreateBackdrop then btn:CreateBackdrop() end
+-- ROOT CAUSE (confirmed via the trace's stack): ElvUI's own E:UpdateFrameTemplate()
+-- (Core.lua) - a generic per-frame refresh that walks E.frames, ElvUI's global
+-- registry of every frame that has EVER had SetTemplate/CreateBackdrop called on it -
+-- and resets each one back to its stored self.template. It fires shortly after login
+-- via ElvUI's own coroutine-batched update system (Core.lua's Coroutine_Generate /
+-- CoroutineUpdate), well after our own RefreshAllStyles() already ran correctly.
+-- btn:CreateBackdrop() is ElvUI's OWN Toolkit function, so our buttons got swept into
+-- E.frames automatically - a plain frame:SetBackdrop()/SetBackdropColor() call
+-- (what every OTHER ApplySegmentStyle caller in this addon does - AbilityTimeline,
+-- BuffReminders, ClassResources, CooldownManagerCenter, all on plain CreateFrame()
+-- frames) never touches ElvUI's own SetTemplate, so none of them are ever in E.frames
+-- to begin with. This was a VehicleBar-specific interaction with ElvUI's OWN button
+-- creation helper, not a shared GlobalStyle bug.
+--
+-- FIX: ElvUI provides an official per-frame opt-out for exactly this -
+-- self.ignoreFrameTemplates skips the frame entirely in E:UpdateFrameTemplate().
+-- Once set, ordering relative to StyleButton()/ApplySegmentStyle stops mattering,
+-- since the frame is permanently excluded rather than merely winning a temporary
+-- race against ElvUI's refresh:
+if btn.CreateBackdrop then
+    btn:CreateBackdrop()
+    if btn.backdrop then btn.backdrop.ignoreFrameTemplates = true end
+end
 btn:StyleButton()
 if btn.backdrop then VT:ApplySegmentStyle(btn.backdrop) end
 ```
@@ -1579,6 +1597,27 @@ E:SetTemplate(frame, "Default")
 
 -- Skin a StatusBar:
 E:SetStatusBarTemplate(bar)
+```
+
+#### E.frames global registry — any frame touched by SetTemplate/CreateBackdrop gets auto-managed forever
+
+```lua
+-- Confirmed in-game (VehicleBar backdrop bug): once E:SetTemplate(frame, ...) or
+-- frame:CreateBackdrop() (Toolkit.lua) has ever run on a frame, that frame is added to
+-- E.frames, ElvUI's global registry of "frames I own the look of". Some time after
+-- login, ElvUI's own coroutine-batched update system calls E:UpdateFrameTemplate() on
+-- every entry in that registry, which does `self:SetTemplate(self.template, ...)` -
+-- silently resetting ANY color you set afterward via a direct
+-- SetBackdropColor()/SetBackdrop() call back to ElvUI's own default template.
+-- This is invisible unless you trace it: it fires once, well after your own init
+-- code already ran and looked correct.
+--
+-- If a VT frame uses ElvUI's own CreateBackdrop()/SetTemplate() (not a plain
+-- CreateFrame() + manual SetBackdrop() call, which never touches E.frames at all),
+-- opt it out immediately after creation:
+frame.ignoreFrameTemplates = true   -- skips it in E:UpdateFrameTemplate() entirely
+-- (E:UpdateFrameTemplate also honors self.ignoreUpdates, a broader flag - prefer
+-- ignoreFrameTemplates since it's scoped to just this one refresh mechanism.)
 ```
 
 ---
