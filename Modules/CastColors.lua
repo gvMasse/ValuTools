@@ -345,7 +345,16 @@ end
 local function HookCastbarIfNeeded(castbar)
 	if castbar._vtHooked then return end
 	castbar._vtHooked = true
-	castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB = 1, 1, 1
+	-- Seed from the bar's ACTUAL current color (a plain UI getter - this reads our
+	-- own rendering state, not anything about the unit, so no secret-value concern).
+	-- A hardcoded 1,1,1 guess here was wrong the instant the bar wasn't already pure
+	-- white, and this function only runs once per castbar OBJECT (guarded by
+	-- _vtHooked) - the first time an override is needed for a given enemy's
+	-- nameplate. Nameplates get fresh castbar objects often (new enemy = new frame,
+	-- not always a reused pooled one), so a bad one-time seed here could recur
+	-- constantly as you fight different enemies, not just once per session.
+	local curR, curG, curB = castbar:GetStatusBarColor()
+	castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB = curR or 1, curG or 1, curB or 1
 	castbar._vtApplying = false
 	hooksecurefunc(castbar, "SetStatusBarColor", function(self, r, g, b)
 		if self._vtApplying then return end
