@@ -159,13 +159,11 @@ VT:RegisterSubModule({
 			local stillOurs = _G.SetItemRef == OurSetItemRef
 			print("|cff00ccffVT LootDebug2:|r 3s after login, _G.SetItemRef is still our wrapper: " .. tostring(stillOurs))
 			if not stillOurs then
-				local info = debug.getinfo(_G.SetItemRef, "S")
-				print(
-					"|cff00ccffVT LootDebug2:|r  -> replaced by a function defined at "
-						.. tostring(info and info.source)
-						.. ":"
-						.. tostring(info and info.linedefined)
-				)
+				-- debug.getinfo is unavailable in the addon sandbox (debug table is nil) -
+				-- issecurevariable is the WoW-native way to ask "which addon owns this
+				-- global now" instead.
+				local isSecure, taintedBy = issecurevariable(_G, "SetItemRef")
+				print("|cff00ccffVT LootDebug2:|r  -> now owned by: isSecure=" .. tostring(isSecure) .. " addon=" .. tostring(taintedBy))
 			end
 		end)
 	end,
