@@ -1150,11 +1150,40 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 -- deprecated/absent in 12.x, so relying on it alone is why /vtloot silently
 -- did nothing. VT.OpenLootHistory() loads+shows it regardless of block state.
 -- Block on show: HookScript("OnShow") → self:Hide() unless allowShow was armed.
--- [Loot] chat-link open: SetItemRef post-hook. Don't string-match the link type
--- (changes between versions). Instead stamp lastBlocked=GetTime() when OnShow
--- hides the frame; the click's Show→OnShow→Hide runs in the SAME frame as
--- SetItemRef, so lastBlocked == GetTime() ⇒ the user clicked ⇒ re-open.
 -- Options live under the blizzardTweaks group (loads earlier in the TOC).
+```
+
+#### BUG (fixed): hooksecurefunc on SetItemRef always ran too late
+
+```lua
+-- Two earlier designs both tried to recognise "a [Loot] link click, not an
+-- auto-open" from the OUTSIDE, via a hooksecurefunc("SetItemRef", ...) POST-hook:
+--   v1: exact lastBlocked == GetTime() match
+--   v2: a "within N seconds" window (lastLinkClick)
+-- Both were built on the same wrong assumption: that our post-hook would run at
+-- roughly the same time as the frame's Show(). CONFIRMED in-game via temporary debug
+-- prints that this is backwards - GroupLootHistoryFrame:Show() happens SYNCHRONOUSLY,
+-- NESTED INSIDE Blizzard's own SetItemRef execution. A hooksecurefunc post-hook only
+-- runs after the ENTIRE original call - including anything nested inside it -
+-- returns. So OnShow always fired using a STALE lastLinkClick from long before the
+-- actual click (confirmed by print order: "OnShow fired" printed BEFORE "SetItemRef
+-- fired" for the same click), and every manual click got hidden as if it were an
+-- auto-open. No amount of window-tuning could ever fix an ordering bug.
+--
+-- FIX: wrap SetItemRef directly instead of hooksecurefunc, so lastLinkClick updates
+-- BEFORE the original runs (and therefore before anything it Show()s):
+local origSetItemRef = _G.SetItemRef
+_G.SetItemRef = function(...)
+    lastLinkClick = GetTime()
+    return origSetItemRef(...)
+end
+-- SetItemRef is a plain, addon-extensible global (the standard hyperlink-click entry
+-- point) - not a secure/protected widget method - so wrapping it directly is the
+-- established, safe pattern many addons already use for chat-link interception. This
+-- is NOT the same class of risk as "NEVER override a secure C method on GameTooltip"
+-- elsewhere in this file - that warning is about overriding a PROTECTED FRAME'S OWN
+-- method that Blizzard's secure layout system relies on internally, a fundamentally
+-- different target.
 ```
 
 ---
