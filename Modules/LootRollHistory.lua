@@ -158,7 +158,15 @@ VT:RegisterSubModule({
 		C_Timer.After(3, function()
 			local stillOurs = _G.SetItemRef == OurSetItemRef
 			print("|cff00ccffVT LootDebug2:|r 3s after login, _G.SetItemRef is still our wrapper: " .. tostring(stillOurs))
-			if not stillOurs then print("|cff00ccffVT LootDebug2:|r  -> something else replaced it: " .. tostring(_G.SetItemRef)) end
+			if not stillOurs then
+				local info = debug.getinfo(_G.SetItemRef, "S")
+				print(
+					"|cff00ccffVT LootDebug2:|r  -> replaced by a function defined at "
+						.. tostring(info and info.source)
+						.. ":"
+						.. tostring(info and info.linedefined)
+				)
+			end
 		end)
 	end,
 
