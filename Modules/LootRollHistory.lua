@@ -43,11 +43,17 @@ local function HookHistoryFrame(frameName)
 	frame:HookScript("OnShow", function(self)
 		local db = GetDB()
 		if not (db and db.enable) then return end
+		-- TEMP DIAGNOSTIC: "literally nothing happens" on link-click is consistent with
+		-- two different root causes (Blizzard never calling Show() for this link at
+		-- all, vs. our own block hiding it within the same synchronous tick, too fast
+		-- to see) - this print distinguishes them. Remove once root-caused.
+		print(string.format("|cff00ccffVT LootDebug:|r OnShow fired, delta=%.3fs allowShow=%s", GetTime() - lastLinkClick, tostring(allowShow)))
 		if allowShow then
 			allowShow = false -- consume the one-time allow
 		elseif GetTime() - lastLinkClick <= RECENT_CLICK_WINDOW then
 			return -- a chat link click just asked for this — let it stay open
 		else
+			print("|cff00ccffVT LootDebug:|r  -> hiding (outside click window)")
 			self:Hide()
 		end
 	end)
@@ -111,10 +117,13 @@ VT:RegisterSubModule({
 		-- instead of blocking it as an auto-open. This is link-type-agnostic (no
 		-- fragile string matching that breaks between WoW versions) and harmless
 		-- for ordinary item/spell links, which never Show the loot window anyway.
-		hooksecurefunc("SetItemRef", function() -- luacheck: ignore 113
+		hooksecurefunc("SetItemRef", function(link) -- luacheck: ignore 113
 			local db = GetDB()
 			if not (db and db.enable) then return end
 			lastLinkClick = GetTime()
+			-- TEMP DIAGNOSTIC: confirms SetItemRef actually fires for this click, and
+			-- at what time relative to any OnShow print above. Remove once root-caused.
+			print("|cff00ccffVT LootDebug:|r SetItemRef fired, link=" .. tostring(link) .. " t=" .. tostring(lastLinkClick))
 		end)
 	end,
 
