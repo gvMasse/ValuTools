@@ -909,6 +909,29 @@ castbar._vtHasOverride = true -- INVARIANT: only ever true while we actively wan
                                -- _vtBase of ElvUI's real color forever (see bug above).
 ```
 
+#### BUG (fixed): _vtBase seeded with a hardcoded guess, not the bar's real color
+
+```lua
+-- HookCastbarIfNeeded used to seed _vtBaseR/G/B = 1, 1, 1 (a hardcoded white guess)
+-- on first install, instead of reading the bar's actual current color. This function
+-- only runs ONCE per castbar OBJECT (guarded by _vtHooked) - the first time an
+-- override is needed for a given enemy's nameplate. The moment that first override
+-- later cleared, ClearCastbarColor painted the WRONG seeded color (not ElvUI's real
+-- one) until ElvUI happened to call SetStatusBarColor again on its own to self-correct.
+--
+-- This recurred far more than "once per session": nameplates get FRESH castbar frame
+-- objects fairly often (a new enemy doesn't always reuse a pooled frame), so a bad
+-- seed here could retrigger on every new enemy you fought, not just once - matching
+-- the reported "most of the time, not a one-off glitch" symptom, and surviving two
+-- earlier rounds of fixes that addressed different bugs in the same feature (the
+-- SetCastbarColor-latching bug and the EvaluateColorValueFromBoolean Lua-compare bug)
+-- without touching this seeding code at all.
+--
+-- FIX: read the bar's real current color instead of guessing:
+local curR, curG, curB = castbar:GetStatusBarColor() -- plain UI getter, no secret concern
+castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB = curR or 1, curG or 1, curB or 1
+```
+
 #### Legacy SavedVariables cleanup
 
 ```lua
