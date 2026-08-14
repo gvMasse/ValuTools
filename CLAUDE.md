@@ -331,6 +331,27 @@ local fn = _G["GetOverrideBarIndex"] or (C_ActionBar and C_ActionBar.GetOverride
 
 Buttons use slots 1–6 and 12 (slot 12 = vehicle exit/dismount button).
 
+#### BUG (fixed): HideBars() silently no-op'd for the whole combat vehicle segment
+
+```lua
+-- Old guard: `if barsHidden or InCombatLockdown() then return end`. Entering a
+-- vehicle almost always happens MID-COMBAT (scripted dungeon/raid mechanics) - so
+-- this guard silently no-op'd with no retry, unlike RestoreBars which already
+-- deferred to PLAYER_REGEN_ENABLED. Net effect: ElvUI's normal action bars never got
+-- hidden for an entire combat vehicle segment. No error, since the guard is a plain
+-- early-return, not a blocked protected-action call - confirmed via BugGrabber having
+-- nothing at all for this, i.e. a silent behavioral bug, not a crash.
+--
+-- FIX: use SetAlpha(0)/restore-alpha instead of Hide()/Show(). SetAlpha is not a
+-- restricted action, so it works immediately regardless of combat state - the
+-- InCombatLockdown() guard and RestoreBars' deferred-retry frame are both gone, not
+-- just relaxed. Store bar:GetAlpha() before hiding (not IsShown()) so restore returns
+-- to whatever alpha the bar actually had (ElvUI fade settings etc.), not a bare 1.
+-- Trade-off: an alpha-0 bar is still technically interactive (unlike Hide()), so its
+-- buttons could theoretically intercept clicks if they overlap the vehicle bar's own
+-- buttons - not confirmed as an actual problem, worth checking if it ever comes up.
+```
+
 ### DetachedPortraits
 
 **Purpose:** render an independent 3D portrait (own `PlayerModel` per unit) in a
