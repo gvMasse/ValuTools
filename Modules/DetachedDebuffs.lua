@@ -103,9 +103,16 @@ local hookedTimeTexts = setmetatable({}, { __mode = "k" })
 
 local function InstallDurationFontHook(text)
 	if not text or not text.SetFont or hookedTimeTexts[text] then return end
+	-- CONFIRMED in-game: this FontString (part of Blizzard's secure
+	-- CustomAuraContainerTemplate) can be a FORBIDDEN object, not just carry secret
+	-- VALUES - a stricter protection where even a read-only method call throws
+	-- ("Attempt to access forbidden object from code tainted by an AddOn"). Never
+	-- touch it - not even to install the hook - without checking IsForbidden() first.
+	if text.IsForbidden and text:IsForbidden() then return end
 	hookedTimeTexts[text] = true
 
-	hooksecurefunc(text, "SetFont", function(self, font, size, flags)
+	pcall(hooksecurefunc, text, "SetFont", function(self, font, size, flags)
+		if self.IsForbidden and self:IsForbidden() then return end
 		local db = GetDB()
 		local fontSize = db and db.durationFontSize
 		if not fontSize or fontSize == 0 or not font or size == fontSize then return end
@@ -116,6 +123,7 @@ end
 local function OverrideDurationFont(button)
 	local text = button and button.textFrame and button.textFrame.time
 	if not text or not text.GetFont then return end
+	if text.IsForbidden and text:IsForbidden() then return end
 
 	InstallDurationFontHook(text)
 
@@ -123,8 +131,8 @@ local function OverrideDurationFont(button)
 	local fontSize = db and db.durationFontSize
 	if not fontSize or fontSize == 0 then return end
 
-	local font, _, flags = text:GetFont()
-	if font then text:SetFont(font, fontSize, flags) end
+	local ok, font, _, flags = pcall(text.GetFont, text)
+	if ok and font then text:SetFont(font, fontSize, flags) end
 end
 
 local function ApplyDurationFontToAll()

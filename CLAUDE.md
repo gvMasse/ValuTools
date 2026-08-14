@@ -560,6 +560,25 @@ hooksecurefunc(timeText, "SetFont", function(self, font, size, flags)
 end)
 ```
 
+#### BUG (fixed): duration text FontString can be a FORBIDDEN object, not just secret
+
+```lua
+-- CONFIRMED in-game: "calling 'GetFont' on bad self (Attempt to access forbidden
+-- object from code tainted by an AddOn)". This is a DIFFERENT, stricter WoW 12.x
+-- protection than everything else documented in this file: a secret VALUE still lets
+-- you call read-only Blizzard C methods safely; a FORBIDDEN OBJECT blocks ALL method
+-- calls outright, including plain read-only getters like GetFont(). This FontString
+-- is part of Blizzard's secure CustomAuraContainerTemplate, and can apparently become
+-- forbidden under some (not yet pinned down) circumstance.
+--
+-- FIX: check frame:IsForbidden() before EVERY touch - not just the read, but also
+-- before installing the SetFont hook itself (hooksecurefunc on a forbidden object's
+-- method is equally unsafe):
+if text.IsForbidden and text:IsForbidden() then return end
+local ok, font, _, flags = pcall(text.GetFont, text) -- pcall as defense-in-depth too
+if ok and font then text:SetFont(font, fontSize, flags) end
+```
+
 #### Debug
 
 ```
@@ -1211,6 +1230,25 @@ not v                                        -- SAFE on secret numbers, NOT on s
 -- decision looked like it was reusing an already-proven-safe EvaluateColorValueFromBoolean
 -- pattern, but comparing its chained result in Lua was a new, never-verified claim
 -- that turned out to be false. Verify the SPECIFIC operation, not just the function.
+```
+
+### FORBIDDEN objects are a stricter, separate protection from secret VALUES
+
+```lua
+-- Confirmed in-game (DetachedDebuffs duration-font hook): "calling 'GetFont' on bad
+-- self (Attempt to access forbidden object from code tainted by an AddOn)". This is
+-- NOT the same mechanism as everything else in this section. A secret VALUE still
+-- lets you call read-only Blizzard C methods on the object that holds it (GetFont,
+-- GetText, etc. all work fine even if what they RETURN is secret). A FORBIDDEN OBJECT
+-- blocks ALL method calls on it outright, including plain read-only getters - there is
+-- no safe operation to fall back on, only "don't touch it".
+--
+-- This FontString was part of Blizzard's secure CustomAuraContainerTemplate (same
+-- 12.1 AuraContainer system as DetachedDebuffs' other bugs) and became forbidden
+-- under some not-yet-pinned-down circumstance. Guard with IsForbidden() before EVERY
+-- touch - reads AND writes, AND before installing any hook on the object, since
+-- hooksecurefunc itself touches the object's method table:
+if obj.IsForbidden and obj:IsForbidden() then return end
 ```
 
 ### Key patterns
