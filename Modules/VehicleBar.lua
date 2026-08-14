@@ -3,7 +3,6 @@ local VT = E:GetModule("ValuTools")
 local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
 
 local CreateFrame = CreateFrame
-local InCombatLockdown = InCombatLockdown
 local RegisterStateDriver, UnregisterStateDriver = RegisterStateDriver, UnregisterStateDriver
 local format, pairs, ipairs, wipe = format, pairs, ipairs, wipe
 
@@ -66,8 +65,16 @@ local function GetDB() return E.db.ValuTools and E.db.ValuTools.vehicleBar end
 ----------------------------------------------------------------
 -- ElvUI bar hide / restore
 ----------------------------------------------------------------
+-- CONFIRMED in-game: entering a vehicle almost always happens mid-combat (scripted
+-- dungeon/raid mechanics), and the old InCombatLockdown() guard here silently no-op'd
+-- with no retry - unlike RestoreBars below, which already deferred to
+-- PLAYER_REGEN_ENABLED. Net effect: bars never got hidden for an entire combat vehicle
+-- segment, with no error since the guard is a plain early-return, not a blocked call.
+-- Fix: use SetAlpha instead of Hide()/Show(). SetAlpha is not a restricted action, so
+-- this works immediately regardless of combat state and the InCombatLockdown() guard
+-- (and RestoreBars' deferred-retry frame) are no longer needed at all.
 local function HideBars()
-	if barsHidden or InCombatLockdown() then return end
+	if barsHidden then return end
 	local db = GetDB()
 	if not db then return end
 	barsHidden = true
@@ -75,8 +82,8 @@ local function HideBars()
 		if db[key] then
 			local bar = _G[barNames[i]]
 			if bar then
-				savedVisibility[barNames[i]] = bar:IsShown()
-				bar:Hide()
+				savedVisibility[barNames[i]] = bar:GetAlpha()
+				bar:SetAlpha(0)
 			end
 		end
 	end
@@ -84,20 +91,10 @@ end
 
 local function RestoreBars()
 	if not barsHidden then return end
-	if InCombatLockdown() then
-		-- Defer to out-of-combat
-		local f = CreateFrame("Frame")
-		f:RegisterEvent("PLAYER_REGEN_ENABLED")
-		f:SetScript("OnEvent", function(self)
-			self:UnregisterAllEvents()
-			RestoreBars()
-		end)
-		return
-	end
 	barsHidden = false
-	for name, wasShown in pairs(savedVisibility) do
+	for name, alpha in pairs(savedVisibility) do
 		local bar = _G[name]
-		if bar and wasShown then bar:Show() end
+		if bar then bar:SetAlpha(alpha) end
 	end
 	wipe(savedVisibility)
 end
