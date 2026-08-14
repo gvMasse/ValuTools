@@ -352,6 +352,30 @@ Buttons use slots 1–6 and 12 (slot 12 = vehicle exit/dismount button).
 -- buttons - not confirmed as an actual problem, worth checking if it ever comes up.
 ```
 
+#### BUG (fixed): our button styling got silently overwritten by ElvUI's own
+
+```lua
+-- Button setup called VT:ApplySegmentStyle(btn.backdrop) BEFORE btn:StyleButton().
+-- For a LAB button, :StyleButton() resolves to ElvUI's OWN AB:StyleButton (ActionBars
+-- module), which - unless noBackdrop/useMasque were passed - calls:
+--   button:SetTemplate(AB.db.transparent and 'Transparent', true)
+-- This re-templates the button from ElvUI's OWN ActionBars "Transparent" setting,
+-- running AFTER our styling and silently overwriting it. If AB.db.transparent is off,
+-- EVERY button got ElvUI's default opaque template instead of ours - deterministically,
+-- on all 7 buttons, every login. Confirmed by checking every OTHER ApplySegmentStyle
+-- call site in this addon (AbilityTimeline, BuffReminders, ClassResources x2,
+-- CooldownManagerCenter x2): all of them style plain, VT-created frames with no
+-- ElvUI skinning call running afterward. VehicleBar is the only module creating
+-- ElvUI/LAB buttons and calling ElvUI's own StyleButton() on them - this bug is
+-- scoped to VehicleBar specifically, not a shared GlobalStyle problem.
+--
+-- FIX: create the backdrop, let StyleButton() run its own (soon-to-be-overwritten)
+-- template, THEN call ApplySegmentStyle last so ours is the one that actually sticks:
+if btn.CreateBackdrop then btn:CreateBackdrop() end
+btn:StyleButton()
+if btn.backdrop then VT:ApplySegmentStyle(btn.backdrop) end
+```
+
 ### DetachedPortraits
 
 **Purpose:** render an independent 3D portrait (own `PlayerModel` per unit) in a
