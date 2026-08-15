@@ -154,18 +154,31 @@ end
 ----------------------------------------------------------------
 -- Icon spacing (horizontal/vertical). ElvUI's Retail AuraContainer takes THREE
 -- independent spacing axes (elementSpacing = within a row, lineSpacing = between
--- rows, groupSpacing = between aura groups - see ElvUI's Containers.lua
+-- rows, groupSpacing = between aura GROUPS - see ElvUI's Containers.lua
 -- E:Auras_GetSpacing / E:Auras_UpdateLayout), but ElvUI's own options UI only
 -- ever feeds it ONE combined value: UnitFrames > Player > Debuffs > Spacing sets
 -- auras.spacing (Elements/Auras.lua Configure_Auras), and elementSpacing/
--- lineSpacing both fall back to that single number when unset. Since the 12.1
--- AuraContainer rewrite, that single value can look visibly uneven between axes.
--- Set our own elementSpacing/lineSpacing directly on the container object - the
--- SAME mechanism ElvUI's own Configure_Auras uses to feed it settings.spacing -
--- to override each axis independently. 0 in our own UI means "defer to ElvUI's
--- Spacing setting", which must map to Lua nil, not literal 0: ElvUI's fallback is
+-- lineSpacing/groupSpacing all fall back to that single number when unset. Since
+-- the 12.1 AuraContainer rewrite, that single value can look visibly uneven
+-- between axes. Set our own values directly on the container object - the SAME
+-- mechanism ElvUI's own Configure_Auras uses to feed it settings.spacing - to
+-- override independently. 0 in our own UI means "defer to ElvUI's Spacing
+-- setting", which must map to Lua nil, not literal 0: ElvUI's fallback is
 -- `container.elementSpacing or container.spacing`, and 0 is truthy in Lua, so a
 -- literal 0 here would zero out spacing instead of falling through.
+--
+-- groupSpacing is easy to miss: UF:GroupFilters (Elements/Auras.lua) splits a
+-- single Debuffs container into MULTIPLE internal aura groups whenever any
+-- priority filter is enabled under Unitframes > Player > Debuffs > Filters
+-- (Dispellable, Important, Big Defensive, Crowd Control, etc. each get their own
+-- group.KEY entry) - e.g. one group for dispellable debuffs, another for the
+-- rest. The boundary between two groups uses groupSpacing, not elementSpacing.
+-- Confirmed as the cause of a reported "first gap is bigger than the rest, and
+-- inconsistently so" bug: leaving groupSpacing unset meant that ONE boundary
+-- silently fell back to ElvUI's own combined spacing while every other gap used
+-- our override, and WHICH icon the boundary landed after shifted depending on how
+-- many debuffs were currently in the priority group - explaining why it wasn't a
+-- fixed, always-reproducible offset.
 ----------------------------------------------------------------
 local function ApplyIconSpacing()
 	local debuffs = GetPlayerDebuffs()
@@ -175,6 +188,7 @@ local function ApplyIconSpacing()
 	local v = db and db.verticalSpacing
 	debuffs.elementSpacing = (h and h > 0) and h or nil
 	debuffs.lineSpacing = (v and v > 0) and v or nil
+	debuffs.groupSpacing = (h and h > 0) and h or nil
 end
 
 ----------------------------------------------------------------
@@ -323,7 +337,7 @@ VT:RegisterSubModule({
 					desc = "Gap between icons within the same row. Set to 0 to use ElvUI's own Spacing setting.",
 					min = 0,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					get = function() return E.db.ValuTools.detachedDebuffs.horizontalSpacing end,
 					set = function(_, v)
 						E.db.ValuTools.detachedDebuffs.horizontalSpacing = v
@@ -338,7 +352,7 @@ VT:RegisterSubModule({
 					desc = "Gap between icon rows. Set to 0 to use ElvUI's own Spacing setting.",
 					min = 0,
 					max = 20,
-					step = 1,
+					step = 0.1,
 					get = function() return E.db.ValuTools.detachedDebuffs.verticalSpacing end,
 					set = function(_, v)
 						E.db.ValuTools.detachedDebuffs.verticalSpacing = v

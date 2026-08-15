@@ -800,6 +800,20 @@ SlashCmdList["VTDEBUFFS"] = function()
 			tostring(debuffs.indicators and "table" or "nil")
 		)
 	)
+	local filterGroupCount = 0
+	for _ in pairs(debuffs.filters or {}) do
+		filterGroupCount = filterGroupCount + 1
+	end
+	print(
+		string.format(
+			"  spacing: element=%s line=%s group=%s (fallback)spacing=%s filterGroups=%d",
+			tostring(debuffs.elementSpacing),
+			tostring(debuffs.lineSpacing),
+			tostring(debuffs.groupSpacing),
+			tostring(debuffs.spacing),
+			filterGroupCount
+		)
+	)
 
 	-- tostring() on a secret value can itself throw, so every field is normalized to a
 	-- safe display string before it ever reaches string.format/print.
