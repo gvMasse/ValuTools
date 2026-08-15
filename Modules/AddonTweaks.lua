@@ -1,6 +1,5 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local UF = E:GetModule("UnitFrames")
 
 ----------------------------------------------------------------
 -- Defaults
@@ -10,7 +9,6 @@ P.ValuTools.addonTweaks = {
 	waypointUITooltipFix = true,
 	trueStatValuesFix = true,
 	windToolsFix = true,
-	playerDebuffGroupingFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -281,20 +279,51 @@ local function ApplyWindToolsFix()
 	-- table-method hooksecurefunc runs every registered hook in registration
 	-- order, so whichever addon hooked LAST wins the visible font for that call,
 	-- and it need not be the "clean" one the user sees everywhere else in the UI.
-	-- Rather than chase which one is losing or why, hook in AFTER both and force
-	-- ValuTools' own font system (VT:ApplyFontStyle, already used throughout this
-	-- addon) on top, so the result no longer depends on either skin's own logic.
+	--
+	-- FIRST ATTEMPT (CONFIRMED STILL BROKEN/INCONSISTENT in-game): hook in AFTER
+	-- both via our OWN hooksecurefunc(LOC, "SetUpDisplay", ...) and force
+	-- VT:ApplyFontStyle on top there. This assumed our hook would always be
+	-- registered LAST (installed with retries up to several seconds after login),
+	-- but WindTools' own SetUpDisplay hook install can race ours - if WindTools
+	-- finishes initializing AFTER our final retry, its hook lands after ours in
+	-- the registration order and wins on every SUBSEQUENT SetUpDisplay call,
+	-- explaining "works sometimes, inconsistent other times" rather than a clean
+	-- always-broken or always-working result.
+	--
+	-- FIX: don't fight over hook REGISTRATION ORDER at all - hook SetFont on the
+	-- FontStrings themselves instead, the same technique already used for
+	-- DetachedDebuffs' duration-text font (that module's own comment: "Blizzard's
+	-- own AuraButton widget re-applies its own font... Hook SetFont on the text
+	-- itself so any future call... re-snaps to our chosen size"). Whoever calls
+	-- SetFont last no longer matters, because our hook intercepts every call
+	-- (ours included, guarded against recursion) and corrects it in place.
 	local LOC = LossOfControlFrame
 	if LOC and LOC.SetUpDisplay then
+		local function ForceFont(text)
+			if not text or not text.SetFont then return end
+			if text.IsForbidden and text:IsForbidden() then return end
+			if not text._vtFontHooked then
+				text._vtFontHooked = true
+				hooksecurefunc(text, "SetFont", function(self, font, size, flags)
+					if not IsEnabled("windToolsFix") then return end
+					if self.IsForbidden and self:IsForbidden() then return end
+					local path, sz, ourFlags = VT:GetFont(20)
+					if font == path and size == sz and flags == ourFlags then return end -- guard against our own call recursing
+					self:SetFont(path, sz, ourFlags)
+				end)
+			end
+			VT:ApplyFontStyle(text, 20)
+		end
+
 		if not LOC._vtFontFixed then
 			LOC._vtFontFixed = true
 			hooksecurefunc(LOC, "SetUpDisplay", function(frame)
 				if not IsEnabled("windToolsFix") then return end
 				if not frame then return end
-				if frame.AbilityName then VT:ApplyFontStyle(frame.AbilityName, 20) end
+				ForceFont(frame.AbilityName)
 				if frame.TimeLeft then
-					if frame.TimeLeft.NumberText then VT:ApplyFontStyle(frame.TimeLeft.NumberText, 20) end
-					if frame.TimeLeft.SecondsText then VT:ApplyFontStyle(frame.TimeLeft.SecondsText, 20) end
+					ForceFont(frame.TimeLeft.NumberText)
+					ForceFont(frame.TimeLeft.SecondsText)
 				end
 			end)
 		end
@@ -316,11 +345,6 @@ local function SetupWindToolsFix()
 		if ApplyWindToolsFix() then f:UnregisterEvent("PLAYER_ENTERING_WORLD") end
 	end)
 	C_Timer.After(3, ApplyWindToolsFix)
-end
-
-local function GetPlayerDebuffsFrame()
-	local player = _G["ElvUF_Player"]
-	return player and player.Debuffs
 end
 
 ----------------------------------------------------------------
@@ -386,31 +410,29 @@ end
 -- ElvUI already has single-group mode (frame.noFilter = true collapses to
 -- `group.player = filter..(filters.allowOthers and '' or '|PLAYER')`), but
 -- noFilter is recomputed from the live toggle states on every Configure_Auras
--- call, so we can't just set it once and have it stick. Hook AFTER GroupFilters
--- runs instead and forcibly collapse container.filters back to one entry
--- ourselves, scoped to the player Debuffs container only (does not touch
--- nameplates or any other frame's auras) - same outcome as noFilter=true with
--- allowOthers on (shows everything, both player- and other-sourced debuffs,
--- with no priority sub-grouping), just asserted unconditionally instead of
--- depending on the toggle states.
+-- call, so we can't just set it once and have it stick.
+--
+-- REVERTED (2026-08-15, same day it landed): hooked AFTER GroupFilters ran and
+-- forcibly collapsed container.filters back to one entry (`wipe(frame.filters);
+-- frame.filters.player = filter`). This shipped, then the user hit a confirmed,
+-- explicit taint cascade shortly after: "128x GetAuraDuration(): Auras cannot be
+-- accessed when secret while tainted by 'ElvUI_ValuTools'" (BugSack, naming this
+-- addon directly), alongside an unrelated-looking WQ popup blocker regression in
+-- the same session - consistent with this addon's own documented pattern of a
+-- taint cascade spreading to UNRELATED Blizzard code later in the same tick, not
+-- just the code that introduced it. `filter` in that hook is a value received
+-- FROM a hooksecurefunc callback (itself addon-code execution) and then WRITTEN
+-- into a Blizzard-native AuraContainer's own bookkeeping table, which subsequently
+-- feeds container:SetAuraGroupCandidateFilters/SetAuraGroupFilterString (opaque
+-- native widget methods that drive the container's own aura-duration evaluation)
+-- - the leading theory is that this write carried ElvUI_ValuTools taint into
+-- Blizzard's own per-aura duration reads. NOT fully root-caused (WoW's exact
+-- taint-propagation rules for a plain table write like this aren't otherwise
+-- documented in this file), reverted on the strength of the timing match and the
+-- severity (128x errors, a second broken feature in the same window) rather than
+-- risk shipping a confirmed-active cascade while investigating further. Do NOT
+-- re-add without a safer mechanism AND live confirmation the cascade is gone.
 ----------------------------------------------------------------
-local groupFiltersHooked = false
-local function HookForceSingleDebuffGroup()
-	if groupFiltersHooked then return end
-	if not (UF and UF.GroupFilters) then return end
-	groupFiltersHooked = true
-
-	hooksecurefunc(UF, "GroupFilters", function(_, frame, filter)
-		if frame ~= GetPlayerDebuffsFrame() then return end
-		local ok, err = pcall(function()
-			if not IsEnabled("playerDebuffGroupingFix") then return end
-			if not frame.filters then return end
-			wipe(frame.filters)
-			frame.filters.player = filter
-		end)
-		if not ok then E:Print("|cffff0000VT AddonTweaks (debuff grouping):|r " .. tostring(err)) end
-	end)
-end
 
 ----------------------------------------------------------------
 -- Register
@@ -421,7 +443,6 @@ VT:RegisterSubModule({
 		SetupWaypointUIFix()
 		SetupTrueStatValuesFix()
 		SetupWindToolsFix()
-		HookForceSingleDebuffGroup()
 	end,
 
 	options = function(args)
@@ -520,27 +541,6 @@ VT:RegisterSubModule({
 						E.db.ValuTools.addonTweaks.windToolsFix = v
 						if v then ApplyWindToolsFix() end
 					end,
-				},
-
-				-- ── Player Debuffs Grouping ─────────────────────────────
-				playerDebuffFilterHeader = { order = 50, type = "header", name = "Player Debuffs Grouping" },
-				playerDebuffFilterDesc = {
-					order = 51,
-					type = "description",
-					name = 'A visible "player debuffs" vs "other sources\'" split (whenever any priority filter is '
-						.. "enabled under Unitframes > Player > Debuffs > Filters, for either list) makes the "
-						.. "boundary between them use an inconsistent gap that doesn't respond to any spacing "
-						.. "setting. Forces player Debuffs into a single unified group instead — both your own and "
-						.. "others' debuffs still show, just without the split.\n"
-						.. "(Note: ElvUI's own Allowlist/Blocklist doesn't apply on Retail either, but that could "
-						.. "not be worked around — see CLAUDE.md's AddonTweaks section for why.)\n",
-				},
-				playerDebuffGroupingFix = {
-					order = 52,
-					type = "toggle",
-					name = "Fix Debuffs Grouping",
-					get = function() return E.db.ValuTools.addonTweaks.playerDebuffGroupingFix end,
-					set = function(_, v) E.db.ValuTools.addonTweaks.playerDebuffGroupingFix = v end,
 				},
 			},
 		}
