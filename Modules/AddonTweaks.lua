@@ -398,12 +398,25 @@ local function HookPlayerDebuffFilterFix()
 			if not settings or not (settings.useBlocklist or settings.useAllowlist) then return end
 
 			local tex = button.texture and button.texture.GetTexture and button.texture:GetTexture()
-			if not tex or issecretvalue(tex) then return end
+			if not tex or issecretvalue(tex) then
+				-- TEMP DIAGNOSTIC: confirm whether texture reads are actually usable here.
+				-- Remove once root-caused.
+				print("|cff00ccffVT FilterDebug:|r bailing early, tex=" .. tostring(tex) .. " secret=" .. tostring(tex and issecretvalue(tex)))
+				return
+			end
 
 			if settings.useBlocklist then
 				local blockTex = GetFilterTextures(settings.blockList or "Blacklist")
+				local n = 0
+				for _ in pairs(blockTex or {}) do
+					n = n + 1
+				end
+				-- TEMP DIAGNOSTIC: verify the block list actually resolved textures, and
+				-- whether this button's texture matches one of them. Remove once root-caused.
+				print("|cff00ccffVT FilterDebug:|r tex=" .. tostring(tex) .. " blockListEntries=" .. n .. " match=" .. tostring(blockTex and blockTex[tex]))
 				if blockTex and blockTex[tex] then
 					pcall(button.Hide, button)
+					print("|cff00ccffVT FilterDebug:|r Hide() called, IsShown now=" .. tostring(select(2, pcall(button.IsShown, button))))
 					return
 				end
 			end
