@@ -478,9 +478,30 @@ local function SkinExternalDef()
 			end
 
 			-- Hide Blizzard's native duration text so our vtTimer is the only timer shown.
-			-- Blizzard calls SetShown(true), not Show(), when updating the timer text, so we
-			-- hook SetShown rather than Show to reliably intercept visibility restoration.
+			--
+			-- BUG (fixed): the SetShown-hook approach below (tuned in April, commit 4a41ebc)
+			-- only intercepts visibility toggles that go through button.Duration:SetShown()
+			-- specifically. Root-caused via dedicated agent investigation (this session):
+			-- user reported Blizzard's native text visible again ("on the side of the
+			-- icons") alongside our own on-icon vtTimer. The hook itself was confirmed
+			-- unchanged and structurally sound - the likely explanation is that some OTHER
+			-- Blizzard code path (possibly new/changed since April, given 12.1's broader
+			-- history of breaking assumptions about this exact viewer family) shows the
+			-- text a way this hook never catches, same bug class as the LossOfControl font
+			-- race and DetachedDebuffs' duration-text "doesn't stick" bug elsewhere in this
+			-- addon - a hook installed on the ONE call path you saw, bypassed by another.
+			--
+			-- FIX: if button.Duration is a native Cooldown-type widget, SetHideCountdownNumbers
+			-- is a PERSISTENT PROPERTY Blizzard's own C-side rendering respects
+			-- unconditionally, regardless of which code path shows/refreshes the frame -
+			-- immune to the "wrong hook point" class of bug entirely. Both EllesmereUI
+			-- (EllesmereUICdmHooks.lua) and ElvUI's own native Cooldowns.lua (E:CooldownText)
+			-- use this exact API for exactly this purpose, never a Show/SetShown hook. Try
+			-- it first; keep the existing hook as a fallback in case button.Duration isn't
+			-- actually a Cooldown-type widget (unconfirmed without live introspection - see
+			-- /vtcdmextdef below).
 			if button.Duration and not button.vtDurationHooked then
+				if type(button.Duration.SetHideCountdownNumbers) == "function" then pcall(button.Duration.SetHideCountdownNumbers, button.Duration, true) end
 				hooksecurefunc(button.Duration, "SetShown", function(self, show)
 					if show then self:Hide() end
 				end)

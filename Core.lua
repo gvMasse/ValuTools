@@ -67,6 +67,52 @@ SlashCmdList["VTLOOT"] = function()
 	if VT.OpenLootHistory then VT.OpenLootHistory() end
 end
 
+-- Targeted probe for the "External Defensives shows Blizzard's own duration text"
+-- investigation: confirm live whether button.Duration is actually a Cooldown-type
+-- widget (SetHideCountdownNumbers available) or something else, and whether it's
+-- currently shown. Remove once that bug is confirmed fixed.
+SLASH_VTCDMEXTDEF1 = "/vtcdmextdef" -- luacheck: ignore 111
+SlashCmdList["VTCDMEXTDEF"] = function()
+	print("=== VT CDM External Defensives probe ===")
+	local extDef = _G.ExternalDefensivesFrame
+	if not extDef then
+		print("  ExternalDefensivesFrame: nil")
+		return
+	end
+	local auraFrames = extDef.auraFrames
+	if not auraFrames then
+		print("  auraFrames: nil")
+		return
+	end
+	local count = 0
+	for _, button in ipairs(auraFrames) do
+		count = count + 1
+		if count > 3 then break end
+		local d = button.Duration
+		if not d then
+			print(string.format("  [button %d] Duration: nil", count))
+		else
+			local hasHideAPI = type(d.SetHideCountdownNumbers) == "function"
+			local okShown, shown = pcall(d.IsShown, d)
+			local okType, objType
+			if d.GetObjectType then
+				okType, objType = pcall(d.GetObjectType, d)
+			end
+			print(
+				string.format(
+					"  [button %d] Duration objType=%s hasSetHideCountdownNumbers=%s IsShown=%s vtDurationHooked=%s",
+					count,
+					tostring((okType and objType) or "?"),
+					tostring(hasHideAPI),
+					tostring(okShown and shown),
+					tostring(button.vtDurationHooked)
+				)
+			)
+		end
+		print(string.format("  [button %d] vtCooldown=%s vtUpdateHooked=%s", count, tostring(button.vtCooldown ~= nil), tostring(button.vtUpdateHooked)))
+	end
+end
+
 SLASH_VTDEBUFFS1 = "/vtdebuffs" -- luacheck: ignore 111
 SlashCmdList["VTDEBUFFS"] = function()
 	print("=== VT DetachedDebuffs Container Research ===")
