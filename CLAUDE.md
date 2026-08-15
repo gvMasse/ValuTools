@@ -1,6 +1,6 @@
 # ElvUI_ValuTools — Developer Reference
 
-> **⚠️ Document last updated: 2026-08-12 (WoW 12.1 / Interface 120100)**
+> **⚠️ Document last updated: 2026-08-15 (WoW 12.1 / Interface 120100)**
 > This file captures findings from reading installed addon source code and in-game testing.
 > Other addons (BigWigs, ElvUI, etc.) may have changed since this snapshot. Treat anything
 > addon-specific as a strong hint, not a guarantee — re-read the source if behaviour diverges.
@@ -469,7 +469,8 @@ hooksecurefunc(paModule, "Update", function() ... end)
 ### DetachedDebuffs
 
 **Purpose:** detach the player-frame Debuffs display so it can be repositioned via
-`/moveui`; optional duration-font override and a Stagger icon filter.
+`/moveui`; optional duration-font override and independent horizontal/vertical icon
+spacing.
 
 #### 12.1 BREAKING CHANGE: ElvUI Retail unit-frame auras moved to the AuraContainer widget
 
@@ -518,15 +519,15 @@ for button in next, container.indicators do ... end    -- highlight/indicator ov
 -- exact Lua surface can only be confirmed via in-game introspection. Use /vtdebuffs to
 -- dump live button fields if you need to extend this beyond what's documented here.
 
--- Workaround used for Stagger filtering (name-compare is unavailable): match by icon
--- TEXTURE instead. C_Spell.GetSpellTexture(spellID) on our own hardcoded IDs is plain,
--- but button.texture:GetTexture() itself CAN be secret even for the player's own
--- debuff icon (confirmed in-game - the earlier "should be plain" note was wrong).
--- issecretvalue(tex) is safe to call on it; only USING a secret value as a table key
--- throws ("attempted to index a table that cannot be indexed with secret keys"):
-local STAGGER_SPELL_IDS = { 124273, 124274, 124275 } -- Light, Moderate, Heavy Stagger
+-- Stagger icon filter — REMOVED (2026-08-15, user request; not a technical
+-- limitation). Do NOT re-add without asking first. The lesson it surfaced is still
+-- generally useful and worth keeping: button.texture:GetTexture() on this Retail
+-- AuraContainer CAN be secret even for the player's OWN debuff icon (confirmed
+-- in-game - an earlier "should be plain" assumption was wrong). issecretvalue(tex)
+-- is safe to call on it; only USING a secret value as a table key throws
+-- ("attempted to index a table that cannot be indexed with secret keys"):
 local tex = button.texture:GetTexture()
-if tex and not issecretvalue(tex) and STAGGER_TEXTURES[tex] then ... end -- guarded
+if tex and not issecretvalue(tex) and someLookupTable[tex] then ... end -- guarded
 
 -- CRITICAL: an uncaught error from that unguarded index (before the fix above) did
 -- not just break this one hook. Confirmed in-game: it cascaded into UNRELATED
@@ -595,6 +596,42 @@ end)
 if text.IsForbidden and text:IsForbidden() then return end
 local ok, font, _, flags = pcall(text.GetFont, text) -- pcall as defense-in-depth too
 if ok and font then text:SetFont(font, fontSize, flags) end
+```
+
+#### Icon spacing (horizontal/vertical, independent axes)
+
+```lua
+-- ElvUI's Retail AuraContainer takes THREE independent spacing axes on the
+-- container object - elementSpacing (within a row), lineSpacing (between rows),
+-- groupSpacing (between aura groups) - see ElvUI's Containers.lua
+-- E:Auras_GetSpacing / E:Auras_UpdateLayout:
+function E:Auras_GetSpacing(container)
+    return container.elementSpacing or container.spacing or 1
+end
+-- layout.elementSpacing/.lineSpacing/.groupSpacing are all fed from this fallback.
+--
+-- BUT ElvUI's own options UI only ever feeds container.spacing, a SINGLE combined
+-- value (Unitframes > Player > Debuffs > Spacing -> Elements/Auras.lua
+-- Configure_Auras: `auras.spacing = settings.spacing`). Since the 12.1 AuraContainer
+-- rewrite that one value can look visibly uneven between the two axes - this is an
+-- ElvUI options-UI gap, not a VT bug or something wrong with the user's setting.
+--
+-- Fix: set container.elementSpacing / container.lineSpacing directly on the
+-- ElvUF_Player.Debuffs object - the SAME mechanism ElvUI's own Configure_Auras uses
+-- to feed it settings.spacing, so this is not a new taint/secure-frame risk (ElvUI
+-- writes dozens of plain custom fields onto this exact object already). 0 in VT's
+-- own UI means "defer to ElvUI's Spacing setting", which must map to Lua nil, not
+-- literal 0 - the fallback above is `container.elementSpacing or container.spacing`,
+-- and 0 is truthy in Lua, so passing a literal 0 zeroes spacing instead of deferring.
+--
+-- E:Auras_UpdateLayout (which reads these two fields) only runs inside
+-- UF:Configure_Auras's Retail branch (via E:Auras_SetContainer), NOT on every
+-- UNIT_AURA update - it is baked into a Blizzard-native layout call once per
+-- Configure_Auras, then the AuraContainer widget reflows itself natively as auras
+-- add/remove. So after setting the two fields, an explicit
+-- UF:Configure_Auras(player, "Debuffs") rebuild is required to make them take
+-- effect - just setting the fields with no rebuild is a silent no-op until
+-- something else happens to trigger a Configure_Auras call.
 ```
 
 #### Debug
