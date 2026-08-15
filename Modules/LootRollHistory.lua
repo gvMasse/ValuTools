@@ -55,17 +55,11 @@ local function HookHistoryFrame(frameName)
 	frame:HookScript("OnShow", function(self)
 		local db = GetDB()
 		if not (db and db.enable) then return end
-		-- TEMP DIAGNOSTIC round 2: the direct-wrap fix should have made this delta
-		-- near-zero, but the click still does nothing - need fresh data to see why.
-		-- Remove once root-caused.
-		print(string.format("|cff00ccffVT LootDebug2:|r OnShow fired, delta=%.3fs allowShow=%s", GetTime() - lastLinkClick, tostring(allowShow)))
 		if allowShow then
 			allowShow = false -- consume the one-time allow
 		elseif GetTime() - lastLinkClick <= RECENT_CLICK_WINDOW then
-			print("|cff00ccffVT LootDebug2:|r  -> letting it stay open (within click window)")
 			return -- a chat link click just asked for this — let it stay open
 		else
-			print("|cff00ccffVT LootDebug2:|r  -> hiding (outside click window)")
 			self:Hide()
 		end
 	end)
@@ -132,40 +126,11 @@ VT:RegisterSubModule({
 		-- Direct wrap, not hooksecurefunc - see the comment on lastLinkClick above for
 		-- why a post-hook can't work here.
 		local origSetItemRef = _G.SetItemRef -- luacheck: ignore 113
-		local function OurSetItemRef(...) -- luacheck: ignore 111 113
+		_G.SetItemRef = function(...) -- luacheck: ignore 111 113 122
 			local db = GetDB()
 			if db and db.enable then lastLinkClick = GetTime() end
-			-- TEMP DIAGNOSTIC round 2: confirm our wrapper actually fires, with what
-			-- link, and that WE are the one still installed. Remove once root-caused.
-			print(
-				string.format(
-					"|cff00ccffVT LootDebug2:|r SetItemRef fired, link=%s t=%.3f enable=%s",
-					tostring((...)),
-					lastLinkClick,
-					tostring(db and db.enable)
-				)
-			)
 			return origSetItemRef(...)
 		end
-		_G.SetItemRef = OurSetItemRef -- luacheck: ignore 122
-
-		-- TEMP DIAGNOSTIC round 2: some other addon may install its OWN _G.SetItemRef
-		-- replacement after ours and silently drop the chain, meaning our wrapper
-		-- above never runs at all for a real click. (Checked RCLootCouncil's source -
-		-- it does not reference SetItemRef anywhere, so it's not a confirmed suspect,
-		-- just ruling it out.) Check a few seconds after login whether we're still the
-		-- active SetItemRef. Remove once root-caused.
-		C_Timer.After(3, function()
-			local stillOurs = _G.SetItemRef == OurSetItemRef
-			print("|cff00ccffVT LootDebug2:|r 3s after login, _G.SetItemRef is still our wrapper: " .. tostring(stillOurs))
-			if not stillOurs then
-				-- debug.getinfo is unavailable in the addon sandbox (debug table is nil) -
-				-- issecurevariable is the WoW-native way to ask "which addon owns this
-				-- global now" instead.
-				local isSecure, taintedBy = issecurevariable(_G, "SetItemRef")
-				print("|cff00ccffVT LootDebug2:|r  -> now owned by: isSecure=" .. tostring(isSecure) .. " addon=" .. tostring(taintedBy))
-			end
-		end)
 	end,
 
 	-- Options live under the Blizzard UI Tweaks tab (blizzardTweaks loads first in
