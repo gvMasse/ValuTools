@@ -683,9 +683,19 @@ VT:RegisterSubModule({
 				if banner and not banner.vtWQHooked then
 					banner.vtWQHooked = true -- luacheck: ignore 122
 					banner:HookScript("OnShow", function(self)
-						if not IsWQPopupEnabled() then return end
-						self:SetAlpha(0)
-						if not wqActiveTicker then WQStartTicker() end
+						-- pcall-wrapped per this file's own established rule: any hook body
+						-- running inside a Blizzard update/container-framework chain should
+						-- be, since an uncaught error here doesn't just fail quietly - it can
+						-- taint the rest of that execution tick for unrelated Blizzard code
+						-- (confirmed elsewhere in this codebase - see CooldownManagerCenter's
+						-- External Defensives bug, which this hook was flagged as missing the
+						-- guard for while investigating a collateral-damage regression here).
+						local ok, err = pcall(function()
+							if not IsWQPopupEnabled() then return end
+							self:SetAlpha(0)
+							if not wqActiveTicker then WQStartTicker() end
+						end)
+						if not ok then E:Print("|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
 					end)
 				end
 			end)
