@@ -9,6 +9,7 @@ P.ValuTools.addonTweaks = {
 	waypointUITooltipFix = true,
 	trueStatValuesFix = true,
 	windToolsFix = true,
+	playerDebuffFilterFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -317,6 +318,105 @@ local function SetupWindToolsFix()
 end
 
 ----------------------------------------------------------------
+-- Player Debuffs Allow/Block List: ElvUI's own native filtering doesn't apply it.
+-- Traced the entire addon-side chain and every link checks out: the "Use
+-- Blocklist"/"Use Allowlist" toggle is on, the correct named filter is selected,
+-- and ElvUI_Options' own input handler (Game/Shared/Filters.lua AddOrRemoveSpellID:
+-- `value = tonumber(value)`) already stores spell IDs as numeric keys, matching
+-- what E:Auras_GetFilter (ElvUI's Containers.lua) requires (`type(spellID) ==
+-- 'number'`). With every addon-side condition satisfied, the remaining candidate
+-- is Blizzard's native AuraContainer filtering itself (container:
+-- SetAuraGroupCandidateFilters, an opaque C widget method - no further Lua to
+-- inspect) not honoring excludeSpellIDs/includeSpellIDs correctly in this build.
+-- User-confirmed: entries present with enable=true, correct list selected, toggle
+-- on, filter still not applied.
+--
+-- Also confirmed a SEPARATE regression while investigating: the right-click
+-- "add aura to filter list" handler (UF:Aura_OnClick, wired up in Elements/
+-- Auras.lua's Construct_AuraIcon) is only ever attached to the OLD non-Retail oUF-
+-- style aura buttons. E:Auras_CreateButton (Containers.lua, the Retail path) has
+-- no RegisterForClicks/OnClick at all - right-clicking an aura to filter it does
+-- nothing on Retail. Not the cause of the reported bug (entries were added via
+-- the options UI, not right-click) but worth knowing if a future report says
+-- right-click does nothing.
+--
+-- Workaround: enforce the selected list ourselves. Retail AuraContainer buttons
+-- expose no spellID/name field (the same limitation the since-removed Stagger
+-- filter hit) - button.texture is the only per-button handle available, so match
+-- by icon TEXTURE against C_Spell.GetSpellTexture(spellID) for each enabled entry,
+-- same technique the Stagger filter used. Two different spells sharing one icon
+-- texture would over-filter both together - an accepted tradeoff given the API
+-- exposes nothing more specific on this button type.
+----------------------------------------------------------------
+local filterTextureCache = {}
+local filterTextureCacheTime = {}
+local FILTER_TEXTURE_CACHE_TTL = 1 -- seconds; bounds how fast a live filter-list edit takes effect
+
+local function GetFilterTextures(filterName)
+	if not filterName then return nil end
+	local now = GetTime()
+	if filterTextureCacheTime[filterName] and (now - filterTextureCacheTime[filterName]) < FILTER_TEXTURE_CACHE_TTL then
+		return filterTextureCache[filterName]
+	end
+
+	local textures = {}
+	local filter = E.global.unitframe.aurafilters and E.global.unitframe.aurafilters[filterName]
+	local spells = filter and filter.spells
+	if spells then
+		for spellID, entry in next, spells do
+			if entry.enable and type(spellID) == "number" then
+				local ok, tex = pcall(C_Spell.GetSpellTexture, spellID) -- luacheck: ignore 113
+				if ok and tex then textures[tex] = true end
+			end
+		end
+	end
+
+	filterTextureCache[filterName] = textures
+	filterTextureCacheTime[filterName] = now
+	return textures
+end
+
+local function GetPlayerDebuffsFrame()
+	local player = _G["ElvUF_Player"]
+	return player and player.Debuffs
+end
+
+local playerDebuffFilterHooked = false
+local function HookPlayerDebuffFilterFix()
+	if playerDebuffFilterHooked then return end
+	playerDebuffFilterHooked = true
+
+	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
+		if container ~= GetPlayerDebuffsFrame() then return end
+		local ok, err = pcall(function()
+			if not IsEnabled("playerDebuffFilterFix") then return end
+			if not button then return end
+			if button.IsForbidden and button:IsForbidden() then return end
+
+			local settings = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player and E.db.unitframe.units.player.debuffs
+			if not settings or not (settings.useBlocklist or settings.useAllowlist) then return end
+
+			local tex = button.texture and button.texture.GetTexture and button.texture:GetTexture()
+			if not tex or issecretvalue(tex) then return end
+
+			if settings.useBlocklist then
+				local blockTex = GetFilterTextures(settings.blockList or "Blacklist")
+				if blockTex and blockTex[tex] then
+					pcall(button.Hide, button)
+					return
+				end
+			end
+
+			if settings.useAllowlist then
+				local allowTex = GetFilterTextures(settings.allowList or "Whitelist")
+				if allowTex and next(allowTex) and not allowTex[tex] then pcall(button.Hide, button) end
+			end
+		end)
+		if not ok then E:Print("|cffff0000VT AddonTweaks (debuff filter):|r " .. tostring(err)) end
+	end)
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -325,6 +425,7 @@ VT:RegisterSubModule({
 		SetupWaypointUIFix()
 		SetupTrueStatValuesFix()
 		SetupWindToolsFix()
+		HookPlayerDebuffFilterFix()
 	end,
 
 	options = function(args)
@@ -423,6 +524,26 @@ VT:RegisterSubModule({
 						E.db.ValuTools.addonTweaks.windToolsFix = v
 						if v then ApplyWindToolsFix() end
 					end,
+				},
+
+				-- ── Player Debuffs Filter ──────────────────────────────
+				playerDebuffFilterHeader = { order = 50, type = "header", name = "Player Debuffs Allow/Block List" },
+				playerDebuffFilterDesc = {
+					order = 51,
+					type = "description",
+					name = "ElvUI's own player-frame Debuffs Allowlist/Blocklist doesn't apply on Retail — the "
+						.. "list is populated correctly and the toggle is on, but Blizzard's native filtering "
+						.. "doesn't honor it. This enforces your selected list ourselves by matching aura icon "
+						.. "texture against each enabled spell in the list (Retail aura buttons don't expose a "
+						.. "spell ID directly, so texture is the only handle available — two different spells "
+						.. "sharing one icon would be filtered together).\n",
+				},
+				playerDebuffFilterFix = {
+					order = 52,
+					type = "toggle",
+					name = "Fix Debuffs Allow/Block List",
+					get = function() return E.db.ValuTools.addonTweaks.playerDebuffFilterFix end,
+					set = function(_, v) E.db.ValuTools.addonTweaks.playerDebuffFilterFix = v end,
 				},
 			},
 		}
