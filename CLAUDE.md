@@ -616,22 +616,47 @@ end
 -- rewrite that one value can look visibly uneven between the two axes - this is an
 -- ElvUI options-UI gap, not a VT bug or something wrong with the user's setting.
 --
--- Fix: set container.elementSpacing / container.lineSpacing directly on the
--- ElvUF_Player.Debuffs object - the SAME mechanism ElvUI's own Configure_Auras uses
--- to feed it settings.spacing, so this is not a new taint/secure-frame risk (ElvUI
--- writes dozens of plain custom fields onto this exact object already). 0 in VT's
--- own UI means "defer to ElvUI's Spacing setting", which must map to Lua nil, not
--- literal 0 - the fallback above is `container.elementSpacing or container.spacing`,
--- and 0 is truthy in Lua, so passing a literal 0 zeroes spacing instead of deferring.
+-- Fix: set container.elementSpacing / container.lineSpacing / container.groupSpacing
+-- directly on the ElvUF_Player.Debuffs object - the SAME mechanism ElvUI's own
+-- Configure_Auras uses to feed it settings.spacing, so this is not a new
+-- taint/secure-frame risk (ElvUI writes dozens of plain custom fields onto this
+-- exact object already). 0 in VT's own UI means "defer to ElvUI's Spacing setting",
+-- which must map to Lua nil, not literal 0 - the fallback above is
+-- `container.elementSpacing or container.spacing`, and 0 is truthy in Lua, so
+-- passing a literal 0 zeroes spacing instead of deferring.
 --
--- E:Auras_UpdateLayout (which reads these two fields) only runs inside
+-- E:Auras_UpdateLayout (which reads these fields) only runs inside
 -- UF:Configure_Auras's Retail branch (via E:Auras_SetContainer), NOT on every
 -- UNIT_AURA update - it is baked into a Blizzard-native layout call once per
 -- Configure_Auras, then the AuraContainer widget reflows itself natively as auras
--- add/remove. So after setting the two fields, an explicit
+-- add/remove. So after setting the fields, an explicit
 -- UF:Configure_Auras(player, "Debuffs") rebuild is required to make them take
 -- effect - just setting the fields with no rebuild is a silent no-op until
 -- something else happens to trigger a Configure_Auras call.
+```
+
+#### BUG (fix applied, not yet confirmed in-game): groupSpacing is easy to miss
+
+```lua
+-- Root-caused by reading ElvUI source (UF:GroupFilters, Elements/Auras.lua), not
+-- live testing yet - treat as a strong, well-supported theory until confirmed.
+-- A single Debuffs container is NOT always one contiguous flow of icons. Any priority
+-- filter enabled under Unitframes > Player > Debuffs > Filters (Dispellable,
+-- Important, Big Defensive, Crowd Control, etc.) gets its OWN group.KEY entry in
+-- container.filters, and E:Auras_SetContainer lays each group out separately
+-- (E:Auras_UpdateGroup / E:Auras_AddGroup). The boundary BETWEEN two groups uses
+-- groupSpacing, not elementSpacing.
+--
+-- Reported symptom: "the first gap (between icon 1 and icon 2) is larger than the
+-- rest, and sometimes the gap is not what it should be." Root cause: the initial
+-- fix only set elementSpacing/lineSpacing, leaving groupSpacing unset - it fell
+-- back to ElvUI's own combined container.spacing while every other gap used the
+-- override. WHICH icon position the group boundary lands after depends on how many
+-- debuffs currently sit in the priority group (e.g. how many are dispellable right
+-- now), which is why the wrong gap wasn't a fixed, always-reproducible offset -
+-- it moved around, and could vanish entirely if the priority group was empty.
+--
+-- Fix: also set container.groupSpacing to the same value as elementSpacing.
 ```
 
 #### Debug
