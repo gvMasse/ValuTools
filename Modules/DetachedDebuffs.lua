@@ -263,31 +263,29 @@ end
 local function Update()
 	if not anchorFrame then return end
 
-	-- TEMP DIAGNOSTIC (2026-08-15): HookClickThrough()/ApplyIconSpacing() used to run
-	-- unconditionally here, regardless of the "Detach from Frame" toggle below - which
-	-- meant disabling that toggle could NOT be used to test "is anything in this
-	-- module causing the confirmed GetAuraDuration taint cascade", since these two
-	-- would still be active either way. Gate everything behind db.enable for this
-	-- round so a clean off/reload test actually isolates the whole module. Revert
-	-- this gating back to unconditional once the actual cause is found and confirmed
-	-- to be (or not be) in this file - HookClickThrough in particular predates this
-	-- session and arguably should stay unconditional once cleared.
+	-- HookClickThrough/ApplyIconSpacing were briefly gated behind db.enable
+	-- (2026-08-15) to isolate this module as a suspect in a taint cascade. That
+	-- cascade was root-caused to an unrelated, pre-existing bug in
+	-- CooldownManagerCenter's External Defensives Update hook (see that module's
+	-- CLAUDE.md section) - this module was never the cause, so both run
+	-- unconditionally again, matching their original intent (independent of
+	-- whether debuffs are actually detached).
+	HookClickThrough()
+	-- Just sets container.elementSpacing/lineSpacing/groupSpacing - does NOT force a
+	-- Configure_Auras rebuild here. An earlier version called RestoreAttach()
+	-- (Configure_Auras) unconditionally right after this, on the theory that it was
+	-- needed to make the spacing fields take effect at login - that broke debuff
+	-- visibility entirely (confirmed by user report: active debuffs stopped
+	-- rendering in the detached display). Root cause not yet isolated; reverted
+	-- rather than guess again. The option sliders' own set handlers already call
+	-- RestoreAttach() directly for immediate effect, and ElvUI's own natural
+	-- Configure_Auras calls (profile load, any other Debuffs setting change) will
+	-- pick up these persisted fields too - the only loss is spacing not applying
+	-- from a cold login until something else triggers a rebuild.
+	ApplyIconSpacing()
+
 	local db = GetDB()
 	if db and db.enable then
-		HookClickThrough()
-		-- Just sets container.elementSpacing/lineSpacing/groupSpacing - does NOT force a
-		-- Configure_Auras rebuild here. An earlier version called RestoreAttach()
-		-- (Configure_Auras) unconditionally right after this, on the theory that it was
-		-- needed to make the spacing fields take effect at login - that broke debuff
-		-- visibility entirely (confirmed by user report: active debuffs stopped
-		-- rendering in the detached display). Root cause not yet isolated; reverted
-		-- rather than guess again. The option sliders' own set handlers already call
-		-- RestoreAttach() directly for immediate effect, and ElvUI's own natural
-		-- Configure_Auras calls (profile load, any other Debuffs setting change) will
-		-- pick up these persisted fields too - the only loss is spacing not applying
-		-- from a cold login until something else triggers a rebuild.
-		ApplyIconSpacing()
-
 		HookDebuffs()
 		HookPostUpdate()
 		SyncAnchorSize()
