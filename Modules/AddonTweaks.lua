@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local UF = E:GetModule("UnitFrames")
 
 ----------------------------------------------------------------
 -- Defaults
@@ -417,6 +418,57 @@ local function HookPlayerDebuffFilterFix()
 end
 
 ----------------------------------------------------------------
+-- Player Debuffs: force a single aura group (no player/others split).
+-- UF:GroupFilters (Elements/Auras.lua) splits a Debuffs container into TWO
+-- groups - group.player (debuffs the PLAYER applied) and group.others (everyone
+-- else's, only built when filters.allowOthers is on) - whenever ANY priority
+-- filter (Dispellable / Important / Big Defensive / Crowd Control / Raid In
+-- Combat / External Defensive / Cancelable / Raid) is enabled for either list.
+-- User confirmed this on their own profile: "others" has nothing checked, but
+-- "player" has some (desaturated) priority filters checked - enough to prevent
+-- ElvUI's own frame.noFilter auto-collapse (Elements/Auras.lua ~418:
+-- `frame.noFilter = db and not (shared or isRaidPlayerDispellable or ...)`).
+--
+-- The boundary BETWEEN group.player and group.others uses container.groupSpacing,
+-- which does NOT produce a consistent gap at that boundary regardless of value -
+-- tried matching it to elementSpacing, then 0, neither fixed a reported "gap
+-- appears once there are 3+ debuffs, and its position shifts between icons
+-- depending on which debuffs are active" symptom (exactly the signature of a
+-- group-boundary landing at different visual positions depending on how many
+-- debuffs fall in each group). Whatever Blizzard's native flow-layout does at a
+-- group transition isn't controlled by groupSpacing alone, so tuning that value
+-- further is a dead end - the only reliable fix is to not have two groups.
+--
+-- ElvUI already has single-group mode (frame.noFilter = true collapses to
+-- `group.player = filter..(filters.allowOthers and '' or '|PLAYER')`), but
+-- noFilter is recomputed from the live toggle states on every Configure_Auras
+-- call, so we can't just set it once and have it stick. Hook AFTER GroupFilters
+-- runs instead and forcibly collapse container.filters back to one entry
+-- ourselves, scoped to the player Debuffs container only (does not touch
+-- nameplates or any other frame's auras) - same outcome as noFilter=true with
+-- allowOthers on (shows everything, both player- and other-sourced debuffs,
+-- with no priority sub-grouping), just asserted unconditionally instead of
+-- depending on the toggle states.
+----------------------------------------------------------------
+local groupFiltersHooked = false
+local function HookForceSingleDebuffGroup()
+	if groupFiltersHooked then return end
+	if not (UF and UF.GroupFilters) then return end
+	groupFiltersHooked = true
+
+	hooksecurefunc(UF, "GroupFilters", function(_, frame, filter)
+		if frame ~= GetPlayerDebuffsFrame() then return end
+		local ok, err = pcall(function()
+			if not IsEnabled("playerDebuffFilterFix") then return end
+			if not frame.filters then return end
+			wipe(frame.filters)
+			frame.filters.player = filter
+		end)
+		if not ok then E:Print("|cffff0000VT AddonTweaks (debuff grouping):|r " .. tostring(err)) end
+	end)
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -426,6 +478,7 @@ VT:RegisterSubModule({
 		SetupTrueStatValuesFix()
 		SetupWindToolsFix()
 		HookPlayerDebuffFilterFix()
+		HookForceSingleDebuffGroup()
 	end,
 
 	options = function(args)
@@ -527,21 +580,25 @@ VT:RegisterSubModule({
 				},
 
 				-- ── Player Debuffs Filter ──────────────────────────────
-				playerDebuffFilterHeader = { order = 50, type = "header", name = "Player Debuffs Allow/Block List" },
+				playerDebuffFilterHeader = { order = 50, type = "header", name = "Player Debuffs Filtering" },
 				playerDebuffFilterDesc = {
 					order = 51,
 					type = "description",
-					name = "ElvUI's own player-frame Debuffs Allowlist/Blocklist doesn't apply on Retail — the "
-						.. "list is populated correctly and the toggle is on, but Blizzard's native filtering "
-						.. "doesn't honor it. This enforces your selected list ourselves by matching aura icon "
-						.. "texture against each enabled spell in the list (Retail aura buttons don't expose a "
-						.. "spell ID directly, so texture is the only handle available — two different spells "
-						.. "sharing one icon would be filtered together).\n",
+					name = "Two fixes for ElvUI's player-frame Debuffs filtering on Retail:\n"
+						.. "  \u{2022} Allowlist/Blocklist doesn't apply — the list is populated correctly and the "
+						.. "toggle is on, but Blizzard's native filtering doesn't honor it. Enforced ourselves by "
+						.. "matching aura icon texture against each enabled spell in the list (Retail aura buttons "
+						.. "don't expose a spell ID directly, so texture is the only handle available — two "
+						.. "different spells sharing one icon would be filtered together).\n"
+						.. '  \u{2022} A visible "player debuffs" vs "other sources\'" split (with any priority '
+						.. "filter enabled for either) makes the boundary between them use an inconsistent gap that "
+						.. "doesn't respond to any spacing setting. Forces player Debuffs into a single unified "
+						.. "group — both your own and others' debuffs still show, just without the split.\n",
 				},
 				playerDebuffFilterFix = {
 					order = 52,
 					type = "toggle",
-					name = "Fix Debuffs Allow/Block List",
+					name = "Fix Debuffs Filtering",
 					get = function() return E.db.ValuTools.addonTweaks.playerDebuffFilterFix end,
 					set = function(_, v) E.db.ValuTools.addonTweaks.playerDebuffFilterFix = v end,
 				},
