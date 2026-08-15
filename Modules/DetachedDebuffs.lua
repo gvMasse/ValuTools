@@ -49,6 +49,27 @@ local function RestoreAttach()
 	if player and UF.Configure_Auras then UF:Configure_Auras(player, "Debuffs") end
 end
 
+-- Debounced version for option sliders. AceConfig's range widget with a fine
+-- step (0.1 over a 0-20 range = up to 200 steps) can call set() many times per
+-- second while the user is actively dragging - each call was triggering a full
+-- Configure_Auras rebuild synchronously. Likely root cause of a session-transient
+-- bug where nameplate debuffs stopped rendering entirely after dragging these
+-- sliders (fixed by /reload, consistent with the forbidden-object taint already
+-- confirmed elsewhere in this module - Blizzard's DisableUntrustedLayoutScripts-
+-- Template protection appears to react to rapid addon-side interference broadly,
+-- not just on the specific container being rebuilt). Collapse a burst of rapid
+-- calls into a single rebuild fired 0.3s after the LAST call (not the first) -
+-- reset the timer on every call so it only actually runs once dragging stops,
+-- instead of once per tick or once per fixed window.
+local restoreAttachTimer
+local function RestoreAttachDebounced()
+	if restoreAttachTimer then restoreAttachTimer:Cancel() end
+	restoreAttachTimer = C_Timer.NewTimer(0.3, function()
+		restoreAttachTimer = nil
+		RestoreAttach()
+	end)
+end
+
 local function HookDebuffs()
 	local debuffs = GetPlayerDebuffs()
 	if not debuffs or debuffs._vtHooked then return end
@@ -373,7 +394,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.detachedDebuffs.horizontalSpacing = v
 						ApplyIconSpacing()
-						RestoreAttach()
+						RestoreAttachDebounced()
 					end,
 				},
 				verticalSpacing = {
@@ -388,7 +409,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.detachedDebuffs.verticalSpacing = v
 						ApplyIconSpacing()
-						RestoreAttach()
+						RestoreAttachDebounced()
 					end,
 				},
 			},
