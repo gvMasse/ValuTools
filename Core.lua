@@ -837,6 +837,45 @@ SlashCmdList["VTDEBUFFS"] = function()
 		print(string.format("  [button %d] shown=%s texture=%s time=%s", count, shown, tex, timeTxt))
 	end
 	if count == 0 then print("  (no active debuff buttons)") end
+
+	-- Actual measured pixel gaps, sorted into visual reading order (top-to-bottom,
+	-- left-to-right), since debuffs.buttons is a hash table with no guaranteed
+	-- iteration order. Geometry CAN be secret on this Retail AuraContainer (same
+	-- class of bug as SyncAnchorSize's GetSize compare) - guard every read.
+	local geo = {}
+	for button in next, debuffs.buttons or {} do
+		local geoOk, left, top, width, height = pcall(function() return button:GetLeft(), button:GetTop(), button:GetWidth(), button:GetHeight() end)
+		if
+			geoOk
+			and left
+			and top
+			and width
+			and height
+			and not issecretvalue(left)
+			and not issecretvalue(top)
+			and not issecretvalue(width)
+			and not issecretvalue(height)
+		then
+			geo[#geo + 1] = { left = left, top = top, right = left + width, bottom = top - height }
+		end
+	end
+	table.sort(geo, function(a, b)
+		if a.top ~= b.top then return a.top > b.top end
+		return a.left < b.left
+	end)
+	print(string.format("  measured positions (%d with plain geometry, visual order):", #geo))
+	for i, g in ipairs(geo) do
+		local gapDesc = "row start"
+		if i > 1 then
+			local prev = geo[i - 1]
+			if prev.top == g.top then
+				gapDesc = string.format("hGap=%.2f", g.left - prev.right)
+			else
+				gapDesc = string.format("vGap=%.2f (new row)", prev.bottom - g.top)
+			end
+		end
+		print(string.format("    [%d] left=%.1f top=%.1f right=%.1f bottom=%.1f %s", i, g.left, g.top, g.right, g.bottom, gapDesc))
+	end
 end
 
 SLASH_VTCDM21 = "/vtcdm2" -- luacheck: ignore 111
