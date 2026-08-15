@@ -680,6 +680,20 @@ VT:RegisterSubModule({
 			if IsWQPopupEnabled() then C_Timer.After(2, PurgeWQWatches) end
 			C_Timer.After(1, function()
 				local banner = _G["ObjectiveTrackerTopBannerFrame"]
+				-- TEMP DIAGNOSTIC: user reports this feature stopped suppressing the WQ
+				-- popup. Confirmed unrelated to any addon-side code change (file unchanged
+				-- since 2026-08-13, and the confirmed CooldownManagerCenter taint cascade
+				-- that was a plausible collateral-damage explanation is now fixed but the
+				-- WQ symptom persists) - a client patch landed in the same window (WoW
+				-- binary + build.info both modified 2026-08-14/15), so ObjectiveTracker
+				-- internals may have changed. This traces which of three failure modes is
+				-- actually happening: (1) frame missing/hook never installs, (2) hook fires
+				-- but something re-shows the banner a moment later (same class of bug as
+				-- this file's own nameplate-fade fix, "UIFrameFade_OnUpdate continuously
+				-- calls SetAlpha(endAlpha)"), (3) hook fires and correctly suppresses THIS
+				-- frame, but the popup the user actually sees is a different Blizzard
+				-- system entirely. Remove once root-caused.
+				print("|cff00ccffVT WQDebug:|r ObjectiveTrackerTopBannerFrame exists=" .. tostring(banner ~= nil))
 				if banner and not banner.vtWQHooked then
 					banner.vtWQHooked = true -- luacheck: ignore 122
 					banner:HookScript("OnShow", function(self)
@@ -691,8 +705,19 @@ VT:RegisterSubModule({
 						-- External Defensives bug, which this hook was flagged as missing the
 						-- guard for while investigating a collateral-damage regression here).
 						local ok, err = pcall(function()
+							print(
+								"|cff00ccffVT WQDebug:|r OnShow fired, wqPopupEnabled="
+									.. tostring(IsWQPopupEnabled())
+									.. " alphaBefore="
+									.. tostring(self:GetAlpha())
+							)
 							if not IsWQPopupEnabled() then return end
 							self:SetAlpha(0)
+							print("|cff00ccffVT WQDebug:|r  alphaAfterSet=" .. tostring(self:GetAlpha()))
+							C_Timer.After(0.5, function()
+								local okA, a = pcall(self.GetAlpha, self)
+								print("|cff00ccffVT WQDebug:|r  alpha 0.5s later=" .. tostring(okA and a))
+							end)
 							if not wqActiveTicker then WQStartTicker() end
 						end)
 						if not ok then E:Print("|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
