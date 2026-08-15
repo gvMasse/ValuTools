@@ -179,6 +179,19 @@ end
 -- our override, and WHICH icon the boundary landed after shifted depending on how
 -- many debuffs were currently in the priority group - explaining why it wasn't a
 -- fixed, always-reproducible offset.
+--
+-- UNRESOLVED: setting groupSpacing to match elementSpacing did NOT fully fix it
+-- (user-confirmed the gap is still inconsistent even with element=group=4.4).
+-- container:AddAuraGroup / :SetAuraGroupLayout are opaque Blizzard-native widget
+-- methods with no further Lua source to inspect, and per-button geometry
+-- (GetLeft/GetTop) is ALSO secret on this container (confirmed via /vtdebuffs -
+-- "0 with plain geometry"), so the exact native behavior can't be read or measured
+-- directly. Current hypothesis being tested: groupSpacing may be ADDITIVE on top
+-- of elementSpacing at a group boundary rather than a replacement for it, meaning
+-- element=group=4.4 could yield an 8.8px boundary gap instead of 4.4px. Trying
+-- groupSpacing=0 (pure elementSpacing at the boundary, no extra add-on) instead of
+-- matching elementSpacing. NOT yet confirmed - revert this comment once verified
+-- either way.
 ----------------------------------------------------------------
 local function ApplyIconSpacing()
 	local debuffs = GetPlayerDebuffs()
@@ -188,7 +201,7 @@ local function ApplyIconSpacing()
 	local v = db and db.verticalSpacing
 	debuffs.elementSpacing = (h and h > 0) and h or nil
 	debuffs.lineSpacing = (v and v > 0) and v or nil
-	debuffs.groupSpacing = (h and h > 0) and h or nil
+	debuffs.groupSpacing = (h and h > 0) and 0 or nil
 end
 
 ----------------------------------------------------------------

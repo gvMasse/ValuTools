@@ -876,6 +876,36 @@ SlashCmdList["VTDEBUFFS"] = function()
 		end
 		print(string.format("    [%d] left=%.1f top=%.1f right=%.1f bottom=%.1f %s", i, g.left, g.top, g.right, g.bottom, gapDesc))
 	end
+
+	-- Fallback when absolute geometry above is secret (e.g. the "0 with plain
+	-- geometry" case): GetPoint() returns the anchor Blizzard's native layout
+	-- assigned - point/relativePoint/offsets are layout CONFIGURATION rather than
+	-- on-screen game state, so they may not carry the same secret restriction.
+	-- Still guarded the same way in case that assumption is wrong.
+	local count2 = 0
+	for button in next, debuffs.buttons or {} do
+		count2 = count2 + 1
+		if count2 > 5 then break end
+
+		local pOk, point, relTo, relPoint, xOfs, yOfs = pcall(button.GetPoint, button, 1)
+		local relName = "?"
+		if pOk and relTo then
+			local nameOk, n = pcall(relTo.GetName, relTo)
+			relName = (nameOk and n) or "(unnamed)"
+		end
+		print(
+			string.format(
+				"  [point %d] ok=%s point=%s relTo=%s relPoint=%s x=%s y=%s",
+				count2,
+				tostring(pOk),
+				SafeStr(pOk, point),
+				relName,
+				SafeStr(pOk, relPoint),
+				SafeStr(pOk, xOfs),
+				SafeStr(pOk, yOfs)
+			)
+		)
+	end
 end
 
 SLASH_VTCDM21 = "/vtcdm2" -- luacheck: ignore 111
