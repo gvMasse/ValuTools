@@ -9,7 +9,8 @@ P.ValuTools.detachedDebuffs = {
 	enable = false,
 	anchorPoint = "TOPLEFT", -- which corner/edge of the debuffs frame is pinned to the mover
 	durationFontSize = 0, -- 0 = use ElvUI's global cooldown text size
-	hideStagger = false,
+	horizontalSpacing = 0, -- 0 = use ElvUI's own Spacing setting
+	verticalSpacing = 0, -- 0 = use ElvUI's own Spacing setting
 }
 
 ----------------------------------------------------------------
@@ -19,26 +20,6 @@ local anchorFrame
 local detachApplied = false -- recursion guard for SetPoint hook
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.detachedDebuffs end
-
--- 12.1 rewrote ElvUI's Retail unit-frame auras onto the Blizzard AuraContainer widget
--- (E:Auras_Create). Buttons no longer carry a readable .name field (that only exists
--- on the old oUF-style Classic element), and Stagger's spellId is a secret value in
--- 12.x anyway, so neither the aura blocklist nor a name/id compare works. Match by
--- icon texture instead - button.texture is our own Texture object (set via
--- button:SetIcon in E:Auras_UpdateButton) and spell icon lookups on our own hardcoded
--- spell IDs are plain, not secret.
-local STAGGER_SPELL_IDS = { 124273, 124274, 124275 } -- Light, Moderate, Heavy Stagger
-local staggerTextures
-
-local function GetStaggerTextures()
-	if staggerTextures then return staggerTextures end
-	staggerTextures = {}
-	for _, spellID in ipairs(STAGGER_SPELL_IDS) do
-		local ok, tex = pcall(C_Spell.GetSpellTexture, spellID)
-		if ok and tex then staggerTextures[tex] = true end
-	end
-	return staggerTextures
-end
 
 local function GetPlayerDebuffs()
 	local player = _G["ElvUF_Player"]
@@ -171,36 +152,29 @@ local function HookPostUpdate()
 end
 
 ----------------------------------------------------------------
--- Stagger filter (workaround for the aura blocklist being bypassed)
+-- Icon spacing (horizontal/vertical). ElvUI's Retail AuraContainer takes THREE
+-- independent spacing axes (elementSpacing = within a row, lineSpacing = between
+-- rows, groupSpacing = between aura groups - see ElvUI's Containers.lua
+-- E:Auras_GetSpacing / E:Auras_UpdateLayout), but ElvUI's own options UI only
+-- ever feeds it ONE combined value: UnitFrames > Player > Debuffs > Spacing sets
+-- auras.spacing (Elements/Auras.lua Configure_Auras), and elementSpacing/
+-- lineSpacing both fall back to that single number when unset. Since the 12.1
+-- AuraContainer rewrite, that single value can look visibly uneven between axes.
+-- Set our own elementSpacing/lineSpacing directly on the container object - the
+-- SAME mechanism ElvUI's own Configure_Auras uses to feed it settings.spacing -
+-- to override each axis independently. 0 in our own UI means "defer to ElvUI's
+-- Spacing setting", which must map to Lua nil, not literal 0: ElvUI's fallback is
+-- `container.elementSpacing or container.spacing`, and 0 is truthy in Lua, so a
+-- literal 0 here would zero out spacing instead of falling through.
 ----------------------------------------------------------------
-local staggerUpdateHooked = false
-
-local function HookStaggerFilter()
-	if staggerUpdateHooked then return end
-	staggerUpdateHooked = true
-
-	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
-		if container ~= GetPlayerDebuffs() then return end
-		local ok, err = pcall(function()
-			local db = GetDB()
-			if not (db and db.hideStagger) then return end
-			if not button then return end
-
-			-- No IsShown() pre-check: on the Retail AuraContainer that can return a
-			-- secret boolean, and `not secretBool` throws (same class of bug as
-			-- SyncAnchorSize's GetSize compare above). Hide() on an already-hidden
-			-- button is a harmless no-op, so just always attempt it on a texture match.
-			--
-			-- button.texture:GetTexture() can ALSO return a secret value (confirmed
-			-- in-game) - indexing GetStaggerTextures() with a secret key throws
-			-- "attempted to index a table that cannot be indexed with secret keys".
-			-- issecretvalue() itself is safe to call on a secret value; only the
-			-- subsequent table-index was the problem.
-			local tex = button.texture and button.texture.GetTexture and button.texture:GetTexture()
-			if tex and not issecretvalue(tex) and GetStaggerTextures()[tex] then pcall(button.Hide, button) end
-		end)
-		if not ok then E:Print("|cffff0000VT DetachedDebuffs (stagger filter):|r " .. tostring(err)) end
-	end)
+local function ApplyIconSpacing()
+	local debuffs = GetPlayerDebuffs()
+	if not debuffs then return end
+	local db = GetDB()
+	local h = db and db.horizontalSpacing
+	local v = db and db.verticalSpacing
+	debuffs.elementSpacing = (h and h > 0) and h or nil
+	debuffs.lineSpacing = (v and v > 0) and v or nil
 end
 
 ----------------------------------------------------------------
@@ -234,8 +208,9 @@ end
 local function Update()
 	if not anchorFrame then return end
 
-	HookStaggerFilter()
 	HookClickThrough()
+	ApplyIconSpacing()
+	RestoreAttach() -- picks up the spacing fields; the SetPoint hook re-applies detach after, if enabled
 
 	local db = GetDB()
 	if db and db.enable then
@@ -247,7 +222,6 @@ local function Update()
 		anchorFrame:Show()
 	else
 		anchorFrame:Hide()
-		RestoreAttach()
 	end
 end
 
@@ -333,23 +307,43 @@ VT:RegisterSubModule({
 						ApplyDurationFontToAll()
 					end,
 				},
-				staggerHeader = { order = 9, type = "header", name = "Stagger Filter" },
-				hideStagger = {
+				spacingHeader = { order = 9, type = "header", name = "Icon Spacing" },
+				spacingDesc = {
+					order = 9.5,
+					type = "description",
+					name = "ElvUI's own Spacing setting (Unitframes > Player > Debuffs) feeds a single "
+						.. "combined value to both axes, which can look visibly uneven between rows and "
+						.. "columns. Override each axis independently here. Set to 0 to defer to ElvUI's "
+						.. "own Spacing setting for that axis.\n",
+				},
+				horizontalSpacing = {
 					order = 10,
-					type = "toggle",
-					name = "Hide Stagger Debuffs",
-					desc = "Hide Light/Moderate/Heavy Stagger from the player debuff display.\n\n"
-						.. "Workaround: in 12.x Stagger's spell ID is a secret value, so the aura "
-						.. "blocklist guard skips the lookup and the auras slip through even when "
-						.. "blacklisted.",
-					get = function() return E.db.ValuTools.detachedDebuffs.hideStagger end,
+					type = "range",
+					name = "Horizontal Spacing",
+					desc = "Gap between icons within the same row. Set to 0 to use ElvUI's own Spacing setting.",
+					min = 0,
+					max = 20,
+					step = 1,
+					get = function() return E.db.ValuTools.detachedDebuffs.horizontalSpacing end,
 					set = function(_, v)
-						E.db.ValuTools.detachedDebuffs.hideStagger = v
-						if not v then
-							-- Rebuild debuff buttons so previously-hidden stagger icons reappear
-							local player = _G["ElvUF_Player"]
-							if player and UF.Configure_Auras then UF:Configure_Auras(player, "Debuffs") end
-						end
+						E.db.ValuTools.detachedDebuffs.horizontalSpacing = v
+						ApplyIconSpacing()
+						RestoreAttach()
+					end,
+				},
+				verticalSpacing = {
+					order = 11,
+					type = "range",
+					name = "Vertical Spacing",
+					desc = "Gap between icon rows. Set to 0 to use ElvUI's own Spacing setting.",
+					min = 0,
+					max = 20,
+					step = 1,
+					get = function() return E.db.ValuTools.detachedDebuffs.verticalSpacing end,
+					set = function(_, v)
+						E.db.ValuTools.detachedDebuffs.verticalSpacing = v
+						ApplyIconSpacing()
+						RestoreAttach()
 					end,
 				},
 			},
