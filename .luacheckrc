@@ -301,6 +301,7 @@ globals = {
     -- Blizzard frames we read and annotate/mutate (custom vt* fields, method overrides)
     "GameTooltip",
     "ChallengesFrame",
+    "LossOfControlFrame",
 
     -- Legacy debug globals (slash command artifacts)
     "VT_VendorListFrame",

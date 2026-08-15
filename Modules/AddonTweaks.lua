@@ -270,6 +270,36 @@ local function ApplyWindToolsFix()
 		done = false
 	end
 
+	-- Fix 4: Loss of Control icon shows a pixelated/oversized font instead of a
+	-- clean one. Root cause: ElvUI's OWN Blizzard skin (Game/Mainline/Skins/
+	-- LossControl.lua) AND WindTools' own skin (Modules/Skins/Blizzard/
+	-- LossOfControl.lua) both independently hooksecurefunc LossOfControlFrame:
+	-- SetUpDisplay and each apply their OWN font (ElvUI: FontTemplate(nil, 20,
+	-- 'OUTLINE'); WindTools: F.SetFontWithDB using its own font DB entry) -
+	-- table-method hooksecurefunc runs every registered hook in registration
+	-- order, so whichever addon hooked LAST wins the visible font for that call,
+	-- and it need not be the "clean" one the user sees everywhere else in the UI.
+	-- Rather than chase which one is losing or why, hook in AFTER both and force
+	-- ValuTools' own font system (VT:ApplyFontStyle, already used throughout this
+	-- addon) on top, so the result no longer depends on either skin's own logic.
+	local LOC = LossOfControlFrame
+	if LOC and LOC.SetUpDisplay then
+		if not LOC._vtFontFixed then
+			LOC._vtFontFixed = true
+			hooksecurefunc(LOC, "SetUpDisplay", function(frame)
+				if not IsEnabled("windToolsFix") then return end
+				if not frame then return end
+				if frame.AbilityName then VT:ApplyFontStyle(frame.AbilityName, 20) end
+				if frame.TimeLeft then
+					if frame.TimeLeft.NumberText then VT:ApplyFontStyle(frame.TimeLeft.NumberText, 20) end
+					if frame.TimeLeft.SecondsText then VT:ApplyFontStyle(frame.TimeLeft.SecondsText, 20) end
+				end
+			end)
+		end
+	else
+		done = false
+	end
+
 	return done
 end
 
@@ -380,7 +410,9 @@ VT:RegisterSubModule({
 						.. "  \u{2022} Dragging the protected PlayerSpellsFrame triggers ADDON_ACTION_BLOCKED — "
 						.. "WindTools no longer tries to move protected frames.\n"
 						.. "  \u{2022} Chat guild class-colours throw on login (C_Club member IDs are a secret table) — "
-						.. "the cache is skipped instead of erroring.\n",
+						.. "the cache is skipped instead of erroring.\n"
+						.. "  \u{2022} Loss of Control icon shows a pixelated font — ElvUI's and WindTools' own skins "
+						.. "both fight over it; ValuTools' own font is now forced on top.\n",
 				},
 				windToolsFix = {
 					order = 42,
