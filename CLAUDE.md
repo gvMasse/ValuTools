@@ -293,6 +293,57 @@ end
 if dur then self.vtCooldown:SetCooldownFromDurationObject(dur) else self.vtCooldown:Clear() end
 ```
 
+#### BUG (fixed, unconfirmed live): External Defensives shows Blizzard's OWN duration text alongside ours
+
+```lua
+-- After the fix above landed, the user retested and reported Blizzard's native
+-- duration text visible again ("on the side of the icons") alongside VT's own
+-- on-icon vtTimer - a DIFFERENT bug from the missing-text one, just masked by it
+-- (when vtCooldown never rendered, "no text at all" read as one bug rather than
+-- two: Blizzard's own text ALSO wasn't being suppressed correctly).
+--
+-- Root-caused via a dedicated agent investigation: diffed the fix commit and
+-- confirmed `button.Duration:Hide()` was the unconditional FIRST statement in the
+-- Update hook both before and after - unchanged, ruling it out as the cause. The
+-- existing suppression mechanism (hooksecurefunc(button.Duration, "SetShown", ...),
+-- tuned against a live client in April, commit 4a41ebc, replacing an earlier
+-- Show()-hook because "Blizzard calls SetShown(true), not Show()") only intercepts
+-- visibility toggles going through THAT specific call - the same "hook the call
+-- path you saw, bypassed by another" bug class as the LossOfControl font race and
+-- this module's own already-fixed duration-text issue. Something in Blizzard's own
+-- code (possibly changed since April, given 12.1's history of breaking assumptions
+-- about this exact viewer family - see the "12.1 BREAKING CHANGE" note under
+-- DetachedDebuffs, whose own scope check explicitly did NOT cover
+-- ExternalDefensivesFrame) now shows the text via a path this hook never catches.
+--
+-- Cross-referenced EllesmereUI (EllesmereUICdmHooks.lua) and ElvUI's own native
+-- Cooldowns.lua (E:CooldownText) - NEITHER ever hides a Blizzard Cooldown widget's
+-- built-in countdown text by hooking Show/SetShown. Both call
+-- `cooldown:SetHideCountdownNumbers(hide)` directly on the Cooldown-type widget - a
+-- PERSISTENT PROPERTY Blizzard's own C-side rendering respects unconditionally,
+-- immune to which code path shows/refreshes the frame. This file never called that
+-- API anywhere (confirmed via grep, 0 hits).
+--
+-- FIX: try SetHideCountdownNumbers(true) on button.Duration if it's actually a
+-- Cooldown-type widget (unconfirmed without live introspection - whether
+-- button.Duration supports this API was never verified in-game); keep the existing
+-- SetShown hook as a fallback in case it isn't:
+if type(button.Duration.SetHideCountdownNumbers) == "function" then
+    pcall(button.Duration.SetHideCountdownNumbers, button.Duration, true)
+end
+hooksecurefunc(button.Duration, "SetShown", function(self, show)
+    if show then self:Hide() end
+end)
+```
+
+```
+-- Debug: /vtcdmextdef dumps button.Duration's object type, whether
+-- SetHideCountdownNumbers exists on it, and its current shown state, for the
+-- first 3 External Defensives buttons. Added specifically to close the "unconfirmed
+-- without live introspection" gap above - use it to verify which path is actually
+-- active before assuming this fix landed correctly. Remove once confirmed.
+```
+
 ### HealerLayout
 
 **Purpose:** while in a HEALER spec, show the player in the party grid (solo too) and
