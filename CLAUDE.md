@@ -635,28 +635,44 @@ end
 -- something else happens to trigger a Configure_Auras call.
 ```
 
-#### BUG (fix applied, not yet confirmed in-game): groupSpacing is easy to miss
+#### BUG (STILL UNRESOLVED): inconsistent gap between icons — groupSpacing alone did not fix it
 
 ```lua
--- Root-caused by reading ElvUI source (UF:GroupFilters, Elements/Auras.lua), not
--- live testing yet - treat as a strong, well-supported theory until confirmed.
--- A single Debuffs container is NOT always one contiguous flow of icons. Any priority
--- filter enabled under Unitframes > Player > Debuffs > Filters (Dispellable,
--- Important, Big Defensive, Crowd Control, etc.) gets its OWN group.KEY entry in
--- container.filters, and E:Auras_SetContainer lays each group out separately
--- (E:Auras_UpdateGroup / E:Auras_AddGroup). The boundary BETWEEN two groups uses
--- groupSpacing, not elementSpacing.
+-- Root-caused (the "why") by reading ElvUI source (UF:GroupFilters,
+-- Elements/Auras.lua) - a single Debuffs container is NOT always one contiguous
+-- flow of icons. Any priority filter enabled under Unitframes > Player > Debuffs >
+-- Filters (Dispellable, Important, Big Defensive, Crowd Control, etc.) gets its OWN
+-- group.KEY entry in container.filters, and E:Auras_SetContainer lays each group
+-- out separately (E:Auras_UpdateGroup / E:Auras_AddGroup, confirmed via /vtdebuffs:
+-- filterGroups=2 on this user's profile). The boundary BETWEEN two groups uses
+-- groupSpacing, not elementSpacing - ElvUI's own options UI never sets it, so it
+-- silently fell back to ElvUI's combined container.spacing while every other gap
+-- used our override, matching the reported "first gap bigger, and inconsistently
+-- so" symptom (WHICH icon the boundary lands after shifts with how many debuffs
+-- are currently in the priority group).
 --
--- Reported symptom: "the first gap (between icon 1 and icon 2) is larger than the
--- rest, and sometimes the gap is not what it should be." Root cause: the initial
--- fix only set elementSpacing/lineSpacing, leaving groupSpacing unset - it fell
--- back to ElvUI's own combined container.spacing while every other gap used the
--- override. WHICH icon position the group boundary lands after depends on how many
--- debuffs currently sit in the priority group (e.g. how many are dispellable right
--- now), which is why the wrong gap wasn't a fixed, always-reproducible offset -
--- it moved around, and could vanish entirely if the priority group was empty.
+-- ATTEMPT 1 (CONFIRMED STILL BROKEN in-game): set container.groupSpacing to the
+-- SAME value as elementSpacing (e.g. both 4.4). /vtdebuffs confirmed the field was
+-- correctly applied (group=4.4, no longer falling back to ElvUI's 4) - but the user
+-- confirmed the gap was still inconsistent after this fix landed. So matching the
+-- two values is NOT sufficient on its own.
 --
--- Fix: also set container.groupSpacing to the same value as elementSpacing.
+-- ATTEMPT 2 (in progress, unconfirmed): container:AddAuraGroup / :SetAuraGroupLayout
+-- are opaque Blizzard-native widget methods - no further ElvUI Lua source to
+-- inspect for how groupSpacing is actually consumed internally. Current hypothesis:
+-- groupSpacing may be ADDITIVE on top of elementSpacing at a group boundary rather
+-- than replacing it (so element=group=4.4 could yield an 8.8px boundary gap, not
+-- 4.4px). Trying groupSpacing=0 (pure elementSpacing at the boundary, no add-on)
+-- instead of matching elementSpacing.
+--
+-- Direct pixel measurement is NOT available to verify server-side: button-level
+-- geometry (GetLeft/GetTop/GetWidth/GetHeight) is ALSO secret on this Retail
+-- AuraContainer, confirmed via /vtdebuffs printing "0 with plain geometry" for
+-- all 5 buttons - same class of restriction as debuffs:GetSize() elsewhere in this
+-- module, just discovered to extend to per-button geometry too. /vtdebuffs now also
+-- tries button:GetPoint() (anchor point/relativeTo/offsets) as a fallback, on the
+-- theory that layout CONFIGURATION values might not carry the same secret
+-- restriction as on-screen game state - not yet confirmed either way.
 ```
 
 #### Debug
