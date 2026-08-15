@@ -657,22 +657,54 @@ end
 -- confirmed the gap was still inconsistent after this fix landed. So matching the
 -- two values is NOT sufficient on its own.
 --
--- ATTEMPT 2 (in progress, unconfirmed): container:AddAuraGroup / :SetAuraGroupLayout
--- are opaque Blizzard-native widget methods - no further ElvUI Lua source to
--- inspect for how groupSpacing is actually consumed internally. Current hypothesis:
--- groupSpacing may be ADDITIVE on top of elementSpacing at a group boundary rather
--- than replacing it (so element=group=4.4 could yield an 8.8px boundary gap, not
--- 4.4px). Trying groupSpacing=0 (pure elementSpacing at the boundary, no add-on)
--- instead of matching elementSpacing.
+-- ATTEMPT 2 (result unconfirmed - could not verify either way, see below):
+-- container:AddAuraGroup / :SetAuraGroupLayout are opaque Blizzard-native widget
+-- methods, no further ElvUI Lua source to inspect for how groupSpacing is actually
+-- consumed internally. Hypothesis tried: groupSpacing may be ADDITIVE on top of
+-- elementSpacing at a group boundary rather than replacing it (so element=group=4.4
+-- could yield an 8.8px boundary gap, not 4.4px). Set groupSpacing=0 (pure
+-- elementSpacing at the boundary, no add-on) instead of matching elementSpacing.
 --
--- Direct pixel measurement is NOT available to verify server-side: button-level
--- geometry (GetLeft/GetTop/GetWidth/GetHeight) is ALSO secret on this Retail
--- AuraContainer, confirmed via /vtdebuffs printing "0 with plain geometry" for
--- all 5 buttons - same class of restriction as debuffs:GetSize() elsewhere in this
--- module, just discovered to extend to per-button geometry too. /vtdebuffs now also
--- tries button:GetPoint() (anchor point/relativeTo/offsets) as a fallback, on the
--- theory that layout CONFIGURATION values might not carry the same secret
--- restriction as on-screen game state - not yet confirmed either way.
+-- Direct pixel measurement to verify either attempt is NOT POSSIBLE from Lua at
+-- all - confirmed via TWO separate blocked approaches, both since removed from
+-- /vtdebuffs:
+--   1. button:GetLeft/GetTop/GetWidth/GetHeight() - returns secret values (same
+--      class of restriction as debuffs:GetSize() elsewhere in this module, just
+--      confirmed to extend to per-button geometry too). /vtdebuffs printed
+--      "0 with plain geometry" for all 5 sampled buttons.
+--   2. button:GetPoint() - threw "Attempt to access forbidden object from code
+--      tainted by an AddOn" on the BUTTON itself (not just its child textFrame.time
+--      FontString, the only forbidden-object case previously documented in this
+--      section - see the "duration text FontString can be a FORBIDDEN object" bug
+--      above). This is a NEW, broader instance of that same protection class,
+--      apparently triggered by repeated rapid Configure_Auras rebuilds during
+--      testing. IsForbidden() guards were added to every button touch in
+--      OverrideDurationFont and the click-through hook as defense-in-depth,
+--      matching the established FontString-forbidden pattern.
+--
+-- Bottom line: gap sizing on this container can only be judged VISUALLY
+-- (screenshots), never measured programmatically. Whether groupSpacing=0 actually
+-- fixed the inconsistent gap has not been confirmed either way as of this writing.
+```
+
+#### NOT a VT bug: ElvUI's own allowlist/blocklist filter doesn't affect player Debuffs
+
+```lua
+-- Reported symptom: debuffs that should be filtered by ElvUI's own Allowlist/
+-- Blocklist (Unitframes > Player > Debuffs > Filters) aren't being filtered on the
+-- detached display. CONFIRMED NOT caused by this module: the user tested with
+-- "Detach from Frame" OFF (so ElvUI's Debuffs container is 100% native, completely
+-- untouched by DetachedDebuffs.lua - no hooks, no field overrides, nothing) and the
+-- filter was STILL broken, even after a full /reload (rules out a live-refresh-
+-- propagation issue too - the filter data isn't reaching the container correctly
+-- from a cold start, detached or not). This module's own header comment already
+-- states filtering is entirely deferred to ElvUI ("All debuff filtering is still
+-- handled by ElvUI's player frame aura settings") and grep confirms zero references
+-- to allowList/blockList/aurafilters anywhere in DetachedDebuffs.lua.
+--
+-- This is either an ElvUI bug or a filter-configuration misunderstanding on the
+-- ElvUI side - out of scope for ValuTools to fix or work around. Do not re-attempt
+-- a VT-side fix without new evidence that detachment is actually implicated.
 ```
 
 #### Debug
