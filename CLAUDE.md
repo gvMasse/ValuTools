@@ -1275,6 +1275,27 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 ElvUI_WindTools) plus, more recently, workarounds for ElvUI's OWN Retail-only regressions
 in player-frame Debuffs filtering — patched from the outside, without editing ElvUI itself.
 
+#### BUG (fixed): Loss of Control font fix "worked sometimes, not others"
+
+```lua
+-- The original Fix 4 (see LossOfControlFrame section elsewhere in this file) hooked
+-- ONLY LossOfControlFrame:SetUpDisplay and assumed our hook would always be
+-- registered LAST among every addon hooking that same Blizzard method, since we
+-- install with retries up to several seconds after login. That assumption doesn't
+-- hold: WindTools' own SetUpDisplay hook installs on its OWN timeline, and if
+-- WindTools finishes initializing AFTER our final retry, ITS hook lands after ours
+-- in hooksecurefunc's registration order and wins on every SUBSEQUENT call -
+-- explaining "works sometimes, inconsistent other times" (a real login-timing race)
+-- rather than a clean always-broken or always-working result.
+--
+-- FIX: stop fighting over hook REGISTRATION ORDER - hook SetFont on the FontStrings
+-- THEMSELVES instead, the same technique already established for DetachedDebuffs'
+-- duration-text font (Blizzard's own widget re-applies its font on refresh; hooking
+-- SetFont on the text corrects ANY future caller in place, regardless of who calls
+-- it or when). Guard against our own corrective SetFont call recursing by comparing
+-- against VT:GetFont()'s own return values before re-applying.
+```
+
 #### ElvUI's player Debuffs Allowlist/Blocklist doesn't apply on Retail (worked around)
 
 ```lua
@@ -1306,7 +1327,7 @@ in player-frame Debuffs filtering — patched from the outside, without editing 
 -- accepted tradeoff given the API exposes nothing more specific on this button type.
 ```
 
-#### Player Debuffs shows a "player" vs "others" split with an inconsistent gap between them (worked around)
+#### Player Debuffs shows a "player" vs "others" split with an inconsistent gap between them (REVERTED — caused a taint cascade)
 
 ```lua
 -- UF:GroupFilters (Elements/Auras.lua) splits a Debuffs container into TWO aura
@@ -1334,13 +1355,34 @@ in player-frame Debuffs filtering — patched from the outside, without editing 
 -- is recomputed from the live toggle states on every Configure_Auras call, so it
 -- can't just be set once and left to stick.
 --
--- WORKAROUND: hooksecurefunc(UF, "GroupFilters", ...) filtered to the player
--- Debuffs container, and AFTER it runs, wipe container.filters and reassign a
--- single `.player = filter` entry - same outcome as noFilter=true with
--- allowOthers on (shows both player- and other-sourced debuffs, no priority
--- sub-grouping), just asserted unconditionally instead of depending on the live
--- toggle states. Scoped to the player Debuffs container only - does not touch
--- nameplates or any other frame's auras.
+-- ATTEMPTED WORKAROUND (shipped, then REVERTED same day): hooksecurefunc(UF,
+-- "GroupFilters", ...) filtered to the player Debuffs container, and AFTER it ran,
+-- wiped container.filters and reassigned a single `.player = filter` entry.
+--
+-- CONFIRMED BROKE SOMETHING WORSE: shortly after this shipped, the user hit an
+-- explicit, confirmed taint cascade - "128x GetAuraDuration(): Auras cannot be
+-- accessed when secret while tainted by 'ElvUI_ValuTools'" (BugSack, naming this
+-- addon directly) - alongside an unrelated-looking WQ popup blocker regression in
+-- the SAME session, matching this file's own documented pattern of taint spreading
+-- to unrelated Blizzard code later in the same tick, not just the code that
+-- introduced it (see "An uncaught error touching a secret value can cascade into
+-- UNRELATED Blizzard code" under the top-level Secret Value Taint section).
+--
+-- Leading theory (NOT fully root-caused - WoW's exact taint-propagation rules for
+-- a plain table write like this aren't otherwise documented anywhere in this file):
+-- `filter` is a value received FROM a hooksecurefunc callback (itself addon-code
+-- execution), then WRITTEN into a Blizzard-native AuraContainer's own bookkeeping
+-- table (container.filters), which subsequently feeds container:
+-- SetAuraGroupCandidateFilters / SetAuraGroupFilterString (opaque native widget
+-- methods that drive the container's own per-aura duration evaluation) - carrying
+-- ElvUI_ValuTools taint into Blizzard's own aura reads. Reverted on the strength of
+-- the timing match and severity (128x errors, a second broken feature in the same
+-- window) rather than risk shipping a confirmed-active cascade while investigating
+-- further. Do NOT re-add without a safer mechanism AND live confirmation the
+-- cascade is actually gone - a plausible theory is not the same as a fix.
+--
+-- STATUS: the original "player"/"others" split and its inconsistent gap are BACK
+-- (this fix is reverted), and no known-safe workaround exists as of this writing.
 ```
 
 ### LootRollHistory
