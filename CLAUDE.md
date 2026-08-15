@@ -245,6 +245,54 @@ swipe:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 0, 0)
 swipe:SetSwipeTexture("Interface\\Buttons\\WHITE8X8")
 ```
 
+#### BUG (fixed): External Defensives missing cooldown text — dropped pcall guard was ALSO the source of a separately-reported taint cascade
+
+```lua
+-- SkinExternalDef()'s button.Update hook calls C_UnitAuras.GetAuraDuration("player",
+-- buttonInfo.auraInstanceID) to drive the custom vtCooldown swipe/text. Commit c380a63
+-- (2026-04-13) originally pcall-wrapped this call, but commit 07d1dd68 (2026-04-24,
+-- "fix: private auras, cast colors, sound alerts, buff reminders, FCT cleanup") dropped
+-- the guard while rewriting the timer to use SetCooldownFromDurationObject - a plain
+-- regression, unrelated to any 2026-08-15 session work, just newly noticed then.
+--
+-- A secret auraInstanceID (12.x, instanced content - the same secret-aura regime
+-- documented throughout this file) makes the unguarded call throw "GetAuraDuration():
+-- Auras cannot be accessed when secret while tainted by '<addon>'". Two compounding
+-- effects from one uncaught throw:
+--   1. It skips the SetCooldownFromDurationObject/Clear call entirely, leaving
+--      vtCooldown's countdown text stuck or missing - the reported symptom ("CDM
+--      Ext. Defensives don't have cooldown texts anymore").
+--   2. Since it throws UNCAUGHT inside hooksecurefunc(button, "Update", ...), itself
+--      running inside Blizzard's own CDM button-refresh chain, it taints the REST of
+--      that execution tick with ElvUI_ValuTools taint (see the top-level "An uncaught
+--      error touching a secret value can cascade into UNRELATED Blizzard code"
+--      section) - very plausibly the TRUE source of a separately-reported, harder-to-
+--      pin-down bug this same session: "128x GetAuraDuration()... tainted by
+--      'ElvUI_ValuTools'". Two OTHER fixes (in AddonTweaks.lua and DetachedDebuffs.lua)
+--      were reverted chasing that cascade without ever confirming they were the actual
+--      cause - this was the real source the whole time, just in a completely
+--      different module from where the symptom (missing debuff/aura data elsewhere)
+--      was being chased.
+--
+-- Root-caused via a dedicated debugger-agent investigation (git-history mining with
+-- `git log -p -S"GetAuraDuration"` to find exactly where the guard was dropped, plus
+-- cross-referencing EllesmereUI's own CDM code - EllesmereUICdmBuffBars.lua guards
+-- every aura-instance/duration read with issecretvalue() before the call AND pcall
+-- around the call itself), not a guess.
+--
+-- FIX: issecretvalue()-guard auraInstanceID before use, pcall the GetAuraDuration
+-- call, and pcall-wrap the WHOLE hook body (it runs inside a Blizzard update chain -
+-- matches this file's own "Common Patterns" guidance) so any future unguarded call
+-- added here can't repeat the cascade:
+local iid = buttonInfo and buttonInfo.auraInstanceID
+local dur
+if iid and not issecretvalue(iid) and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+    local durOk, d = pcall(C_UnitAuras.GetAuraDuration, "player", iid)
+    if durOk then dur = d end
+end
+if dur then self.vtCooldown:SetCooldownFromDurationObject(dur) else self.vtCooldown:Clear() end
+```
+
 ### HealerLayout
 
 **Purpose:** while in a HEALER spec, show the player in the party grid (solo too) and
@@ -1383,6 +1431,17 @@ in player-frame Debuffs filtering — patched from the outside, without editing 
 --
 -- STATUS: the original "player"/"others" split and its inconsistent gap are BACK
 -- (this fix is reverted), and no known-safe workaround exists as of this writing.
+--
+-- UPDATE: the "128x GetAuraDuration()... tainted by 'ElvUI_ValuTools'" cascade that
+-- motivated this revert turned out to have a DIFFERENT, unrelated true source -
+-- CooldownManagerCenter's External Defensives Update hook (see that module's own
+-- "External Defensives missing cooldown text" bug section), a plain pre-existing
+-- regression from 2026-04-24, nothing to do with this fix or anything else from
+-- 2026-08-15. This fix was reverted on a plausible-but-unconfirmed timing match, and
+-- the timing match was coincidental - it may have been safe to keep all along. Not
+-- re-adding without re-verifying from scratch, since "was reverted for a taint
+-- cascade that turned out to be a red herring" still isn't the same as "confirmed
+-- safe."
 ```
 
 ### LootRollHistory
