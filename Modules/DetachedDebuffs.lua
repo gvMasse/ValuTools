@@ -102,6 +102,12 @@ local function InstallDurationFontHook(text)
 end
 
 local function OverrideDurationFont(button)
+	-- The BUTTON itself (not just its child textFrame.time FontString, the only
+	-- forbidden-object case previously seen here) can become a forbidden object too
+	-- - confirmed in-game via /vtdebuffs throwing "Attempt to access forbidden
+	-- object" on button:IsShown()/button.texture:GetTexture(), tainted by this
+	-- addon. Guard the button before touching anything on it, not just its text.
+	if button and button.IsForbidden and button:IsForbidden() then return end
 	local text = button and button.textFrame and button.textFrame.time
 	if not text or not text.GetFont then return end
 	if text.IsForbidden and text:IsForbidden() then return end
@@ -220,6 +226,7 @@ local function HookClickThrough()
 		if container ~= GetPlayerDebuffs() then return end
 		local ok, err = pcall(function()
 			if not button or not button.SetMouseMotionEnabled then return end
+			if button.IsForbidden and button:IsForbidden() then return end
 
 			local settings = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player
 			local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough

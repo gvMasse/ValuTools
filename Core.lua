@@ -825,87 +825,40 @@ SlashCmdList["VTDEBUFFS"] = function()
 		return ok2 and s or "<unprintable>"
 	end
 
+	-- The button itself (not just child FontStrings) can become a FORBIDDEN object -
+	-- confirmed in-game: button:IsShown()/button.texture:GetTexture() both threw
+	-- "Attempt to access forbidden object", tainted by this addon. That's a
+	-- stricter, separate protection from secret VALUES - no safe operation works on
+	-- a forbidden object except checking IsForbidden() itself, so check that FIRST
+	-- and skip everything else on a match instead of letting each field throw.
+	local function IsForbiddenObj(obj)
+		local forbidOk, forbidden = pcall(function() return obj.IsForbidden and obj:IsForbidden() end)
+		return forbidOk and forbidden
+	end
+
 	local count = 0
 	for button in next, debuffs.buttons or {} do
 		count = count + 1
 		if count > 5 then break end
 
-		local shown = SafeStr(pcall(button.IsShown, button))
-		local tex = button.texture and button.texture.GetTexture and SafeStr(pcall(button.texture.GetTexture, button.texture)) or "n/a"
-		local timeText = button.textFrame and button.textFrame.time
-		local timeTxt = timeText and timeText.GetText and SafeStr(pcall(timeText.GetText, timeText)) or "n/a"
-		print(string.format("  [button %d] shown=%s texture=%s time=%s", count, shown, tex, timeTxt))
+		if IsForbiddenObj(button) then
+			print(string.format("  [button %d] FORBIDDEN (tainted, cannot read)", count))
+		else
+			local shown = SafeStr(pcall(button.IsShown, button))
+			local tex = button.texture and button.texture.GetTexture and SafeStr(pcall(button.texture.GetTexture, button.texture)) or "n/a"
+			local timeText = button.textFrame and button.textFrame.time
+			local timeTxt = timeText and timeText.GetText and SafeStr(pcall(timeText.GetText, timeText)) or "n/a"
+			print(string.format("  [button %d] shown=%s texture=%s time=%s", count, shown, tex, timeTxt))
+		end
 	end
 	if count == 0 then print("  (no active debuff buttons)") end
 
-	-- Actual measured pixel gaps, sorted into visual reading order (top-to-bottom,
-	-- left-to-right), since debuffs.buttons is a hash table with no guaranteed
-	-- iteration order. Geometry CAN be secret on this Retail AuraContainer (same
-	-- class of bug as SyncAnchorSize's GetSize compare) - guard every read.
-	local geo = {}
-	for button in next, debuffs.buttons or {} do
-		local geoOk, left, top, width, height = pcall(function() return button:GetLeft(), button:GetTop(), button:GetWidth(), button:GetHeight() end)
-		if
-			geoOk
-			and left
-			and top
-			and width
-			and height
-			and not issecretvalue(left)
-			and not issecretvalue(top)
-			and not issecretvalue(width)
-			and not issecretvalue(height)
-		then
-			geo[#geo + 1] = { left = left, top = top, right = left + width, bottom = top - height }
-		end
-	end
-	table.sort(geo, function(a, b)
-		if a.top ~= b.top then return a.top > b.top end
-		return a.left < b.left
-	end)
-	print(string.format("  measured positions (%d with plain geometry, visual order):", #geo))
-	for i, g in ipairs(geo) do
-		local gapDesc = "row start"
-		if i > 1 then
-			local prev = geo[i - 1]
-			if prev.top == g.top then
-				gapDesc = string.format("hGap=%.2f", g.left - prev.right)
-			else
-				gapDesc = string.format("vGap=%.2f (new row)", prev.bottom - g.top)
-			end
-		end
-		print(string.format("    [%d] left=%.1f top=%.1f right=%.1f bottom=%.1f %s", i, g.left, g.top, g.right, g.bottom, gapDesc))
-	end
-
-	-- Fallback when absolute geometry above is secret (e.g. the "0 with plain
-	-- geometry" case): GetPoint() returns the anchor Blizzard's native layout
-	-- assigned - point/relativePoint/offsets are layout CONFIGURATION rather than
-	-- on-screen game state, so they may not carry the same secret restriction.
-	-- Still guarded the same way in case that assumption is wrong.
-	local count2 = 0
-	for button in next, debuffs.buttons or {} do
-		count2 = count2 + 1
-		if count2 > 5 then break end
-
-		local pOk, point, relTo, relPoint, xOfs, yOfs = pcall(button.GetPoint, button, 1)
-		local relName = "?"
-		if pOk and relTo then
-			local nameOk, n = pcall(relTo.GetName, relTo)
-			relName = (nameOk and n) or "(unnamed)"
-		end
-		print(
-			string.format(
-				"  [point %d] ok=%s point=%s relTo=%s relPoint=%s x=%s y=%s",
-				count2,
-				tostring(pOk),
-				SafeStr(pOk, point),
-				relName,
-				SafeStr(pOk, relPoint),
-				SafeStr(pOk, xOfs),
-				SafeStr(pOk, yOfs)
-			)
-		)
-	end
+	-- Direct pixel measurement of these buttons is NOT possible from Lua - both
+	-- approaches tried and confirmed blocked in-game: GetLeft/GetTop/GetWidth/
+	-- GetHeight return secret values ("0 with plain geometry" for all buttons), and
+	-- GetPoint() throws "Attempt to access forbidden object" on the button itself.
+	-- Don't re-add either without new evidence the restriction has changed - gap
+	-- sizing has to be judged visually (screenshots), not measured programmatically.
 end
 
 SLASH_VTCDM21 = "/vtcdm2" -- luacheck: ignore 111
