@@ -303,21 +303,8 @@ globals = {
     "ChallengesFrame",
     "LossOfControlFrame",
 
-    -- Legacy debug globals (slash command artifacts)
-    "VT_VendorListFrame",
-    "VT_VendorListScrollFrame",
-
     -- WoW slash command registration (write pattern required by the game)
     "SlashCmdList",
-    "SLASH_VTVENDOR1",
-    "SLASH_VTVEHICLE1",
-    "SLASH_VTNAMEPLATES1",
-    "SLASH_VTCURSOR1",
-    "SLASH_VTCOOLDOWN1",
-    "SLASH_VTTIMELINE1",
-    "SLASH_VTWQ1",
-    "SLASH_VTDMG1",
-    "SLASH_VTLOOT1",
     "SLASH_VTLOGGER1",
 }
 
