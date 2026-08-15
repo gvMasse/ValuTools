@@ -1269,6 +1269,80 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 -- issue in item 2.
 ```
 
+### AddonTweaks
+
+**Purpose:** fixes for specific third-party addons (Immersion, WaypointUI, TrueStatValues,
+ElvUI_WindTools) plus, more recently, workarounds for ElvUI's OWN Retail-only regressions
+in player-frame Debuffs filtering — patched from the outside, without editing ElvUI itself.
+
+#### ElvUI's player Debuffs Allowlist/Blocklist doesn't apply on Retail (worked around)
+
+```lua
+-- Traced the entire addon-side chain via source reading, and every link checks out:
+-- the "Use Blocklist"/"Use Allowlist" toggle is on, the correct named list is selected,
+-- and ElvUI_Options' own input handler (Game/Shared/Filters.lua AddOrRemoveSpellID:
+-- `value = tonumber(value)`) already stores spell IDs as numeric keys, matching what
+-- E:Auras_GetFilter (ElvUI's Containers.lua, `type(spellID) == 'number'`) requires.
+-- User-confirmed on their own profile: entries present with enable=true, correct list
+-- selected, toggle on - filter still not applied. With every addon-side condition
+-- satisfied, the remaining candidate is Blizzard's native AuraContainer filtering
+-- itself (container:SetAuraGroupCandidateFilters, an opaque C widget method - no
+-- further Lua to inspect) not honoring excludeSpellIDs/includeSpellIDs correctly.
+--
+-- Also found a SEPARATE regression while investigating: UF:Aura_OnClick (the
+-- right-click "add aura to filter list" handler) is only ever wired up in
+-- Construct_AuraIcon - the OLD non-Retail oUF-style aura button constructor.
+-- E:Auras_CreateButton (Containers.lua, the Retail path) has no RegisterForClicks/
+-- OnClick at all - right-clicking an aura to filter it does nothing on Retail. Not
+-- the cause of the reported bug (entries were added via the options UI, not
+-- right-click) but worth knowing if a future report says right-click does nothing.
+--
+-- WORKAROUND: enforce the selected list ourselves via hooksecurefunc(E,
+-- "Auras_UpdateButton", ...) filtered to the player Debuffs container, matching
+-- icon TEXTURE against C_Spell.GetSpellTexture(spellID) for each enabled entry and
+-- Hide()ing on a match - same technique the since-removed Stagger filter used
+-- (Retail aura buttons expose no spellID/name field to match on directly). Two
+-- different spells sharing one icon texture would be filtered together - an
+-- accepted tradeoff given the API exposes nothing more specific on this button type.
+```
+
+#### Player Debuffs shows a "player" vs "others" split with an inconsistent gap between them (worked around)
+
+```lua
+-- UF:GroupFilters (Elements/Auras.lua) splits a Debuffs container into TWO aura
+-- groups - group.player (debuffs the PLAYER applied) and group.others (everyone
+-- else's, only built when filters.allowOthers is on) - whenever ANY priority filter
+-- (Dispellable / Important / Big Defensive / Crowd Control / Raid In Combat /
+-- External Defensive / Cancelable / Raid) is enabled for EITHER list. Confirmed on
+-- the user's own profile: "others" list has nothing checked, "player" list has some
+-- (desaturated) priority filters checked - enough to prevent ElvUI's own
+-- frame.noFilter auto-collapse (Elements/Auras.lua ~418: `frame.noFilter = db and
+-- not (shared or isRaidPlayerDispellable or isDispellable or ...)`).
+--
+-- The boundary BETWEEN group.player and group.others uses container.groupSpacing -
+-- see the DetachedDebuffs "inconsistent gap between icons" bug section for the full
+-- diagnostic trail. TWO attempts at tuning groupSpacing (matching elementSpacing,
+-- then 0) both failed to fix a reported "gap appears once there are 3+ debuffs, and
+-- its position shifts between icons depending on which debuffs are active" symptom -
+-- exactly the signature of a group boundary landing at different visual positions
+-- depending on how many debuffs fall in each group at any given moment. Whatever
+-- Blizzard's native flow-layout does at a group transition isn't controlled by
+-- groupSpacing alone, so tuning that value further is a dead end.
+--
+-- ElvUI already HAS single-group mode (frame.noFilter = true collapses to
+-- `group.player = filter..(filters.allowOthers and '' or '|PLAYER')`), but noFilter
+-- is recomputed from the live toggle states on every Configure_Auras call, so it
+-- can't just be set once and left to stick.
+--
+-- WORKAROUND: hooksecurefunc(UF, "GroupFilters", ...) filtered to the player
+-- Debuffs container, and AFTER it runs, wipe container.filters and reassign a
+-- single `.player = filter` entry - same outcome as noFilter=true with
+-- allowOthers on (shows both player- and other-sourced debuffs, no priority
+-- sub-grouping), just asserted unconditionally instead of depending on the live
+-- toggle states. Scoped to the player Debuffs container only - does not touch
+-- nameplates or any other frame's auras.
+```
+
 ### LootRollHistory
 
 ```lua
@@ -1884,21 +1958,16 @@ local myVar = 42                       -- captured too late!
 
 ```
 /vt           — open ValuTools config panel
-/vtvendor     — merchant API dump (12.x function name discovery)
-/vtvehicle    — VehicleBar + LAB frame dump
-/vtnameplates — FriendlyNameplates CVar + module state
-/vtcursor     — cursor API probe (all SetCursor candidates)
-/vtcooldown   — CooldownManager viewer frame + anchor dump
-/vttimeline   — AbilityTimeline frame + C_EncounterTimeline state
-/vtwq         — BlizzardTweaks WQ frame visibility dump
-/vtloot       — open loot history (VT.OpenLootHistory)
-/vtbuff       — BuffReminders aura scan (all player buffs with spellIDs)
+/vtloot       — open loot history (VT.OpenLootHistory) — real feature, not just debug
+/vtlogger     — AutoLogger debug + force StartLogging() — real feature, not just debug
 /vtdebuffs    — DetachedDebuffs container/button field dump (post-12.1 AuraContainer)
-/vtcdm2       — CooldownManager frame research (enumerate viewers)
-/vtdebuguf    — GlobalStyle UF backdrop debug
-/vtlogger     — AutoLogger debug + force StartLogging()
-/vtcastbar    — (from prior sessions) cast bar children dump
 ```
+
+Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
+/vtcooldown, /vttimeline, /vtwq, /vtcdm2, /vtbuff, /vtcastbar — one-off research
+commands for investigations that are resolved or superseded. Write a fresh debug
+command for a new investigation rather than assuming an old one still applies;
+addons referenced by removed commands may have changed since removal.
 
 ---
 
