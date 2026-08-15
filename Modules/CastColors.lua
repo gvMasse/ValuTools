@@ -353,17 +353,24 @@ local function HookCastbarIfNeeded(castbar)
 	-- nameplate. Nameplates get fresh castbar objects often (new enemy = new frame,
 	-- not always a reused pooled one), so a bad one-time seed here could recur
 	-- constantly as you fight different enemies, not just once per session.
-	local curR, curG, curB = castbar:GetStatusBarColor()
-	castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB = curR or 1, curG or 1, curB or 1
+	--
+	-- BUG (found while chasing a "wrong grey" report): ElvUI's own NP:SetStatusBarColor
+	-- calls castbar:SetStatusBarColor(r, g, b, a) with a 4th ALPHA argument (its
+	-- castColor/castNoInterruptColor entries carry an .a field). The hook below used to
+	-- only capture (self, r, g, b) and drop alpha entirely, so ClearCastbarColor always
+	-- restored with implicit alpha=1 regardless of ElvUI's real configured alpha -
+	-- capture and restore it too.
+	local curR, curG, curB, curA = castbar:GetStatusBarColor()
+	castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB, castbar._vtBaseA = curR or 1, curG or 1, curB or 1, curA or 1
 	castbar._vtApplying = false
-	hooksecurefunc(castbar, "SetStatusBarColor", function(self, r, g, b)
+	hooksecurefunc(castbar, "SetStatusBarColor", function(self, r, g, b, a)
 		if self._vtApplying then return end
 		if self._vtHasOverride then
 			self._vtApplying = true
 			self:SetStatusBarColor(self._vtOverrideR, self._vtOverrideG, self._vtOverrideB)
 			self._vtApplying = false
 		else
-			self._vtBaseR, self._vtBaseG, self._vtBaseB = r, g, b
+			self._vtBaseR, self._vtBaseG, self._vtBaseB, self._vtBaseA = r, g, b, a
 		end
 	end)
 end
@@ -381,7 +388,7 @@ local function ClearCastbarColor(castbar)
 	if not castbar._vtHasOverride then return end
 	castbar._vtHasOverride = false
 	castbar._vtApplying = true
-	castbar:SetStatusBarColor(castbar._vtBaseR or 1, castbar._vtBaseG or 1, castbar._vtBaseB or 1)
+	castbar:SetStatusBarColor(castbar._vtBaseR or 1, castbar._vtBaseG or 1, castbar._vtBaseB or 1, castbar._vtBaseA or 1)
 	castbar._vtApplying = false
 end
 
@@ -869,6 +876,33 @@ local function CleanupLegacyKeys()
 	db.kickComingR, db.kickComingG, db.kickComingB = nil, nil, nil
 end
 
+-- TEMP DIAGNOSTIC: compare what we THINK the base colour is (_vtBase, what
+-- ClearCastbarColor repaints) against the bar's actual current rendered colour,
+-- so a "wrong grey" report can be checked against live data instead of guessed at.
+-- Remove once root-caused.
+local function DumpCastbarColorState(label, castbar)
+	if not castbar then
+		E:Print("  " .. label .. ": no castbar")
+		return
+	end
+	local actR, actG, actB, actA = castbar:GetStatusBarColor()
+	E:Print(
+		string.format(
+			"  %s: hasOverride=%s base=%.2f,%.2f,%.2f,%.2f actual=%.2f,%.2f,%.2f,%.2f",
+			label,
+			tostring(castbar._vtHasOverride),
+			castbar._vtBaseR or -1,
+			castbar._vtBaseG or -1,
+			castbar._vtBaseB or -1,
+			castbar._vtBaseA or -1,
+			actR or -1,
+			actG or -1,
+			actB or -1,
+			actA or -1
+		)
+	)
+end
+
 VT:RegisterSubModule({
 	init = function()
 		CleanupLegacyKeys()
@@ -1138,6 +1172,21 @@ VT:RegisterSubModule({
 								.. " targetCast="
 								.. tCast
 						)
+
+						-- TEMP DIAGNOSTIC: see the "wrong grey" bug section above. Remove once
+						-- root-caused.
+						DumpCastbarColorState("target UF", GetCastbarForUnit("target"))
+						DumpCastbarColorState("focus UF", GetCastbarForUnit("focus"))
+						for u in pairs(activePlateUnits) do
+							DumpCastbarColorState("plate:" .. tostring(u), GetCastbarForUnit(u))
+						end
+						local NP_mod = E:GetModule("NamePlates", true)
+						if NP_mod and NP_mod.db and NP_mod.db.colors then
+							local cc = NP_mod.db.colors.castColor
+							local nic = NP_mod.db.colors.castNoInterruptColor
+							if cc then E:Print(string.format("  ElvUI castColor (interruptible): %.2f,%.2f,%.2f", cc.r or -1, cc.g or -1, cc.b or -1)) end
+							if nic then E:Print(string.format("  ElvUI castNoInterruptColor: %.2f,%.2f,%.2f", nic.r or -1, nic.g or -1, nic.b or -1)) end
+						end
 					end,
 				},
 			},
