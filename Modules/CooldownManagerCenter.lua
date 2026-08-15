@@ -509,21 +509,40 @@ local function SkinExternalDef()
 			-- WoW creates the countdown FontStrings lazily on first SetCooldown, so
 			-- StyleExtDefCdText must run here (not just at SkinExternalDef time).
 			if not button.vtUpdateHooked then
+				-- BUG (fixed): C_UnitAuras.GetAuraDuration("player", auraInstanceID) used to
+				-- be called unguarded here. A secret auraInstanceID (12.x, in instanced
+				-- content) makes this throw "GetAuraDuration(): Auras cannot be accessed
+				-- when secret while tainted by '<addon>'" - which not only skipped the
+				-- SetCooldownFromDurationObject/Clear call below (leaving the countdown text
+				-- stuck/missing), but, running uncaught inside Blizzard's own CDM button
+				-- Update chain, tainted the REST of that execution tick with
+				-- ElvUI_ValuTools - very likely the true source of this session's separately
+				-- reported "128x GetAuraDuration()... tainted by 'ElvUI_ValuTools'" cascade
+				-- (see CLAUDE.md's AddonTweaks section - two other suspected fixes were
+				-- reverted chasing that cascade without confirming they were the cause).
+				-- issecretvalue-guard the ID and pcall the read, matching this addon's own
+				-- established pattern elsewhere (DetachedDebuffs' Auras_UpdateButton hooks),
+				-- and pcall-wrap the whole hook body since it runs inside a Blizzard update
+				-- chain, per this file's "Common Patterns" guidance.
 				hooksecurefunc(button, "Update", function(self, buttonInfo)
-					if self.Duration then self.Duration:Hide() end
-					if self.vtCooldown then
-						if buttonInfo and buttonInfo.auraInstanceID and C_UnitAuras and C_UnitAuras.GetAuraDuration then
-							local dur = C_UnitAuras.GetAuraDuration("player", buttonInfo.auraInstanceID)
+					local ok, err = pcall(function()
+						if self.Duration then self.Duration:Hide() end
+						if self.vtCooldown then
+							local iid = buttonInfo and buttonInfo.auraInstanceID
+							local dur
+							if iid and not issecretvalue(iid) and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+								local durOk, d = pcall(C_UnitAuras.GetAuraDuration, "player", iid)
+								if durOk then dur = d end
+							end
 							if dur then
 								self.vtCooldown:SetCooldownFromDurationObject(dur)
 							else
 								self.vtCooldown:Clear()
 							end
-						else
-							self.vtCooldown:Clear()
+							StyleExtDefCdText(self.vtCooldown)
 						end
-						StyleExtDefCdText(self.vtCooldown)
-					end
+					end)
+					if not ok then E:Print("|cffff0000VT CooldownManagerCenter (ext def):|r " .. tostring(err)) end
 				end)
 				button.vtUpdateHooked = true
 			end
