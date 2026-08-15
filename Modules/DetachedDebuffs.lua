@@ -223,8 +223,18 @@ local function Update()
 	if not anchorFrame then return end
 
 	HookClickThrough()
+	-- Just sets container.elementSpacing/lineSpacing/groupSpacing - does NOT force a
+	-- Configure_Auras rebuild here. An earlier version called RestoreAttach()
+	-- (Configure_Auras) unconditionally right after this, on the theory that it was
+	-- needed to make the spacing fields take effect at login - that broke debuff
+	-- visibility entirely (confirmed by user report: active debuffs stopped
+	-- rendering in the detached display). Root cause not yet isolated; reverted
+	-- rather than guess again. The option sliders' own set handlers already call
+	-- RestoreAttach() directly for immediate effect, and ElvUI's own natural
+	-- Configure_Auras calls (profile load, any other Debuffs setting change) will
+	-- pick up these persisted fields too - the only loss is spacing not applying
+	-- from a cold login until something else triggers a rebuild.
 	ApplyIconSpacing()
-	RestoreAttach() -- picks up the spacing fields; the SetPoint hook re-applies detach after, if enabled
 
 	local db = GetDB()
 	if db and db.enable then
@@ -236,6 +246,7 @@ local function Update()
 		anchorFrame:Show()
 	else
 		anchorFrame:Hide()
+		RestoreAttach()
 	end
 end
 
