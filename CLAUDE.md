@@ -896,6 +896,33 @@ local SATED_DEBUFFS = {
 -- by ANY group member rather than one that actually landed on you.
 ```
 
+#### BUG (fixed): Bloodlust sound "half working (only out of combat)" — trusted the event's own spellId field
+
+```lua
+-- The design above was right (detect the Sated-class DEBUFF, not the secret lust
+-- buff) but the original implementation read spellId back off each entry in
+-- UNIT_AURA's updateInfo.addedAuras and matched THAT against SATED_DEBUFFS, guarded
+-- with issecretvalue(sid). That field can be secret far more often than assumed -
+-- the same "expected plain, turned out mostly secret" class of bug already hit
+-- elsewhere in this addon (CooldownManagerCenter's External Defensives text, the
+-- removed Stagger filter's button.texture) - so the guard silently skipped the
+-- match almost every time a real lust landed mid-fight, matching the reported
+-- "half working (working out of combat)" symptom exactly (out of combat, other
+-- detection paths happened to still catch it).
+--
+-- FIX: use UNIT_AURA only as a trigger ("something was added, go check") and query
+-- by OUR OWN known Sated-class spell IDs via C_UnitAuras.GetPlayerAuraBySpellID
+-- instead of ever reading spellId back off the event payload. All three EllesmereUI
+-- reference implementations of this exact feature (EllesmereUIQoL_Bloodlust.lua,
+-- EllesmereUICdmBuffBars.lua, EllesmereUICdmHooks.lua) independently do it this way.
+-- Bundled with two more general hardening fixes while in there: guard
+-- issecretvalue(updateInfo) on the WHOLE payload table (not just its
+-- .isFullUpdate field - confirmed as needed by the same three references), and
+-- pcall-wrap the entire OnEvent body with a rate-limited error print (10s) so a
+-- persistent throw can't spam chat every UNIT_AURA, matching CastColors' TickBody
+-- pattern.
+```
+
 #### C_Secrets.ShouldSpellAuraBeSecret(spellID)
 
 ```lua
@@ -1426,73 +1453,50 @@ in player-frame Debuffs filtering — patched from the outside, without editing 
 -- accepted tradeoff given the API exposes nothing more specific on this button type.
 ```
 
-#### Player Debuffs shows a "player" vs "others" split with an inconsistent gap between them (REVERTED — caused a taint cascade)
+#### Player Debuffs "player" vs "others" split, inconsistent gap (fixed — settings-toggle approach, not container writes)
 
 ```lua
 -- UF:GroupFilters (Elements/Auras.lua) splits a Debuffs container into TWO aura
--- groups - group.player (debuffs the PLAYER applied) and group.others (everyone
--- else's, only built when filters.allowOthers is on) - whenever ANY priority filter
--- (Dispellable / Important / Big Defensive / Crowd Control / Raid In Combat /
--- External Defensive / Cancelable / Raid) is enabled for EITHER list. Confirmed on
--- the user's own profile: "others" list has nothing checked, "player" list has some
--- (desaturated) priority filters checked - enough to prevent ElvUI's own
--- frame.noFilter auto-collapse (Elements/Auras.lua ~418: `frame.noFilter = db and
--- not (shared or isRaidPlayerDispellable or isDispellable or ...)`).
+-- groups - group.player and group.others - whenever ANY priority filter is enabled
+-- for either list, preventing ElvUI's own frame.noFilter auto-collapse. The
+-- boundary between the two groups uses container.groupSpacing, which does NOT
+-- produce a consistent gap regardless of value (tried matching elementSpacing,
+-- then 0 - both dead ends, see DetachedDebuffs). The only reliable fix is to not
+-- have two groups in the first place.
 --
--- The boundary BETWEEN group.player and group.others uses container.groupSpacing -
--- see the DetachedDebuffs "inconsistent gap between icons" bug section for the full
--- diagnostic trail. TWO attempts at tuning groupSpacing (matching elementSpacing,
--- then 0) both failed to fix a reported "gap appears once there are 3+ debuffs, and
--- its position shifts between icons depending on which debuffs are active" symptom -
--- exactly the signature of a group boundary landing at different visual positions
--- depending on how many debuffs fall in each group at any given moment. Whatever
--- Blizzard's native flow-layout does at a group transition isn't controlled by
--- groupSpacing alone, so tuning that value further is a dead end.
+-- REVERTED same-day attempt: hooksecurefunc(UF, "GroupFilters", ...) that wiped
+-- container.filters and force-wrote a single entry. Shipped, then the user hit a
+-- confirmed taint cascade ("128x GetAuraDuration()... tainted by 'ElvUI_ValuTools'")
+-- shortly after - reverted on the strength of the timing match.
 --
--- ElvUI already HAS single-group mode (frame.noFilter = true collapses to
--- `group.player = filter..(filters.allowOthers and '' or '|PLAYER')`), but noFilter
--- is recomputed from the live toggle states on every Configure_Auras call, so it
--- can't just be set once and left to stick.
+-- UPDATE: that cascade's real, confirmed source was unrelated - CooldownManagerCenter's
+-- dropped pcall guard (see that module's bug section) - the timing match was
+-- coincidental. A follow-up check found the ORIGINAL container.filters write was
+-- likely never actually taint-risky: ElvUI's own UF:GroupFilters does the identical
+-- write (wipe+reassign container.filters) natively for every Retail user on every
+-- Configure_Auras call - if that pattern alone caused cascades, ElvUI itself would
+-- trigger them constantly. No credible taint mechanism was found for the write.
 --
--- ATTEMPTED WORKAROUND (shipped, then REVERTED same day): hooksecurefunc(UF,
--- "GroupFilters", ...) filtered to the player Debuffs container, and AFTER it ran,
--- wiped container.filters and reassigned a single `.player = filter` entry.
+-- FIX (shipped, AddonTweaks.lua - safer than the reverted approach regardless of
+-- whether the write itself was ever actually dangerous): never touch Blizzard-native
+-- container.filters at all. Instead drive ElvUI's OWN frame.noFilter auto-collapse
+-- by setting the ~20 ElvUI DB flags that formula depends on
+-- (E.db.unitframe.units.player.debuffs.isAuraPlayer / isAuraDispellable / etc. -
+-- see NOFILTER_KEYS in AddonTweaks.lua for the full, source-verified list) to false
+-- directly - the SAME settings ElvUI's own options UI writes when you uncheck those
+-- boxes. Goes through ElvUI's own UF:UpdateFilters/UF:GroupFilters entirely; never
+-- writes to an AuraContainer's own bookkeeping from an addon closure.
 --
--- CONFIRMED BROKE SOMETHING WORSE: shortly after this shipped, the user hit an
--- explicit, confirmed taint cascade - "128x GetAuraDuration(): Auras cannot be
--- accessed when secret while tainted by 'ElvUI_ValuTools'" (BugSack, naming this
--- addon directly) - alongside an unrelated-looking WQ popup blocker regression in
--- the SAME session, matching this file's own documented pattern of taint spreading
--- to unrelated Blizzard code later in the same tick, not just the code that
--- introduced it (see "An uncaught error touching a secret value can cascade into
--- UNRELATED Blizzard code" under the top-level Secret Value Taint section).
+-- Originals saved to the PROFILE (E.db.ValuTools.addonTweaks.playerDebuffGroupingSaved),
+-- not a Lua upvalue - same reasoning as HealerLayout's saved/applied pattern: a
+-- /reload while active would otherwise re-capture our own zeroed values as "the
+-- originals" and they could never be restored.
 --
--- Leading theory (NOT fully root-caused - WoW's exact taint-propagation rules for
--- a plain table write like this aren't otherwise documented anywhere in this file):
--- `filter` is a value received FROM a hooksecurefunc callback (itself addon-code
--- execution), then WRITTEN into a Blizzard-native AuraContainer's own bookkeeping
--- table (container.filters), which subsequently feeds container:
--- SetAuraGroupCandidateFilters / SetAuraGroupFilterString (opaque native widget
--- methods that drive the container's own per-aura duration evaluation) - carrying
--- ElvUI_ValuTools taint into Blizzard's own aura reads. Reverted on the strength of
--- the timing match and severity (128x errors, a second broken feature in the same
--- window) rather than risk shipping a confirmed-active cascade while investigating
--- further. Do NOT re-add without a safer mechanism AND live confirmation the
--- cascade is actually gone - a plausible theory is not the same as a fix.
---
--- STATUS: the original "player"/"others" split and its inconsistent gap are BACK
--- (this fix is reverted), and no known-safe workaround exists as of this writing.
---
--- UPDATE: the "128x GetAuraDuration()... tainted by 'ElvUI_ValuTools'" cascade that
--- motivated this revert turned out to have a DIFFERENT, unrelated true source -
--- CooldownManagerCenter's External Defensives Update hook (see that module's own
--- "External Defensives missing cooldown text" bug section), a plain pre-existing
--- regression from 2026-04-24, nothing to do with this fix or anything else from
--- 2026-08-15. This fix was reverted on a plausible-but-unconfirmed timing match, and
--- the timing match was coincidental - it may have been safe to keep all along. Not
--- re-adding without re-verifying from scratch, since "was reverted for a taint
--- cascade that turned out to be a red herring" still isn't the same as "confirmed
--- safe."
+-- Known limitation (disclosed in the options UI description, not hidden): NOT
+-- self-enforcing against a LATER re-toggle of any of these flags in ElvUI's own
+-- options, or ElvUI's "Reset Filter" button - group split silently returns until
+-- this fix's init/toggle logic runs again. Toggle: playerDebuffGroupingFix
+-- (default true).
 ```
 
 ### LootRollHistory
