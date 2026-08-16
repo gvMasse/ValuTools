@@ -84,46 +84,56 @@ SlashCmdList["VTCDMEXTDEF"] = function()
 		print("  auraFrames: nil")
 		return
 	end
+	-- Widened (2026-08-16): the original hard cap of 3 buttons, combined with
+	-- iterating auraFrames in whatever order Blizzard populates them, could miss
+	-- whichever slot actually had the active External Defensive - a prior probe run
+	-- printed iidPresent=nil on all 3 (meaning button:Update() never even fired on
+	-- those specific buttons), consistent with the real active button being at
+	-- index 4+ and simply never sampled. Skip the anchor placeholder (matches
+	-- SkinExternalDef's own `not button.isAuraAnchor` filter) and raise the cap to
+	-- 8 - generous for this frame's realistic slot count - instead of hard-stopping
+	-- at 3.
 	local count = 0
 	for _, button in ipairs(auraFrames) do
-		count = count + 1
-		if count > 3 then break end
-		local d = button.Duration
-		if not d then
-			print(string.format("  [button %d] Duration: nil", count))
-		else
-			local hasHideAPI = type(d.SetHideCountdownNumbers) == "function"
-			local okShown, shown = pcall(d.IsShown, d)
-			local okType, objType
-			if d.GetObjectType then
-				okType, objType = pcall(d.GetObjectType, d)
+		if not button.isAuraAnchor and count < 8 then
+			count = count + 1
+			local d = button.Duration
+			if not d then
+				print(string.format("  [button %d] Duration: nil", count))
+			else
+				local hasHideAPI = type(d.SetHideCountdownNumbers) == "function"
+				local okShown, shown = pcall(d.IsShown, d)
+				local okType, objType
+				if d.GetObjectType then
+					okType, objType = pcall(d.GetObjectType, d)
+				end
+				print(
+					string.format(
+						"  [button %d] Duration objType=%s hasSetHideCountdownNumbers=%s IsShown=%s vtDurationHooked=%s",
+						count,
+						tostring((okType and objType) or "?"),
+						tostring(hasHideAPI),
+						tostring(okShown and shown),
+						tostring(button.vtDurationHooked)
+					)
+				)
 			end
+			print(string.format("  [button %d] vtCooldown=%s vtUpdateHooked=%s", count, tostring(button.vtCooldown ~= nil), tostring(button.vtUpdateHooked)))
+			-- Bug B ("custom cooldown never renders"): cached by the button:Update hook
+			-- (CooldownManagerCenter.lua) each time it runs, so this shows the LAST real
+			-- Update's auraInstanceID/duration outcome instead of guessing - run this
+			-- while an External Defensive is actually active for a real reading.
 			print(
 				string.format(
-					"  [button %d] Duration objType=%s hasSetHideCountdownNumbers=%s IsShown=%s vtDurationHooked=%s",
+					"  [button %d] iidPresent=%s iidSecret=%s durOk=%s durPresent=%s",
 					count,
-					tostring((okType and objType) or "?"),
-					tostring(hasHideAPI),
-					tostring(okShown and shown),
-					tostring(button.vtDurationHooked)
+					tostring(button.vtLastIidPresent),
+					tostring(button.vtLastIidSecret),
+					tostring(button.vtLastDurOk),
+					tostring(button.vtLastDurPresent)
 				)
 			)
 		end
-		print(string.format("  [button %d] vtCooldown=%s vtUpdateHooked=%s", count, tostring(button.vtCooldown ~= nil), tostring(button.vtUpdateHooked)))
-		-- Bug B ("custom cooldown never renders"): cached by the button:Update hook
-		-- (CooldownManagerCenter.lua) each time it runs, so this shows the LAST real
-		-- Update's auraInstanceID/duration outcome instead of guessing - run this
-		-- while an External Defensive is actually active for a real reading.
-		print(
-			string.format(
-				"  [button %d] iidPresent=%s iidSecret=%s durOk=%s durPresent=%s",
-				count,
-				tostring(button.vtLastIidPresent),
-				tostring(button.vtLastIidSecret),
-				tostring(button.vtLastDurOk),
-				tostring(button.vtLastDurPresent)
-			)
-		)
 	end
 end
 
