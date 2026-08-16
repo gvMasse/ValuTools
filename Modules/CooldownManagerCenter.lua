@@ -559,23 +559,11 @@ local function SkinExternalDef()
 						if self.Duration then self.Duration:Hide() end
 						if self.vtCooldown then
 							local iid = buttonInfo and buttonInfo.auraInstanceID
-							local iidSecret = iid ~= nil and issecretvalue(iid)
 							local dur
-							local durOk
-							if iid and not iidSecret and C_UnitAuras and C_UnitAuras.GetAuraDuration then
-								local d
-								durOk, d = pcall(C_UnitAuras.GetAuraDuration, "player", iid)
+							if iid and not issecretvalue(iid) and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+								local durOk, d = pcall(C_UnitAuras.GetAuraDuration, "player", iid)
 								if durOk then dur = d end
 							end
-							-- Cached for /vtcdmextdef (Core.lua) - Bug B (vtCooldown never
-							-- visibly ticks) is still unconfirmed live as of 2026-08-16; this
-							-- lets the next probe show whether auraInstanceID is
-							-- present-but-secret, present-and-plain, or simply absent for
-							-- this button type, instead of guessing further.
-							self.vtLastIidPresent = iid ~= nil
-							self.vtLastIidSecret = iidSecret
-							self.vtLastDurOk = durOk
-							self.vtLastDurPresent = dur ~= nil
 							if dur then
 								self.vtCooldown:SetCooldownFromDurationObject(dur)
 							else
