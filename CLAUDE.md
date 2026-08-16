@@ -293,7 +293,7 @@ end
 if dur then self.vtCooldown:SetCooldownFromDurationObject(dur) else self.vtCooldown:Clear() end
 ```
 
-#### BUG (fixed, unconfirmed live): External Defensives shows Blizzard's OWN duration text alongside ours
+#### BUG (fixed, CONFIRMED live via /vtcdmextdef): External Defensives shows Blizzard's OWN duration text alongside ours
 
 ```lua
 -- After the fix above landed, the user retested and reported Blizzard's native
@@ -302,35 +302,39 @@ if dur then self.vtCooldown:SetCooldownFromDurationObject(dur) else self.vtCoold
 -- (when vtCooldown never rendered, "no text at all" read as one bug rather than
 -- two: Blizzard's own text ALSO wasn't being suppressed correctly).
 --
--- Root-caused via a dedicated agent investigation: diffed the fix commit and
--- confirmed `button.Duration:Hide()` was the unconditional FIRST statement in the
--- Update hook both before and after - unchanged, ruling it out as the cause. The
--- existing suppression mechanism (hooksecurefunc(button.Duration, "SetShown", ...),
--- tuned against a live client in April, commit 4a41ebc, replacing an earlier
--- Show()-hook because "Blizzard calls SetShown(true), not Show()") only intercepts
--- visibility toggles going through THAT specific call - the same "hook the call
--- path you saw, bypassed by another" bug class as the LossOfControl font race and
--- this module's own already-fixed duration-text issue. Something in Blizzard's own
--- code (possibly changed since April, given 12.1's history of breaking assumptions
--- about this exact viewer family - see the "12.1 BREAKING CHANGE" note under
--- DetachedDebuffs, whose own scope check explicitly did NOT cover
--- ExternalDefensivesFrame) now shows the text via a path this hook never catches.
+-- FIRST ATTEMPT (shipped, then CONFIRMED STILL BROKEN via /vtcdmextdef, 2026-08-16):
+-- tried SetHideCountdownNumbers(true) on button.Duration on the theory it's a
+-- Cooldown-type widget (both EllesmereUI's EllesmereUICdmHooks.lua and ElvUI's own
+-- Cooldowns.lua E:CooldownText use exactly this API for exactly this purpose,
+-- never a Show/SetShown hook), kept the existing SetShown hook as a fallback. Live
+-- probe output proved the premise wrong:
+--   [button N] Duration objType=FontString hasSetHideCountdownNumbers=false IsShown=true vtDurationHooked=true
+-- button.Duration is a plain FontString, not a Cooldown-type widget -
+-- SetHideCountdownNumbers had nothing to attach to and silently never engaged
+-- (the `type(...)=="function"` guard correctly skipped it, no error). And
+-- IsShown=true despite vtDurationHooked=true plus an unconditional
+-- `self.Duration:Hide()` on every button:Update() call proved the SetShown hook
+-- alone wasn't enough either - something re-shows it through a call path that
+-- hook doesn't catch.
 --
--- Cross-referenced EllesmereUI (EllesmereUICdmHooks.lua) and ElvUI's own native
--- Cooldowns.lua (E:CooldownText) - NEITHER ever hides a Blizzard Cooldown widget's
--- built-in countdown text by hooking Show/SetShown. Both call
--- `cooldown:SetHideCountdownNumbers(hide)` directly on the Cooldown-type widget - a
--- PERSISTENT PROPERTY Blizzard's own C-side rendering respects unconditionally,
--- immune to which code path shows/refreshes the frame. This file never called that
--- API anywhere (confirmed via grep, 0 hits).
+-- ROOT CAUSE (root-caused via a dedicated debugger agent citing the live probe,
+-- not a guess): hooksecurefunc binds to a named METHOD, not to "visibility
+-- changed" - Show() and SetShown() are two independently-callable spellings of
+-- the same outcome and must each be hooked separately. Only SetShown was ever
+-- covered (tuned against a live client in April, commit 4a41ebc, which replaced
+-- an EARLIER Show()-hook because "Blizzard calls SetShown(true), not Show()" -
+-- that reasoning was true for whatever called it in April, but evidently isn't
+-- the only caller anymore). Same "hooked the call path you saw, bypassed by
+-- another" bug class as the LossOfControl font race and this module's own
+-- already-fixed missing-text issue - now hit a THIRD time on the same feature.
 --
--- FIX: try SetHideCountdownNumbers(true) on button.Duration if it's actually a
--- Cooldown-type widget (unconfirmed without live introspection - whether
--- button.Duration supports this API was never verified in-game); keep the existing
--- SetShown hook as a fallback in case it isn't:
+-- FIX: hook Show() in addition to SetShown(), a strict superset of coverage:
 if type(button.Duration.SetHideCountdownNumbers) == "function" then
     pcall(button.Duration.SetHideCountdownNumbers, button.Duration, true)
 end
+hooksecurefunc(button.Duration, "Show", function(self)
+    self:Hide()
+end)
 hooksecurefunc(button.Duration, "SetShown", function(self, show)
     if show then self:Hide() end
 end)
@@ -339,9 +343,52 @@ end)
 ```
 -- Debug: /vtcdmextdef dumps button.Duration's object type, whether
 -- SetHideCountdownNumbers exists on it, and its current shown state, for the
--- first 3 External Defensives buttons. Added specifically to close the "unconfirmed
--- without live introspection" gap above - use it to verify which path is actually
--- active before assuming this fix landed correctly. Remove once confirmed.
+-- first 3 External Defensives buttons. Also dumps (added 2026-08-16) each
+-- button's cached last-Update state (vtLastIidPresent/vtLastIidSecret/
+-- vtLastDurOk/vtLastDurPresent) for the still-open Bug B below. Not yet removed -
+-- keep using it to verify the Show()-hook fix above, and to gather the live data
+-- Bug B needs.
+```
+
+#### BUG (STILL OPEN, unconfirmed live): vtCooldown never visibly ticks
+
+```lua
+-- Separate from the duration-text bug above: the user reported "our custom
+-- cooldown is not [showing]" - i.e. the vtCooldown swipe overlay this module
+-- builds to replace Blizzard's native display never renders anything, not just
+-- its text. Confirmed via debugger-agent investigation to be a SEPARATE root
+-- cause from the Show()/SetShown() gap above (the pcall'd Update-hook body starts
+-- with the low-risk, unconditional `self.Duration:Hide()` before ever touching
+-- auraInstanceID, and the un-rate-limited E:Print at the bottom of that pcall
+-- would have spammed chat on a persistent throw, which wasn't reported) - they
+-- just compound to make both halves wrong at once.
+--
+-- LEADING HYPOTHESIS (NOT yet live-confirmed): `iid and not issecretvalue(iid)`
+-- (the guard added in 6c394b3) means `dur` stays nil and vtCooldown:Clear() wins
+-- whenever buttonInfo.auraInstanceID is secret. External Defensives only ever has
+-- anything to show when an ally casts an external cooldown on the player in group
+-- content - which is exactly the "instanced content" condition this file's own
+-- Secret Value Taint section already names as the trigger. If auraInstanceID is
+-- secret in essentially ALL of the contexts this frame is ever actually used (not
+-- just "sometimes" - the same "expected occasional, turned out near-universal"
+-- pattern already confirmed for Stagger's button.texture and Bloodlust's event
+-- spellId elsewhere in this file), Clear() wins on every real Update and the
+-- overlay can never visibly tick, regardless of how well the secret-value guard
+-- itself is written.
+--
+-- Instrumented (not yet fixed) to close this without more guessing: the
+-- button:Update hook now caches vtLastIidPresent/vtLastIidSecret/vtLastDurOk/
+-- vtLastDurPresent on each button every time it runs, and /vtcdmextdef prints
+-- them. Run it while an External Defensive is actually active (dungeon/raid) for
+-- a real reading - that will show whether auraInstanceID is present-but-secret
+-- (confirms the hypothesis above), present-and-plain (points elsewhere, likely a
+-- render/z-order issue instead), or simply absent (buttonInfo may not carry this
+-- field the way commit c380a63's original assumption expected). Do not attempt a
+-- fix before that data comes back - if the hypothesis holds, the fix likely needs
+-- a fundamentally different data source (Blizzard's own native text renders
+-- correctly, implying THEIR C-side code has access to real duration data even
+-- though addon-tainted Lua reading via auraInstanceID does not) rather than a
+-- tighter guard on the same approach.
 ```
 
 ### HealerLayout
@@ -1393,6 +1440,75 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 -- ADDON_ACTION_BLOCKED Button:SetPassThroughButtons() error (~21x) described in item 1
 -- above - that one is a real taint issue, unrelated to the container-bookkeeping
 -- issue in item 2.
+```
+
+#### BUG (fixed, unconfirmed live): banner's own fly-to-tracker animation still visible after the popup itself was hidden
+
+```lua
+-- After the alpha=0/0.5s-ticker fix above landed, the user confirmed the popup
+-- itself is gone, but described the FULL sequence of how WQ popups normally work:
+-- popup -> an animation of it moving/flying toward the objective tracker -> the
+-- quest appears in the tracker list. Step 1 is fixed; step 2 (the flight) was
+-- still visible.
+--
+-- Root-caused via a dedicated debugger agent (static investigation only - no
+-- Blizzard FrameXML source is available locally to grep, client UI is compiled,
+-- not loose files): the existing ticker reasserts SetAlpha(0) on wqBannerFrame
+-- every 0.5s, which is what proved sufficient for hiding the popup's static
+-- arrival frame. But the earlier live tracer (see the "CONFIRMED in-game via a
+-- live tracer" comment on wqBannerFrame below) already showed alpha snaps back to
+-- 1 within just 0.5s on its own - i.e. SOMETHING actively re-drives alpha, not a
+-- one-time reset. The most likely explanation: Blizzard's own AnimationGroup for
+-- the fly-to-tracker leg re-drives alpha every RENDERED FRAME while it plays
+-- (roughly its ~1-2s duration), not just once - a 0.5s reassertion interval is far
+-- too coarse to suppress that continuously, so our alpha=0 only "wins" for the
+-- instant each tick fires; the rest of each 500ms window, the native animation's
+-- own alpha (and accompanying translate) gets through. This is the same object
+-- (ObjectiveTrackerTopBannerFrame), not a separate frame - a secondary hypothesis
+-- (a distinct "quest added to tracker" flash effect on a different frame) was
+-- considered and rated lower-confidence since the user specifically described
+-- cross-screen motion, not an in-place pulse.
+--
+-- Prior art checked for a suppression technique specific to this animation:
+-- Plumber's ObjectiveTrackerModule.lua (marked unused) confirms Blizzard's tracker
+-- framework has a real AddAnim AnimationGroup mechanism for "module added" events,
+-- but that's an in-place pulse/glow on a header, a weak match for cross-screen
+-- flight. EllesmereUI's quest-tracker files contain no animation-suppression code
+-- at all. Neither offered a reusable technique - this needed a mechanical fix, not
+-- a borrowed pattern.
+--
+-- FIX: add a SEPARATE per-frame alpha reasserter, independent of the existing
+-- 0.5s/4-call ClearSuperTrack ticker (which MUST stay throttled - see the
+-- ADDON_ACTION_BLOCKED bug above; calling ClearSuperTrack every frame would
+-- reintroduce that exact taint bug). Runs on OUR OWN frame's OnUpdate script, never
+-- set directly on Blizzard's banner frame (doing that risks clobbering whatever
+-- script drives the banner's own animation):
+local wqAlphaDriver = CreateFrame("Frame")
+wqAlphaDriver:Hide()
+local wqAlphaDeadline = 0
+
+local function WQStopAlphaDriver()
+    wqAlphaDriver:SetScript("OnUpdate", nil)
+    wqAlphaDriver:Hide()
+end
+
+local function WQStartAlphaDriver()
+    wqAlphaDeadline = GetTime() + 2
+    wqAlphaDriver:SetScript("OnUpdate", function()
+        if not wqBannerFrame or not IsWQPopupEnabled() or GetTime() > wqAlphaDeadline then
+            WQStopAlphaDriver()
+            return
+        end
+        pcall(wqBannerFrame.SetAlpha, wqBannerFrame, 0)
+    end)
+    wqAlphaDriver:Show()
+end
+-- WQStartTicker/WQStopTicker (the existing ClearSuperTrack ticker) now start/stop
+-- this driver alongside themselves, so no other call site needed updating.
+--
+-- UNCONFIRMED LIVE as of this writing - the hypothesis (continuous native alpha
+-- drive) is well-supported by the earlier tracer's own finding but the per-frame
+-- fix itself hasn't been retested in-game yet.
 ```
 
 ### AddonTweaks
