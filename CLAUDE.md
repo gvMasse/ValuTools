@@ -1442,73 +1442,66 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 -- issue in item 2.
 ```
 
-#### BUG (fixed, unconfirmed live): banner's own fly-to-tracker animation still visible after the popup itself was hidden
+#### BUG (STILL OPEN): banner's own fly-to-tracker animation still visible after the popup itself was hidden
 
 ```lua
 -- After the alpha=0/0.5s-ticker fix above landed, the user confirmed the popup
 -- itself is gone, but described the FULL sequence of how WQ popups normally work:
 -- popup -> an animation of it moving/flying toward the objective tracker -> the
 -- quest appears in the tracker list. Step 1 is fixed; step 2 (the flight) was
--- still visible.
+-- still visible. Three attempts so far, in order:
 --
--- Root-caused via a dedicated debugger agent (static investigation only - no
--- Blizzard FrameXML source is available locally to grep, client UI is compiled,
--- not loose files): the existing ticker reasserts SetAlpha(0) on wqBannerFrame
--- every 0.5s, which is what proved sufficient for hiding the popup's static
--- arrival frame. But the earlier live tracer (see the "CONFIRMED in-game via a
--- live tracer" comment on wqBannerFrame below) already showed alpha snaps back to
--- 1 within just 0.5s on its own - i.e. SOMETHING actively re-drives alpha, not a
--- one-time reset. The most likely explanation: Blizzard's own AnimationGroup for
--- the fly-to-tracker leg re-drives alpha every RENDERED FRAME while it plays
--- (roughly its ~1-2s duration), not just once - a 0.5s reassertion interval is far
--- too coarse to suppress that continuously, so our alpha=0 only "wins" for the
--- instant each tick fires; the rest of each 500ms window, the native animation's
--- own alpha (and accompanying translate) gets through. This is the same object
--- (ObjectiveTrackerTopBannerFrame), not a separate frame - a secondary hypothesis
--- (a distinct "quest added to tracker" flash effect on a different frame) was
--- considered and rated lower-confidence since the user specifically described
--- cross-screen motion, not an in-place pulse.
+-- ATTEMPT 1 (per-frame SetAlpha(0) reassertion, 2s window): a separate OnUpdate
+-- driver (wqAlphaDriver, own frame, never set directly on Blizzard's banner) that
+-- reasserts SetAlpha(0) every rendered frame, independent of the existing
+-- 0.5s/4-call ClearSuperTrack ticker (which MUST stay throttled - calling
+-- ClearSuperTrack every frame would reintroduce the ADDON_ACTION_BLOCKED pin-taint
+-- bug documented above). Live tracer showed alpha held rock-solid at 0 from
+-- t=0.1 through t=1.7, then jumped to ~0.98 and fell (0.98 -> 0.80 -> 0.44)
+-- starting exactly at t=1.8 - the animation apparently doesn't even begin until
+-- then, well past a naive expectation of "starts immediately".
+--
+-- ATTEMPT 2 (WRONG - extend the window to 5s): reasoned the animation just starts
+-- late, so extend wqAlphaDeadline from 2s to 5s to cover it. A second live tracer
+-- run DISPROVED this: alpha broke free at the exact same t=1.8 regardless of a 2s
+-- or 5s deadline, so the deadline was never the actual constraint. The tracer's
+-- added SlideAnim:IsPlaying() sampling showed it flips to true at t=1.1, ~0.7s
+-- before alpha escapes - once a native AnimationGroup is actively driving a
+-- property every frame, a competing Lua OnUpdate SetAlpha call is not guaranteed
+-- to win that frame's write.
+--
+-- ATTEMPT 3 (REVERTED - stop SlideAnim directly instead of fighting its output):
+-- check SlideAnim:IsPlaying() every tick and Stop() it the moment it's caught
+-- playing. On retest this DID fully suppress the animation - alpha held at 0 for
+-- an entire 8s trace, slide never observed true. But the world quest then never
+-- appeared in the tracker list at ALL. REVERTED: this is the exact failure mode
+-- this file's own WQ Popup ticker section already warns about for this frame -
+-- ObjectiveTrackerTopBannerFrame is managed as a "module" inside Blizzard's
+-- generic objective-tracker container framework, and reaching into its lifecycle
+-- from OUTSIDE that framework's own control flow desyncs its bookkeeping
+-- regardless of taint (the established lesson was about Hide()/StopBanner();
+-- stopping its own AnimationGroup mid-play is the same class of interference -
+-- most likely the actual "add quest to tracker" step is wired to this animation's
+-- OnFinished callback, which Stop() does not reliably fire). A broken tracker is
+-- a strictly worse outcome than a visible cosmetic animation.
 --
 -- Prior art checked for a suppression technique specific to this animation:
 -- Plumber's ObjectiveTrackerModule.lua (marked unused) confirms Blizzard's tracker
 -- framework has a real AddAnim AnimationGroup mechanism for "module added" events,
 -- but that's an in-place pulse/glow on a header, a weak match for cross-screen
 -- flight. EllesmereUI's quest-tracker files contain no animation-suppression code
--- at all. Neither offered a reusable technique - this needed a mechanical fix, not
--- a borrowed pattern.
+-- at all. Neither offered a reusable technique.
 --
--- FIX: add a SEPARATE per-frame alpha reasserter, independent of the existing
--- 0.5s/4-call ClearSuperTrack ticker (which MUST stay throttled - see the
--- ADDON_ACTION_BLOCKED bug above; calling ClearSuperTrack every frame would
--- reintroduce that exact taint bug). Runs on OUR OWN frame's OnUpdate script, never
--- set directly on Blizzard's banner frame (doing that risks clobbering whatever
--- script drives the banner's own animation):
-local wqAlphaDriver = CreateFrame("Frame")
-wqAlphaDriver:Hide()
-local wqAlphaDeadline = 0
-
-local function WQStopAlphaDriver()
-    wqAlphaDriver:SetScript("OnUpdate", nil)
-    wqAlphaDriver:Hide()
-end
-
-local function WQStartAlphaDriver()
-    wqAlphaDeadline = GetTime() + 2
-    wqAlphaDriver:SetScript("OnUpdate", function()
-        if not wqBannerFrame or not IsWQPopupEnabled() or GetTime() > wqAlphaDeadline then
-            WQStopAlphaDriver()
-            return
-        end
-        pcall(wqBannerFrame.SetAlpha, wqBannerFrame, 0)
-    end)
-    wqAlphaDriver:Show()
-end
--- WQStartTicker/WQStopTicker (the existing ClearSuperTrack ticker) now start/stop
--- this driver alongside themselves, so no other call site needed updating.
---
--- UNCONFIRMED LIVE as of this writing - the hypothesis (continuous native alpha
--- drive) is well-supported by the earlier tracer's own finding but the per-frame
--- fix itself hasn't been retested in-game yet.
+-- CURRENT STATE (back to Attempt 1's SetAlpha(0)-only reassertion, window left at
+-- 5s since the window size was never the actual issue): reliably suppresses the
+-- popup itself and holds through most of the transition, but can still lose the
+-- per-frame write race against the native animation for a brief window once it
+-- starts playing (observed breaking free around t=1.8, settling somewhere past
+-- t=2.0). That residual flicker is the accepted tradeoff for not breaking the
+-- actual quest-tracking functionality. Do NOT attempt to touch SlideAnim (or any
+-- animation on this frame) again without a way to confirm the add-to-tracker step
+-- still completes afterward - the previous attempt looked fully fixed by every
+-- signal we could observe (alpha, position, chat) and still broke a real feature.
 ```
 
 ### AddonTweaks
