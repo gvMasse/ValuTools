@@ -126,11 +126,46 @@ local wqActiveTicker = nil
 -- after. A one-time SetAlpha(0) is not enough; repeated re-assertion is required.
 local wqBannerFrame = nil
 
+-- Continuous per-frame alpha reassertion, separate from the 0.5s/4-call
+-- ClearSuperTrack ticker below. The popup's static "arrival" frame is confirmed
+-- hidden by the 0.5s reassertion above, but the user then reported the banner's
+-- OWN fly-toward-the-tracker animation leg (a few hundred ms to ~2s) still visible
+-- - a 0.5s interval is too coarse to suppress a native AnimationGroup that likely
+-- re-drives alpha every rendered frame while it plays, not just once. Runs on OUR
+-- OWN frame's OnUpdate, never Blizzard's banner frame directly (setting OnUpdate on
+-- a Blizzard-owned frame risks clobbering whatever script drives its own animation)
+-- and is intentionally independent of the ClearSuperTrack ticker - that one MUST
+-- stay throttled to 0.5s/4 calls (see the ADDON_ACTION_BLOCKED bug documented on
+-- WQStartTicker below); calling ClearSuperTrack every frame would reintroduce that
+-- exact taint bug. SetAlpha is the same already-established-safe call used
+-- elsewhere in this fix - never touches Show/Hide lifecycle or container bookkeeping.
+local wqAlphaDriver = CreateFrame("Frame")
+wqAlphaDriver:Hide()
+local wqAlphaDeadline = 0
+
+local function WQStopAlphaDriver()
+	wqAlphaDriver:SetScript("OnUpdate", nil)
+	wqAlphaDriver:Hide()
+end
+
+local function WQStartAlphaDriver()
+	wqAlphaDeadline = GetTime() + 2
+	wqAlphaDriver:SetScript("OnUpdate", function()
+		if not wqBannerFrame or not IsWQPopupEnabled() or GetTime() > wqAlphaDeadline then
+			WQStopAlphaDriver()
+			return
+		end
+		pcall(wqBannerFrame.SetAlpha, wqBannerFrame, 0)
+	end)
+	wqAlphaDriver:Show()
+end
+
 local function WQStopTicker()
 	if wqActiveTicker then
 		wqActiveTicker:Cancel()
 		wqActiveTicker = nil
 	end
+	WQStopAlphaDriver()
 end
 
 -- CONFIRMED in-game: this ticker was the source of two separate bugs.
@@ -159,6 +194,7 @@ end
 local function WQStartTicker()
 	WQStopTicker()
 	if not IsWQPopupEnabled() then return end
+	WQStartAlphaDriver()
 	local deadline = GetTime() + 2
 	wqActiveTicker = C_Timer.NewTicker(0.5, function()
 		if not IsWQPopupEnabled() or GetTime() > deadline then
