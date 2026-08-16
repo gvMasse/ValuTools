@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local UF = E:GetModule("UnitFrames")
 
 ----------------------------------------------------------------
 -- Defaults
@@ -9,6 +10,7 @@ P.ValuTools.addonTweaks = {
 	waypointUITooltipFix = true,
 	trueStatValuesFix = true,
 	windToolsFix = true,
+	playerDebuffGroupingFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -426,13 +428,111 @@ end
 -- feeds container:SetAuraGroupCandidateFilters/SetAuraGroupFilterString (opaque
 -- native widget methods that drive the container's own aura-duration evaluation)
 -- - the leading theory is that this write carried ElvUI_ValuTools taint into
--- Blizzard's own per-aura duration reads. NOT fully root-caused (WoW's exact
--- taint-propagation rules for a plain table write like this aren't otherwise
+-- Blizzard's own per-aura duration reads. NOT fully root-caused at the time (WoW's
+-- exact taint-propagation rules for a plain table write like this aren't otherwise
 -- documented in this file), reverted on the strength of the timing match and the
 -- severity (128x errors, a second broken feature in the same window) rather than
--- risk shipping a confirmed-active cascade while investigating further. Do NOT
--- re-add without a safer mechanism AND live confirmation the cascade is gone.
+-- risk shipping a confirmed-active cascade while investigating further.
+--
+-- UPDATE: the taint cascade was later confirmed to have a completely unrelated true
+-- source (a dropped pcall guard in CooldownManagerCenter, see that module's own
+-- section) - the timing match here was coincidental, not causal. A dedicated
+-- follow-up investigation then checked whether the ORIGINAL container.filters write
+-- was ever actually taint-risky in isolation: ElvUI's OWN UF:GroupFilters does the
+-- exact same operation (wipe a filters table, write plain addon-computed strings
+-- into it) on the exact same table, for every Retail user, every single
+-- Configure_Auras call - if this write pattern were inherently cascade-risky,
+-- ElvUI's own native code would already be causing it constantly. No credible
+-- taint mechanism was found for the write itself.
+--
+-- FIX (safer approach, not a re-add of the original): rather than write to
+-- Blizzard-native container.filters ourselves at all, drive ElvUI's OWN
+-- frame.noFilter auto-collapse (see the formula above) by directly setting the
+-- ~20 ElvUI DB flags that formula depends on to false via
+-- E.db.unitframe.units.player.debuffs - the SAME settings ElvUI's own options UI
+-- writes when you uncheck those boxes yourself, just written by us instead. This
+-- goes through ElvUI's own UF:UpdateFilters/UF:GroupFilters code path entirely and
+-- never touches container.filters or any Blizzard-native AuraContainer bookkeeping
+-- from an addon closure. Verified directly against ElvUI's current source
+-- (Elements/Auras.lua's UF:UpdateFilters) for the exact flag list, not paraphrased.
+--
+-- Originals are saved to the PROFILE (this addon's own DB), not a Lua upvalue -
+-- same lesson as HealerLayout's saved/applied pattern elsewhere in this addon: a
+-- /reload while the fix is active would otherwise re-capture our own zeroed values
+-- as "the originals" and they could never be restored if the toggle is turned off.
+--
+-- Known limitation (disclosed, not hidden): NOT self-enforcing against a LATER
+-- re-toggle of any of these flags in ElvUI's own options UI, or ElvUI's own "Reset
+-- Filter" button - if the user (or a profile change) re-enables any of them, the
+-- group split silently returns until this fix's init/toggle logic runs again.
 ----------------------------------------------------------------
+local NOFILTER_KEYS = {
+	"isAuraPlayer",
+	"isAuraCancelable",
+	"isAuraCancelablePlayer",
+	"notAuraCancelable",
+	"notAuraCancelablePlayer",
+	"isAuraRaid",
+	"isAuraRaidPlayer",
+	"isAuraRaidPlayerDispellable",
+	"isAuraDispellable",
+	"isAuraDispellablePlayer",
+	"isAuraImportant",
+	"isAuraImportantPlayer",
+	"isAuraCrowdControl",
+	"isAuraCrowdControlPlayer",
+	"isAuraBigDefensive",
+	"isAuraBigDefensivePlayer",
+	"isAuraRaidInCombat",
+	"isAuraRaidInCombatPlayer",
+	"isAuraExternalDefensive",
+	"isAuraExternalDefensivePlayer",
+}
+
+local function GetPlayerDebuffSettings()
+	local uf = E.db.unitframe
+	local units = uf and uf.units
+	local player = units and units.player
+	return player and player.debuffs
+end
+
+local function RebuildPlayerDebuffs()
+	local player = _G["ElvUF_Player"]
+	if player and UF.Configure_Auras then UF:Configure_Auras(player, "Debuffs") end
+end
+
+local function ApplySingleDebuffGroupFix()
+	if not IsEnabled("playerDebuffGroupingFix") then return end
+	local settings = GetPlayerDebuffSettings()
+	if not settings then return end
+
+	local db = GetDB()
+	if not db.playerDebuffGroupingSaved then db.playerDebuffGroupingSaved = {} end
+	local saved = db.playerDebuffGroupingSaved
+
+	local changed = false
+	for _, key in ipairs(NOFILTER_KEYS) do
+		if settings[key] then
+			if saved[key] == nil then saved[key] = settings[key] end
+			settings[key] = false
+			changed = true
+		end
+	end
+	if changed then RebuildPlayerDebuffs() end
+end
+
+local function RevertSingleDebuffGroupFix()
+	local settings = GetPlayerDebuffSettings()
+	local db = GetDB()
+	if not (settings and db and db.playerDebuffGroupingSaved) then return end
+	local saved = db.playerDebuffGroupingSaved
+
+	for key, origVal in pairs(saved) do
+		settings[key] = origVal
+	end
+	db.playerDebuffGroupingSaved = nil
+	RebuildPlayerDebuffs()
+end
 
 ----------------------------------------------------------------
 -- Register
@@ -443,7 +543,13 @@ VT:RegisterSubModule({
 		SetupWaypointUIFix()
 		SetupTrueStatValuesFix()
 		SetupWindToolsFix()
+		ApplySingleDebuffGroupFix()
 	end,
+
+	-- Re-assert at PLAYER_ENTERING_WORLD + 1s too (E.db.unitframe should already be
+	-- populated at init time via AceDB's CopyDefaults, but this costs nothing and
+	-- guards against any load-order edge case for this specific ElvUI settings path).
+	update = function() ApplySingleDebuffGroupFix() end,
 
 	options = function(args)
 		args.addonTweaks = {
@@ -540,6 +646,34 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.addonTweaks.windToolsFix = v
 						if v then ApplyWindToolsFix() end
+					end,
+				},
+
+				-- ── Player Debuffs Grouping ─────────────────────────────
+				playerDebuffGroupingHeader = { order = 50, type = "header", name = "Player Debuffs Grouping" },
+				playerDebuffGroupingDesc = {
+					order = 51,
+					type = "description",
+					name = 'A visible "player debuffs" vs "other sources\'" split (whenever any priority filter is '
+						.. "enabled under Unitframes > Player > Debuffs > Filters, for either list) makes the "
+						.. "boundary between them use an inconsistent gap that doesn't respond to any spacing "
+						.. "setting. This collapses player Debuffs into a single unified group by disabling the "
+						.. "relevant ElvUI priority filters for you — both your own and others' debuffs still "
+						.. "show, just without the split. If you later re-enable any of those filters yourself, "
+						.. "the split will return until you toggle this off and back on.\n",
+				},
+				playerDebuffGroupingFix = {
+					order = 52,
+					type = "toggle",
+					name = "Fix Debuffs Grouping",
+					get = function() return E.db.ValuTools.addonTweaks.playerDebuffGroupingFix end,
+					set = function(_, v)
+						E.db.ValuTools.addonTweaks.playerDebuffGroupingFix = v
+						if v then
+							ApplySingleDebuffGroupFix()
+						else
+							RevertSingleDebuffGroupFix()
+						end
 					end,
 				},
 			},
