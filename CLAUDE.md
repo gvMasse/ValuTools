@@ -1517,6 +1517,41 @@ end
 ElvUI_WindTools) plus, more recently, workarounds for ElvUI's OWN Retail-only regressions
 in player-frame Debuffs filtering — patched from the outside, without editing ElvUI itself.
 
+#### NOT a VT bug: WindTools' own GameTooltip/map-pin taint (2026-08-16)
+
+```lua
+-- User reported 3 BugSack errors in one session, all explicitly naming
+-- 'ElvUI_WindTools' as the tainting addon, not ElvUI_ValuTools:
+--   1. LayoutFrame.lua:491 compare secret number, via GameTooltip_AddWidgetSet ->
+--      RegisterForWidgetSet -> UpdateWidgetLayout -> DefaultWidgetLayout ->
+--      LayoutFrame - triggered by hovering an AreaPOI map pin.
+--   2. Blizzard_UIWidgetTemplateTextWithState.lua:35 arithmetic on secret
+--      textHeight, same GameTooltip widget-set chain - triggered by a Vignette
+--      pin with a timer widget ("Patrols will rotate in: ...").
+--   3. ADDON_ACTION_BLOCKED Button:SetPassThroughButtons(), via TOGGLEWORLDMAP ->
+--      ShowUIPanel -> RefreshAllDataProviders -> secureexecuterange -> AddQuest ->
+--      AcquirePin -> CheckMouseButtonPassthrough - the SAME pooled-MapCanvas-pin
+--      taint class this addon's own WQ ticker used to trigger itself (see
+--      BlizzardTweaks' WQ Popup ticker bug section) before being throttled.
+--
+-- CONFIRMED NOT caused by ValuTools: none of the 3 stack traces contain any
+-- ValuTools frame, and error 3's own captured locals name addonName=
+-- "ElvUI_WindTools" directly (Blizzard's own taint-attribution mechanism, not an
+-- inference). Verified what ValuTools' own WindTools fixes (this file, "WindTools
+-- (ElvUI_WindTools): two 12.x fixes" section) actually touch: KeystoneInfo:UnitData,
+-- MoveFrames:Frame_StartMoving, ChatText:INITIAL_CLUBS_LOADED, and the LossOfControl
+-- font fix above - none go anywhere near GameTooltip, AreaPOI/Vignette map data, or
+-- MapCanvas quest-pin machinery.
+--
+-- Errors 1 and 2 are the exact bug class this addon's OWN TrueStatValues fix has a
+-- standing comment warning about avoiding (search "NB: we deliberately do NOT
+-- override GameTooltip.GetFrameLevel") - overriding a secure GameTooltip-adjacent
+-- method with a Lua closure launders a tainted number into Blizzard's own
+-- GameTooltip_AddWidgetSet -> UpdateWidgetLayout -> LayoutFrame chain. WindTools'
+-- own tooltip-skinning code appears to do something in that same family; that's a
+-- WindTools bug to report upstream, not something ValuTools can fix from outside.
+```
+
 #### BUG (fixed): Loss of Control font fix "worked sometimes, not others"
 
 ```lua
