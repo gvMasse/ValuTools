@@ -149,17 +149,36 @@ local function WQStopAlphaDriver()
 end
 
 local function WQStartAlphaDriver()
-	-- CONFIRMED in-game via the live tracer (2026-08-16): a 2s window is too short.
-	-- Alpha held at a rock-solid 0 for the ENTIRE window (t=0.1 through t=1.7), then
-	-- jumped to ~0.98 and started falling (0.98 -> 0.80 -> 0.44) exactly starting at
-	-- t=1.8 - i.e. Blizzard's own animation doesn't even begin until our suppression
-	-- window has already expired, so the whole thing plays out completely
-	-- unsuppressed right after. Extended to 5s - generous relative to the observed
-	-- ~1.8s delay before anything starts. Deliberately does NOT touch the separate
-	-- ClearSuperTrack ticker's own 2s/4-call deadline (see that ticker's comment) -
-	-- extending call-count there would reintroduce the ADDON_ACTION_BLOCKED pin-taint
-	-- bug; this driver only ever calls the already-safe SetAlpha, so lengthening ITS
-	-- window carries none of that risk.
+	-- FIRST THEORY (WRONG, CONFIRMED via a second live tracer run, 2026-08-17):
+	-- extending this window from 2s to 5s was expected to cover the observed ~1.8s
+	-- delay before Blizzard's animation starts. It did not help - the SAME break
+	-- (alpha rock-solid at 0 through t=1.7, then 0.98 -> 0.76 -> 0.38 starting at
+	-- t=1.8) happened again, at the SAME timestamp, despite the driver's deadline
+	-- being nowhere near expired (5s, not 2s). So this was never a "window too
+	-- short" problem - extending it changed nothing, because the deadline was never
+	-- what stopped the reassertion from winning.
+	--
+	-- CONFIRMED root cause instead: the tracer's added slide= sampling showed
+	-- self.SlideAnim flips from IsPlaying()=false to =true at t=1.1, roughly 0.7s
+	-- before alpha breaks free at t=1.8. Once a native AnimationGroup is actively
+	-- driving a property every rendered frame, a competing Lua OnUpdate SetAlpha
+	-- call is NOT guaranteed to win the write for that frame - the two can fight,
+	-- and evidently the animation's own per-frame write started landing AFTER ours
+	-- at some point during its play (both fire every frame, but native animation
+	-- evaluation and Lua OnUpdate scripts aren't guaranteed to run in a fixed order
+	-- relative to each other every tick). Fighting the OUTPUT of an actively-playing
+	-- animation this way is unreliable; stopping the animation at its SOURCE is not.
+	--
+	-- FIX: check SlideAnim's IsPlaying() every tick (not just once at OnShow, where
+	-- it reads false since the animation hasn't started yet) and Stop() it the
+	-- moment it's caught playing - within about one frame of it actually starting,
+	-- long before it reaches whatever phase touches alpha. SetAlpha(0) is kept
+	-- alongside it as a fallback for whatever plays before/without SlideAnim.
+	--
+	-- Deliberately does NOT touch the separate ClearSuperTrack ticker's own
+	-- 2s/4-call deadline (see that ticker's comment) - this driver only ever calls
+	-- already-safe SetAlpha/AnimationGroup:Stop, carrying none of the
+	-- ADDON_ACTION_BLOCKED pin-taint risk that capped the ticker's call count.
 	wqAlphaDeadline = GetTime() + 5
 	wqAlphaDriver:SetScript("OnUpdate", function()
 		if not wqBannerFrame or not IsWQPopupEnabled() or GetTime() > wqAlphaDeadline then
@@ -167,6 +186,11 @@ local function WQStartAlphaDriver()
 			return
 		end
 		pcall(wqBannerFrame.SetAlpha, wqBannerFrame, 0)
+		local anim = wqBannerFrame.SlideAnim
+		if anim and anim.IsPlaying then
+			local ok, playing = pcall(anim.IsPlaying, anim)
+			if ok and playing then pcall(anim.Stop, anim) end
+		end
 	end)
 	wqAlphaDriver:Show()
 end
