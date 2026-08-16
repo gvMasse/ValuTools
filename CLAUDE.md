@@ -1451,6 +1451,19 @@ in player-frame Debuffs filtering — patched from the outside, without editing 
 -- (Retail aura buttons expose no spellID/name field to match on directly). Two
 -- different spells sharing one icon texture would be filtered together - an
 -- accepted tradeoff given the API exposes nothing more specific on this button type.
+--
+-- LIKELY ROOT CAUSE (user-sourced, not independently verified against Blizzard's
+-- client): Blizzard's native aura-group candidate filter (SetAuraGroupCandidateFilters,
+-- the opaque C widget method above) caps combined includeSpellIDs/excludeSpellIDs at
+-- 64 entries. ElvUI ships its own default Blocklist/Allowlist entries already
+-- populated for the player Debuffs container, so a user's own additions can silently
+-- stop taking effect once the combined count crosses that cap - no error, no addon-side
+-- symptom, matching exactly what the trace above already found ("every addon-side
+-- condition satisfied, filter still not applied"). Not something ValuTools can work
+-- around (the enforcement workaround above was already removed as unreliable for a
+-- separate reason - texture-based matching is fundamentally broken by secret aura
+-- textures, confirmed via a self-applied Stagger test). If a user hits this, the only
+-- fix is trimming ElvUI's own list to make room, not an addon-side change here.
 ```
 
 #### Player Debuffs "player" vs "others" split, inconsistent gap (fixed — settings-toggle approach, not container writes)
