@@ -491,17 +491,26 @@ local function SkinExternalDef()
 			-- race and DetachedDebuffs' duration-text "doesn't stick" bug elsewhere in this
 			-- addon - a hook installed on the ONE call path you saw, bypassed by another.
 			--
-			-- FIX: if button.Duration is a native Cooldown-type widget, SetHideCountdownNumbers
-			-- is a PERSISTENT PROPERTY Blizzard's own C-side rendering respects
-			-- unconditionally, regardless of which code path shows/refreshes the frame -
-			-- immune to the "wrong hook point" class of bug entirely. Both EllesmereUI
-			-- (EllesmereUICdmHooks.lua) and ElvUI's own native Cooldowns.lua (E:CooldownText)
-			-- use this exact API for exactly this purpose, never a Show/SetShown hook. Try
-			-- it first; keep the existing hook as a fallback in case button.Duration isn't
-			-- actually a Cooldown-type widget (unconfirmed without live introspection - see
-			-- /vtcdmextdef below).
+			-- FIX ATTEMPT (CONFIRMED STILL BROKEN live via /vtcdmextdef, 2026-08-16):
+			-- SetHideCountdownNumbers was meant to be a PERSISTENT PROPERTY immune to the
+			-- "wrong hook point" bug class - but the live probe confirmed button.Duration
+			-- is a plain FontString (objType=FontString, hasSetHideCountdownNumbers=false),
+			-- not a Cooldown-type widget, so that call never had anything to attach to and
+			-- this fix never actually engaged. The probe also showed IsShown=true despite
+			-- vtDurationHooked=true and an unconditional Duration:Hide() on every
+			-- button:Update() call (below) - something re-shows it through a call path
+			-- neither the SetShown hook nor the per-Update Hide() catches.
+			--
+			-- FIX: hooksecurefunc binds to a named METHOD, not to "visibility changed" -
+			-- Show() and SetShown() are two independently-callable spellings of the same
+			-- outcome and must each be hooked separately. Only SetShown was covered
+			-- (from April's 4a41ebc); add the same interception on plain Show(), the exact
+			-- same "hooked the call path you saw, bypassed by another" bug class this
+			-- feature has now hit twice. Root-caused via a dedicated debugger agent citing
+			-- the live probe output, not a guess.
 			if button.Duration and not button.vtDurationHooked then
 				if type(button.Duration.SetHideCountdownNumbers) == "function" then pcall(button.Duration.SetHideCountdownNumbers, button.Duration, true) end
+				hooksecurefunc(button.Duration, "Show", function(self) self:Hide() end)
 				hooksecurefunc(button.Duration, "SetShown", function(self, show)
 					if show then self:Hide() end
 				end)
@@ -550,11 +559,23 @@ local function SkinExternalDef()
 						if self.Duration then self.Duration:Hide() end
 						if self.vtCooldown then
 							local iid = buttonInfo and buttonInfo.auraInstanceID
+							local iidSecret = iid ~= nil and issecretvalue(iid)
 							local dur
-							if iid and not issecretvalue(iid) and C_UnitAuras and C_UnitAuras.GetAuraDuration then
-								local durOk, d = pcall(C_UnitAuras.GetAuraDuration, "player", iid)
+							local durOk
+							if iid and not iidSecret and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+								local d
+								durOk, d = pcall(C_UnitAuras.GetAuraDuration, "player", iid)
 								if durOk then dur = d end
 							end
+							-- Cached for /vtcdmextdef (Core.lua) - Bug B (vtCooldown never
+							-- visibly ticks) is still unconfirmed live as of 2026-08-16; this
+							-- lets the next probe show whether auraInstanceID is
+							-- present-but-secret, present-and-plain, or simply absent for
+							-- this button type, instead of guessing further.
+							self.vtLastIidPresent = iid ~= nil
+							self.vtLastIidSecret = iidSecret
+							self.vtLastDurOk = durOk
+							self.vtLastDurPresent = dur ~= nil
 							if dur then
 								self.vtCooldown:SetCooldownFromDurationObject(dur)
 							else

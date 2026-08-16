@@ -110,6 +110,20 @@ SlashCmdList["VTCDMEXTDEF"] = function()
 			)
 		end
 		print(string.format("  [button %d] vtCooldown=%s vtUpdateHooked=%s", count, tostring(button.vtCooldown ~= nil), tostring(button.vtUpdateHooked)))
+		-- Bug B ("custom cooldown never renders"): cached by the button:Update hook
+		-- (CooldownManagerCenter.lua) each time it runs, so this shows the LAST real
+		-- Update's auraInstanceID/duration outcome instead of guessing - run this
+		-- while an External Defensive is actually active for a real reading.
+		print(
+			string.format(
+				"  [button %d] iidPresent=%s iidSecret=%s durOk=%s durPresent=%s",
+				count,
+				tostring(button.vtLastIidPresent),
+				tostring(button.vtLastIidSecret),
+				tostring(button.vtLastDurOk),
+				tostring(button.vtLastDurPresent)
+			)
+		)
 	end
 end
 
