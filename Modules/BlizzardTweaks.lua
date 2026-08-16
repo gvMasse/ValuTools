@@ -149,7 +149,18 @@ local function WQStopAlphaDriver()
 end
 
 local function WQStartAlphaDriver()
-	wqAlphaDeadline = GetTime() + 2
+	-- CONFIRMED in-game via the live tracer (2026-08-16): a 2s window is too short.
+	-- Alpha held at a rock-solid 0 for the ENTIRE window (t=0.1 through t=1.7), then
+	-- jumped to ~0.98 and started falling (0.98 -> 0.80 -> 0.44) exactly starting at
+	-- t=1.8 - i.e. Blizzard's own animation doesn't even begin until our suppression
+	-- window has already expired, so the whole thing plays out completely
+	-- unsuppressed right after. Extended to 5s - generous relative to the observed
+	-- ~1.8s delay before anything starts. Deliberately does NOT touch the separate
+	-- ClearSuperTrack ticker's own 2s/4-call deadline (see that ticker's comment) -
+	-- extending call-count there would reintroduce the ADDON_ACTION_BLOCKED pin-taint
+	-- bug; this driver only ever calls the already-safe SetAlpha, so lengthening ITS
+	-- window carries none of that risk.
+	wqAlphaDeadline = GetTime() + 5
 	wqAlphaDriver:SetScript("OnUpdate", function()
 		if not wqBannerFrame or not IsWQPopupEnabled() or GetTime() > wqAlphaDeadline then
 			WQStopAlphaDriver()
@@ -250,12 +261,20 @@ local function WQTraceAnimation(self)
 		end
 	end
 
-	-- 2. Continuous alpha/position sampler - 0.1s steps for 2.5s.
+	-- 2. Continuous alpha/position sampler - 0.1s steps for 8s.
+	-- CONFIRMED via the first trace run: alpha held rock-solid at 0 through t=1.7,
+	-- then jumped to ~0.98 and fell (0.98 -> 0.80 -> 0.44) starting exactly at
+	-- t=1.8 - right as the (then-2s) suppression window expired. The alpha driver's
+	-- own window was extended to 5s on the strength of that finding (see
+	-- WQStartAlphaDriver); this sampler window is extended past that to 8s so the
+	-- next run can confirm whether 5s now fully covers the animation, or whether it
+	-- still has a tail past that.
+	local slideAnim = self.SlideAnim
 	local samples = 0
 	local sampleTicker
 	sampleTicker = C_Timer.NewTicker(0.1, function()
 		samples = samples + 1
-		if samples > 25 or not self:IsShown() then
+		if samples > 80 or not self:IsShown() then
 			if sampleTicker then sampleTicker:Cancel() end
 			return
 		end
@@ -267,10 +286,15 @@ local function WQTraceAnimation(self)
 		else
 			cStr = "?"
 		end
-		print(string.format("|cff00ccffVT WQTrace:|r t=%.1f alpha=%s center=%s", samples * 0.1, SafeNum(okA, alpha), cStr))
+		local slideStr = ""
+		if slideAnim and slideAnim.IsPlaying then
+			local okS, playing = pcall(slideAnim.IsPlaying, slideAnim)
+			slideStr = " slide=" .. SafeNum(okS, playing)
+		end
+		print(string.format("|cff00ccffVT WQTrace:|r t=%.1f alpha=%s center=%s%s", samples * 0.1, SafeNum(okA, alpha), cStr, slideStr))
 	end)
 
-	-- 3. Separate-frame check: snapshot ObjectiveTrackerFrame's children now, diff ~1.5s later.
+	-- 3. Separate-frame check: snapshot ObjectiveTrackerFrame's children now, diff ~3s later.
 	local tracker = _G.ObjectiveTrackerFrame
 	if tracker then
 		local before = {}
@@ -278,7 +302,7 @@ local function WQTraceAnimation(self)
 			local okShown, shown = pcall(child.IsShown, child)
 			before[child] = okShown and shown
 		end
-		C_Timer.After(1.5, function()
+		C_Timer.After(3, function()
 			for _, child in ipairs({ tracker:GetChildren() }) do
 				if child ~= self and not before[child] then
 					local okShown, shown = pcall(child.IsShown, child)
