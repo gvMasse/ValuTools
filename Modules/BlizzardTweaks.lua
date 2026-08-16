@@ -213,6 +213,85 @@ local function WQStartTicker()
 	end)
 end
 
+-- TEMPORARY LIVE TRACER (2026-08-16) - the per-frame alpha reassertion above did
+-- NOT resolve the "banner flies to tracker" animation per user retest, which
+-- weakens the "continuous native alpha drive" hypothesis and strengthens the
+-- alternative a prior debugger-agent investigation flagged as lower-confidence: a
+-- SEPARATE frame/effect Blizzard creates for the transition, untouched by anything
+-- that only ever targets ObjectiveTrackerTopBannerFrame's own alpha. Modeled
+-- directly on that investigation's own proposed tracer design. Remove once
+-- root-caused.
+local function SafeNum(ok, v)
+	if not ok or v == nil then return "?" end
+	if issecretvalue and issecretvalue(v) then return "<secret>" end
+	return tostring(v)
+end
+
+local function WQTraceAnimation(self)
+	print("|cff00ccffVT WQTrace:|r OnShow fired, starting trace")
+
+	-- 1. Animation-object probe: which named AnimationGroup children exist and are playing.
+	for _, key in ipairs({
+		"AddAnim",
+		"Anim",
+		"Animation",
+		"FlyAnim",
+		"FlyInAnimation",
+		"SlideAnim",
+		"MoveAnim",
+		"InAnimation",
+		"OutAnimation",
+		"GlowAnim",
+	}) do
+		local ag = self[key]
+		if ag and ag.IsPlaying then
+			local ok, playing = pcall(ag.IsPlaying, ag)
+			print("|cff00ccffVT WQTrace:|r banner." .. key .. " exists, playing=" .. SafeNum(ok, playing))
+		end
+	end
+
+	-- 2. Continuous alpha/position sampler - 0.1s steps for 2.5s.
+	local samples = 0
+	local sampleTicker
+	sampleTicker = C_Timer.NewTicker(0.1, function()
+		samples = samples + 1
+		if samples > 25 or not self:IsShown() then
+			if sampleTicker then sampleTicker:Cancel() end
+			return
+		end
+		local okA, alpha = pcall(self.GetAlpha, self)
+		local okC, cx, cy = pcall(self.GetCenter, self)
+		local cStr
+		if okC and cx ~= nil and cy ~= nil and not (issecretvalue and (issecretvalue(cx) or issecretvalue(cy))) then
+			cStr = string.format("%.0f,%.0f", cx, cy)
+		else
+			cStr = "?"
+		end
+		print(string.format("|cff00ccffVT WQTrace:|r t=%.1f alpha=%s center=%s", samples * 0.1, SafeNum(okA, alpha), cStr))
+	end)
+
+	-- 3. Separate-frame check: snapshot ObjectiveTrackerFrame's children now, diff ~1.5s later.
+	local tracker = _G.ObjectiveTrackerFrame
+	if tracker then
+		local before = {}
+		for _, child in ipairs({ tracker:GetChildren() }) do
+			local okShown, shown = pcall(child.IsShown, child)
+			before[child] = okShown and shown
+		end
+		C_Timer.After(1.5, function()
+			for _, child in ipairs({ tracker:GetChildren() }) do
+				if child ~= self and not before[child] then
+					local okShown, shown = pcall(child.IsShown, child)
+					if okShown and shown then
+						local okName, name = pcall(child.GetName, child)
+						print("|cff00ccffVT WQTrace:|r new child shown: " .. tostring((okName and name) or child))
+					end
+				end
+			end
+		end)
+	end
+end
+
 -- NOTE: SuppressWQBanner (hooksecurefunc on "Show"/"PlayBanner"/HookScript "OnShow") was
 -- removed because these frames are shown inside MapCanvas secureexecuterange when quest
 -- tracking changes.  Any addon hook that fires inside secureexecuterange taints the
@@ -749,7 +828,17 @@ VT:RegisterSubModule({
 							-- within 0.5s. wqBannerFrame + WQStartTicker's re-assertion (see that
 							-- ticker's own comment) is what actually keeps it suppressed.
 							wqBannerFrame = self
-							if not wqActiveTicker then WQStartTicker() end
+							-- BUG (fixed): used to be `if not wqActiveTicker then WQStartTicker() end`
+							-- - if an earlier event (SUPER_TRACKING_CHANGED etc.) already started a
+							-- ticker/alpha-driver before the banner actually became visible, that
+							-- guard skipped restarting them here, leaving the reassertion deadline
+							-- anchored to the EARLIER event instead of to the moment the banner (and
+							-- whatever animation plays on it) actually starts. WQStartTicker() already
+							-- calls WQStopTicker() internally, so calling it unconditionally on every
+							-- OnShow is safe and just resets both windows to when the animation
+							-- actually begins.
+							WQStartTicker()
+							if IsWQPopupEnabled() then WQTraceAnimation(self) end
 						end)
 						if not ok then E:Print("|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
 					end)
