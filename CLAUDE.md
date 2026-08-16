@@ -1517,6 +1517,29 @@ end
 ElvUI_WindTools) plus, more recently, workarounds for ElvUI's OWN Retail-only regressions
 in player-frame Debuffs filtering — patched from the outside, without editing ElvUI itself.
 
+#### NOT a VT bug: ElvUI's own EditMode/GameTooltip taint (2026-08-17)
+
+```lua
+-- User reported 3 more BugSack errors, this time all naming 'ElvUI' itself (not
+-- ElvUI_ValuTools) as the tainting addon:
+--   1. ADDON_ACTION_BLOCKED SetParent(), via ElvUI/Game/Shared/Modules/UnitFrames/
+--      UnitFrames.lua:1780 -> Blizzard_EditMode's BreakFromFrameManager/
+--      ApplySystemAnchor/UpdateSystem -> secureexecuterange - triggered by closing
+--      Edit Mode (a system being reparented back out of EditMode's frame manager).
+--   2 & 3. The same GameTooltip_AddWidgetSet/ClearWidgetSet -> UpdateWidgetLayout ->
+--      LayoutFrame secret-number taint already documented under AddonTweaks' WindTools
+--      entry (2026-08-16) - identical bug class, this time from ElvUI's own tooltip/
+--      widget code instead of WindTools'.
+--
+-- CONFIRMED NOT caused by ValuTools: zero ValuTools frames in any of the 3 stacks,
+-- and error 1's own captured locals name addonName="ElvUI" directly. Verified this
+-- addon has no EditMode references anywhere (grep, 0 hits), no POIButton/tooltip-
+-- widget code, and its only SetParent calls (CustomBackgrounds.lua, PartyCooldowns.lua)
+-- reparent frames ValuTools itself created, never ElvUI's own UnitFrames.lua objects
+-- or anything touching the Edit Mode frame manager. Pure ElvUI-internal bugs - report
+-- upstream if they recur, not something to chase here.
+```
+
 #### NOT a VT bug: WindTools' own GameTooltip/map-pin taint (2026-08-16)
 
 ```lua
