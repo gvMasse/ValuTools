@@ -341,54 +341,35 @@ end)
 ```
 
 ```
--- Debug: /vtcdmextdef dumps button.Duration's object type, whether
--- SetHideCountdownNumbers exists on it, and its current shown state, for the
--- first 3 External Defensives buttons. Also dumps (added 2026-08-16) each
--- button's cached last-Update state (vtLastIidPresent/vtLastIidSecret/
--- vtLastDurOk/vtLastDurPresent) for the still-open Bug B below. Not yet removed -
--- keep using it to verify the Show()-hook fix above, and to gather the live data
--- Bug B needs.
+-- Debug command /vtcdmextdef (dumped button.Duration's object type, whether
+-- SetHideCountdownNumbers exists on it, its shown state, and each button's
+-- cached last-Update auraInstanceID/duration outcome) was removed 2026-08-17
+-- once both bugs below were confirmed fixed live - see "Debug Slash Commands".
 ```
 
-#### BUG (STILL OPEN, unconfirmed live): vtCooldown never visibly ticks
+#### BUG (fixed, CONFIRMED live): vtCooldown never visibly ticks
 
 ```lua
 -- Separate from the duration-text bug above: the user reported "our custom
 -- cooldown is not [showing]" - i.e. the vtCooldown swipe overlay this module
--- builds to replace Blizzard's native display never renders anything, not just
--- its text. Confirmed via debugger-agent investigation to be a SEPARATE root
--- cause from the Show()/SetShown() gap above (the pcall'd Update-hook body starts
--- with the low-risk, unconditional `self.Duration:Hide()` before ever touching
--- auraInstanceID, and the un-rate-limited E:Print at the bottom of that pcall
--- would have spammed chat on a persistent throw, which wasn't reported) - they
--- just compound to make both halves wrong at once.
+-- builds to replace Blizzard's native display never rendered anything, not just
+-- its text.
 --
--- LEADING HYPOTHESIS (NOT yet live-confirmed): `iid and not issecretvalue(iid)`
--- (the guard added in 6c394b3) means `dur` stays nil and vtCooldown:Clear() wins
--- whenever buttonInfo.auraInstanceID is secret. External Defensives only ever has
--- anything to show when an ally casts an external cooldown on the player in group
--- content - which is exactly the "instanced content" condition this file's own
--- Secret Value Taint section already names as the trigger. If auraInstanceID is
--- secret in essentially ALL of the contexts this frame is ever actually used (not
--- just "sometimes" - the same "expected occasional, turned out near-universal"
--- pattern already confirmed for Stagger's button.texture and Bloodlust's event
--- spellId elsewhere in this file), Clear() wins on every real Update and the
--- overlay can never visibly tick, regardless of how well the secret-value guard
--- itself is written.
---
--- Instrumented (not yet fixed) to close this without more guessing: the
--- button:Update hook now caches vtLastIidPresent/vtLastIidSecret/vtLastDurOk/
--- vtLastDurPresent on each button every time it runs, and /vtcdmextdef prints
--- them. Run it while an External Defensive is actually active (dungeon/raid) for
--- a real reading - that will show whether auraInstanceID is present-but-secret
--- (confirms the hypothesis above), present-and-plain (points elsewhere, likely a
--- render/z-order issue instead), or simply absent (buttonInfo may not carry this
--- field the way commit c380a63's original assumption expected). Do not attempt a
--- fix before that data comes back - if the hypothesis holds, the fix likely needs
--- a fundamentally different data source (Blizzard's own native text renders
--- correctly, implying THEIR C-side code has access to real duration data even
--- though addon-tainted Lua reading via auraInstanceID does not) rather than a
--- tighter guard on the same approach.
+-- LEADING HYPOTHESIS at the time (auraInstanceID secret in essentially all real
+-- usage, so `dur` stays nil and vtCooldown:Clear() always wins) turned out to be
+-- UNNECESSARY to fix - no code change to the secret-value guard itself was ever
+-- made. The actual gap was in the DIAGNOSTIC, not the fix: the original
+-- /vtcdmextdef probe capped at the first 3 auraFrames with no filter, so on a
+-- frame with more than 3 slots it could easily sample only inactive placeholder
+-- buttons and never reach the one actually showing a real External Defensive -
+-- explaining the earlier iidPresent=nil readings (button:Update() genuinely never
+-- fired on THOSE specific buttons, not because auraInstanceID was secret).
+-- Widening the probe to skip the anchor placeholder and cover up to 8 buttons,
+-- combined with the earlier Show()/SetShown() hook fix for the duration-text bug,
+-- was enough - user-confirmed live (resto druid, Ironbark cast on self): the
+-- custom timer now renders correctly. Not exhaustively tested with multiple
+-- simultaneous external cooldowns yet - worth re-checking if a report ever
+-- surfaces about it breaking under a busier External Defensives frame.
 ```
 
 ### HealerLayout
@@ -2300,10 +2281,13 @@ local myVar = 42                       -- captured too late!
 ```
 
 Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
-/vtcooldown, /vttimeline, /vtwq, /vtcdm2, /vtbuff, /vtcastbar — one-off research
-commands for investigations that are resolved or superseded. Write a fresh debug
-command for a new investigation rather than assuming an old one still applies;
-addons referenced by removed commands may have changed since removal.
+/vtcooldown, /vttimeline, /vtwq, /vtcdm2, /vtbuff, /vtcastbar.
+Removed 2026-08-17: /vtcdmextdef — CDM External Defensives duration-text and
+vtCooldown bugs both confirmed fixed live (see CooldownManagerCenter section).
+All were one-off research commands for investigations that are resolved or
+superseded. Write a fresh debug command for a new investigation rather than
+assuming an old one still applies; addons referenced by removed commands may
+have changed since removal.
 
 ---
 
