@@ -860,6 +860,36 @@ VT:RegisterSubModule({
 				local banner = _G["ObjectiveTrackerTopBannerFrame"]
 				if banner and not banner.vtWQHooked then
 					banner.vtWQHooked = true -- luacheck: ignore 122
+					-- ATTEMPT 4 for the fly-to-tracker animation (2026-08-17): hook SetAlpha
+					-- itself instead of racing it on a timer. Attempt 1's per-frame OnUpdate
+					-- reassertion loses the write race for a brief window once SlideAnim
+					-- starts actively driving alpha (confirmed via live tracer - see the WQ
+					-- Popup ticker bug section). Attempt 3 (Stop()'ing SlideAnim directly)
+					-- fully fixed the visual but broke the add-to-tracker step entirely and
+					-- was reverted - reaching into this frame's animation lifecycle desyncs
+					-- its container-framework bookkeeping.
+					--
+					-- This is meaningfully different from Attempt 3: it NEVER touches
+					-- Play/Stop/Pause or any animation lifecycle state. hooksecurefunc runs
+					-- synchronously right after the ORIGINAL SetAlpha call returns, regardless
+					-- of who called it (us or Blizzard's own animation code) - so instead of
+					-- racing a separate OnUpdate against the animation's per-frame write, we
+					-- correct the value in the same call chain the animation itself used. The
+					-- animation keeps running and completing exactly as Blizzard intends
+					-- (OnFinished and whatever it drives, like adding the quest to the
+					-- tracker, still fire normally) - we only ever neutralize the OBSERVED
+					-- alpha, the same "hook the setter, not the lifecycle" technique already
+					-- established in this file for DetachedDebuffs'/CDM's SetFont/Show hooks.
+					-- Guard against recursion: correcting to exactly 0 means the corrective
+					-- call itself (a=0) never re-triggers the `a > 0` branch below.
+					--
+					-- UNCONFIRMED LIVE. Verify BOTH the flicker is gone AND the tracer still
+					-- prints "new child shown: WorldQuestObjectiveTracker" afterward (that
+					-- line IS the add-to-tracker completion signal - its absence is exactly
+					-- what exposed Attempt 3's regression) before trusting this one either.
+					hooksecurefunc(banner, "SetAlpha", function(self, a)
+						if a and a > 0 and self == wqBannerFrame and IsWQPopupEnabled() and GetTime() <= wqAlphaDeadline then pcall(self.SetAlpha, self, 0) end
+					end)
 					banner:HookScript("OnShow", function(self)
 						-- pcall-wrapped per this file's own established rule: any hook body
 						-- running inside a Blizzard update/container-framework chain should
