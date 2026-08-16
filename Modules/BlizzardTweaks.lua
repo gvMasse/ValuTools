@@ -149,36 +149,41 @@ local function WQStopAlphaDriver()
 end
 
 local function WQStartAlphaDriver()
-	-- FIRST THEORY (WRONG, CONFIRMED via a second live tracer run, 2026-08-17):
-	-- extending this window from 2s to 5s was expected to cover the observed ~1.8s
-	-- delay before Blizzard's animation starts. It did not help - the SAME break
-	-- (alpha rock-solid at 0 through t=1.7, then 0.98 -> 0.76 -> 0.38 starting at
-	-- t=1.8) happened again, at the SAME timestamp, despite the driver's deadline
-	-- being nowhere near expired (5s, not 2s). So this was never a "window too
-	-- short" problem - extending it changed nothing, because the deadline was never
-	-- what stopped the reassertion from winning.
+	-- ATTEMPT (WRONG, extending the window to 5s): live tracer showed the same
+	-- alpha break at the same t=1.8 regardless of a 2s or 5s deadline - the
+	-- deadline was never the actual constraint.
 	--
-	-- CONFIRMED root cause instead: the tracer's added slide= sampling showed
-	-- self.SlideAnim flips from IsPlaying()=false to =true at t=1.1, roughly 0.7s
-	-- before alpha breaks free at t=1.8. Once a native AnimationGroup is actively
-	-- driving a property every rendered frame, a competing Lua OnUpdate SetAlpha
-	-- call is NOT guaranteed to win the write for that frame - the two can fight,
-	-- and evidently the animation's own per-frame write started landing AFTER ours
-	-- at some point during its play (both fire every frame, but native animation
-	-- evaluation and Lua OnUpdate scripts aren't guaranteed to run in a fixed order
-	-- relative to each other every tick). Fighting the OUTPUT of an actively-playing
-	-- animation this way is unreliable; stopping the animation at its SOURCE is not.
+	-- ATTEMPT 2 (REVERTED, CONFIRMED WORSE): the tracer's slide= sampling showed
+	-- self.SlideAnim flips to IsPlaying()=true at t=1.1, ~0.7s before alpha broke
+	-- free at t=1.8, so this driver was changed to Stop() SlideAnim the moment it
+	-- was caught playing. On retest that DID fully suppress the visible animation
+	-- (alpha held at 0 for the entire 8s trace, slide never observed true) - but
+	-- the user then reported the world quest never appeared in the tracker list at
+	-- all. REVERTED: this is exactly the failure mode this file's own WQ Popup
+	-- ticker section already warns about for this specific frame -
+	-- ObjectiveTrackerTopBannerFrame is managed as a "module" inside Blizzard's
+	-- generic objective-tracker container framework, and reaching into its
+	-- lifecycle from OUTSIDE that framework's own control flow desyncs its
+	-- bookkeeping regardless of taint (the established lesson was about
+	-- Hide()/StopBanner(); stopping its own AnimationGroup mid-play is the same
+	-- class of interference, most likely because the actual "add quest to
+	-- tracker" step is wired to this animation's OnFinished callback, which
+	-- Stop() does not reliably fire). A broken tracker is a strictly worse
+	-- outcome than a visible cosmetic animation - back to SetAlpha(0) only.
 	--
-	-- FIX: check SlideAnim's IsPlaying() every tick (not just once at OnShow, where
-	-- it reads false since the animation hasn't started yet) and Stop() it the
-	-- moment it's caught playing - within about one frame of it actually starting,
-	-- long before it reaches whatever phase touches alpha. SetAlpha(0) is kept
-	-- alongside it as a fallback for whatever plays before/without SlideAnim.
+	-- STATUS: unresolved. SetAlpha(0) alone reliably suppresses the popup itself
+	-- and holds through most of the transition, but per the first live tracer, can
+	-- still lose the per-frame write race against the native animation for a
+	-- brief window once it starts playing (previously observed breaking free
+	-- around t=1.8, settling somewhere past t=2.0). That residual flicker is the
+	-- accepted tradeoff for not breaking the actual quest-tracking functionality.
+	-- Do not attempt to touch SlideAnim (or any animation on this frame) again
+	-- without a way to confirm the add-to-tracker step still completes.
 	--
 	-- Deliberately does NOT touch the separate ClearSuperTrack ticker's own
 	-- 2s/4-call deadline (see that ticker's comment) - this driver only ever calls
-	-- already-safe SetAlpha/AnimationGroup:Stop, carrying none of the
-	-- ADDON_ACTION_BLOCKED pin-taint risk that capped the ticker's call count.
+	-- the already-safe SetAlpha, carrying none of the ADDON_ACTION_BLOCKED
+	-- pin-taint risk that capped the ticker's call count.
 	wqAlphaDeadline = GetTime() + 5
 	wqAlphaDriver:SetScript("OnUpdate", function()
 		if not wqBannerFrame or not IsWQPopupEnabled() or GetTime() > wqAlphaDeadline then
@@ -186,11 +191,6 @@ local function WQStartAlphaDriver()
 			return
 		end
 		pcall(wqBannerFrame.SetAlpha, wqBannerFrame, 0)
-		local anim = wqBannerFrame.SlideAnim
-		if anim and anim.IsPlaying then
-			local ok, playing = pcall(anim.IsPlaying, anim)
-			if ok and playing then pcall(anim.Stop, anim) end
-		end
 	end)
 	wqAlphaDriver:Show()
 end
