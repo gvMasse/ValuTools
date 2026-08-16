@@ -291,44 +291,83 @@ local BLOODLUST_DEDUPE = 40
 local bloodlustLastAlert = 0
 local bloodlustZoneGuard = 0
 
+-- Rate-limited error print so a persistent throw can't spam chat every UNIT_AURA -
+-- matches the established pattern elsewhere in this addon (CastColors' TickBody).
+local lastBloodlustErrorPrint = 0
+local function ReportBloodlustError(err)
+	local now = GetTime()
+	if now - lastBloodlustErrorPrint < 10 then return end
+	lastBloodlustErrorPrint = now
+	E:Print("|cffff0000VT SoundAlerts (bloodlust):|r " .. tostring(err))
+end
+
 local function SetupBloodlustAlert()
 	local bf = CreateFrame("Frame")
 	bf:RegisterUnitEvent("UNIT_AURA", "player")
 	bf:RegisterEvent("PLAYER_ENTERING_WORLD")
 	bf:SetScript("OnEvent", function(_, event, _, updateInfo)
-		if event == "PLAYER_ENTERING_WORLD" then
-			-- Zoning re-sends the aura table; ignore edges until it settles so a
-			-- lockout debuff already carried in cannot re-fire the alert.
-			bloodlustZoneGuard = GetTime() + 1.5
-			return
-		end
-
-		local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-		if not db or not db.bloodlust or not db.bloodlust.enable then return end
-
-		-- Only a genuine incremental application means "lust was just cast on me".
-		-- A full update is a resend of auras we already have. updateInfo.isFullUpdate
-		-- is a secret boolean as of 12.1 - `or updateInfo.isFullUpdate` throws, so
-		-- branch via EvalBool instead. Missing EvalBool (or a nil field) is treated
-		-- as "is a full update" so we skip rather than risk a false alert.
-		if not updateInfo then return end
-		local isFull = EvalBool and EvalBool(updateInfo.isFullUpdate, true, false)
-		if isFull ~= false then return end
-		local added = updateInfo.addedAuras
-		if not added then return end
-
-		local now = GetTime()
-		if now < bloodlustZoneGuard then return end
-		if now - bloodlustLastAlert < BLOODLUST_DEDUPE then return end
-
-		for i = 1, #added do
-			local sid = added[i].spellId
-			if sid and not issecretvalue(sid) and SATED_DEBUFFS[sid] then
-				bloodlustLastAlert = now
-				PlayAlert("bloodlust")
+		-- pcall-wrapped per this addon's own established rule for event handlers that
+		-- touch secret/aura data (matches PartyCooldowns' and BuffReminders' own
+		-- UNIT_AURA handlers) - an uncaught throw here doesn't just silently fail, it
+		-- was confirmed elsewhere in this codebase to cascade taint into unrelated
+		-- Blizzard code for the rest of that tick.
+		local ok, err = pcall(function()
+			if event == "PLAYER_ENTERING_WORLD" then
+				-- Zoning re-sends the aura table; ignore edges until it settles so a
+				-- lockout debuff already carried in cannot re-fire the alert.
+				bloodlustZoneGuard = GetTime() + 1.5
 				return
 			end
-		end
+
+			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+			if not db or not db.bloodlust or not db.bloodlust.enable then return end
+
+			if not updateInfo then return end
+			-- The whole updateInfo TABLE (not just individual fields inside it) can
+			-- itself arrive secret in instanced content, not only its .isFullUpdate
+			-- field - confirmed as an established guard in three independent, mature
+			-- implementations of this exact feature (EllesmereUI's Bloodlust tracker
+			-- and two of its Cooldown Manager modules all guard the outer payload
+			-- table before touching anything on it). Check this first.
+			if issecretvalue and issecretvalue(updateInfo) then return end
+
+			-- Only a genuine incremental application means "lust was just cast on me".
+			-- A full update is a resend of auras we already have. updateInfo.isFullUpdate
+			-- is a secret boolean as of 12.1 - `or updateInfo.isFullUpdate` throws, so
+			-- branch via EvalBool instead. Missing EvalBool (or a nil field) is treated
+			-- as "is a full update" so we skip rather than risk a false alert.
+			local isFull = EvalBool and EvalBool(updateInfo.isFullUpdate, true, false)
+			if isFull ~= false then return end
+			if not updateInfo.addedAuras then return end
+
+			local now = GetTime()
+			if now < bloodlustZoneGuard then return end
+			if now - bloodlustLastAlert < BLOODLUST_DEDUPE then return end
+
+			-- BUG (fixed): used to read spellId back off each added aura entry
+			-- (added[i].spellId) and match it against SATED_DEBUFFS - guarded with
+			-- issecretvalue(sid), but if that field is secret MORE OFTEN than assumed
+			-- (the same class of "expected plain, turned out mostly secret" bug already
+			-- confirmed elsewhere in this addon - see CooldownManagerCenter's External
+			-- Defensives bug and the removed Stagger filter), the guard would silently
+			-- skip the match nearly every time, matching a reported "half working"
+			-- symptom. FIX: use the event only as a trigger ("something was added") and
+			-- query by our OWN known Sated-class IDs instead via
+			-- C_UnitAuras.GetPlayerAuraBySpellID (the exact technique this addon's own
+			-- CLAUDE.md already establishes as safe and mid-fight-reliable for these
+			-- specific spell IDs) - never read the possibly-secret spellId back off the
+			-- aura at all. All three EllesmereUI reference implementations of this exact
+			-- feature do it this way, not by reading the event payload's own spellId.
+			for spellID in pairs(SATED_DEBUFFS) do
+				local queryOk, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
+				if queryOk and aura then
+					bloodlustLastAlert = now
+					PlayAlert("bloodlust")
+					return
+				end
+			end
+		end)
+		if not ok then ReportBloodlustError(err) end
 	end)
 end
 
