@@ -149,36 +149,16 @@ local function WQStopAlphaDriver()
 end
 
 local function WQStartAlphaDriver()
-	-- ATTEMPT (WRONG, extending the window to 5s): live tracer showed the same
-	-- alpha break at the same t=1.8 regardless of a 2s or 5s deadline - the
-	-- deadline was never the actual constraint.
-	--
-	-- ATTEMPT 2 (REVERTED, CONFIRMED WORSE): the tracer's slide= sampling showed
-	-- self.SlideAnim flips to IsPlaying()=true at t=1.1, ~0.7s before alpha broke
-	-- free at t=1.8, so this driver was changed to Stop() SlideAnim the moment it
-	-- was caught playing. On retest that DID fully suppress the visible animation
-	-- (alpha held at 0 for the entire 8s trace, slide never observed true) - but
-	-- the user then reported the world quest never appeared in the tracker list at
-	-- all. REVERTED: this is exactly the failure mode this file's own WQ Popup
-	-- ticker section already warns about for this specific frame -
-	-- ObjectiveTrackerTopBannerFrame is managed as a "module" inside Blizzard's
-	-- generic objective-tracker container framework, and reaching into its
-	-- lifecycle from OUTSIDE that framework's own control flow desyncs its
-	-- bookkeeping regardless of taint (the established lesson was about
-	-- Hide()/StopBanner(); stopping its own AnimationGroup mid-play is the same
-	-- class of interference, most likely because the actual "add quest to
-	-- tracker" step is wired to this animation's OnFinished callback, which
-	-- Stop() does not reliably fire). A broken tracker is a strictly worse
-	-- outcome than a visible cosmetic animation - back to SetAlpha(0) only.
-	--
-	-- STATUS: unresolved. SetAlpha(0) alone reliably suppresses the popup itself
-	-- and holds through most of the transition, but per the first live tracer, can
-	-- still lose the per-frame write race against the native animation for a
-	-- brief window once it starts playing (previously observed breaking free
-	-- around t=1.8, settling somewhere past t=2.0). That residual flicker is the
-	-- accepted tradeoff for not breaking the actual quest-tracking functionality.
-	-- Do not attempt to touch SlideAnim (or any animation on this frame) again
-	-- without a way to confirm the add-to-tracker step still completes.
+	-- STATUS (see CLAUDE.md's WQ Popup section for the full history of what was
+	-- tried and reverted): SetAlpha(0) reassertion is as far as this can safely go.
+	-- It reliably suppresses the popup itself and holds through most of the
+	-- transition, but can still lose the per-frame write race against the native
+	-- SlideAnim animation for a brief window once it starts playing (a residual
+	-- flicker, accepted as an open issue). The two escalations tried beyond this -
+	-- Stop()'ing the animation directly, and hooking SetAlpha itself - either broke
+	-- the actual add-to-tracker step or never intercepted the animation's writes at
+	-- all. Do not touch SlideAnim, or this frame's animation/lifecycle in general,
+	-- again without a way to confirm the tracker still works afterward.
 	--
 	-- Deliberately does NOT touch the separate ClearSuperTrack ticker's own
 	-- 2s/4-call deadline (see that ticker's comment) - this driver only ever calls
@@ -246,98 +226,6 @@ local function WQStartTicker()
 		-- repeated instead of a different, unsafe one).
 		if wqBannerFrame then pcall(wqBannerFrame.SetAlpha, wqBannerFrame, 0) end
 	end)
-end
-
--- TEMPORARY LIVE TRACER (2026-08-16) - the per-frame alpha reassertion above did
--- NOT resolve the "banner flies to tracker" animation per user retest, which
--- weakens the "continuous native alpha drive" hypothesis and strengthens the
--- alternative a prior debugger-agent investigation flagged as lower-confidence: a
--- SEPARATE frame/effect Blizzard creates for the transition, untouched by anything
--- that only ever targets ObjectiveTrackerTopBannerFrame's own alpha. Modeled
--- directly on that investigation's own proposed tracer design. Remove once
--- root-caused.
-local function SafeNum(ok, v)
-	if not ok or v == nil then return "?" end
-	if issecretvalue and issecretvalue(v) then return "<secret>" end
-	return tostring(v)
-end
-
-local function WQTraceAnimation(self)
-	print("|cff00ccffVT WQTrace:|r OnShow fired, starting trace")
-
-	-- 1. Animation-object probe: which named AnimationGroup children exist and are playing.
-	for _, key in ipairs({
-		"AddAnim",
-		"Anim",
-		"Animation",
-		"FlyAnim",
-		"FlyInAnimation",
-		"SlideAnim",
-		"MoveAnim",
-		"InAnimation",
-		"OutAnimation",
-		"GlowAnim",
-	}) do
-		local ag = self[key]
-		if ag and ag.IsPlaying then
-			local ok, playing = pcall(ag.IsPlaying, ag)
-			print("|cff00ccffVT WQTrace:|r banner." .. key .. " exists, playing=" .. SafeNum(ok, playing))
-		end
-	end
-
-	-- 2. Continuous alpha/position sampler - 0.1s steps for 8s.
-	-- CONFIRMED via the first trace run: alpha held rock-solid at 0 through t=1.7,
-	-- then jumped to ~0.98 and fell (0.98 -> 0.80 -> 0.44) starting exactly at
-	-- t=1.8 - right as the (then-2s) suppression window expired. The alpha driver's
-	-- own window was extended to 5s on the strength of that finding (see
-	-- WQStartAlphaDriver); this sampler window is extended past that to 8s so the
-	-- next run can confirm whether 5s now fully covers the animation, or whether it
-	-- still has a tail past that.
-	local slideAnim = self.SlideAnim
-	local samples = 0
-	local sampleTicker
-	sampleTicker = C_Timer.NewTicker(0.1, function()
-		samples = samples + 1
-		if samples > 80 or not self:IsShown() then
-			if sampleTicker then sampleTicker:Cancel() end
-			return
-		end
-		local okA, alpha = pcall(self.GetAlpha, self)
-		local okC, cx, cy = pcall(self.GetCenter, self)
-		local cStr
-		if okC and cx ~= nil and cy ~= nil and not (issecretvalue and (issecretvalue(cx) or issecretvalue(cy))) then
-			cStr = string.format("%.0f,%.0f", cx, cy)
-		else
-			cStr = "?"
-		end
-		local slideStr = ""
-		if slideAnim and slideAnim.IsPlaying then
-			local okS, playing = pcall(slideAnim.IsPlaying, slideAnim)
-			slideStr = " slide=" .. SafeNum(okS, playing)
-		end
-		print(string.format("|cff00ccffVT WQTrace:|r t=%.1f alpha=%s center=%s%s", samples * 0.1, SafeNum(okA, alpha), cStr, slideStr))
-	end)
-
-	-- 3. Separate-frame check: snapshot ObjectiveTrackerFrame's children now, diff ~3s later.
-	local tracker = _G.ObjectiveTrackerFrame
-	if tracker then
-		local before = {}
-		for _, child in ipairs({ tracker:GetChildren() }) do
-			local okShown, shown = pcall(child.IsShown, child)
-			before[child] = okShown and shown
-		end
-		C_Timer.After(3, function()
-			for _, child in ipairs({ tracker:GetChildren() }) do
-				if child ~= self and not before[child] then
-					local okShown, shown = pcall(child.IsShown, child)
-					if okShown and shown then
-						local okName, name = pcall(child.GetName, child)
-						print("|cff00ccffVT WQTrace:|r new child shown: " .. tostring((okName and name) or child))
-					end
-				end
-			end
-		end)
-	end
 end
 
 -- NOTE: SuppressWQBanner (hooksecurefunc on "Show"/"PlayBanner"/HookScript "OnShow") was
@@ -860,36 +748,27 @@ VT:RegisterSubModule({
 				local banner = _G["ObjectiveTrackerTopBannerFrame"]
 				if banner and not banner.vtWQHooked then
 					banner.vtWQHooked = true -- luacheck: ignore 122
-					-- ATTEMPT 4 for the fly-to-tracker animation (2026-08-17): hook SetAlpha
-					-- itself instead of racing it on a timer. Attempt 1's per-frame OnUpdate
-					-- reassertion loses the write race for a brief window once SlideAnim
-					-- starts actively driving alpha (confirmed via live tracer - see the WQ
-					-- Popup ticker bug section). Attempt 3 (Stop()'ing SlideAnim directly)
-					-- fully fixed the visual but broke the add-to-tracker step entirely and
-					-- was reverted - reaching into this frame's animation lifecycle desyncs
-					-- its container-framework bookkeeping.
+					-- ATTEMPT 4 (REMOVED, CONFIRMED INEFFECTIVE, 2026-08-17): hooked SetAlpha
+					-- itself, on the theory that hooksecurefunc runs synchronously right after
+					-- the ORIGINAL call regardless of caller, so it would catch the native
+					-- animation's own writes without ever touching Play/Stop/lifecycle. Retest
+					-- showed the identical alpha curve (0.97 -> 0.76 -> 0.38 at t=1.8-2.0) as
+					-- every run WITHOUT the hook - conclusive evidence hooksecurefunc never
+					-- intercepted the animation's writes at all. Blizzard's native animation
+					-- engine almost certainly sets alpha through a C-side path that doesn't
+					-- route through the addon-visible SetAlpha Lua method, so there was
+					-- nothing there to hook. Confirmed NOT a regression this time (user: quest
+					-- still showed in the tracker correctly, just the animation stayed
+					-- visible) - removed as dead code rather than left as inert cruft.
 					--
-					-- This is meaningfully different from Attempt 3: it NEVER touches
-					-- Play/Stop/Pause or any animation lifecycle state. hooksecurefunc runs
-					-- synchronously right after the ORIGINAL SetAlpha call returns, regardless
-					-- of who called it (us or Blizzard's own animation code) - so instead of
-					-- racing a separate OnUpdate against the animation's per-frame write, we
-					-- correct the value in the same call chain the animation itself used. The
-					-- animation keeps running and completing exactly as Blizzard intends
-					-- (OnFinished and whatever it drives, like adding the quest to the
-					-- tracker, still fire normally) - we only ever neutralize the OBSERVED
-					-- alpha, the same "hook the setter, not the lifecycle" technique already
-					-- established in this file for DetachedDebuffs'/CDM's SetFont/Show hooks.
-					-- Guard against recursion: correcting to exactly 0 means the corrective
-					-- call itself (a=0) never re-triggers the `a > 0` branch below.
-					--
-					-- UNCONFIRMED LIVE. Verify BOTH the flicker is gone AND the tracer still
-					-- prints "new child shown: WorldQuestObjectiveTracker" afterward (that
-					-- line IS the add-to-tracker completion signal - its absence is exactly
-					-- what exposed Attempt 3's regression) before trusting this one either.
-					hooksecurefunc(banner, "SetAlpha", function(self, a)
-						if a and a > 0 and self == wqBannerFrame and IsWQPopupEnabled() and GetTime() <= wqAlphaDeadline then pcall(self.SetAlpha, self, 0) end
-					end)
+					-- Both non-invasive approaches (racing alpha via OnUpdate, hooking SetAlpha
+					-- directly) are now exhausted. The one approach that DID work visually
+					-- (Stop()'ing SlideAnim, Attempt 3) broke the add-to-tracker step. No
+					-- further attempt should touch this frame's animation, position, or
+					-- lifecycle without a way to verify the tracker still works afterward -
+					-- see the WQStartAlphaDriver comment for the full history. Current state:
+					-- SetAlpha(0) reassertion only, popup itself suppressed, a brief ~0.2-0.4s
+					-- flicker during the transition accepted as an open, low-priority issue.
 					banner:HookScript("OnShow", function(self)
 						-- pcall-wrapped per this file's own established rule: any hook body
 						-- running inside a Blizzard update/container-framework chain should
@@ -916,7 +795,6 @@ VT:RegisterSubModule({
 							-- OnShow is safe and just resets both windows to when the animation
 							-- actually begins.
 							WQStartTicker()
-							if IsWQPopupEnabled() then WQTraceAnimation(self) end
 						end)
 						if not ok then E:Print("|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
 					end)
