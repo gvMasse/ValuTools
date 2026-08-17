@@ -1466,6 +1466,18 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 -- OnFinished callback, which Stop() does not reliably fire). A broken tracker is
 -- a strictly worse outcome than a visible cosmetic animation.
 --
+-- ATTEMPT 4 (REMOVED, CONFIRMED INEFFECTIVE - not a regression): hooked SetAlpha
+-- itself via hooksecurefunc, on the theory that it runs synchronously right after
+-- the ORIGINAL call regardless of caller, so it would catch the native animation's
+-- writes without ever touching Play/Stop/lifecycle - meaningfully safer in kind
+-- than Attempt 3. Retest showed the IDENTICAL alpha curve (0.97 -> 0.76 -> 0.38 at
+-- t=1.8-2.0) as every run WITHOUT the hook - conclusive evidence hooksecurefunc
+-- never intercepted the animation's writes at all. Blizzard's native animation
+-- engine almost certainly sets alpha through a C-side path that doesn't route
+-- through the addon-visible SetAlpha Lua method, so there was nothing there to
+-- hook. Confirmed NOT a regression this time (user: quest still showed in the
+-- tracker correctly, just the animation stayed visible) - removed as dead code.
+--
 -- Prior art checked for a suppression technique specific to this animation:
 -- Plumber's ObjectiveTrackerModule.lua (marked unused) confirms Blizzard's tracker
 -- framework has a real AddAnim AnimationGroup mechanism for "module added" events,
@@ -1478,11 +1490,15 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 -- popup itself and holds through most of the transition, but can still lose the
 -- per-frame write race against the native animation for a brief window once it
 -- starts playing (observed breaking free around t=1.8, settling somewhere past
--- t=2.0). That residual flicker is the accepted tradeoff for not breaking the
--- actual quest-tracking functionality. Do NOT attempt to touch SlideAnim (or any
--- animation on this frame) again without a way to confirm the add-to-tracker step
--- still completes afterward - the previous attempt looked fully fixed by every
--- signal we could observe (alpha, position, chat) and still broke a real feature.
+-- t=2.0). That residual flicker is the accepted tradeoff. Both non-invasive
+-- techniques (racing alpha via OnUpdate, hooking SetAlpha directly) are now
+-- exhausted and confirmed ineffective; the one technique that DID work visually
+-- (Stop()'ing the animation) broke the tracker. Do NOT attempt to touch SlideAnim,
+-- or this frame's animation/position/lifecycle in general, again without a way to
+-- confirm the add-to-tracker step still completes afterward - Attempt 3 looked
+-- fully fixed by every signal observable (alpha, position, chat) and still broke a
+-- real feature. The temporary live tracer (WQTraceAnimation) was removed once this
+-- investigation reached a conclusive answer; write a fresh one if this is revisited.
 ```
 
 ### AddonTweaks
