@@ -1628,6 +1628,79 @@ in player-frame Debuffs filtering — patched from the outside, without editing 
 -- against VT:GetFont()'s own return values before re-applying.
 ```
 
+#### BUG (fixed, unconfirmed live): TopCenterWidget (encounter mechanic text) inconsistent font
+
+```lua
+-- User report, live in a dungeon (Den of Nalorak): the top-center encounter/
+-- mechanic text display - what ElvUI itself labels "TopCenterWidget" (its own
+-- locale string, WidgetsUI.lua:153, for Blizzard's UIWidgetTopCenterContainerFrame)
+-- - sometimes shows the configured Expressway/Outline/16px font, sometimes a
+-- completely different, oversized one. Different frame from LossOfControl above,
+-- same general bug class.
+--
+-- ROOT CAUSE (root-caused via a dedicated debugger agent, corroborated by an
+-- INDEPENDENT third party - not just internal analogy): WindTools' own
+-- UIWidget.lua reskins each widget's Text FontString via a ONE-TIME
+-- `widget.__windSkin` guard (ReskinUIWidgetContainer), never reset after. That
+-- assumption is defeated by Blizzard's own frame pooling for this exact
+-- template: EllesmereUI's EllesmereUIQuestTracker_Skin.lua independently
+-- documents (from investigating an unrelated bug of its own) that
+-- UIWidgetTemplateTextWithState's underlying frames are POOLED and REUSED
+-- across different logical widget instances - a reused frame carries
+-- __windSkin=true from its PRIOR life, so a brand-new widget assigned to it is
+-- silently skipped and keeps whatever font state it happened to have.
+-- Plausibly compounded by a second mechanism (not independently confirmed, no
+-- local Blizzard source to grep): by analogy to DetachedDebuffs' duration text
+-- and LossOfControlFrame above, Blizzard's own TextWithState Setup() may
+-- re-apply its own font on every state refresh too.
+--
+-- Confirmed ELEVATED RISK specific to this widget (checked before assuming the
+-- LossOfControl fix technique transfers safely): Blizzard_UIWidgetTemplateText-
+-- WithState.lua:35 already threw "arithmetic on a secret number value" for BOTH
+-- WindTools and ElvUI earlier this same session (see the "NOT a VT bug"
+-- WindTools/ElvUI taint entries above) - so this widget's SetFont size argument
+-- may arrive secret. The LossOfControl fix's guard compares Blizzard's returned
+-- font/size against our own values in plain Lua - comparing a secret number
+-- throws, and an uncaught throw inside a hooksecurefunc running inside
+-- Blizzard's widget-update chain risks the exact taint-cascade class this
+-- codebase has hit repeatedly (see the top-level Secret Value Taint section).
+--
+-- FIX: same "hook SetFont on the FontString" technique, but with a DELIBERATELY
+-- DIFFERENT, non-comparing guard - never read or compare the incoming
+-- font/size/flags at all, just unconditionally re-apply ours every time SetFont
+-- fires on it, guarded only by a plain reentrancy flag (matching CastColors'
+-- _vtApplying pattern):
+local function ForceWidgetTextFont(text)
+    if not text or not text.SetFont then return end
+    if text.IsForbidden and text:IsForbidden() then return end
+    if not text._vtWidgetFontHooked then
+        text._vtWidgetFontHooked = true
+        hooksecurefunc(text, "SetFont", function(self)
+            if self._vtApplyingWidgetFont then return end
+            if self.IsForbidden and self:IsForbidden() then return end
+            self._vtApplyingWidgetFont = true
+            pcall(VT.ApplyFontStyle, VT, self, 16)
+            self._vtApplyingWidgetFont = nil
+        end)
+    end
+    VT:ApplyFontStyle(text, 16)
+end
+-- Hooked into container:ProcessWidget (both WindTools' own hook point and ours),
+-- re-scanning container.widgetFrames on every call - this makes the fix robust
+-- to EITHER hypothesized root cause (pool-reuse skip or a per-refresh font
+-- stomp) without needing to know which one is actually happening, since it
+-- doesn't depend on the mechanism, only on "SetFont eventually gets called on
+-- this text, whenever and however."
+--
+-- Scoped to UIWidgetTopCenterContainerFrame only, not BelowMinimap - the user
+-- only reported TopCenterWidget, and this file already has a hard-learned,
+-- specific caution about BelowMinimap ("hiding it directly tainted Blizzard's
+-- UIWidget layout system, 600+ LayoutFrame.lua errors") - no reason to widen
+-- the blast radius to an untested frame.
+--
+-- UNCONFIRMED LIVE as of this writing.
+```
+
 #### ElvUI's player Debuffs Allowlist/Blocklist doesn't apply on Retail (worked around)
 
 ```lua
