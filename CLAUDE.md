@@ -377,6 +377,41 @@ end)
 -- (dungeon/raid pull, real external defensive cast under fire) - a self-cast test
 -- outside a real encounter is not sufficient evidence either way for this bug,
 -- per the lesson just learned.
+--
+-- Static investigation (dedicated debugger agent, 2026-08-17) found two useful
+-- leads by cross-referencing EllesmereUI, though neither is live-confirmed yet:
+--
+-- 1. C_Secrets.ShouldAurasBeSecret() - a global, NO-ARGUMENT restriction probe,
+--    distinct from the per-spell C_Secrets.ShouldSpellAuraBeSecret(id) already
+--    documented elsewhere in this file. Not previously used anywhere in this
+--    addon (confirmed via grep - zero references outside this file's own prose).
+--    Found via EllesmereUI's EllesmereUI_AuraKit.lua AK.AurasRestricted()
+--    (~line 1268), which checks it FIRST before ever attempting a live aura read.
+--    EllesmereUI's own comment on an IDENTICAL "player"-unit GetAuraDuration call
+--    (EllesmereUIQoL_Bloodlust.lua ~line 377) warns the failure isn't purely a
+--    function of issecretvalue(iid) - GetAuraDuration can fail more broadly
+--    during combat/instance aura restrictions even with a clean-looking ID. Now
+--    cached every Update as vtLastAurasRestricted, alongside the actual pcall
+--    error string (vtLastDurErr, not just a pass/fail bit) - both printed by the
+--    re-added /vtcdmextdef.
+--
+-- 2. Possible alternative fix direction, NOT yet validated: rather than keep
+--    trying to derive duration data ourselves (which may be structurally
+--    restricted in combat regardless of guard quality), RESTYLE Blizzard's own
+--    display instead - the same "hook the setter, keep the native data source"
+--    pattern already proven for DetachedDebuffs' duration-text font. This is only
+--    worth pursuing IF live data confirms (a) button.Duration's text is actually
+--    live-ticking through combat (not just correct at one glance - unconfirmed),
+--    and (b) whether a native Cooldown-type widget exists on these buttons
+--    besides VT's own from-scratch vtCooldown (no evidence either way from static
+--    reading - neither EllesmereUI nor Plumber references this frame's button
+--    structure at all, since EllesmereUI's own "External Defensive" code is for
+--    its own unrelated replacement aura-bar widget, not Blizzard's native
+--    ExternalDefensivesFrame). /vtcdmextdef now does a live children/regions scan
+--    plus a two-sample GetText() check specifically to answer both questions.
+--
+-- Do not implement either direction without that live data first - this bug has
+-- already been declared fixed prematurely once.
 ```
 
 ### HealerLayout
@@ -2301,16 +2336,18 @@ local myVar = 42                       -- captured too late!
 /vtloot       — open loot history (VT.OpenLootHistory) — real feature, not just debug
 /vtlogger     — AutoLogger debug + force StartLogging() — real feature, not just debug
 /vtdebuffs    — DetachedDebuffs container/button field dump (post-12.1 AuraContainer)
+/vtcdmextdef  — CDM External Defensives probe (REOPENED 2026-08-17 - see
+                CooldownManagerCenter's "vtCooldown text missing IN COMBAT" bug;
+                dumps per-button inCombat/iid-secrecy/duration state and the full
+                buttonInfo field set). Remove again once that bug is re-confirmed
+                fixed with real in-combat data, not before.
 ```
 
 Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
-/vtcooldown, /vttimeline, /vtwq, /vtcdm2, /vtbuff, /vtcastbar.
-Removed 2026-08-17: /vtcdmextdef — CDM External Defensives duration-text and
-vtCooldown bugs both confirmed fixed live (see CooldownManagerCenter section).
-All were one-off research commands for investigations that are resolved or
-superseded. Write a fresh debug command for a new investigation rather than
-assuming an old one still applies; addons referenced by removed commands may
-have changed since removal.
+/vtcooldown, /vttimeline, /vtwq, /vtcdm2, /vtbuff, /vtcastbar — one-off research
+commands for investigations that are resolved or superseded. Write a fresh debug
+command for a new investigation rather than assuming an old one still applies;
+addons referenced by removed commands may have changed since removal.
 
 ---
 
