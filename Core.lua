@@ -67,6 +67,78 @@ SlashCmdList["VTLOOT"] = function()
 	if VT.OpenLootHistory then VT.OpenLootHistory() end
 end
 
+-- REOPENED (2026-08-17): re-added after the "vtCooldown fixed" claim was
+-- retracted - a follow-up report says the custom External Defensives timer
+-- specifically doesn't show while in combat. Run this WHILE an External
+-- Defensive is actually active AND you are in combat for a real reading -
+-- inCombat=false readings don't confirm or refute the combat-only hypothesis.
+-- Also checks for a native Cooldown-type widget on the button (in case
+-- restyling Blizzard's own display turns out safer than rebuilding it) and
+-- whether button.Duration's text is actually live-ticking, per a debugger-agent
+-- investigation that cross-referenced EllesmereUI's own combat-aura-restriction
+-- handling (C_Secrets.ShouldAurasBeSecret - not previously used in this addon).
+local function VTDumpActiveButtonExtras(count, button)
+	local d = button.Duration
+	if not (d and d.GetText) then return end
+	local ok1, text1 = pcall(d.GetText, d)
+	local safe1 = (ok1 and text1 and not (issecretvalue and issecretvalue(text1))) and text1 or "?"
+	print(string.format("  [button %d] Duration text now=%s (sampling again in 2s)", count, tostring(safe1)))
+	C_Timer.After(2, function()
+		local ok2, text2 = pcall(d.GetText, d)
+		local safe2 = (ok2 and text2 and not (issecretvalue and issecretvalue(text2))) and text2 or "?"
+		print(string.format("  [button %d] Duration text +2s=%s (ticking=%s)", count, tostring(safe2), tostring(safe1 ~= safe2)))
+	end)
+
+	for _, regionSet in ipairs({ { button:GetChildren() }, { button:GetRegions() } }) do
+		for _, obj in ipairs(regionSet) do
+			local okType, objType = pcall(obj.GetObjectType, obj)
+			if okType and objType == "Cooldown" and obj ~= button.vtCooldown then
+				local okName, name = pcall(obj.GetName, obj)
+				print(string.format("  [button %d] found native Cooldown widget: %s", count, tostring((okName and name) or obj)))
+			end
+		end
+	end
+end
+
+SLASH_VTCDMEXTDEF1 = "/vtcdmextdef" -- luacheck: ignore 111
+SlashCmdList["VTCDMEXTDEF"] = function()
+	print("=== VT CDM External Defensives probe ===")
+	local extDef = _G.ExternalDefensivesFrame
+	if not extDef then
+		print("  ExternalDefensivesFrame: nil")
+		return
+	end
+	local auraFrames = extDef.auraFrames
+	if not auraFrames then
+		print("  auraFrames: nil")
+		return
+	end
+	local count = 0
+	local extrasDone = 0
+	for _, button in ipairs(auraFrames) do
+		if not button.isAuraAnchor and count < 8 then
+			count = count + 1
+			print(
+				string.format(
+					"  [button %d] inCombat=%s aurasRestricted=%s iidPresent=%s iidSecret=%s durPresent=%s durErr=%s",
+					count,
+					tostring(button.vtLastInCombat),
+					tostring(button.vtLastAurasRestricted),
+					tostring(button.vtLastIidPresent),
+					tostring(button.vtLastIidSecret),
+					tostring(button.vtLastDurPresent),
+					tostring(button.vtLastDurErr)
+				)
+			)
+			print(string.format("  [button %d] buttonInfo: %s", count, tostring(button.vtLastButtonInfoDump)))
+			if button.vtLastIidPresent and extrasDone < 2 then
+				extrasDone = extrasDone + 1
+				VTDumpActiveButtonExtras(count, button)
+			end
+		end
+	end
+end
+
 SLASH_VTDEBUFFS1 = "/vtdebuffs" -- luacheck: ignore 111
 SlashCmdList["VTDEBUFFS"] = function()
 	print("=== VT DetachedDebuffs Container Research ===")

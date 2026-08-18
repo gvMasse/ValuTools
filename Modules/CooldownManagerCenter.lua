@@ -559,10 +559,59 @@ local function SkinExternalDef()
 						if self.Duration then self.Duration:Hide() end
 						if self.vtCooldown then
 							local iid = buttonInfo and buttonInfo.auraInstanceID
+							local iidSecret = iid ~= nil and issecretvalue(iid)
 							local dur
-							if iid and not issecretvalue(iid) and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+							local durErr
+							if iid and not iidSecret and C_UnitAuras and C_UnitAuras.GetAuraDuration then
 								local durOk, d = pcall(C_UnitAuras.GetAuraDuration, "player", iid)
-								if durOk then dur = d end
+								if durOk then
+									dur = d
+								else
+									durErr = d
+								end
+							end
+							-- REOPENED (2026-08-17): the earlier "confirmed fixed" claim for this
+							-- overlay was retracted - a follow-up report says the text specifically
+							-- doesn't show WHILE IN COMBAT, matching this codebase's own repeated
+							-- combat-vs-out-of-combat secret-value pattern (see this file's own bug
+							-- history above). Cached for /vtcdmextdef (Core.lua) so the next
+							-- in-combat test can confirm whether iid is secret specifically in
+							-- combat, and dump buttonInfo's own field set in case it carries a
+							-- plain fallback (e.g. spellID) this code isn't using yet.
+							--
+							-- Also cache C_Secrets.ShouldAurasBeSecret() (a global, no-argument
+							-- restriction probe found via cross-referencing EllesmereUI's own
+							-- AK.AurasRestricted() - not previously used anywhere in this addon).
+							-- EllesmereUI's own comment on an identical "player" GetAuraDuration
+							-- call warns the failure isn't purely a function of issecretvalue(iid)
+							-- - GetAuraDuration can fail more broadly during combat/instance aura
+							-- restrictions even with a clean-looking ID - so capture the actual
+							-- pcall error string on failure too, not just a pass/fail bit.
+							local restrictedOk, restricted = pcall(
+								function() return C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() end
+							)
+							self.vtLastAurasRestricted = restrictedOk and restricted
+							self.vtLastInCombat = UnitAffectingCombat("player")
+							self.vtLastIidPresent = iid ~= nil
+							self.vtLastIidSecret = iidSecret
+							self.vtLastDurPresent = dur ~= nil
+							self.vtLastDurErr = durErr
+							if buttonInfo then
+								local parts = {}
+								for k, v in pairs(buttonInfo) do
+									local secretOk, isSecret = pcall(issecretvalue, v)
+									local valStr
+									if secretOk and isSecret then
+										valStr = "<secret>"
+									else
+										local strOk, s = pcall(tostring, v)
+										valStr = strOk and s or "<unprintable>"
+									end
+									parts[#parts + 1] = tostring(k) .. "=" .. valStr
+								end
+								self.vtLastButtonInfoDump = table.concat(parts, ",")
+							else
+								self.vtLastButtonInfoDump = "buttonInfo=nil"
 							end
 							if dur then
 								self.vtCooldown:SetCooldownFromDurationObject(dur)
