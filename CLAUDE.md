@@ -347,7 +347,7 @@ end)
 -- once both bugs below were confirmed fixed live - see "Debug Slash Commands".
 ```
 
-#### BUG (fixed, CONFIRMED live): vtCooldown never visibly ticks
+#### BUG (STILL OPEN - premature "fixed" claim retracted): vtCooldown text missing specifically IN COMBAT
 
 ```lua
 -- Separate from the duration-text bug above: the user reported "our custom
@@ -356,20 +356,27 @@ end)
 -- its text.
 --
 -- LEADING HYPOTHESIS at the time (auraInstanceID secret in essentially all real
--- usage, so `dur` stays nil and vtCooldown:Clear() always wins) turned out to be
--- UNNECESSARY to fix - no code change to the secret-value guard itself was ever
--- made. The actual gap was in the DIAGNOSTIC, not the fix: the original
--- /vtcdmextdef probe capped at the first 3 auraFrames with no filter, so on a
--- frame with more than 3 slots it could easily sample only inactive placeholder
--- buttons and never reach the one actually showing a real External Defensive -
--- explaining the earlier iidPresent=nil readings (button:Update() genuinely never
--- fired on THOSE specific buttons, not because auraInstanceID was secret).
--- Widening the probe to skip the anchor placeholder and cover up to 8 buttons,
--- combined with the earlier Show()/SetShown() hook fix for the duration-text bug,
--- was enough - user-confirmed live (resto druid, Ironbark cast on self): the
--- custom timer now renders correctly. Not exhaustively tested with multiple
--- simultaneous external cooldowns yet - worth re-checking if a report ever
--- surfaces about it breaking under a busier External Defensives frame.
+-- usage, so `dur` stays nil and vtCooldown:Clear() always wins) was believed
+-- unnecessary to fix after widening the /vtcdmextdef probe (which had been
+-- capping at 3 buttons and missing the active one) - user-confirmed live (resto
+-- druid, Ironbark cast on self): the custom timer rendered correctly. That
+-- "confirmed" claim was PREMATURE and has been retracted: the test was Ironbark
+-- cast on SELF, not necessarily during real combat, and a follow-up report says
+-- the text specifically does not show WHILE IN COMBAT - i.e. exactly the
+-- combat-vs-out-of-combat secret-value split this codebase has already hit
+-- repeatedly elsewhere (BuffReminders' COMBAT_SAFE_SPELLS whitelist, C_UnitAuras
+-- returning nil for non-whitelisted spell IDs during encounters per this file's
+-- own "C_UnitAuras in Combat" section). The original hypothesis - auraInstanceID
+-- becomes secret and `dur` stays nil, so vtCooldown:Clear() wins - is very
+-- plausibly correct after all, just for a narrower condition (in combat
+-- specifically) than first assumed, and the earlier out-of-combat-ish test
+-- happened not to exercise it.
+--
+-- NOT YET RE-INVESTIGATED with the correct condition isolated. Do not re-declare
+-- this fixed again without live data gathered specifically WHILE IN COMBAT
+-- (dungeon/raid pull, real external defensive cast under fire) - a self-cast test
+-- outside a real encounter is not sufficient evidence either way for this bug,
+-- per the lesson just learned.
 ```
 
 ### HealerLayout
