@@ -150,6 +150,7 @@ read_globals = {
 
     -- Unit auras / private auras
     "C_UnitAuras",
+    "C_Secrets",
 
     -- Timers
     "C_Timer",
