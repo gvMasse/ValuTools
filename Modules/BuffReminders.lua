@@ -1471,12 +1471,22 @@ end
 
 ----------------------------------------------------------------
 -- Layout
+--
+-- BUG (fixed): same 1px-off-ElvUI-edges issue as PositionManaBar - sz/sp and the
+-- offsets derived from them were raw arithmetic, never run through E:Scale().
+-- Scale sz/sp ONCE up front so SetSize and the spacing math both agree on the
+-- same pixel-perfect icon size (mismatched raw vs. scaled size here would cause
+-- icons to overlap or gap inconsistently as more of them line up), then scale
+-- the final per-icon offset again right before SetPoint, same reasoning as
+-- PositionManaBar: E:Scale() is a floor/modulo snap, not linear, so summing
+-- already-scaled per-step deltas across a growing index isn't guaranteed to
+-- stay clean.
 ----------------------------------------------------------------
 local function LayoutVisible(slots, extraOY)
 	local db = GetDB()
 	if not db or not anchorFrame then return end
-	local sz = db.iconSize or 36
-	local sp = db.iconSpacing or 4
+	local sz = E:Scale(db.iconSize or 36)
+	local sp = E:Scale(db.iconSpacing or 4)
 	local dir = db.growDirection or "RIGHT"
 	local fn = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
 	local oYBase = extraOY or 0
@@ -1489,7 +1499,7 @@ local function LayoutVisible(slots, extraOY)
 			slot.frame:SetSize(sz, sz)
 			local ox, oy = fn(sz, sp, idx)
 			slot.frame:ClearAllPoints()
-			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy + oYBase)
+			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", E:Scale(ox), E:Scale(oy + oYBase))
 		end
 	end
 	-- Regular buff slots positioned after BR
@@ -1499,7 +1509,7 @@ local function LayoutVisible(slots, extraOY)
 			slot.frame:SetSize(sz, sz)
 			local ox, oy = fn(sz, sp, idx)
 			slot.frame:ClearAllPoints()
-			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", ox, oy + oYBase)
+			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", E:Scale(ox), E:Scale(oy + oYBase))
 		end
 	end
 end
