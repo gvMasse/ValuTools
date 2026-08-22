@@ -263,39 +263,70 @@ SlashCmdList["VTPARTYDEBUFFS"] = function()
 		)
 	)
 
-	for i = 1, 4 do
-		local frame = _G["ElvUF_Party" .. i]
+	-- ElvUF_Party1.."N" are NOT real global names - individual party member
+	-- frames are secure-header-generated children, not predictably named.
+	-- Walk header.groups[1] (a real Lua table field on the Header object, not a
+	-- guessed name) and its children instead.
+	local function DumpFrame(label, frame)
 		if not frame then
-			print(string.format("  ElvUF_Party%d: nil", i))
+			print(string.format("  %s: nil", label))
+			return
+		end
+		if not frame.unit then
+			return -- decoration child, not a real unit frame
+		end
+		local debuffs = frame.Debuffs
+		if not debuffs then
+			print(string.format("  %s (unit=%s): Debuffs=nil", label, tostring(frame.unit)))
+			return
+		end
+		local filterCount, activeCount, buttonCount = 0, 0, 0
+		for _ in pairs(debuffs.filters or {}) do
+			filterCount = filterCount + 1
+		end
+		for _ in pairs(debuffs.active or {}) do
+			activeCount = activeCount + 1
+		end
+		for _ in next, debuffs.buttons or {} do
+			buttonCount = buttonCount + 1
+		end
+		print(
+			string.format(
+				"  %s (unit=%s): dbEnable=%s shown=%s filters=%d active=%d buttons=%d",
+				label,
+				tostring(frame.unit),
+				tostring(debuffs.db and debuffs.db.enable),
+				SafeCall(function() return debuffs:IsShown() end),
+				filterCount,
+				activeCount,
+				buttonCount
+			)
+		)
+		for key, info in pairs(debuffs.filters or {}) do
+			print(string.format("    [%s] filter=%s", tostring(key), tostring(info and info.filter)))
+		end
+	end
+
+	local group1 = header and header.groups and header.groups[1]
+	print(string.format("  header.groups[1]: exists=%s shown=%s", tostring(group1 ~= nil), SafeCall(function() return group1 and group1:IsShown() end)))
+	if group1 then
+		local ok, children = pcall(function() return { group1:GetChildren() } end)
+		if ok then
+			for i, child in ipairs(children) do
+				DumpFrame("group1 child " .. i, child)
+			end
 		else
-			local debuffs = frame.Debuffs
-			if not debuffs then
-				print(string.format("  ElvUF_Party%d.Debuffs: nil", i))
-			else
-				local filterCount, activeCount, buttonCount = 0, 0, 0
-				for _ in pairs(debuffs.filters or {}) do
-					filterCount = filterCount + 1
-				end
-				for _ in pairs(debuffs.active or {}) do
-					activeCount = activeCount + 1
-				end
-				for _ in next, debuffs.buttons or {} do
-					buttonCount = buttonCount + 1
-				end
-				print(
-					string.format(
-						"  ElvUF_Party%d.Debuffs: dbEnable=%s shown=%s filters=%d active=%d buttons=%d",
-						i,
-						tostring(debuffs.db and debuffs.db.enable),
-						SafeCall(function() return debuffs:IsShown() end),
-						filterCount,
-						activeCount,
-						buttonCount
-					)
-				)
-				for key, info in pairs(debuffs.filters or {}) do
-					print(string.format("    [%s] filter=%s", tostring(key), tostring(info and info.filter)))
-				end
+			print("  group1:GetChildren() error: " .. tostring(children))
+		end
+	end
+
+	-- Fallback: also walk the top-level header's own children, in case this
+	-- profile's layout doesn't nest through a sub-group the way assumed above.
+	if header then
+		local ok, children = pcall(function() return { header:GetChildren() } end)
+		if ok then
+			for i, child in ipairs(children) do
+				DumpFrame("header child " .. i, child)
 			end
 		end
 	end
