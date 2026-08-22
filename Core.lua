@@ -276,27 +276,34 @@ SlashCmdList["VTPARTYDEBUFFS"] = function()
 		end
 		local name = SafeCall(function() return frame.GetName and frame:GetName() end)
 		local attrUnit = SafeCall(function() return frame.GetAttribute and frame:GetAttribute("unit") end)
-		print(string.format("  %s: name=%s .unit=%s attrUnit=%s .Debuffs=%s", label, name, tostring(frame.unit), attrUnit, tostring(frame.Debuffs ~= nil)))
 		local debuffs = frame.Debuffs
+		-- tostring() on a table prints its identity (e.g. "table: 0x...") - same
+		-- address across two different frames would prove they share ONE
+		-- container object instead of each having their own, explaining
+		-- identically-matching counts across every child seen in the prior run.
+		print(string.format("  %s: name=%s .unit=%s attrUnit=%s .Debuffs=%s", label, name, tostring(frame.unit), attrUnit, tostring(debuffs)))
 		if debuffs then
-			local filterCount, activeCount, buttonCount = 0, 0, 0
+			local filterCount, activeCount, poolCount, shownCount = 0, 0, 0, 0
 			for _ in pairs(debuffs.filters or {}) do
 				filterCount = filterCount + 1
 			end
 			for _ in pairs(debuffs.active or {}) do
 				activeCount = activeCount + 1
 			end
-			for _ in next, debuffs.buttons or {} do
-				buttonCount = buttonCount + 1
+			for button in next, debuffs.buttons or {} do
+				poolCount = poolCount + 1
+				local ok, shown = pcall(button.IsShown, button)
+				if ok and shown then shownCount = shownCount + 1 end
 			end
 			print(
 				string.format(
-					"    Debuffs: dbEnable=%s shown=%s filters=%d active=%d buttons=%d",
+					"    Debuffs: dbEnable=%s containerShown=%s filters=%d active=%d poolButtons=%d SHOWN=%d",
 					tostring(debuffs.db and debuffs.db.enable),
 					SafeCall(function() return debuffs:IsShown() end),
 					filterCount,
 					activeCount,
-					buttonCount
+					poolCount,
+					shownCount
 				)
 			)
 			for key, info in pairs(debuffs.filters or {}) do
