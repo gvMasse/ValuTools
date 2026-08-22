@@ -1025,6 +1025,65 @@ end
 
 **Purpose:** icon reminders for missing buffs and consumables.
 
+#### Test Mode — preview/position the whole layout without real missing buffs or a real healer
+
+```lua
+-- Icons only ever show when a buff is actually missing, and the Healer Mana Bar
+-- requires a real party instance with a real healer present - impossible to see
+-- the full configured layout at once to position it via /moveui otherwise.
+-- db.testMode (options toggle, or /vtbufftest for quick access - VT.ToggleBuffRemindersTestMode
+-- in BuffReminders.lua, called from Core.lua) force-shows every enabled reminder
+-- icon (using its real icon via GetRemindIcon), a sample BR charge/cooldown, and
+-- a fake Healer Mana Bar at 65%, regardless of real game state.
+```
+
+#### BUG (fixed): pixel-perfect misalignment — three separate unscaled-value bugs, found via user's own screenshots
+
+```lua
+-- Reported: reminder icons and the Healer Mana Bar consistently 1-2px off from
+-- ElvUI-drawn edges (party frame border etc.), and separately the /moveui mover's
+-- own highlight border didn't line up with the actual rendered icon's border no
+-- matter how precisely it was dragged. Three distinct causes, all the same root
+-- pattern: raw pixel values that were never run through E:Scale() (ElvUI's own
+-- pixel-perfect snapping function, PixelPerfect.lua - floors to the nearest real
+-- device pixel, confirmed against ElvUI's own E:SetTemplate in Toolkit.lua:
+-- `edgeSize = noScale and edgeSize or E:Scale(edgeSize)`). A raw unscaled value
+-- has no guarantee of landing on an actual screen pixel depending on E.mult, so
+-- comparing it against an ElvUI element that IS E:Scale()'d produces a fixed,
+-- one-directional bias - not random jitter, which is why "nudge the mover N
+-- pixels" only sort of worked and kept needing more (the border-thickness bugs
+-- below were still live while nudging, so the target kept moving).
+--
+-- 1. LayoutVisible's icon size/spacing and PositionManaBar's offsets (AddonTweaks.lua...
+--    no, BuffReminders.lua) were raw arithmetic. Fixed by scaling iconSize/
+--    iconSpacing once up front (so SetSize and the spacing math agree on the same
+--    pixel-perfect size - mismatched raw vs. scaled size here causes icons to
+--    overlap/gap inconsistently as more line up) and scaling each final combined
+--    offset again right before SetPoint (E:Scale() is a floor/modulo snap, not
+--    linear, so summing already-scaled per-step deltas isn't guaranteed to stay
+--    clean - scale the final number, not the components separately).
+-- 2. GlobalStyle.lua's VT_BACKDROP (used by every frame that calls
+--    VT:ApplySegmentStyle, including these icons) hardcoded edgeSize=1 and
+--    insets={1,1,1,1} instead of E:Scale(1). Same for the Healer Mana Bar's own
+--    SEPARATE backdrop (BuffReminders.lua - it doesn't go through
+--    ApplySegmentStyle at all, so needed its own fix), including the inner
+--    statusbar's TOPLEFT/BOTTOMRIGHT inset which has to match the border's own
+--    E:Scale(1) or the fill sits the wrong distance from the now-correct edge.
+-- 3. anchorFrame (what /moveui actually highlights and drags) was created once at
+--    a hardcoded SetSize(36, 36) and never resized again - if the configured icon
+--    size isn't 36, the mover's own visible border can structurally never match
+--    the real icon's rendered edge, independent of the border-thickness bugs
+--    above. Fixed by resizing anchorFrame to the same scaled icon size inside
+--    LayoutVisible (already runs on every refresh); movers are thin overlays that
+--    track their target frame's actual bounds, so this alone re-syncs the mover
+--    highlight too, no separate mover-specific code needed.
+--
+-- Lesson for any future VT positioning/sizing code: raw pixel arithmetic against
+-- an ElvUI-drawn reference point needs E:Scale() (or E:Round()) - this class of
+-- bug is easy to introduce by pattern-matching existing VT code that was ALSO
+-- never scaled, and three separate instances of it existed in this one module.
+```
+
 #### HasBuff function
 
 ```lua
@@ -2660,6 +2719,8 @@ local myVar = 42                       -- captured too late!
 ```
 /vt           — open ValuTools config panel
 /vtloot       — open loot history (VT.OpenLootHistory) — real feature, not just debug
+/vtbufftest   — toggle BuffReminders Test Mode (VT.ToggleBuffRemindersTestMode) —
+                real feature (mirrors the options-panel toggle), not just debug
 /vtlogger     — AutoLogger debug + force StartLogging() — real feature, not just debug
 /vtdebuffs    — DetachedDebuffs container/button field dump (post-12.1 AuraContainer)
 /vtcdmextdef  — CDM External Defensives probe (REOPENED 2026-08-17 - see
