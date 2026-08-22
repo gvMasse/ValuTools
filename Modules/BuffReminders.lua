@@ -599,6 +599,7 @@ local BR_DIFFICULTIES = {
 ----------------------------------------------------------------
 P.ValuTools.buffReminders = {
 	enable = false,
+	testMode = false,
 	iconSize = 36,
 	growDirection = "RIGHT",
 	iconSpacing = 4,
@@ -1588,27 +1589,40 @@ local function UpdateManaBar()
 		return
 	end
 
-	-- Only show inside party instances (dungeons / M+)
-	local _, instanceType = IsInInstance()
-	if instanceType ~= "party" then
-		manaBarFrame:Hide()
-		return
-	end
+	local testMode = db.testMode
+	local unit, power, maxPower, pct100
 
-	local unit = FindHealer()
-	healerUnit = unit
-	if not unit then
-		manaBarFrame:Hide()
-		return
-	end
+	if testMode then
+		-- No real dungeon/healer required - fake a partially-drained mana pool so
+		-- the bar and its text are visible for positioning anywhere.
+		power, maxPower, pct100 = 65, 100, 65
+		healerUnit = nil
+	else
+		-- Only show inside party instances (dungeons / M+)
+		local _, instanceType = IsInInstance()
+		if instanceType ~= "party" then
+			manaBarFrame:Hide()
+			return
+		end
 
-	local power = UnitPower(unit, 0)
-	local maxPower = UnitPowerMax(unit, 0)
-	-- Values may be tainted in our context. Guard comparisons with issecretvalue.
-	-- SetMinMaxValues/SetValue are Blizzard C calls and accept tainted args.
-	if not maxPower or (not issecretvalue(maxPower) and maxPower == 0) then
-		manaBarFrame:Hide()
-		return
+		unit = FindHealer()
+		healerUnit = unit
+		if not unit then
+			manaBarFrame:Hide()
+			return
+		end
+
+		power = UnitPower(unit, 0)
+		maxPower = UnitPowerMax(unit, 0)
+		-- Values may be tainted in our context. Guard comparisons with issecretvalue.
+		-- SetMinMaxValues/SetValue are Blizzard C calls and accept tainted args.
+		if not maxPower or (not issecretvalue(maxPower) and maxPower == 0) then
+			manaBarFrame:Hide()
+			return
+		end
+
+		-- UnitPowerPercent with ScaleTo100 returns 0–100 via Blizzard C.
+		pct100 = UnitPowerPercent(unit, 0, false, CurveConstants.ScaleTo100)
 	end
 
 	-- Background via backdrop (BackdropTemplate frame)
@@ -1623,7 +1637,6 @@ local function UpdateManaBar()
 	end
 
 	-- Text: avoid Lua arithmetic operators (throw on tainted numbers).
-	-- UnitPowerPercent with ScaleTo100 returns 0–100 via Blizzard C.
 	-- string.format is a C call — propagates taint silently, never throws.
 	-- SetText is a Blizzard C call — accepts tainted strings fine.
 	if manaText then
@@ -1631,7 +1644,6 @@ local function UpdateManaBar()
 			local tc = mdb.textColor
 			manaText:SetTextColor(tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0)
 			manaText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", mdb.textSize or 11, "OUTLINE")
-			local pct100 = UnitPowerPercent(unit, 0, false, CurveConstants.ScaleTo100)
 			if pct100 ~= nil then manaText:SetText(string.format("%.0f", pct100)) end
 			manaText:Show()
 		else
@@ -1655,6 +1667,8 @@ local function UpdateAllIcons()
 	end
 	anchorFrame:Show()
 
+	local testMode = db.testMode
+
 	-- Build group unit cache once per refresh so CheckBuff's caster-presence check
 	-- (HasCasterForBuff) is complete before any per-buff scan runs.
 	BuildValidUnitCache()
@@ -1677,7 +1691,7 @@ local function UpdateAllIcons()
 			-- a battle res is available in the group (BigWigs difficultiesWithBattleRes).
 			-- Also match any instanceType=="raid" to cover new Midnight difficulty IDs.
 			local _, instanceType, diffID = GetInstanceInfo()
-			local inBRDiff = BR_DIFFICULTIES[diffID] or instanceType == "raid"
+			local inBRDiff = testMode or BR_DIFFICULTIES[diffID] or instanceType == "raid"
 			if not brdb or not brdb.enable or not inBRDiff then
 				slot.frame:Hide()
 			else
@@ -1692,7 +1706,11 @@ local function UpdateAllIcons()
 				-- Cooldown shows the charge REGEN timer (BigWigs approach):
 				-- C_Spell.GetSpellCharges(20484) tracks the shared raid charge pool.
 				local chargesInfo = GetBRChargesInfo()
-				if brdb.showTimer and chargesInfo and chargesInfo.cooldownDuration > 0 then
+				if testMode then
+					-- Fake a partial-cooldown state so the timer swipe is visible for
+					-- positioning, even outside a real raid/M+ charge pool.
+					slot.frame.cooldown:SetCooldown(GetTime() - 60, 300)
+				elseif brdb.showTimer and chargesInfo and chargesInfo.cooldownDuration > 0 then
 					slot.frame.cooldown:SetCooldown(chargesInfo.cooldownStartTime, chargesInfo.cooldownDuration)
 				else
 					slot.frame.cooldown:SetCooldown(0, 0)
@@ -1700,7 +1718,7 @@ local function UpdateAllIcons()
 
 				-- Stack count = current available charges
 				if brdb.showStacks then
-					local cur = chargesInfo and chargesInfo.currentCharges or 0
+					local cur = testMode and 2 or (chargesInfo and chargesInfo.currentCharges or 0)
 					if cur > 0 then
 						slot.frame.stackText:SetText(cur)
 						slot.frame.stackText:Show()
@@ -1717,7 +1735,11 @@ local function UpdateAllIcons()
 				slot.frame:Hide()
 			else
 				local visible, missing
-				if def.section == "consumable" then
+				if testMode then
+					-- Pretend every enabled reminder is currently missing, so the whole
+					-- configured layout shows at once for positioning/testing.
+					visible, missing = true, true
+				elseif def.section == "consumable" then
 					visible, missing = CheckConsumable(def)
 				else
 					visible, missing = CheckBuff(def)
@@ -1781,6 +1803,18 @@ end
 -- Full refresh
 ----------------------------------------------------------------
 local function RefreshAll() UpdateAllIcons() end
+
+----------------------------------------------------------------
+-- Public: toggle Test Mode from /vtbufftest (Core.lua). Same DB flag and same
+-- effect as the options-panel toggle above.
+----------------------------------------------------------------
+function VT.ToggleBuffRemindersTestMode()
+	local db = GetDB()
+	if not db then return end
+	db.testMode = not db.testMode
+	RefreshAll()
+	return db.testMode
+end
 
 ----------------------------------------------------------------
 -- Encounter event frame — file-load time registration.
@@ -1990,6 +2024,26 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetDB()
 						if d then d.enable = v end
+						RefreshAll()
+					end,
+				},
+				testMode = {
+					order = 2.5,
+					type = "toggle",
+					name = "Test Mode",
+					desc = "Force-shows every enabled reminder icon (with its real icon), a sample "
+						.. "Battle Res charge, and a fake Healer Mana Bar — regardless of whether "
+						.. "anything is actually missing or you're in a real dungeon with a healer. "
+						.. "Use this to position everything with /moveui, then turn it back off. "
+						.. "Same toggle as /vtbufftest.",
+					disabled = isOff,
+					get = function()
+						local d = GetDB()
+						return d and d.testMode
+					end,
+					set = function(_, v)
+						local d = GetDB()
+						if d then d.testMode = v end
 						RefreshAll()
 					end,
 				},

@@ -67,6 +67,17 @@ SlashCmdList["VTLOOT"] = function()
 	if VT.OpenLootHistory then VT.OpenLootHistory() end
 end
 
+-- Toggles BuffReminders' Test Mode: force-shows every enabled reminder icon,
+-- a sample Battle Res charge, and a fake Healer Mana Bar, so the whole layout
+-- can be positioned via /moveui without needing real missing buffs or a real
+-- dungeon/healer. Real feature (options-panel toggle mirrors this), not debug.
+SLASH_VTBUFFTEST1 = "/vtbufftest" -- luacheck: ignore 111
+SlashCmdList["VTBUFFTEST"] = function()
+	if not VT.ToggleBuffRemindersTestMode then return end
+	local on = VT.ToggleBuffRemindersTestMode()
+	print("|cff52dccdValu|r|cffffd100Tools|r Buff Reminders test mode: " .. (on and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
+end
+
 -- REOPENED (2026-08-17): re-added after the "vtCooldown fixed" claim was
 -- retracted - a follow-up report says the custom External Defensives timer
 -- specifically doesn't show while in combat. Run this WHILE an External
