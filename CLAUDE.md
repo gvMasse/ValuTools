@@ -1,9 +1,13 @@
 # ElvUI_ValuTools — Developer Reference
 
-> **⚠️ Document last updated: 2026-08-15 (WoW 12.1 / Interface 120100)**
+> **⚠️ Document last updated: 2026-08-22 (WoW 12.1 / Interface 120100, ElvUI v15.25)**
 > This file captures findings from reading installed addon source code and in-game testing.
 > Other addons (BigWigs, ElvUI, etc.) may have changed since this snapshot. Treat anything
 > addon-specific as a strong hint, not a guarantee — re-read the source if behaviour diverges.
+> ElvUI has been shipping near-daily updates to its aura/filter system this week (v15.19
+> through v15.25 in about a week) — if you're reading this later, re-verify the filterLists
+> schema and Containers.lua mechanics described below before trusting them; they have not
+> been stable version-to-version.
 
 ---
 
@@ -1548,6 +1552,75 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 **Purpose:** fixes for specific third-party addons (Immersion, WaypointUI, TrueStatValues,
 ElvUI_WindTools) plus, more recently, workarounds for ElvUI's OWN Retail-only regressions
 in player-frame Debuffs filtering — patched from the outside, without editing ElvUI itself.
+
+#### ElvUI v15.25: likely REAL root cause of the party-debuffs-invisible saga found, in ElvUI itself
+
+```lua
+-- ElvUI's own changelog (checked live, in-game, by the user - not fetched by
+-- Claude): v15.25 "Auras" section, "a day ago ◦ Aura container range event
+-- removed, as it was causing auras to not appear on frames." Confirmed via
+-- source diff: the whole UNIT_IN_RANGE_UPDATE / E.AuraGates / Auras_UpdateRange
+-- mechanism (Containers.lua) that existed in v15.24 is GONE in v15.25 - zero
+-- references anywhere. That mechanism was:
+--   E.AuraGates = { party=true, raid1=true, raid2=true, raid3=true,
+--                   raidpet=true, tank=true, assist=true }  -- PARTY/RAID ONLY,
+--                                                            -- never player/target
+--   function E:Auras_UpdateRange(container, isInRange)
+--       container:SetAlphaFromBoolean(isInRange, 1, 0)      -- zeroes the WHOLE
+--   end                                                       -- container's alpha
+-- This explains everything the auraRestrictionFix investigation's probes found
+-- and DIDN'T find: filterLists/filters/active were always correctly configured
+-- (confirmed via /vtpartydebuffs and live screenshots), because the config was
+-- never the problem - a separate, party/raid-ONLY range-gating mechanism could
+-- alpha-zero the entire container regardless of how correctly it was filtered.
+-- Matches "party debuffs broken, player's own frame fine" exactly, since the
+-- gate only ever applied to party/raid/tank/assist container types.
+--
+-- NOT independently confirmed by Claude to be THE cause (no live client access,
+-- same limitation as everything else in this file) - but the user's own
+-- before/after correlates: broken on v15.24, updated to v15.25, re-tested.
+-- If it recurs on v15.25, this specific mechanism is ruled out and the
+-- investigation should resume from /vtpartydebuffs + /vtauraraw's last state
+-- (both probes are still in Core.lua, safe to reuse).
+--
+-- SEPARATELY, v15.25 also completely restructured the default filterLists
+-- scheme again (source-confirmed, Defaults/Profile.lua) - player/party/raid1
+-- debuffs now share ONE unified 5-group scheme (previously player had 5, party/
+-- raid1 had a different 6-group scheme):
+--   group1: HARMFUL||RAID                                                    (useBlocklist)
+--   group2: HARMFUL||!RAID, isBossOrRoleAura=required, isFromPlayerOrPlayerPet=excluded   (useBlocklist)
+--   group3: HARMFUL||!RAID, isPriorityAura=required, isBossOrRoleAura=excluded, isFromPlayerOrPlayerPet=excluded  (useBlocklist)
+--   group4: HARMFUL||DISPELLABLE||!RAID, isBossOrRoleAura=excluded, isPriorityAura=excluded  (useBlocklist)
+--   group5: HARMFUL||!RAID||!DISPELLABLE, isBossOrRoleAura=excluded, isPriorityAura=excluded, isFromPlayerOrPlayerPet=excluded  (useBlocklist)
+-- IMPORTANT and CROWD_CONTROL tokens are gone from the default scheme entirely
+-- (replaced by DISPELLABLE as the new secondary axis, RAID stays the primary
+-- split). Verified mutually exclusive same as the old scheme, EXCEPT the same
+-- class of gap as before still exists: a self-applied (isFromPlayerOrPlayerPet),
+-- non-raid, non-boss/role, non-priority, non-dispellable debuff matches NONE of
+-- the 5 groups. Not confirmed whether this is a deliberate design choice or an
+-- oversight - if a "truly everything" debuff filter is ever wanted again, this
+-- is the boundary condition to know about.
+--
+-- Party/raid1 buffs' default also changed - the BIG_DEFENSIVE group's PLAYER
+-- restriction was DROPPED (group1 is now 'HELPFUL||BIG_DEFENSIVE||!EXTERNAL_DEFENSIVE',
+-- no PLAYER token) - party/raid1 now shows big defensives from ANY source, not
+-- just self-cast, matching what this file's own "externals + big CDs" filter
+-- advice already recommended weeks before ElvUI shipped it. player.buffs kept
+-- the old PLAYER-restricted version, unchanged.
+--
+-- Also confirmed via source diff (Auras_UpdateLayout, Containers.lua): groupSpacing
+-- handling changed - `layout.groupSpacing = container.groupSpacing` now (was
+-- `E:Scale(container.groupSpacing or container.spacing or 1)`). No more E:Scale
+-- wrapping, no more fallback to the combined spacing value when unset. This is
+-- very likely what the changelog's "Aura container spacing adjusted" line refers
+-- to, and may have resolved DetachedDebuffs' own "STILL UNRESOLVED: inconsistent
+-- gap between icons" bug (that module's own section, below) as a side effect -
+-- DetachedDebuffs' existing `groupSpacing = (h>0) and 0 or nil` code produces the
+-- same effective value either way for its explicit-0 case, so no ValuTools code
+-- change was needed, but the underlying ElvUI behavior it was fighting may no
+-- longer need fighting. Not live-confirmed - check next time someone looks at
+-- debuff icon spacing.
+```
 
 #### BUG (fix shipped, NOT live-confirmed): party/raid debuff and aura icons show nothing for the whole duration of a M+ run or raid encounter
 
