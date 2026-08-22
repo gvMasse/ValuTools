@@ -332,6 +332,72 @@ SlashCmdList["VTPARTYDEBUFFS"] = function()
 	end
 end
 
+-- Companion to /vtpartydebuffs: that probe only shows what ALREADY made it into
+-- ElvUI's container, which is useless for telling "ElvUI's default filter never
+-- matched this aura (working as designed)" apart from "something is actually
+-- broken" - user correctly called this out live, mid-boss-fight, with a bleed
+-- that should have hit every party member. This reads the raw aura data straight
+-- off C_UnitAuras (bypassing ElvUI's filter entirely) and checks it against
+-- Blizzard's own native classification APIs (the same ones ElvUI_Options exposes
+-- as /dump test commands in its filter-string help panel) - giving an
+-- apples-to-apples "does this exist and what IS it" independent of whatever
+-- ElvUI decided to do with it.
+SLASH_VTAURARAW1 = "/vtauraraw" -- luacheck: ignore 111
+SlashCmdList["VTAURARAW"] = function(msg)
+	local unit = (msg and msg ~= "" and msg) or "party1"
+	print(string.format("=== VT Raw Aura probe (%s) ===", unit))
+
+	if not UnitExists(unit) then
+		print(string.format("  %s: does not exist", unit))
+		return
+	end
+
+	local function SafeFlag(fn, spellID)
+		if type(fn) ~= "function" then return "n/a" end
+		local ok, v = pcall(fn, spellID)
+		if not ok then return "err" end
+		if issecretvalue and issecretvalue(v) then return "<secret>" end
+		return tostring(v)
+	end
+
+	local count = 0
+	local i = 1
+	while true do
+		local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HARMFUL")
+		if not ok or not aura then break end
+		count = count + 1
+
+		local spellID = aura.spellId
+		local secretID = issecretvalue and issecretvalue(spellID)
+		local idStr = secretID and "<secret>" or tostring(spellID)
+
+		local nameOk, name = pcall(function() return aura.name end)
+		local nameStr = (nameOk and name and not (issecretvalue and issecretvalue(name))) and name or "<secret/err>"
+
+		if secretID then
+			print(string.format("  [%d] name=%s spellID=<secret> - cannot test classification flags", i, nameStr))
+		else
+			print(
+				string.format(
+					"  [%d] name=%s spellID=%s important=%s crowdControl=%s bigDefensive=%s externalDefensive=%s",
+					i,
+					nameStr,
+					idStr,
+					SafeFlag(C_Spell and C_Spell.IsSpellImportant, spellID),
+					SafeFlag(C_Spell and C_Spell.IsSpellCrowdControl, spellID),
+					SafeFlag(C_UnitAuras and C_UnitAuras.AuraIsBigDefensive, spellID),
+					SafeFlag(C_Spell and C_Spell.IsExternalDefensive, spellID)
+				)
+			)
+		end
+
+		i = i + 1
+	end
+
+	print(string.format("  Total HARMFUL auras found on %s via C_UnitAuras: %d", unit, count))
+	print("  Compare this count/list against /vtpartydebuffs's buttons=N for the same unit run right after this.")
+end
+
 ----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------
