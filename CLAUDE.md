@@ -1549,6 +1549,148 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 ElvUI_WindTools) plus, more recently, workarounds for ElvUI's OWN Retail-only regressions
 in player-frame Debuffs filtering — patched from the outside, without editing ElvUI itself.
 
+#### BUG (fix shipped, NOT live-confirmed): party/raid debuff and aura icons show nothing for the whole duration of a M+ run or raid encounter
+
+```lua
+-- Reported: correctly-configured party/raid Debuffs filterLists (confirmed via
+-- live screenshots - all 6 groups green/enabled with the right filter strings,
+-- not a config gap) show literally nothing during M+ ("can't see who to dispel,
+-- can't see danger debuffs"), and a player.auras "externals + big CDs" tab shows
+-- nothing either. ElvUI updated mid-investigation, v15.23 -> v15.24 (same day,
+-- a same-day hotfix) - confirmed via ElvUI_Mainline.toc and the official
+-- changelog (github.com/tukui-org/ElvUI/blob/main/CHANGELOG.md, fetched, not
+-- guessed): v15.23 shipped "Filter Defaults - All filter defaults were updated;
+-- past configurations are no longer used", v15.24 shipped "Party buffs weren't
+-- displaying properly for player." User confirmed being on v15.24 for 24+ hours
+-- with the bug still present, ruling that specific changelog fix out as the
+-- (full) explanation.
+--
+-- ROOT CAUSE (source-confirmed, matches the reported symptom shape exactly):
+-- E:IsRestrictedAuras() (Game/Shared/General/API.lua as of v15.24 - was
+-- E:Auras_IsInRestriction() in Containers.lua before v15.24's reorg into a
+-- shared helper, identical 4 checks):
+--   function E:IsRestrictedAuras()
+--       return E:IsRestrictedChallengeMode() or E:IsRestrictedEncounter()
+--           or E:IsRestrictedCombat() or E:IsRestrictedPvPMatch()
+--   end
+-- gates Auras_UpdateButtons/Auras_UpdateIndicators (Containers.lua) as a FULL
+-- no-op - no icon, cooldown, border, or count text ever gets (re)applied to any
+-- aura button - for as long as any of those four restriction states is active.
+-- Confirmed via Blizzard's own Patch 12.0 API documentation
+-- (warcraft.wiki.gg/wiki/Patch_12.0.0/Planned_API_changes, fetched) that
+-- ChallengeMode restriction spans "a mythic keystone run has started and not
+-- yet completed" - the ENTIRE run, not brief moments - and that "aura access is
+-- currently secret... during Encounter, ChallengeMode, PvPMatch, and Combat".
+-- A filterLists problem can't explain a symptom specific to "during an M+ run
+-- or raid encounter" (the same config governs the frame everywhere); this can.
+--
+-- FIRST INSTINCT (retracted, user-corrected): assumed the config itself was
+-- broken because groups 1-6 were absent from a logged-out SavedVariables
+-- snapshot, leaving only the custom group7 (class-debuff allowlist) visible.
+-- WRONG - live in-game screenshots showed every group I-VII green/enabled in
+-- ElvUI's own Filters UI. AceDB doesn't write values that match the default to
+-- SavedVariables (confirmed sparse-storage behavior, established earlier this
+-- same investigation for player.debuffs) - "absent from the file" means
+-- "inherited from ElvUI's default", not "disabled". Don't repeat this
+-- misreading: a filterLists group missing from a SavedVariables dump is not
+-- evidence of anything broken on its own - check the live options UI (or ask
+-- the user to) before concluding a group is gone.
+--
+-- WHETHER A FIX IS EVEN POSSIBLE (user pushed back hard on the initial "wait
+-- for ElvUI, don't touch it" stance, correctly): EllesmereUI (a different
+-- unit-frame addon) successfully shows debuffs live during actual raid
+-- encounter restriction - concrete proof this is not a hard Blizzard wall
+-- ElvUI is powerless against. This addon's own CooldownManagerCenter
+-- investigation ("vtCooldown text missing IN COMBAT" bug, that module's own
+-- section) had already reverse-engineered EllesmereUI's technique for this
+-- exact class of problem: guard every aura-instance/duration read with
+-- issecretvalue() before touching it, AND pcall the call itself. ElvUI's
+-- blanket E:IsRestrictedAuras() skip is the safe-but-lazy route (avoid the
+-- whole class of problem by never touching restricted data at all), not
+-- evidence the data is unreachable.
+--
+-- FIX (AddonTweaks.lua, auraRestrictionFix toggle, default ON): hooksecurefunc
+-- onto Auras_UpdateButtons/Auras_UpdateIndicators; whenever
+-- E:IsRestrictedAuras() says ElvUI's own call just skipped, retry it ourselves
+-- - PER BUTTON, each in its own pcall so one bad button can't stop the rest,
+-- with a 10s-rate-limited error print (not a silent swallow - the CastColors
+-- ticker bug taught this file that a silently-swallowed pcall inside a
+-- frequently-firing callback can hide a real, cascading problem for a long
+-- time). Reuses ElvUI's OWN Auras_UpdateButton/Auras_UpdateIndicator directly -
+-- no styling logic reimplemented, just calls the same function ElvUI itself
+-- would have called, from outside the gate. Applies everywhere this system is
+-- used (unitframes, nameplates, top auras), not just party/raid.
+--
+-- CAUGHT AND FIXED BEFORE SHIPPING (not a live bug, a review catch): first
+-- draft wrote the hook callbacks as function(container) - WRONG.
+-- hooksecurefunc(E, "MethodName", cb) on a colon-method passes `self` (E) as
+-- the callback's FIRST argument (E:Auras_UpdateButtons(container) desugars to
+-- E.Auras_UpdateButtons(E, container)) - confirmed against this addon's own
+-- existing hooksecurefunc(E, "Auras_UpdateButton", function(_, container,
+-- button) ... end) in DetachedDebuffs.lua on this same object. Fixed to
+-- function(_, container) before shipping.
+--
+-- NOT PROVEN SAFE - genuinely could not be tested outside a live client. pcall
+-- prevents a CRASH from propagating; it does NOT undo any taint already
+-- applied by the operation that threw (this file's own top-level Secret Value
+-- Taint section) - if this starts causing NEW errors naming ElvUI_ValuTools
+-- elsewhere, especially anything resembling the DetachedDebuffs/CastColors
+-- taint-cascade history, turn auraRestrictionFix off FIRST before investigating
+-- further, don't assume "it reuses ElvUI's own code" means it's automatically
+-- safe.
+--
+-- Zero-risk way to test without spending a real key (found specifically
+-- because the user, reasonably, refused to burn a competitive M+ run just to
+-- gather debug data): Blizzard ships CVars purely for simulating these exact
+-- restriction states for addon testing (warcraft.wiki.gg/wiki/
+-- Patch_12.0.0/Planned_API_changes, fetched; cross-checked against ElvUI's own
+-- source, which reads this exact cvar name) -
+-- /console addonChallengeModeRestrictionsForced 1 forces
+-- E:IsRestrictedChallengeMode() true from anywhere, no dungeon required;
+-- .../...0 turns it back off (none of these cvars persist across a
+-- reload/relog if left on).
+```
+
+#### Patch-day recurring pattern: "tooltip not showing" (WaypointUI) + "can't select a quest" (ElvUI) together
+
+```lua
+-- Recurring symptom pair, confirmed by the user to have happened before too, at
+-- the start of a previous patch: tooltips stop showing AND quest selection on
+-- the map breaks, together, "works after a reload, breaks again at some random
+-- point" during play, including mid-instance with ordinary (non-world) quests.
+-- User-confirmed root-cause split from that earlier occurrence: WaypointUI causes
+-- the tooltip half, ElvUI causes the quest-selection half - two SEPARATE bugs
+-- that happen to land on the same patch day and get reported together, not one
+-- shared cascade. Do not try to find one unified cause for both halves.
+--
+-- First instinct this time (WRONG - user corrected it before any code was
+-- touched): assumed the tooltip+quest-select combo was the already-documented WQ
+-- Popup ClearSuperTrack ticker cascade (see that section below). Ruled out by the
+-- user directly: reproduces with ordinary quests, not just world quests (that
+-- ticker's own code is gated behind `IsWorldQuest(qid)` and never runs at all for
+-- a non-WQ), and the "random point mid-instance" timing doesn't match a
+-- map-open-triggered ticker either. Lesson: "these two symptoms showed up
+-- together" is not evidence they share a cause - especially on a patch day where
+-- multiple unrelated addons update at once.
+--
+-- WAYPOINTUI HALF (fixed, VT-side gap): see SetupWaypointUIFix's own comment
+-- block in AddonTweaks.lua for the full root cause (WaypointUI's pin FramePool
+-- creates dynamically-named frames well after our one-time login scan, so any pin
+-- created later in the session - "at some random point" - kept its raw
+-- unconditional GameTooltip:Hide() unpatched). Fixed by adding a periodic
+-- C_Timer.NewTicker(3, PatchAllWUITooltips) rescan alongside the existing
+-- login-time calls, instead of only ever scanning once near login.
+--
+-- ELVUI HALF (NOT fixed here, upstream): per the user, this is ElvUI's own
+-- regression, same as it was at the start of the previous patch - it self-
+-- resolved then via ElvUI's own hotfix, not a ValuTools-side workaround. Not
+-- root-caused this session (no BugSack text captured yet). If it recurs and
+-- doesn't resolve on its own within a few ElvUI point-releases, get the actual
+-- error text (BugSack/BugGrabber) while it's happening before attempting any
+-- external patch - guessing a fix for this class of bug without live data has
+-- burned this addon before (see the WQ Popup section's own attempt history).
+```
+
 #### NOT a VT bug: ElvUI's own EditMode/GameTooltip taint (2026-08-17)
 
 ```lua
@@ -1834,6 +1976,44 @@ end
 -- elsewhere in this file - that warning is about overriding a PROTECTED FRAME'S OWN
 -- method that Blizzard's secure layout system relies on internally, a fundamentally
 -- different target.
+```
+
+#### BUG (fixed): the SetItemRef fix above never covered the actual [Loot]/[View Loot Rolls] click
+
+```lua
+-- User report: clicking [Loot]/[View Loot Rolls] in chat still didn't open the
+-- window (with Block Auto-Open on) - the SetItemRef fix directly above looked
+-- complete (right ordering fix, right "wrap don't hooksecurefunc" reasoning) but
+-- was solving for the wrong link type the whole time.
+--
+-- CONFIRMED via Blizzard's actual current client source (github.com/Gethe/
+-- wow-ui-source, Interface/AddOns/Blizzard_ChatFrameBase/Shared/SlashCommands.lua,
+-- fetched via `gh api repos/Gethe/wow-ui-source/contents/...`, not guessed):
+--   OPEN_LOOT_HISTORY = "OPEN_LOOT_HISTORY",
+--   ...
+--   SlashCommandUtil.CheckAddSlashCommand(SLASH_COMMAND.OPEN_LOOT_HISTORY, ...,
+--       function(msg) ToggleLootHistoryFrame(); ...)
+-- "[Loot]"/"[View Loot Rolls]" is NOT a hyperlink - it's a slash-command-style
+-- chat link. Clicking it runs a registered slash command that calls
+-- ToggleLootHistoryFrame() directly, never touching SetItemRef at all. So
+-- lastLinkClick never got set for this specific click, the "was this a recent
+-- manual click" check always failed, and our own OnShow hook immediately hid the
+-- window Blizzard had just correctly opened - the click wasn't being ignored, we
+-- were closing it ourselves a moment later. The SetItemRef wrap isn't wrong, it's
+-- just aimed at a different (real, but unrelated) class of chat link.
+--
+-- FIX: wrap ToggleLootHistoryFrame the same way, for the same ordering reason
+-- (very plausibly Shows the frame synchronously inside itself too - same nested-
+-- call trap the SetItemRef fix above already had to solve once, no reason to
+-- assume this one is different without checking, so it gets the same treatment
+-- rather than a hooksecurefunc):
+local origToggle = _G.ToggleLootHistoryFrame
+_G.ToggleLootHistoryFrame = function(...)
+    lastLinkClick = GetTime()
+    return origToggle(...)
+end
+-- Same safety class as the SetItemRef wrap - plain, addon-extensible Blizzard
+-- global invoked from chat/slash-command handling, not secure/combat UI.
 ```
 
 ---
