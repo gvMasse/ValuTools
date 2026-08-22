@@ -11,6 +11,7 @@ P.ValuTools.addonTweaks = {
 	trueStatValuesFix = true,
 	windToolsFix = true,
 	playerDebuffGroupingFix = true,
+	auraRestrictionFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -102,6 +103,41 @@ local function PatchAllWUITooltips()
 	ScanContainerForWUIFrames(Minimap)
 end
 
+-- BUG (fixed): tooltip-stealing pins created after the first ~5s of login were
+-- never patched.
+--
+-- PatchAllWUITooltips used to run only twice, both near login (+3s off
+-- PLAYER_ENTERING_WORLD, +5s fallback), then never again for the rest of the
+-- session. Symptom reported: "tooltip not showing" (and, separately, an
+-- ElvUI-side quest-selection bug the user already identified as unrelated -
+-- confirmed the same two-bugs-on-one-patch-day pattern recurred at the start of
+-- a previous patch too) that "works after reload, breaks at some random point."
+--
+-- ROOT CAUSE (confirmed via WaypointUI's current source, Code/MapPinFrame/
+-- MapPinFrame.lua): pin frames come from a growing FramePool
+-- (MapPinFrame.WorldPinPool / MinimapPinPool, both Pool.New(...)), with each
+-- newly-built frame given a dynamically incremented name
+-- ("WUIMapPinFrame"..numPins.."World") - never the literal "WUIMapPinFrame" our
+-- WUI_MAIN_FRAMES list checks for by exact global name (that lookup was always a
+-- no-op; real coverage only ever came from the ScanContainerForWUIFrames walk of
+-- WorldMapFrame.ScrollContainer / Minimap's children AT SCAN TIME). Any pin the
+-- pool creates fresh - which happens whenever more simultaneous pins are shown
+-- than at any earlier point this session, e.g. a busier zone or a new map - is
+-- never a child of those containers during the one-time login scan, so it keeps
+-- WaypointUI's own unconditional `GameTooltip:Hide()` (still present, unchanged,
+-- in WaypointUI's current MapPinFrameMixin:HideTooltip) unpatched, and it steals
+-- tooltips from other frames the moment it's created. Matches "at some random
+-- point" exactly - it's not random, it's "whenever pin-pool growth first
+-- outgrows what existed at login."
+--
+-- MapPinFrame.WorldPinPool/MinimapPinPool are not reachable from outside
+-- (MapPinFrame itself is `local MapPinFrame = env.modules:New(...)`, scoped to
+-- WaypointUI's own internal module system, not a global) - hooking Acquire()
+-- directly isn't an option. FIX: keep the login-time scans, but also re-run
+-- PatchAllWUITooltips() on a cheap periodic ticker for the rest of the session -
+-- PatchWUIFrame already short-circuits instantly on frame.vtTooltipPatched, so
+-- repeating the container walk is nearly free and catches any newly-pooled pin
+-- within one tick.
 local function SetupWaypointUIFix()
 	if not C_AddOns.IsAddOnLoaded("WaypointUI") then return end
 	-- WaypointUI creates pin frames in a Preload.AddonReady callback.
@@ -110,6 +146,7 @@ local function SetupWaypointUIFix()
 	wuiEv:RegisterEvent("PLAYER_ENTERING_WORLD")
 	wuiEv:SetScript("OnEvent", function() C_Timer.After(3, PatchAllWUITooltips) end)
 	C_Timer.After(5, PatchAllWUITooltips) -- fallback for first login
+	C_Timer.NewTicker(3, PatchAllWUITooltips) -- ongoing: catches pins the pool creates later
 end
 
 ----------------------------------------------------------------
@@ -610,6 +647,94 @@ local function RevertSingleDebuffGroupFix()
 end
 
 ----------------------------------------------------------------
+-- Aura Restriction Fix: ElvUI's own E:IsRestrictedAuras() (Game/Shared/General/
+-- API.lua as of v15.24 - was E:Auras_IsInRestriction() in Containers.lua before
+-- v15.24's reorg, same 4 checks) makes Auras_UpdateButtons/Auras_UpdateIndicators
+-- (Containers.lua) a FULL no-op while Combat/Encounter/ChallengeMode/PvPMatch
+-- restriction is active - which per Blizzard's own Patch 12.0 API docs spans the
+-- ENTIRE duration of a Mythic+ run or raid encounter, not brief moments. Reported
+-- symptom: party/raid debuff icons (and a player.auras "externals/big CDs" tab)
+-- show nothing for the whole run - correctly configured filterLists confirmed via
+-- live screenshots (all groups green/enabled), so this isn't a filter config gap.
+--
+-- Initially left unfixed (documented as source-confirmed-but-not-live-tested,
+-- with a `/vtaurarestrict` probe added for diagnosis) on the theory that forcing
+-- ElvUI's own gated call through ourselves risks reproducing whatever crash/taint
+-- it exists to avoid. User pushed back with concrete counter-evidence this isn't
+-- a hard Blizzard wall: EllesmereUI (a different unit-frame addon) successfully
+-- shows debuffs live during actual raid encounter restriction. This addon's own
+-- CooldownManagerCenter investigation ("vtCooldown text missing IN COMBAT") had
+-- already reverse-engineered EllesmereUI's technique for this exact class of
+-- problem: guard every aura-instance/duration read with issecretvalue() before
+-- touching it, AND pcall the call itself - i.e. restricted aura data is reachable
+-- with careful guarding. ElvUI's blanket skip is the safe-but-lazy route, not the
+-- only possible one.
+--
+-- FIX (best-effort - genuinely cannot be verified outside a live client, see
+-- below for a zero-risk way to test it): hooksecurefunc onto
+-- Auras_UpdateButtons/Auras_UpdateIndicators and, whenever E:IsRestrictedAuras()
+-- says ElvUI's own call just skipped, retry it ourselves - PER BUTTON, each in
+-- its own pcall (one bad button can't stop the rest), with a rate-limited (10s)
+-- error print so a real failure surfaces instead of vanishing silently the way
+-- the CastColors ticker bug once did. This reuses ElvUI's OWN, already-built
+-- Auras_UpdateButton/Auras_UpdateIndicator - no styling logic is reimplemented,
+-- we just call the same function ElvUI itself would have called, from outside
+-- the gate. Applies everywhere this system is used (unitframes, nameplates, top
+-- auras) since Auras_UpdateButtons/Indicators are container-agnostic.
+--
+-- Toggle exists so this can be turned off in one click if it misbehaves live -
+-- do NOT treat "reuses ElvUI's own code" as proof it's risk-free. pcall prevents
+-- a CRASH from propagating, it does not undo any taint already applied by the
+-- operation that threw (see this file's own top-level Secret Value Taint
+-- section) - if this starts causing NEW errors naming ElvUI_ValuTools elsewhere
+-- (especially anything resembling the DetachedDebuffs/CastColors taint-cascade
+-- history), turn this off first before investigating further.
+--
+-- Zero-risk way to test without entering a dungeon: Blizzard ships CVars purely
+-- for simulating these exact restriction states (confirmed via Warcraft Wiki's
+-- Patch 12.0 API notes, and cross-checked against ElvUI's own source, which
+-- reads this exact cvar): /console addonChallengeModeRestrictionsForced 1 forces
+-- E:IsRestrictedChallengeMode() true from anywhere - capital city, nowhere near a
+-- key. /console addonChallengeModeRestrictionsForced 0 turns it back off (none of
+-- these cvars persist across a reload/relog if you forget).
+----------------------------------------------------------------
+local lastAuraFixError = 0
+local function PrintAuraFixError(err)
+	if GetTime() - lastAuraFixError < 10 then return end
+	lastAuraFixError = GetTime()
+	E:Print("|cffff0000VT AuraRestrictionFix:|r " .. tostring(err))
+end
+
+-- hooksecurefunc(E, "MethodName", cb) on a colon-method passes `self` (E) as the
+-- callback's first argument (E:Auras_UpdateButtons(container) desugars to
+-- E.Auras_UpdateButtons(E, container)) - matching DetachedDebuffs.lua's existing
+-- hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button) ... end)
+-- on this same object. Discard it with `_`, same as that established pattern.
+local function ForceUpdateButtons(_, container)
+	if not IsEnabled("auraRestrictionFix") then return end
+	if not (E.IsRestrictedAuras and E:IsRestrictedAuras()) then return end
+	for button in next, container.buttons do
+		local ok, err = pcall(E.Auras_UpdateButton, E, container, button)
+		if not ok then PrintAuraFixError(err) end
+	end
+end
+
+local function ForceUpdateIndicators(_, container)
+	if not IsEnabled("auraRestrictionFix") then return end
+	if not (E.IsRestrictedAuras and E:IsRestrictedAuras()) then return end
+	for button in next, container.indicators do
+		local ok, err = pcall(E.Auras_UpdateIndicator, E, container, button)
+		if not ok then PrintAuraFixError(err) end
+	end
+end
+
+local function SetupAuraRestrictionFix()
+	if not (E.Auras_UpdateButtons and E.Auras_UpdateIndicators) then return end
+	hooksecurefunc(E, "Auras_UpdateButtons", ForceUpdateButtons)
+	hooksecurefunc(E, "Auras_UpdateIndicators", ForceUpdateIndicators)
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -619,6 +744,7 @@ VT:RegisterSubModule({
 		SetupTrueStatValuesFix()
 		SetupWindToolsFix()
 		ApplySingleDebuffGroupFix()
+		SetupAuraRestrictionFix()
 	end,
 
 	-- Re-assert at PLAYER_ENTERING_WORLD + 1s too (E.db.unitframe should already be
@@ -750,6 +876,27 @@ VT:RegisterSubModule({
 							RevertSingleDebuffGroupFix()
 						end
 					end,
+				},
+
+				-- ── Aura Restriction Fix ─────────────────────────────────
+				auraRestrictionHeader = { order = 60, type = "header", name = "Aura Restriction Fix" },
+				auraRestrictionDesc = {
+					order = 61,
+					type = "description",
+					name = "ElvUI skips ALL aura icon/cooldown updates for the entire duration of a Mythic+ "
+						.. "run or raid encounter (Combat/Encounter/ChallengeMode/PvPMatch restriction). This "
+						.. "retries those updates ourselves, per-icon, pcall-protected, whenever ElvUI's own "
+						.. "gate skipped one. Best-effort — reuses ElvUI's own update function, doesn't "
+						.. "reimplement it, but hasn't been proven fully safe under every condition. Test "
+						.. "risk-free from anywhere with |cffffd100/console addonChallengeModeRestrictionsForced 1|r "
+						.. "(and |cffffd100...0|r to turn it back off) instead of spending a real key.\n",
+				},
+				auraRestrictionFix = {
+					order = 62,
+					type = "toggle",
+					name = "Fix Aura Updates During Restriction",
+					get = function() return E.db.ValuTools.addonTweaks.auraRestrictionFix end,
+					set = function(_, v) E.db.ValuTools.addonTweaks.auraRestrictionFix = v end,
 				},
 			},
 		}
