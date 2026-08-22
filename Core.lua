@@ -264,46 +264,44 @@ SlashCmdList["VTPARTYDEBUFFS"] = function()
 	)
 
 	-- ElvUF_Party1.."N" are NOT real global names - individual party member
-	-- frames are secure-header-generated children, not predictably named.
-	-- Walk header.groups[1] (a real Lua table field on the Header object, not a
-	-- guessed name) and its children instead.
-	local function DumpFrame(label, frame)
+	-- frames are secure-header-generated children, not predictably named. Prior
+	-- run: header.groups[1] existed and was shown, but nothing printed below it -
+	-- meaning either GetChildren() returned nothing, or every child failed the
+	-- `.unit` filter. Don't filter this time - dump every child raw so which one
+	-- it is stops being a guess.
+	local function DumpFrameRaw(label, frame)
 		if not frame then
 			print(string.format("  %s: nil", label))
 			return
 		end
-		if not frame.unit then
-			return -- decoration child, not a real unit frame
-		end
+		local name = SafeCall(function() return frame.GetName and frame:GetName() end)
+		local attrUnit = SafeCall(function() return frame.GetAttribute and frame:GetAttribute("unit") end)
+		print(string.format("  %s: name=%s .unit=%s attrUnit=%s .Debuffs=%s", label, name, tostring(frame.unit), attrUnit, tostring(frame.Debuffs ~= nil)))
 		local debuffs = frame.Debuffs
-		if not debuffs then
-			print(string.format("  %s (unit=%s): Debuffs=nil", label, tostring(frame.unit)))
-			return
-		end
-		local filterCount, activeCount, buttonCount = 0, 0, 0
-		for _ in pairs(debuffs.filters or {}) do
-			filterCount = filterCount + 1
-		end
-		for _ in pairs(debuffs.active or {}) do
-			activeCount = activeCount + 1
-		end
-		for _ in next, debuffs.buttons or {} do
-			buttonCount = buttonCount + 1
-		end
-		print(
-			string.format(
-				"  %s (unit=%s): dbEnable=%s shown=%s filters=%d active=%d buttons=%d",
-				label,
-				tostring(frame.unit),
-				tostring(debuffs.db and debuffs.db.enable),
-				SafeCall(function() return debuffs:IsShown() end),
-				filterCount,
-				activeCount,
-				buttonCount
+		if debuffs then
+			local filterCount, activeCount, buttonCount = 0, 0, 0
+			for _ in pairs(debuffs.filters or {}) do
+				filterCount = filterCount + 1
+			end
+			for _ in pairs(debuffs.active or {}) do
+				activeCount = activeCount + 1
+			end
+			for _ in next, debuffs.buttons or {} do
+				buttonCount = buttonCount + 1
+			end
+			print(
+				string.format(
+					"    Debuffs: dbEnable=%s shown=%s filters=%d active=%d buttons=%d",
+					tostring(debuffs.db and debuffs.db.enable),
+					SafeCall(function() return debuffs:IsShown() end),
+					filterCount,
+					activeCount,
+					buttonCount
+				)
 			)
-		)
-		for key, info in pairs(debuffs.filters or {}) do
-			print(string.format("    [%s] filter=%s", tostring(key), tostring(info and info.filter)))
+			for key, info in pairs(debuffs.filters or {}) do
+				print(string.format("      [%s] filter=%s", tostring(key), tostring(info and info.filter)))
+			end
 		end
 	end
 
@@ -312,8 +310,9 @@ SlashCmdList["VTPARTYDEBUFFS"] = function()
 	if group1 then
 		local ok, children = pcall(function() return { group1:GetChildren() } end)
 		if ok then
+			print(string.format("  group1:GetChildren() count=%d", #children))
 			for i, child in ipairs(children) do
-				DumpFrame("group1 child " .. i, child)
+				DumpFrameRaw("group1 child " .. i, child)
 			end
 		else
 			print("  group1:GetChildren() error: " .. tostring(children))
@@ -325,8 +324,9 @@ SlashCmdList["VTPARTYDEBUFFS"] = function()
 	if header then
 		local ok, children = pcall(function() return { header:GetChildren() } end)
 		if ok then
+			print(string.format("  header:GetChildren() count=%d", #children))
 			for i, child in ipairs(children) do
-				DumpFrame("header child " .. i, child)
+				DumpFrameRaw("header child " .. i, child)
 			end
 		end
 	end
