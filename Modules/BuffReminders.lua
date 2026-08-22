@@ -1508,6 +1508,22 @@ end
 -- PositionManaBar — anchor the bar relative to the first icon slot.
 -- The first icon center = anchorFrame center, so we offset from CENTER
 -- by half the icon size to land on the icon strip edge.
+--
+-- BUG (fixed): consistent 1px misalignment against ElvUI-drawn edges (e.g. the
+-- unit frame border/health bar the user aligns this against). Every offset here
+-- was raw arithmetic - never run through E:Scale(), ElvUI's own pixel-perfect
+-- snapping function (PixelPerfect.lua) that every ElvUI-drawn frame's own
+-- position/size goes through. E:Scale() floors to the nearest real device pixel
+-- (not nearest, always toward one side), so comparing an unscaled ValuTools
+-- offset against a scaled ElvUI one produces a fixed, one-directional bias, not
+-- random jitter - matches the reported "always 1px off to the left" exactly.
+-- iconSize/barWidth/barHeight/barGap can also carry a fractional .1 component
+-- now (their sliders were changed to step=0.1 this same session, to match the
+-- rest of this module's sliders), which E:Scale() also cleans up.
+--
+-- Scale the FINAL combined offset passed to SetPoint, not each raw component
+-- separately - E:Scale() is a floor/modulo snap, not a linear function, so
+-- E:Scale(a) + E:Scale(b) is not guaranteed to equal E:Scale(a + b).
 ----------------------------------------------------------------
 local function PositionManaBar()
 	local db = GetDB()
@@ -1521,7 +1537,7 @@ local function PositionManaBar()
 	local pos = mdb.position or "ABOVE"
 	local half = iconSz / 2
 
-	manaBarFrame:SetSize(barW, barH)
+	manaBarFrame:SetSize(E:Scale(barW), E:Scale(barH))
 	manaBarFrame:ClearAllPoints()
 
 	-- Align the bar's "start" edge with the first icon's outer edge.
@@ -1533,19 +1549,19 @@ local function PositionManaBar()
 	-- BELOW: bar top sits gap pixels below the icon-strip bottom edge.
 	if pos == "ABOVE" then
 		if dir == "LEFT" then
-			manaBarFrame:SetPoint("BOTTOMRIGHT", anchorFrame, "CENTER", half, half - barH)
+			manaBarFrame:SetPoint("BOTTOMRIGHT", anchorFrame, "CENTER", E:Scale(half), E:Scale(half - barH))
 		elseif dir == "RIGHT" then
-			manaBarFrame:SetPoint("BOTTOMLEFT", anchorFrame, "CENTER", -half, half - barH)
+			manaBarFrame:SetPoint("BOTTOMLEFT", anchorFrame, "CENTER", E:Scale(-half), E:Scale(half - barH))
 		else
-			manaBarFrame:SetPoint("BOTTOM", anchorFrame, "CENTER", 0, half - barH)
+			manaBarFrame:SetPoint("BOTTOM", anchorFrame, "CENTER", 0, E:Scale(half - barH))
 		end
 	else
 		if dir == "LEFT" then
-			manaBarFrame:SetPoint("TOPRIGHT", anchorFrame, "CENTER", half, -(half + gap))
+			manaBarFrame:SetPoint("TOPRIGHT", anchorFrame, "CENTER", E:Scale(half), E:Scale(-(half + gap)))
 		elseif dir == "RIGHT" then
-			manaBarFrame:SetPoint("TOPLEFT", anchorFrame, "CENTER", -half, -(half + gap))
+			manaBarFrame:SetPoint("TOPLEFT", anchorFrame, "CENTER", E:Scale(-half), E:Scale(-(half + gap)))
 		else
-			manaBarFrame:SetPoint("TOP", anchorFrame, "CENTER", 0, -(half + gap))
+			manaBarFrame:SetPoint("TOP", anchorFrame, "CENTER", 0, E:Scale(-(half + gap)))
 		end
 	end
 end
