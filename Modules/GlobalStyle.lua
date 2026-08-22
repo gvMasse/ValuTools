@@ -75,16 +75,26 @@ local function FetchLSM(mediaType, name)
 	return lsm and lsm:Fetch(mediaType, name)
 end
 
+-- BUG (fixed): borders configured as "1px" rendered thicker/thinner than an
+-- actual device pixel. edgeSize/insets were raw values, never run through
+-- E:Scale() - confirmed against ElvUI's own template code (Toolkit.lua's
+-- E:SetTemplate: `edgeSize = noScale and edgeSize or E:Scale(edgeSize)`), which
+-- is how ElvUI's own "1px" borders actually land on the real pixel grid. A raw,
+-- unscaled 1 has no such guarantee and can visibly mismatch ElvUI's own borders
+-- depending on E.mult (UI scale vs. physical resolution). insets scaled to match
+-- edgeSize too, so the background fill still meets the border edge with no gap
+-- or overlap.
 local function EnsureBackdrop()
 	if not VT_BACKDROP then
 		local db = E.db.ValuTools and E.db.ValuTools.globalStyle
+		local edge = E:Scale(1)
 		VT_BACKDROP = {
 			bgFile = FetchLSM("background", db and db.bgTex) or E.media.blankTex,
 			edgeFile = FetchLSM("border", db and db.borderTex) or E.media.blankTex,
 			tile = false,
 			tileSize = 0,
-			edgeSize = 1,
-			insets = { left = 1, right = 1, top = 1, bottom = 1 },
+			edgeSize = edge,
+			insets = { left = edge, right = edge, top = edge, bottom = edge },
 		}
 	end
 	return VT_BACKDROP

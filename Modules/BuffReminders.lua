@@ -1850,20 +1850,29 @@ VT:RegisterSubModule({
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover", "ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		-- Healer mana bar
+		-- BUG (fixed): same unscaled-pixel issue as GlobalStyle's VT_BACKDROP and
+		-- the icon/mana-bar layout offsets fixed earlier this session - edgeSize
+		-- and the inner statusbar's inset were raw values (1), never run through
+		-- E:Scale(). This frame doesn't go through VT:ApplySegmentStyle at all (its
+		-- own separate SetBackdrop call), so it needed its own fix. The inner
+		-- manaBar's TOPLEFT/BOTTOMRIGHT inset has to match the border's own
+		-- E:Scale(1), or the statusbar fill sits at the wrong distance from the
+		-- edge even once the border itself is pixel-correct.
+		local manaEdge = E:Scale(1)
 		manaBarFrame = CreateFrame("Frame", "VT_HealerManaBar", E.UIParent, "BackdropTemplate")
 		manaBarFrame:Hide()
 		manaBarFrame:SetBackdrop({
 			bgFile = E.media.blankTex,
 			edgeFile = E.media.blankTex,
-			edgeSize = 1,
+			edgeSize = manaEdge,
 			insets = { left = 0, right = 0, top = 0, bottom = 0 },
 		})
 		manaBarFrame:SetBackdropColor(0, 0, 0, 0.7)
 		manaBarFrame:SetBackdropBorderColor(0, 0, 0, 1)
 
 		manaBar = CreateFrame("StatusBar", nil, manaBarFrame)
-		manaBar:SetPoint("TOPLEFT", manaBarFrame, "TOPLEFT", 1, -1)
-		manaBar:SetPoint("BOTTOMRIGHT", manaBarFrame, "BOTTOMRIGHT", -1, 1)
+		manaBar:SetPoint("TOPLEFT", manaBarFrame, "TOPLEFT", manaEdge, -manaEdge)
+		manaBar:SetPoint("BOTTOMRIGHT", manaBarFrame, "BOTTOMRIGHT", -manaEdge, manaEdge)
 		manaBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
 		manaBar:SetStatusBarColor(0.0, 0.44, 0.87, 1.0)
 		manaBar:SetMinMaxValues(0, 100)
