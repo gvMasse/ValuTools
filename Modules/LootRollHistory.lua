@@ -119,10 +119,10 @@ VT:RegisterSubModule({
 		end)
 
 		-- Record chat hyperlink clicks so the OnShow hook above can recognise a
-		-- [Loot]/[View Loot Rolls] click and let the resulting Show() through
-		-- instead of blocking it as an auto-open. This is link-type-agnostic (no
-		-- fragile string matching that breaks between WoW versions) and harmless
-		-- for ordinary item/spell links, which never Show the loot window anyway.
+		-- manual open and let the resulting Show() through instead of blocking it
+		-- as an auto-open. This is link-type-agnostic (no fragile string matching
+		-- that breaks between WoW versions) and harmless for ordinary item/spell
+		-- links, which never Show the loot window anyway.
 		-- Direct wrap, not hooksecurefunc - see the comment on lastLinkClick above for
 		-- why a post-hook can't work here.
 		local origSetItemRef = _G.SetItemRef -- luacheck: ignore 113
@@ -130,6 +130,32 @@ VT:RegisterSubModule({
 			local db = GetDB()
 			if db and db.enable then lastLinkClick = GetTime() end
 			return origSetItemRef(...)
+		end
+
+		-- BUG (fixed): clicking [Loot]/[View Loot Rolls] in chat still didn't open
+		-- the window (with Block Auto-Open on). CONFIRMED via Blizzard's actual
+		-- client source (Blizzard_ChatFrameBase/Shared/SlashCommands.lua,
+		-- OPEN_LOOT_HISTORY): that text is NOT a hyperlink at all - it's a
+		-- slash-command-style chat link. Clicking it runs a registered slash
+		-- command that calls ToggleLootHistoryFrame() directly, never touching
+		-- SetItemRef. So lastLinkClick never got set for this click, the "was
+		-- this a recent manual click" check always failed, and our own OnShow
+		-- hook immediately hid the window Blizzard had just correctly opened -
+		-- the click wasn't being ignored, we were closing it ourselves right
+		-- after. Fix: wrap ToggleLootHistoryFrame itself the same way SetItemRef
+		-- is wrapped above (direct wrap, not hooksecurefunc - it very plausibly
+		-- calls Show() synchronously inside itself too, same nested-call
+		-- ordering problem the SetItemRef fix above already had to solve once).
+		-- ToggleLootHistoryFrame is a plain, addon-extensible Blizzard global
+		-- (called from chat/slash-command handling, not secure/combat UI) -
+		-- same safety class as SetItemRef itself.
+		if _G.ToggleLootHistoryFrame then
+			local origToggle = _G.ToggleLootHistoryFrame -- luacheck: ignore 113
+			_G.ToggleLootHistoryFrame = function(...) -- luacheck: ignore 111 113 122
+				local db = GetDB()
+				if db and db.enable then lastLinkClick = GetTime() end
+				return origToggle(...)
+			end
 		end
 	end,
 
