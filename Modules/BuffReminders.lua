@@ -833,12 +833,16 @@ local function HasBuff(unit, def)
 			end
 		end
 		-- Out-of-combat fallback: scan player-cast auras for a matching spellId.
-		-- (GetAuraDataByIndex is unreliable under combat/encounter lockdown.)
+		-- (GetAuraDataByIndex is unreliable under combat/encounter lockdown - and the
+		-- `not inCombat` gate alone isn't sufficient: a party/raid member's own aura
+		-- data can still be secret independent of the LOCAL player's inCombat flag,
+		-- e.g. mid-M+ or right as the group re-engages. pcall-wrap the call itself,
+		-- same as HasConsumable's identical scan below.)
 		if not inCombat and C_UnitAuras.GetAuraDataByIndex then
 			local i = 1
 			while true do
-				local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL|PLAYER")
-				if not aura then break end
+				local callOk, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL|PLAYER")
+				if not callOk or not aura then break end
 				for _, id in ipairs(buffIDs) do
 					local ok, matched = pcall(function() return aura.spellId == id end)
 					if ok and matched then return true end
