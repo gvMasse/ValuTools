@@ -1488,6 +1488,14 @@ local function LayoutVisible(slots, extraOY)
 	if not db or not anchorFrame then return end
 	local sz = E:Scale(db.iconSize or 36)
 	local sp = E:Scale(db.iconSpacing or 4)
+
+	-- BUG (fixed): anchorFrame (what /moveui actually highlights and drags) was
+	-- created once at a hardcoded 36x36 and never resized - if the configured
+	-- icon size isn't 36, the mover's own visible border can never line up with
+	-- the real icon's rendered edge no matter how precisely it's dragged. Movers
+	-- are thin overlays that track their target frame's actual bounds, so
+	-- resizing anchorFrame itself here is enough to fix the mover's highlight too.
+	anchorFrame:SetSize(sz, sz)
 	local dir = db.growDirection or "RIGHT"
 	local fn = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
 	local oYBase = extraOY or 0
