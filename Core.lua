@@ -219,6 +219,88 @@ SlashCmdList["VTDEBUFFS"] = function()
 	-- sizing has to be judged visually (screenshots), not measured programmatically.
 end
 
+-- Probe for "party debuffs show nothing" - confirmed via disabling ValuTools
+-- entirely (debuffs work) vs. re-enabling it (they don't), narrowing to something
+-- in this addon, but every module that touches party/raid frames has been
+-- checked and cleared by reading source (DetachedDebuffs is scoped away from
+-- party via container ~= GetPlayerDebuffs(), HealerLayout's CreateAndUpdateHeaderGroup
+-- call matches ElvUI's own options-UI usage exactly, CastColors is scoped to
+-- target/focus only). Run this ONCE, right after the symptom happens - takes a
+-- couple seconds, no toggling or reload needed - and report the output.
+SLASH_VTPARTYDEBUFFS1 = "/vtpartydebuffs" -- luacheck: ignore 111
+SlashCmdList["VTPARTYDEBUFFS"] = function()
+	print("=== VT Party Debuffs probe ===")
+
+	local function SafeCall(fn)
+		if type(fn) ~= "function" then return "n/a" end
+		local ok, v = pcall(fn)
+		if not ok then return "err:" .. tostring(v) end
+		if issecretvalue and issecretvalue(v) then return "<secret>" end
+		return tostring(v)
+	end
+
+	print(
+		string.format(
+			"  IsRestrictedAuras=%s combat=%s encounter=%s challengeMode=%s pvp=%s",
+			SafeCall(function() return E.IsRestrictedAuras and E:IsRestrictedAuras() end),
+			SafeCall(function() return E:IsRestrictedCombat() end),
+			SafeCall(function() return E:IsRestrictedEncounter() end),
+			SafeCall(function() return E:IsRestrictedChallengeMode() end),
+			SafeCall(function() return E:IsRestrictedPvPMatch() end)
+		)
+	)
+
+	local hlDB = E.db.ValuTools and E.db.ValuTools.healerLayout
+	print(string.format("  HealerLayout: enable=%s applied=%s", tostring(hlDB and hlDB.enable), tostring(hlDB and hlDB.applied)))
+
+	local header = _G["ElvUF_Party"]
+	print(
+		string.format(
+			"  ElvUF_Party header: exists=%s shown=%s numGroups=%s",
+			tostring(header ~= nil),
+			SafeCall(function() return header and header:IsShown() end),
+			tostring(header and header.numGroups)
+		)
+	)
+
+	for i = 1, 4 do
+		local frame = _G["ElvUF_Party" .. i]
+		if not frame then
+			print(string.format("  ElvUF_Party%d: nil", i))
+		else
+			local debuffs = frame.Debuffs
+			if not debuffs then
+				print(string.format("  ElvUF_Party%d.Debuffs: nil", i))
+			else
+				local filterCount, activeCount, buttonCount = 0, 0, 0
+				for _ in pairs(debuffs.filters or {}) do
+					filterCount = filterCount + 1
+				end
+				for _ in pairs(debuffs.active or {}) do
+					activeCount = activeCount + 1
+				end
+				for _ in next, debuffs.buttons or {} do
+					buttonCount = buttonCount + 1
+				end
+				print(
+					string.format(
+						"  ElvUF_Party%d.Debuffs: dbEnable=%s shown=%s filters=%d active=%d buttons=%d",
+						i,
+						tostring(debuffs.db and debuffs.db.enable),
+						SafeCall(function() return debuffs:IsShown() end),
+						filterCount,
+						activeCount,
+						buttonCount
+					)
+				)
+				for key, info in pairs(debuffs.filters or {}) do
+					print(string.format("    [%s] filter=%s", tostring(key), tostring(info and info.filter)))
+				end
+			end
+		end
+	end
+end
+
 ----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------

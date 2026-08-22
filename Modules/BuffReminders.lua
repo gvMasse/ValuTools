@@ -2270,7 +2270,7 @@ VT:RegisterSubModule({
 					name = "Bar Width",
 					min = 30,
 					max = 400,
-					step = 1,
+					step = 0.1,
 					disabled = isHealerManaOff,
 					get = function()
 						local d = GetHealerManaDB()
@@ -2288,7 +2288,7 @@ VT:RegisterSubModule({
 					name = "Bar Height",
 					min = 4,
 					max = 40,
-					step = 1,
+					step = 0.1,
 					disabled = isHealerManaOff,
 					get = function()
 						local d = GetHealerManaDB()
@@ -2306,7 +2306,7 @@ VT:RegisterSubModule({
 					name = "Gap",
 					min = 0,
 					max = 30,
-					step = 1,
+					step = 0.1,
 					disabled = isHealerManaOff,
 					get = function()
 						local d = GetHealerManaDB()
@@ -2378,7 +2378,7 @@ VT:RegisterSubModule({
 					name = "Text Size",
 					min = 8,
 					max = 24,
-					step = 1,
+					step = 0.1,
 					disabled = function()
 						local d = GetHealerManaDB()
 						return isHealerManaOff() or not d or d.showText == false
