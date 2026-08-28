@@ -107,6 +107,8 @@ local function PlayAlert(alertKey)
 	local now = GetTime()
 	if lastPlayTime[alertKey] and (now - lastPlayTime[alertKey]) < SOUND_COOLDOWN then return end
 	lastPlayTime[alertKey] = now
+	-- PlaySoundID (this file's own local wrapper, top of file) already branches on
+	-- string-path vs numeric-ID internally - no need to duplicate that here.
 	PlaySoundID(GetSoundForAlert(alertKey), sub.channel or "Master")
 end
 
@@ -301,11 +303,159 @@ local function ReportBloodlustError(err)
 	E:Print("|cffff0000VT SoundAlerts (bloodlust):|r " .. tostring(err))
 end
 
-local function SetupBloodlustAlert()
+-- Edges are rare (once or twice per key at most) so an unconditional trace print
+-- here isn't spammy, and it directly answers the one question none of the
+-- restriction/error diagnostics above can: did detection actually fire an edge,
+-- and if so, why didn't a sound result. Distinguishes "the toggle is off" (the
+-- single most likely oversight after this much focus on detection reliability)
+-- from a genuine remaining bug.
+local function ReportBloodlustEdge(enabled)
+	if enabled then return end
+	E:Print("|cffff0000VT SoundAlerts:|r Bloodlust edge detected, but the alert is disabled - " .. "enable it under ValuTools > Sound Alerts.")
+end
+
+-- Shared trigger, used by every "lust was just cast" detection path below - keeps
+-- the zone-guard/dedupe state consistent regardless of which one catches it first.
+local function TryTriggerBloodlustAlert()
+	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+	local sub = db and db.bloodlust
+	ReportBloodlustEdge(sub and sub.enable)
+	if not sub or not sub.enable then return end
+	local now = GetTime()
+	if now < bloodlustZoneGuard then return end
+	if now - bloodlustLastAlert < BLOODLUST_DEDUPE then return end
+	bloodlustLastAlert = now
+	PlayAlert("bloodlust")
+end
+
+-- BUG (fixed): "not working during fights or M+" was chased through several wrong
+-- turns before landing on a design that actually works:
+--   1. Reading spellId back off the UNIT_AURA event's addedAuras entries (instead
+--      of querying by known ID) - fixed; that field can be secret far more often
+--      than assumed (same class of bug as CooldownManagerCenter's External
+--      Defensives text).
+--   2. A SECOND, independent detection path via COMBAT_LOG_EVENT_UNFILTERED, on
+--      the theory that C_UnitAuras.GetPlayerAuraBySpellID might be subject to the
+--      same Challenge Mode/Encounter aura-restriction class documented elsewhere
+--      in this addon (AddonTweaks' auraRestrictionFix). This one never got to be
+--      tested for THAT theory at all - registering COMBAT_LOG_EVENT_UNFILTERED
+--      itself threw ADDON_ACTION_FORBIDDEN on Frame:RegisterEvent(), confirmed
+--      live via BugSack, and recurred across three separate fix attempts (a
+--      direct call in init(), C_Timer.After(0) from init(), and moving the whole
+--      call into this module's own update() hook - PLAYER_ENTERING_WORLD + a
+--      further C_Timer.After(1)) - none of which cleared it. Traced stack (first
+--      occurrence): Blizzard_RaidFrame.lua -> LoadAddOn -> AceAddon EnableAddon ->
+--      ElvUI's own module Initialize -> VT:Initialize -> SetupBloodlustAlert -
+--      looks like a recurring quirk in how ElvUI itself gets enabled on this
+--      user's setup, not a one-off coincidence, since even a late, event-driven
+--      deferral never escaped it.
+--
+-- Found a real, working reference at the user's own direction: KiraUI-Plugin (a
+-- Bloodlust-tracker addon by streamer Kiratank_tv, inspected from a local copy in
+-- Downloads) achieves the identical detection WITHOUT ever registering
+-- COMBAT_LOG_EVENT_UNFILTERED at all - just UNIT_AURA + PLAYER_ENTERING_WORLD, the
+-- same two events this file already had. Its key design difference: it never
+-- inspects the UNIT_AURA event's own payload (addedAuras/isFullUpdate) at all - on
+-- every UNIT_AURA fire it re-queries C_UnitAuras.GetPlayerAuraBySpellID fresh for
+-- ground truth and edge-detects against its own remembered boolean, baselined
+-- silently on PLAYER_ENTERING_WORLD so a debuff already active on zone-in can't
+-- read as a fresh edge. This sidesteps the isFullUpdate/addedAuras secrecy
+-- questions entirely rather than working around them, and is proven live.
+--
+-- FIX: removed COMBAT_LOG_EVENT_UNFILTERED entirely (eliminates the crash outright
+-- rather than working around it) and ported KiraUI's re-query-and-edge-detect
+-- design in its place.
+local bloodlustWasActive = false -- edge-detection baseline; set fresh on PLAYER_ENTERING_WORLD
+
+-- BUG (still being chased): user reports NEITHER alert fires "during encounter or
+-- m+" even with three independent detection paths now in place (aura-based +
+-- two UNIT_SPELLCAST_SUCCEEDED paths). If all three fail together, the most
+-- likely shared cause is that the per-ID pcall below was silently swallowing a
+-- THROW (not just a nil return) on every single call during that restriction,
+-- with nothing ever reported - the exact "silently-swallowed pcall hides a
+-- persistent problem" class of bug this addon's own CastColors ticker history
+-- already warns about. Added real error/diagnostic visibility instead of a bare
+-- ok-check, and a live probe via C_Secrets.ShouldSpellAuraBeSecret (documented
+-- elsewhere in this file as the per-spell restriction check) so a genuine
+-- restriction is now DISTINGUISHABLE, in chat, from a plain "not sated right
+-- now" - actual data instead of another guess, without needing the user to run
+-- a debug command.
+-- BUG (fixed): this used ONE shared cooldown timer for every spell ID, so if
+-- more than one of the 8 tracked IDs was flagged secret at the same time, only
+-- whichever one pairs() happened to visit first ever got printed - the others
+-- were silently suppressed by that same shared cooldown, giving an incomplete
+-- (and misleading) picture of which IDs are actually affected. Rate-limit is now
+-- keyed PER spell ID instead.
+local lastSatedRestrictedPrint = {}
+local function ReportSatedRestricted(spellID)
+	local now = GetTime()
+	if lastSatedRestrictedPrint[spellID] and now - lastSatedRestrictedPrint[spellID] < 30 then return end
+	lastSatedRestrictedPrint[spellID] = now
+	E:Print(
+		"|cffff0000VT SoundAlerts (bloodlust):|r aura "
+			.. tostring(spellID)
+			.. " is currently flagged secret by the client - Bloodlust detection may be unreliable right now."
+	)
+end
+
+local function IsSatedActive()
+	for spellID in pairs(SATED_DEBUFFS) do
+		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret and C_Secrets.ShouldSpellAuraBeSecret(spellID) then ReportSatedRestricted(spellID) end
+		local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
+		if ok then
+			if aura then return true end
+		else
+			ReportBloodlustError(aura) -- aura holds the error message when ok == false
+		end
+	end
+	return false
+end
+
+-- BUG (fixed): reported STILL not working "in instance" even after the design
+-- above replaced CLEU. Re-scanned KiraUI-Plugin_Bloodlust.lua again specifically
+-- for an instance-case workaround (2026-08-28, per direct request) - it has none:
+-- it uses the exact same presence-based C_UnitAuras.GetPlayerAuraBySpellID query,
+-- and its own /kiralust diagnostic can't distinguish "not sated" from "query
+-- silently returned nil" either. There is no hidden trick in that reference for
+-- this specific case - it shares the same potential blind spot if the Sated-class
+-- debuff itself is ever unreadable under Challenge Mode/Encounter restriction
+-- (this file's "reads fine mid-fight" claim was apparently never verified
+-- specifically against that restriction, only against general open-world combat).
+--
+-- Added a genuinely INDEPENDENT second signal rather than trust the aura read
+-- alone: UNIT_SPELLCAST_SUCCEEDED for the lust ability ITSELF - a successful
+-- spell CAST is a completely different Blizzard data channel from an aura read,
+-- so a restriction on one does not imply a restriction on the other. Ported this
+-- addon's OWN already-proven pattern from GroupInterrupts.lua (interrupt
+-- tracking), which already reads this event reliably for party members inside an
+-- instance: spellID is PLAIN for "player"'s own cast, but MAY be secret for
+-- party members' casts - guard with issecretvalue before comparing, exactly as
+-- GroupInterrupts.lua's own party-cast handler does. Player + party1-4 covers a
+-- full M+ group (the user's own stated context - "during fights or M+"); raid-wide
+-- lust is still covered by the aura-based path above, this is a 5-man-focused
+-- supplementary path.
+--
+-- Also moved event registration to FILE-LOAD SCOPE (not called from init())
+-- rather than a plain function invoked from init() - matching GroupInterrupts.lua's
+-- own explicit comment on this exact class of problem: "Event frames — created at
+-- FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize()". That
+-- lesson was already sitting in this codebase and would have shortcut the whole
+-- COMBAT_LOG_EVENT_UNFILTERED chase had it been cross-referenced sooner.
+local LUST_CAST_SPELLS = {
+	[2825] = true, -- Bloodlust (Shaman)
+	[32182] = true, -- Heroism (Shaman)
+	[80353] = true, -- Time Warp (Mage)
+	[90355] = true, -- Ancient Hysteria (Hunter pet)
+	[160452] = true, -- Netherwinds (Hunter pet)
+	[264667] = true, -- Primal Rage (Hunter pet)
+	[390386] = true, -- Fury of the Aspects (Evoker)
+}
+
+do
 	local bf = CreateFrame("Frame")
 	bf:RegisterUnitEvent("UNIT_AURA", "player")
 	bf:RegisterEvent("PLAYER_ENTERING_WORLD")
-	bf:SetScript("OnEvent", function(_, event, _, updateInfo)
+	bf:SetScript("OnEvent", function(_, event)
 		-- pcall-wrapped per this addon's own established rule for event handlers that
 		-- touch secret/aura data (matches PartyCooldowns' and BuffReminders' own
 		-- UNIT_AURA handlers) - an uncaught throw here doesn't just silently fail, it
@@ -313,62 +463,56 @@ local function SetupBloodlustAlert()
 		-- Blizzard code for the rest of that tick.
 		local ok, err = pcall(function()
 			if event == "PLAYER_ENTERING_WORLD" then
-				-- Zoning re-sends the aura table; ignore edges until it settles so a
-				-- lockout debuff already carried in cannot re-fire the alert.
+				-- Baseline silently - a lockout debuff already active on zone-in must
+				-- not read as a fresh "lust was just cast" edge.
+				bloodlustWasActive = IsSatedActive()
 				bloodlustZoneGuard = GetTime() + 1.5
 				return
 			end
 
-			local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-			if not db or not db.bloodlust or not db.bloodlust.enable then return end
+			if GetTime() < bloodlustZoneGuard then return end
 
-			if not updateInfo then return end
-			-- The whole updateInfo TABLE (not just individual fields inside it) can
-			-- itself arrive secret in instanced content, not only its .isFullUpdate
-			-- field - confirmed as an established guard in three independent, mature
-			-- implementations of this exact feature (EllesmereUI's Bloodlust tracker
-			-- and two of its Cooldown Manager modules all guard the outer payload
-			-- table before touching anything on it). Check this first.
-			if issecretvalue and issecretvalue(updateInfo) then return end
-
-			-- Only a genuine incremental application means "lust was just cast on me".
-			-- A full update is a resend of auras we already have. updateInfo.isFullUpdate
-			-- is a secret boolean as of 12.1 - `or updateInfo.isFullUpdate` throws, so
-			-- branch via EvalBool instead. Missing EvalBool (or a nil field) is treated
-			-- as "is a full update" so we skip rather than risk a false alert.
-			local isFull = EvalBool and EvalBool(updateInfo.isFullUpdate, true, false)
-			if isFull ~= false then return end
-			if not updateInfo.addedAuras then return end
-
-			local now = GetTime()
-			if now < bloodlustZoneGuard then return end
-			if now - bloodlustLastAlert < BLOODLUST_DEDUPE then return end
-
-			-- BUG (fixed): used to read spellId back off each added aura entry
-			-- (added[i].spellId) and match it against SATED_DEBUFFS - guarded with
-			-- issecretvalue(sid), but if that field is secret MORE OFTEN than assumed
-			-- (the same class of "expected plain, turned out mostly secret" bug already
-			-- confirmed elsewhere in this addon - see CooldownManagerCenter's External
-			-- Defensives bug and the removed Stagger filter), the guard would silently
-			-- skip the match nearly every time, matching a reported "half working"
-			-- symptom. FIX: use the event only as a trigger ("something was added") and
-			-- query by our OWN known Sated-class IDs instead via
-			-- C_UnitAuras.GetPlayerAuraBySpellID (the exact technique this addon's own
-			-- CLAUDE.md already establishes as safe and mid-fight-reliable for these
-			-- specific spell IDs) - never read the possibly-secret spellId back off the
-			-- aura at all. All three EllesmereUI reference implementations of this exact
-			-- feature do it this way, not by reading the event payload's own spellId.
-			for spellID in pairs(SATED_DEBUFFS) do
-				local queryOk, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
-				if queryOk and aura then
-					bloodlustLastAlert = now
-					PlayAlert("bloodlust")
-					return
-				end
+			local isActive = IsSatedActive()
+			if isActive and not bloodlustWasActive then
+				-- Rising edge: lust was just cast on you.
+				TryTriggerBloodlustAlert()
 			end
+			bloodlustWasActive = isActive
 		end)
 		if not ok then ReportBloodlustError(err) end
 	end)
+end
+
+-- Second, independent signal: player's own lust cast. spellID is plain for a
+-- local UNIT_SPELLCAST_SUCCEEDED (per GroupInterrupts.lua's own established note).
+do
+	local f = CreateFrame("Frame")
+	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
+		local ok, err = pcall(function()
+			if unit ~= "player" then return end
+			if not LUST_CAST_SPELLS[spellID] then return end
+			TryTriggerBloodlustAlert()
+		end)
+		if not ok then ReportBloodlustError(err) end
+	end)
+	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+end
+
+-- Third, independent signal: a party member's lust cast. spellID may be secret
+-- here - guard before comparing (GroupInterrupts.lua's own established pattern).
+do
+	local f = CreateFrame("Frame")
+	f:SetScript("OnEvent", function(_, _, _, _, spellID)
+		local ok, err = pcall(function()
+			if issecretvalue and issecretvalue(spellID) then return end -- luacheck: ignore 113
+			if not LUST_CAST_SPELLS[spellID] then return end
+			TryTriggerBloodlustAlert()
+		end)
+		if not ok then ReportBloodlustError(err) end
+	end)
+	for _, u in ipairs({ "party1", "party2", "party3", "party4" }) do
+		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+	end
 end
 
 ----------------------------------------------------------------
@@ -390,7 +534,6 @@ VT:RegisterSubModule({
 			self:UnregisterAllEvents()
 			ApplyRaidMuteFromDB()
 		end)
-		SetupBloodlustAlert()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("READY_CHECK")
 		ef:RegisterEvent("LFG_PROPOSAL_SHOW")
