@@ -102,6 +102,41 @@ function VT.OpenLootHistory()
 end
 
 ----------------------------------------------------------------
+-- Wrap ToggleLootHistoryFrame so a [Loot]/[View Loot Rolls] chat-link click is
+-- recognised as a manual open (see the BUG comments below for why this exists
+-- and why it's structured as a retried, idempotent helper rather than a
+-- one-shot check).
+----------------------------------------------------------------
+local toggleWrapped = false
+local function EnsureToggleWrapped()
+	if toggleWrapped or not _G.ToggleLootHistoryFrame then return end
+	toggleWrapped = true
+	-- BUG (fixed): clicking [Loot]/[View Loot Rolls] in chat still didn't open
+	-- the window (with Block Auto-Open on). CONFIRMED via Blizzard's actual
+	-- client source (Blizzard_ChatFrameBase/Shared/SlashCommands.lua,
+	-- OPEN_LOOT_HISTORY): that text is NOT a hyperlink at all - it's a
+	-- slash-command-style chat link. Clicking it runs a registered slash
+	-- command that calls ToggleLootHistoryFrame() directly, never touching
+	-- SetItemRef. So lastLinkClick never got set for this click, the "was
+	-- this a recent manual click" check always failed, and our own OnShow
+	-- hook immediately hid the window Blizzard had just correctly opened -
+	-- the click wasn't being ignored, we were closing it ourselves right
+	-- after. Fix: wrap ToggleLootHistoryFrame itself the same way SetItemRef
+	-- is wrapped above (direct wrap, not hooksecurefunc - it very plausibly
+	-- calls Show() synchronously inside itself too, same nested-call
+	-- ordering problem the SetItemRef fix above already had to solve once).
+	-- ToggleLootHistoryFrame is a plain, addon-extensible Blizzard global
+	-- (called from chat/slash-command handling, not secure/combat UI) -
+	-- same safety class as SetItemRef itself.
+	local origToggle = _G.ToggleLootHistoryFrame -- luacheck: ignore 113
+	_G.ToggleLootHistoryFrame = function(...) -- luacheck: ignore 111 113 122
+		local db = GetDB()
+		if db and db.enable then lastLinkClick = GetTime() end
+		return origToggle(...)
+	end
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -111,11 +146,38 @@ VT:RegisterSubModule({
 			pcall(HookHistoryFrame, name)
 		end
 
-		-- Hook GroupLootHistoryFrame once its lazy addon loads.
+		-- BUG (fixed): user reported the click stopped working again later, with
+		-- no code changes to this file in between. EnsureToggleWrapped() above
+		-- was previously a ONE-TIME `if _G.ToggleLootHistoryFrame then` check run
+		-- only from here at init() - if that global didn't exist YET at that
+		-- exact moment, the wrap never got installed for the rest of the
+		-- session, ever (unlike GroupLootHistoryFrame's own frame hook, which
+		-- already retries via ADDON_LOADED below - the FUNCTION wrap had no
+		-- equivalent retry at all). Checked Blizzard's current live source tree
+		-- (via the GitHub API, not a guess) for where GroupLootHistoryFrame /
+		-- ToggleLootHistoryFrame actually live now - Blizzard_GroupLootHistoryFrame
+		-- doesn't exist as its own top-level addon folder in the current tree at
+		-- all, consistent with Blizzard having consolidated it into something
+		-- else without a clean file to point at. Rather than guess the new
+		-- location, made the wrap robust to not knowing it: EnsureToggleWrapped
+		-- is idempotent and now retried from multiple points - immediately, on
+		-- EVERY ADDON_LOADED (widened from just the one specific lazy addon name,
+		-- since we no longer know for sure which addon defines it), and on a
+		-- short timer for the first ~15s after login - so whenever Blizzard
+		-- actually defines the global, this addon catches it instead of
+		-- depending on a one-shot check racing it.
+		EnsureToggleWrapped()
+		for _, delay in ipairs({ 1, 3, 5, 10, 15 }) do
+			C_Timer.After(delay, EnsureToggleWrapped)
+		end
+
+		-- Hook GroupLootHistoryFrame once its lazy addon loads, and retry the
+		-- ToggleLootHistoryFrame wrap on every ADDON_LOADED too (see above).
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("ADDON_LOADED")
 		ef:SetScript("OnEvent", function(_, _, addonName)
 			if addonName == LAZY_ADDON then pcall(HookHistoryFrame, "GroupLootHistoryFrame") end
+			pcall(EnsureToggleWrapped)
 		end)
 
 		-- Record chat hyperlink clicks so the OnShow hook above can recognise a
@@ -130,32 +192,6 @@ VT:RegisterSubModule({
 			local db = GetDB()
 			if db and db.enable then lastLinkClick = GetTime() end
 			return origSetItemRef(...)
-		end
-
-		-- BUG (fixed): clicking [Loot]/[View Loot Rolls] in chat still didn't open
-		-- the window (with Block Auto-Open on). CONFIRMED via Blizzard's actual
-		-- client source (Blizzard_ChatFrameBase/Shared/SlashCommands.lua,
-		-- OPEN_LOOT_HISTORY): that text is NOT a hyperlink at all - it's a
-		-- slash-command-style chat link. Clicking it runs a registered slash
-		-- command that calls ToggleLootHistoryFrame() directly, never touching
-		-- SetItemRef. So lastLinkClick never got set for this click, the "was
-		-- this a recent manual click" check always failed, and our own OnShow
-		-- hook immediately hid the window Blizzard had just correctly opened -
-		-- the click wasn't being ignored, we were closing it ourselves right
-		-- after. Fix: wrap ToggleLootHistoryFrame itself the same way SetItemRef
-		-- is wrapped above (direct wrap, not hooksecurefunc - it very plausibly
-		-- calls Show() synchronously inside itself too, same nested-call
-		-- ordering problem the SetItemRef fix above already had to solve once).
-		-- ToggleLootHistoryFrame is a plain, addon-extensible Blizzard global
-		-- (called from chat/slash-command handling, not secure/combat UI) -
-		-- same safety class as SetItemRef itself.
-		if _G.ToggleLootHistoryFrame then
-			local origToggle = _G.ToggleLootHistoryFrame -- luacheck: ignore 113
-			_G.ToggleLootHistoryFrame = function(...) -- luacheck: ignore 111 113 122
-				local db = GetDB()
-				if db and db.enable then lastLinkClick = GetTime() end
-				return origToggle(...)
-			end
 		end
 	end,
 
