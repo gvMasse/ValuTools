@@ -6,7 +6,7 @@ local VT = E:GetModule("ValuTools")
 ----------------------------------------------------------------
 P.ValuTools.blizzardTweaks = {
 	bossBanner = false,
-	mPlusBanner = false,
+	mPlusBanner = true,
 	wqPopup = false,
 	eventToast = false,
 	infoPanelAbove = false,
