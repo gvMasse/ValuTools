@@ -70,16 +70,20 @@ end)
 
 ----------------------------------------------------------------
 -- [vt:perhp]
--- Health percent (0-100 integer), hidden when 0 (and when dead/ghost).
+-- Health percent (0-100 integer), hidden when 0 (and when dead/ghost/offline).
 -- Mirrors [perhp] but routes through TruncateWhenZero so the tag blanks at 0
 -- instead of showing "0". UnitHealthPercent+ScaleTo100 gives an integer % and
 -- avoids arithmetic on tainted/secret health (enemy health is secret in 12.x).
 -- Ghosts keep a non-zero health percent, so TruncateWhenZero won't blank them —
 -- gate dead/ghost explicitly (UnitIsDeadOrGhost is a plain, safe boolean).
+-- Offline gated the same way (UnitIsConnected is also a plain, safe boolean) -
+-- otherwise a disconnected unit keeps showing whatever % it had at the moment
+-- it dropped, which reads as their current health when it's actually stale.
 ----------------------------------------------------------------
-local VT_HP_EVENTS = "UNIT_HEALTH UNIT_MAXHEALTH PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED"
+local VT_HP_EVENTS = "UNIT_HEALTH UNIT_MAXHEALTH UNIT_CONNECTION PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED"
 E:AddTag("vt:perhp", VT_HP_EVENTS, function(unit)
 	if not TruncateWhenZero or not ScaleTo100 then return nil end
+	if not UnitIsConnected(unit) then return nil end
 	if UnitIsDeadOrGhost(unit) then return nil end
 	return TruncateWhenZero(UnitHealthPercent(unit, true, ScaleTo100))
 end)
@@ -87,13 +91,17 @@ end)
 ----------------------------------------------------------------
 -- [vt:curhp]
 -- Current health in short form (e.g. "81k"), but shows the localized "Dead"
--- label instead of 0. Mirrors [health:current:short] formatting.
--- UnitIsDeadOrGhost is a plain boolean API (safe to test); the health value is
--- abbreviated via AbbreviateNumbers (a safe C fn that accepts tainted/secret
--- input) rather than E:ShortValue, which does arithmetic that throws on secret
--- enemy health in 12.x.
+-- label instead of 0, or "Offline" (PLAYER_OFFLINE, the same Blizzard global
+-- raid/guild frames use) when the unit has disconnected - checked BEFORE dead/
+-- ghost so a disconnected unit always reads "Offline" rather than whatever
+-- dead/alive state it was frozen in at the moment it dropped. Mirrors
+-- [health:current:short] formatting. UnitIsConnected/UnitIsDeadOrGhost are both
+-- plain boolean APIs (safe to test); the health value is abbreviated via
+-- AbbreviateNumbers (a safe C fn that accepts tainted/secret input) rather than
+-- E:ShortValue, which does arithmetic that throws on secret enemy health in 12.x.
 ----------------------------------------------------------------
 E:AddTag("vt:curhp", VT_HP_EVENTS, function(unit)
+	if not UnitIsConnected(unit) then return PLAYER_OFFLINE end
 	if UnitIsDeadOrGhost(unit) then return DEAD end
 	return ShortValue(UnitHealth(unit))
 end)
@@ -192,8 +200,8 @@ end)
 -- Register tag metadata so the tags appear in ElvUI's tag selector UI.
 if E.AddTagInfo then
 	E:AddTagInfo("vt:smart-power-nosign", "ValuTools", "Power value without sign (hidden when 0); mana as %, others as raw value.")
-	E:AddTagInfo("vt:perhp", "ValuTools", "Health percent (hidden when 0).")
-	E:AddTagInfo("vt:curhp", "ValuTools", "Current health, short form e.g. 81k ('Dead' instead of 0).")
+	E:AddTagInfo("vt:perhp", "ValuTools", "Health percent (hidden when 0, dead, or offline).")
+	E:AddTagInfo("vt:curhp", "ValuTools", "Current health, short form e.g. 81k ('Dead' instead of 0, 'Offline' when disconnected).")
 	E:AddTagInfo("vt:name", "ValuTools", "Abbreviated name (like name:abbrev) but instance-safe: shows the full name when abbreviation isn't possible.")
 	E:AddTagInfo("vt:name:veryshort", "ValuTools", "vt:name truncated to ~5 chars with '...' (instance-safe).")
 	E:AddTagInfo("vt:name:short", "ValuTools", "vt:name truncated to ~10 chars with '...' (instance-safe).")
@@ -205,8 +213,8 @@ elseif E.TagInfo then
 		category = "ValuTools",
 		description = "Power value without sign (hidden when 0); mana as %, others as raw value.",
 	}
-	E.TagInfo["vt:perhp"] = { category = "ValuTools", description = "Health percent (hidden when 0)." }
-	E.TagInfo["vt:curhp"] = { category = "ValuTools", description = "Current health, short form e.g. 81k ('Dead' instead of 0)." }
+	E.TagInfo["vt:perhp"] = { category = "ValuTools", description = "Health percent (hidden when 0, dead, or offline)." }
+	E.TagInfo["vt:curhp"] = { category = "ValuTools", description = "Current health, short form e.g. 81k ('Dead' instead of 0, 'Offline' when disconnected)." }
 	E.TagInfo["vt:name"] = {
 		category = "ValuTools",
 		description = "Abbreviated name (like name:abbrev) but instance-safe: shows the full name when abbreviation isn't possible.",
