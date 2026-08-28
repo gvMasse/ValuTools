@@ -27,7 +27,8 @@ Modules/FriendlyNameplates.lua
 Modules/CastColors.lua
 Modules/FCT.lua
 Modules/BuffReminders.lua
-Modules/PrivateAuras.lua
 Modules/MacroBinds.lua
+Modules/BonusRollConfirm.lua
+Modules/ReleaseGuard.lua
 Modules/Tags.lua
 
