@@ -123,7 +123,6 @@ local LUST_SATED_DEBUFFS = {
 	[160455] = true, -- Fatigued (Netherwinds)
 	[264689] = true, -- Fatigued (Primal Rage)
 	[390435] = true, -- Exhaustion (Fury of the Aspects)
-	[428628] = true, -- Exhaustion (variant)
 }
 
 -- Returns the active Sated-class aura info (duration/expirationTime included) if
