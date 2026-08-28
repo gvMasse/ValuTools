@@ -103,6 +103,39 @@ end
 --   visibilityCondition  function() → bool; hide entirely when false
 --   defaultEnabled  false = disabled by default in options
 ----------------------------------------------------------------
+
+----------------------------------------------------------------
+-- Bloodlust / Heroism availability
+-- Own copy of the same Sated-class lockout debuff table SoundAlerts.lua uses (this
+-- addon's own established convention - see GroupInterrupts.lua's separate copy of
+-- interrupt spell IDs vs CastColors.lua's own - small reference tables are
+-- duplicated per-module rather than shared, so each module stays self-contained).
+-- The lust BUFF itself is a SECRET aura in 12.x during the only time it matters
+-- (combat), so availability is inferred from the ABSENCE of its lockout debuff
+-- instead - not secret, reads fine mid-fight. See SoundAlerts.lua's own Bloodlust
+-- section for the full reasoning.
+----------------------------------------------------------------
+local LUST_SATED_DEBUFFS = {
+	[57723] = true, -- Exhaustion (Heroism, Drums)
+	[57724] = true, -- Sated (Bloodlust)
+	[80354] = true, -- Temporal Displacement (Time Warp)
+	[95809] = true, -- Insanity (Ancient Hysteria)
+	[160455] = true, -- Fatigued (Netherwinds)
+	[264689] = true, -- Fatigued (Primal Rage)
+	[390435] = true, -- Exhaustion (Fury of the Aspects)
+	[428628] = true, -- Exhaustion (variant)
+}
+
+-- Returns the active Sated-class aura info (duration/expirationTime included) if
+-- lust is on cooldown, or nil if it's available to call.
+local function GetSatedAura()
+	for spellID in pairs(LUST_SATED_DEBUFFS) do
+		local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
+		if ok and aura then return aura end
+	end
+	return nil
+end
+
 local BUFF_DEFS = {
 	-- ── Raid buffs ────────────────────────────────────────────────────
 	{
@@ -660,6 +693,9 @@ P.ValuTools.buffReminders = {
 		brStackOffsetX = -1,
 		brStackOffsetY = 1,
 	},
+	bloodlust = {
+		enable = true,
+	},
 	healerMana = {
 		enable = false,
 		barWidth = 150,
@@ -683,6 +719,11 @@ local function GetDB() return E.db.ValuTools and E.db.ValuTools.buffReminders en
 local function GetBRDB()
 	local db = GetDB()
 	return db and db.battleRes
+end
+
+local function GetLustDB()
+	local db = GetDB()
+	return db and db.bloodlust
 end
 
 local function GetHealerManaDB()
@@ -1511,9 +1552,19 @@ local function LayoutVisible(slots, extraOY)
 			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", E:Scale(ox), E:Scale(oy + oYBase))
 		end
 	end
-	-- Regular buff slots positioned after BR
+	-- Bloodlust slot second, same "no-op when hidden" behavior as BR above.
 	for _, slot in ipairs(slots) do
-		if not slot.isBR and slot.frame:IsShown() then
+		if slot.isBloodlust and slot.frame:IsShown() then
+			idx = idx + 1
+			slot.frame:SetSize(sz, sz)
+			local ox, oy = fn(sz, sp, idx)
+			slot.frame:ClearAllPoints()
+			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", E:Scale(ox), E:Scale(oy + oYBase))
+		end
+	end
+	-- Regular buff slots positioned after BR/Bloodlust
+	for _, slot in ipairs(slots) do
+		if not slot.isBR and not slot.isBloodlust and slot.frame:IsShown() then
 			idx = idx + 1
 			slot.frame:SetSize(sz, sz)
 			local ox, oy = fn(sz, sp, idx)
@@ -1737,6 +1788,50 @@ local function UpdateAllIcons()
 					slot.frame.stackText:Hide()
 				end
 			end
+		elseif slot.isBloodlust then
+			-- Stays visible the whole pull whenever in a group, rather than hiding
+			-- once used - desaturated with a countdown (the Sated-class lockout
+			-- debuff's own remaining time) while on cooldown, full color the moment
+			-- it's available again.
+			local lustdb = GetLustDB()
+			local inGroup = testMode or GetNumGroupMembers() > 0
+			if not lustdb or not lustdb.enable or not inGroup then
+				slot.frame:Hide()
+			else
+				local lustIcon = C_Spell.GetSpellTexture(2825) or [[Interface\Icons\Spell_Nature_BloodLust]]
+				slot.frame.tex:SetTexture(lustIcon)
+				slot.frame.tex:SetTexCoord(unpack(tc))
+				slot.frame:SetSize(sz, sz)
+				slot.frame.stackText:Hide()
+
+				if testMode then
+					-- Fake a partial-cooldown state so the desaturated/countdown look is
+					-- visible for positioning, matching the BR slot's own convention above.
+					slot.frame.tex:SetDesaturated(true)
+					slot.frame.cooldown:SetCooldown(GetTime() - 200, 600)
+				else
+					local sated = GetSatedAura()
+					if sated then
+						slot.frame.tex:SetDesaturated(true)
+						-- duration/expirationTime on an AuraData table have been secret
+						-- even for the player's own debuff elsewhere in this addon (see
+						-- CooldownManagerCenter's button.texture bug in CLAUDE.md) - guard
+						-- before comparing, per this codebase's established pattern.
+						local dur, exp = sated.duration, sated.expirationTime
+						if dur and exp and not issecretvalue(dur) and not issecretvalue(exp) and dur > 0 and exp > 0 then
+							slot.frame.cooldown:SetCooldown(exp - dur, dur)
+						else
+							slot.frame.cooldown:SetCooldown(0, 0)
+						end
+					else
+						slot.frame.tex:SetDesaturated(false)
+						slot.frame.cooldown:SetCooldown(0, 0)
+					end
+				end
+
+				slot.frame:Show()
+				anyVisible = true
+			end
 		else
 			local def = DefByKey[slot.key]
 			if not def or not buffDB[slot.key] then
@@ -1906,6 +2001,10 @@ VT:RegisterSubModule({
 		brSlot.frame:Hide()
 		iconSlots[#iconSlots + 1] = brSlot
 
+		local lustSlot = { isBloodlust = true, frame = CreateIconFrame(anchorFrame) }
+		lustSlot.frame:Hide()
+		iconSlots[#iconSlots + 1] = lustSlot
+
 		-- brLogFrame events registered at file-load time (see comment above)
 
 		-- Main event frame
@@ -1947,10 +2046,13 @@ VT:RegisterSubModule({
 		auraFrame:RegisterEvent("BAG_UPDATE") -- for healthstone inventory check
 		local auraTimer
 		auraFrame:SetScript("OnEvent", function()
-			if not auraTimer then auraTimer = C_Timer.After(0.5, function()
-				auraTimer = nil
-				UpdateAllIcons()
-			end) end
+			if not auraTimer then
+				auraTimer = C_Timer.After(0.5, function()
+					auraTimer = nil
+					local ok, err = pcall(UpdateAllIcons)
+					if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+				end)
+			end
 		end)
 
 		-- Healer mana: update on UNIT_POWER_UPDATE only for our tracked healer's mana.
@@ -2281,6 +2383,30 @@ VT:RegisterSubModule({
 						local d = GetBRDB()
 						if d then d.brStackOffsetY = v end
 						UpdateAllIcons()
+					end,
+				},
+				-- ── Bloodlust ─────────────────────────────────────────────
+				lustHeader = { order = 28, type = "header", name = "Bloodlust / Heroism" },
+				lustDesc = {
+					order = 28.5,
+					type = "description",
+					name = "Shows an icon while in a group and lust is available to call - hidden once "
+						.. "someone's used it this pull (detected the same way as the Bloodlust sound "
+						.. "alert: the lockout debuff, since the buff itself is unreadable mid-fight).\n",
+				},
+				lustEnable = {
+					order = 29,
+					type = "toggle",
+					name = "Enable",
+					disabled = function() return isOff() end,
+					get = function()
+						local d = GetLustDB()
+						return d and d.enable
+					end,
+					set = function(_, v)
+						local d = GetLustDB()
+						if d then d.enable = v end
+						RefreshAll()
 					end,
 				},
 				-- ── Raid Buffs ──────────────────────────────────────────
