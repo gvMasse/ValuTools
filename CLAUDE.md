@@ -860,6 +860,59 @@ end
 -- fixed the inconsistent gap has not been confirmed either way as of this writing.
 ```
 
+#### BUG (fixed, pending live confirmation): row gap collapses to zero on wrapped debuffs — stale layout never rebuilt, not a native-widget limitation
+
+```lua
+-- DIFFERENT bug from the groupSpacing one above (that one is about the boundary
+-- BETWEEN filter groups, filterGroups>1; this one is the gap between WRAPPED LINES
+-- within a single group - lineSpacing, filterGroups=1). Reported 2026-08-23:
+-- verticalSpacing set to 8, /vtdebuffs confirmed line=8 filterGroups=1 correctly on
+-- the container, yet a screenshot showed the real (non-preview) gap between two
+-- wrapped rows was visually zero. The ElvUI "test aura" preview looked correctly
+-- spaced, but that's NOT comparable evidence - confirmed via source read that
+-- E:Auras_UpdatePreviewIcons is an entirely separate, manually-positioned preview
+-- system that only reads container.spacing (one combined value) and never touches
+-- lineSpacing at all.
+--
+-- ROOT-CAUSED (2026-08-24, via a dedicated debugger-agent investigation, not a
+-- guess): setting debuffs.lineSpacing only sets a plain Lua field - by itself it does
+-- NOT reach the native AuraContainer widget. ElvUI only pushes it via
+-- container:SetAuraGroupLayout()/AddAuraGroup(), called from E:Auras_SetContainer,
+-- itself only reached through UF:Configure_Auras - a REAL rebuild is required, not
+-- just setting the field. This module's own Update() (the login/PLAYER_ENTERING_WORLD
+-- path) deliberately does NOT force one, per this file's own prior comment - an
+-- earlier attempt to force one unconditionally broke debuff visibility entirely and
+-- was reverted without full root-cause. So a spacing override set at login could
+-- render using stale pre-override layout data indefinitely, until something else
+-- (any other Debuffs setting change, a profile reload) happened to trigger a real
+-- Configure_Auras.
+--
+-- This RULES OUT the alternative theory (a native-widget limitation, matching the
+-- groupSpacing wall above): EllesmereUI's EUI_UnitFrames_AuraContainers.lua and
+-- ElvUI's own Top Auras feature (Auras.lua's header.lineSpacing) both independently
+-- push lineSpacing through this exact SetAuraGroupLayout/AddAuraGroup path
+-- successfully for real, non-preview, multi-row rendering - proof the native widget
+-- DOES honor it once actually pushed. Also ruled out a flow-axis mismatch (RIGHT_DOWN
+-- growth, matching the user's 3-per-row-wrap-down screenshot, is FLOWAXIS.Horizontal
+-- as expected - lineSpacing is the correct field for the row-to-row gap here).
+--
+-- FIX: DetachedDebuffs.lua's Update() now calls RestoreAttachDebounced() (the SAME
+-- debounced C_Timer path the spacing sliders' own set handlers already use safely)
+-- after ApplyIconSpacing(), instead of setting the fields and never rebuilding. Using
+-- the debounced path rather than a raw, synchronous RestoreAttach() is the one
+-- meaningful difference from the earlier attempt that broke visibility - the most
+-- likely reason this one should behave differently.
+--
+-- NOT YET independently live-confirmed that this specific change fixes the row gap
+-- from a cold login/reload (as opposed to only after manually nudging a spacing
+-- slider, which already worked via the same debounced call). If debuff visibility
+-- breaks again after this change, revert just the RestoreAttachDebounced() call added
+-- to Update() rather than re-guessing further - that would mean even the debounced
+-- path isn't safe at THIS call site (login-time), and the real fix needs a different
+-- trigger point (e.g. deferred further, or gated on some readiness condition not yet
+-- identified).
+```
+
 #### NOT a VT bug: ElvUI's own allowlist/blocklist filter doesn't affect player Debuffs
 
 ```lua
@@ -913,6 +966,30 @@ C_Timer.After(0, function()
 end)
 ```
 
+#### BUG (fix retracted - was chasing the wrong layer; real fix is CLEU detection below)
+
+```lua
+-- Reported 2026-08-26: "bloodlust sound is not working". FIRST THEORY (WRONG,
+-- caught during a later re-read of this file, not a live retest): assumed
+-- GetSoundForAlert(alertKey) returns a plain SoundKit number for "custom" presets
+-- but a string file path for "media" (LSM-registered custom sound), and that
+-- PlayAlert's call to PlaySoundID(sound, ...) silently no-oped on the string case
+-- because "PlaySoundID only accepts a numeric ID". That premise was FALSE: this
+-- file's own local PlaySoundID (top of file, shadows the Blizzard global on
+-- purpose) already branches internally - PlaySoundFile for a string path,
+-- PlaySoundKitID/PlaySound for a number, both pcall-wrapped - and was ALREADY
+-- being called that way before this "fix". The type-branch added to PlayAlert
+-- itself was therefore pure duplication of logic PlaySoundID already had -
+-- harmless, but a no-op fix for the actual reported bug. Removed again; PlayAlert
+-- just calls PlaySoundID(GetSoundForAlert(alertKey), ...) directly.
+--
+-- The real bug is almost certainly in DETECTION, not playback - see the
+-- COMBAT_LOG_EVENT_UNFILTERED fix under "Bloodlust — detect the SATED DEBUFF"
+-- below, added specifically because the report was "during fights or M+", not
+-- generally - matching this addon's own established aura-restriction pattern
+-- (AddonTweaks' auraRestrictionFix) rather than a playback-layer bug.
+```
+
 #### Low HP alert — REMOVED (impossible in 12.x). Do NOT re-add.
 
 ```lua
@@ -961,13 +1038,202 @@ local SATED_DEBUFFS = {
 --   if isFull ~= false then return end -- missing EvalBool/nil field => treat as full
 -- The debuff outlives the buff (~10 min), so NEVER treat "debuff present" as
 -- "lust active" — only the ADD edge means anything.
+```
 
--- Cross-checked: EllesmereUIQoL_Bloodlust.lua and Ayije_CDM/CustomBuffs.lua both
--- track the Sated debuff and self-time the 40s buff window ("we cannot read the
--- actual buff"). BigWigs_CommonAuras reaches the same result from the other side:
--- COMBAT_LOG_EVENT_UNFILTERED / SPELL_CAST_SUCCESS, keying combatLogMap[event][spellId]
--- (CLEU spellId is PLAIN) — use that instead if you ever need to catch a lust cast
--- by ANY group member rather than one that actually landed on you.
+#### BUG (fixed): CLEU detection path was structurally impossible — COMBAT_LOG_EVENT_UNFILTERED registration is hard-blocked in 12.x, for every addon
+
+```lua
+-- User re-reported 2026-08-27, after the playback "fix" further up this section
+-- was retracted as a no-op: "Bloodlust sound does not seem to work during fights
+-- or m+" specifically. That phrasing matched this addon's own established pattern
+-- (AddonTweaks' auraRestrictionFix, CLAUDE.md's E:IsRestrictedAuras() notes) where
+-- an aura-read API goes dark during Challenge Mode/Encounter restriction - so a
+-- SECOND, independent detection path via COMBAT_LOG_EVENT_UNFILTERED was added
+-- (CLEU spellId is documented PLAIN even under that restriction, matching
+-- BigWigs_CommonAuras' own technique).
+--
+-- That path never got a chance to be tested against the actual theory: simply
+-- REGISTERING the event threw "[ADDON_ACTION_FORBIDDEN] ... tried to call the
+-- protected function 'Frame:RegisterEvent()'" (29x, confirmed via BugSack), and
+-- the SAME error recurred identically across THREE separate fix attempts -
+-- calling it directly from init(), deferring via C_Timer.After(0) from init(),
+-- and moving the whole call into this module's own update() hook (this
+-- codebase's own established, already-proven-safe deferred point -
+-- PLAYER_ENTERING_WORLD + a further C_Timer.After(1), per Core.lua's
+-- Initialize()). None of the three ever cleared it - the same call, the same
+-- error, no matter how cleanly the surrounding execution context was isolated.
+--
+-- ROOT CAUSE (confirmed 2026-08-28, via a real external addon's own source, not a
+-- guess): the user pointed at a locally-downloaded copy of KiraUI-Plugin (a
+-- Bloodlust-tracker addon by streamer Kiratank_tv) as proof this class of feature
+-- IS achievable, and grepping it for its own CLEU usage settled the question
+-- outright. KiraUI-Plugin_ToS.lua's own header comment: "On 12.x
+-- COMBAT_LOG_EVENT_UNFILTERED is flagged HasRestrictions, so an addon
+-- registering it triggers ADDON_ACTION_FORBIDDEN - it is not a thing that can be
+-- pcall'd around." KiraUI-Plugin_CombatText.lua and _Externals.lua both
+-- independently confirm the identical restriction. This is a HARD CLIENT
+-- RESTRICTION in 12.x ("Midnight"), not a taint/timing issue at all - every fix
+-- attempt above was chasing the wrong kind of bug (see the new top-level "WoW
+-- 12.x — Other API Notes" entry for this). In hindsight this addon's OWN
+-- GroupInterrupts.lua already knew this and had already worked around it via
+-- UNIT_SPELLCAST_SUCCEEDED instead - that fact just hadn't been cross-referenced
+-- into this file before CLEU was reached for a second time in a different module.
+--
+-- FIX: removed COMBAT_LOG_EVENT_UNFILTERED entirely rather than working around
+-- it (there is no way to work around it). Ported KiraUI-Plugin's own detection
+-- design in its place: it never registers CLEU either, and never inspects the
+-- UNIT_AURA event's own payload (addedAuras/isFullUpdate) - on every UNIT_AURA
+-- fire it re-queries C_UnitAuras.GetPlayerAuraBySpellID fresh for ground truth
+-- and edge-detects against its own remembered boolean, baselined silently on
+-- PLAYER_ENTERING_WORLD so a debuff already active on zone-in can't read as a
+-- fresh edge:
+local bloodlustWasActive = false
+
+local function IsSatedActive()
+    for spellID in pairs(SATED_DEBUFFS) do
+        local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
+        if ok and aura then return true end
+    end
+    return false
+end
+
+-- on PLAYER_ENTERING_WORLD: bloodlustWasActive = IsSatedActive() (silent baseline)
+-- on UNIT_AURA: isActive = IsSatedActive()
+--               if isActive and not bloodlustWasActive then TryTriggerBloodlustAlert() end
+--               bloodlustWasActive = isActive
+```
+
+This sidesteps the whole isFullUpdate/addedAuras secrecy question this file's history
+had already been fighting (see the "half working" bug below) rather than working
+around it, and is proven live by a real, working reference addon.
+
+#### BUG (fixed): STILL "not working in instance" after CLEU removal — added a second, independent signal + fixed a second taint-avoidance gap
+
+```lua
+-- Re-scanned KiraUI-Plugin_Bloodlust.lua again specifically for an instance-case
+-- workaround (2026-08-28, per direct request) - it has none. It uses the exact
+-- same presence-based C_UnitAuras.GetPlayerAuraBySpellID query this file already
+-- had, and its own /kiralust diagnostic can't distinguish "not sated" from "query
+-- silently returned nil" either - there is no hidden trick in that reference for
+-- this case, it shares the same potential blind spot. This file's own "reads fine
+-- mid-fight" claim for the Sated-class debuff was apparently never verified
+-- specifically against Challenge Mode/Encounter restriction, only against general
+-- open-world combat - the same "expected plain, turned out more-restricted-than-
+-- assumed" class of bug this addon has hit repeatedly elsewhere (CooldownManagerCenter,
+-- DetachedDebuffs).
+--
+-- FIX PART 1 - a genuinely independent second signal: UNIT_SPELLCAST_SUCCEEDED for
+-- the lust ability ITSELF, not its debuff. A successful spell CAST is a completely
+-- different Blizzard data channel from an aura read, so a restriction on one does
+-- not imply a restriction on the other. Ported this addon's OWN already-proven
+-- pattern from GroupInterrupts.lua (interrupt tracking), which already reads this
+-- event reliably for party members inside an instance today: spellID is PLAIN for
+-- "player"'s own cast, but MAY be secret for party members' casts - guard with
+-- issecretvalue before comparing, exactly as GroupInterrupts.lua's own party-cast
+-- handler does. Player + party1-4 covers a full M+ group (the user's own stated
+-- context); raid-wide lust is still covered by the aura-based path, this is a
+-- 5-man-focused supplementary path.
+--
+-- FIX PART 2 - a second taint-avoidance gap, found by finally cross-referencing
+-- GroupInterrupts.lua properly: that file's own event frames carry an explicit
+-- comment - "Event frames — created at FILE-LOAD SCOPE to avoid
+-- ADDON_ACTION_FORBIDDEN inside VT:Initialize()" - a lesson ALREADY sitting in
+-- this codebase that would have shortcut the entire COMBAT_LOG_EVENT_UNFILTERED
+-- chase had it been found sooner. All three Bloodlust detection frames (the
+-- aura-based one and the two new cast-based ones) now register at file-load
+-- scope, not via a function called from init() - matching GroupInterrupts.lua's
+-- own proven-safe structure exactly, rather than inventing a new one.
+```
+
+#### "Bloodlust Ready" alert (falling edge) — added, then REMOVED same day per user request
+
+```lua
+-- User reported (2026-08-28) that a friend's KiraUI-Plugin setup plays BOTH a
+-- sound when lust is USED and a distinct "ready" sound once its lockout debuff
+-- falls off. Added db.bloodlustReady as a fully separate MakeAlertGroup entry
+-- (own enable/sound/channel, TryTriggerBloodlustReadyAlert() mirroring
+-- TryTriggerBloodlustAlert(), fired off the falling edge of the same aura-based
+-- detector used for the rising/"used" edge).
+--
+-- REMOVED the same day, still mid-investigation into why even the ORIGINAL
+-- "used" alert wasn't reliably firing during encounters/M+: user clarified
+-- "I just want the sound when bloodlust is active, I don't care about the
+-- rest" - a deliberate scope-down, not a bug report. Only db.bloodlust (the
+-- rising-edge "used" alert) remains; the falling-edge branch, db.bloodlustReady,
+-- ReportBloodlustEdge's per-label parameter, and the options group were all
+-- removed rather than left disabled-by-default, to stop adding surface area
+-- while the core alert's own reliability is still unresolved. BuffReminders'
+-- Bloodlust ICON (desaturated + countdown while on cooldown) is untouched -
+-- this removal was sound-only, the user never asked to change the icon.
+```
+
+#### BUG (still being chased): user reports NEITHER alert fires during an encounter or M+ — added real error visibility instead of another guess
+
+```lua
+-- Even with three independent detection paths now in place (aura-based rising/
+-- falling edge + two UNIT_SPELLCAST_SUCCEEDED paths), the user reports still
+-- hearing nothing "during encounter or m+" specifically. If all three fail
+-- TOGETHER, the most likely shared cause is IsSatedActive()'s per-ID pcall
+-- silently swallowing a THROW (not just a nil return) on every single call
+-- during that restriction, with nothing ever reported anywhere - the exact
+-- "silently-swallowed pcall hides a persistent problem" class of bug this
+-- addon's own CastColors ticker history already warns about, just never
+-- actually checked for HERE until now.
+--
+-- FIX (diagnostic, not yet a confirmed root-cause fix): IsSatedActive() now
+-- reports the pcall's error message via ReportBloodlustError when ok == false
+-- (previously a bare `if ok and aura then` silently discarded a false ok with
+-- zero visibility), AND probes C_Secrets.ShouldSpellAuraBeSecret(spellID) per ID
+-- before the read, printing a distinct, rate-limited (30s) notice when a
+-- Sated-class ID is flagged secret by the client. This makes a genuine
+-- restriction DISTINGUISHABLE, in chat, from "just not sated right now" -
+-- real data the next time this is tested, without requiring the user to run a
+-- debug command or report back deliberately.
+--
+-- NOT YET ROOT-CAUSED. If the user (or a future session) sees a "VT SoundAlerts
+-- (bloodlust):" message in chat during a real encounter/M+, that text IS the
+-- next lead - read it before guessing further. If NO such message ever appears
+-- and the alert still doesn't fire, the aura-read layer is not the problem and
+-- the next place to look is PlayAlert/PlaySoundID itself, or whether
+-- db.bloodlust.enable / db.bloodlustReady.enable are actually true in the live
+-- profile.
+```
+
+#### Diagnostic fixed + extended (2026-08-28): the secret-aura probe was silently hiding data, and edge detection had no visibility at all
+
+```lua
+-- Live data came back from the fix above: repeated "aura 428628 is currently
+-- flagged secret" notices during a real encounter/M+ - but ONLY for 428628, never
+-- for any of the other 7 tracked IDs (including the two that actually matter
+-- most, 57724 Sated and 57723 Exhaustion). Read at face value this looked like
+-- good news (the real Sated-class IDs aren't restricted) - but the diagnostic
+-- itself had a bug that makes that reading unreliable.
+--
+-- BUG (fixed): ReportSatedRestricted used ONE shared cooldown timer
+-- (lastSatedRestrictedPrint) across ALL 8 spell IDs, not one per ID. If more
+-- than one ID were flagged secret in the same pass, only whichever one pairs()
+-- happened to visit first would ever print - the rest would be silently
+-- suppressed by that same shared 30s window. So "only 428628 showed up" could
+-- easily have been an artifact of the bug rather than the true picture. FIX:
+-- lastSatedRestrictedPrint is now a table keyed by spellID, so every affected ID
+-- gets its own independent cooldown and nothing can mask another.
+--
+-- Also added: 428628 ("Exhaustion (variant)") was always a speculative,
+-- unconfirmed entry in SATED_DEBUFFS to begin with - worth treating its result
+-- with suspicion regardless of the rate-limit bug, since it may not even
+-- correspond to a real Bloodlust-relevant debuff at all. Left in place (removing
+-- it doesn't reduce false positives now that reporting is per-ID and won't drown
+-- out the IDs that actually matter).
+--
+-- Separately: NONE of the restriction/error diagnostics can distinguish "an
+-- edge was never detected" from "an edge fired but nothing played because the
+-- alert toggle is off" - after this much focus on detection reliability, the
+-- toggle itself was never actually confirmed live. Added ReportBloodlustEdge(),
+-- called from both TryTriggerBloodlustAlert() and TryTriggerBloodlustReadyAlert():
+-- edges are rare (once or twice per key at most) so an unconditional print here
+-- isn't spammy, and it prints specifically when an edge WAS detected but that
+-- alert's own Enable toggle is off - the single most likely oversight left
+-- unexamined by every fix so far in this saga.
 ```
 
 #### BUG (fixed): Bloodlust sound "half working (only out of combat)" — trusted the event's own spellId field
@@ -1024,6 +1290,52 @@ end
 ### BuffReminders
 
 **Purpose:** icon reminders for missing buffs and consumables.
+
+#### Bloodlust / Heroism availability icon
+
+```lua
+-- Added 2026-08-26 (user request). Third special "always-first" slot type
+-- alongside Battle Res's own isBR (see that section below) - isBloodlust,
+-- positioned between BR and the regular buff slots in LayoutVisible's now
+-- three-pass loop. Shows a Bloodlust-styled icon (C_Spell.GetSpellTexture(2825),
+-- consistent for every class the same way BR always shows Rebirth's icon)
+-- whenever in a group.
+--
+-- Availability detection reuses SoundAlerts.lua's own established, hardened
+-- technique (own copy of the LUST_SATED_DEBUFFS table - this addon's convention
+-- is to duplicate small reference tables per-module, see GroupInterrupts.lua vs
+-- CastColors.lua's separate interrupt-spell copies, rather than share via a
+-- common file): the lust BUFF itself is secret mid-fight, so availability is
+-- inferred from the ABSENCE of the Sated-class lockout debuff instead, queried
+-- directly via C_UnitAuras.GetPlayerAuraBySpellID per known ID - never by
+-- reading a possibly-secret spellId back off an aura event.
+--
+-- CHANGED 2026-08-27 (user request): rather than hiding once lust has been used
+-- this pull, the icon now stays in place the whole time (keeps the layout
+-- stable, nothing shifts position) - desaturated (tex:SetDesaturated(true)) with
+-- a live cooldown swipe/countdown showing the Sated-class debuff's own remaining
+-- time while on cooldown, back to full color the instant it's available again.
+-- duration/expirationTime read off the GetPlayerAuraBySpellID AuraData table are
+-- guarded with issecretvalue() before any comparison - this exact table has
+-- returned secret fields for the player's own aura elsewhere in this addon (see
+-- CooldownManagerCenter's button.texture bug), so the same defensive pattern
+-- applies here rather than assuming these two fields are plain. Test Mode fakes
+-- a partial cooldown (matching the BR slot's own established test-mode
+-- convention) so the desaturated/countdown look can be previewed while
+-- positioning, without needing a real lockout debuff.
+--
+-- Also found and fixed in passing: the UNIT_AURA→UpdateAllIcons throttled
+-- refresh path (the primary trigger for this debuff appearing/expiring) called
+-- UpdateAllIcons() directly with no pcall, unlike the module's main event frame -
+-- a pre-existing gap, not something this change introduced, but now the most
+-- likely path to actually exercise a secret-value throw given the new
+-- duration/expirationTime read living in it. Wrapped in pcall with the same
+-- rate-reported E:Print pattern the rest of this file already uses.
+--
+-- Refreshes for free off BuffReminders' own existing UNIT_AURA→UpdateAllIcons
+-- throttled refresh (0.5s debounce, already unscoped/all-units) - no new event
+-- registration needed. Toggle: db.bloodlust.enable (default true).
+```
 
 #### Test Mode — preview/position the whole layout without real missing buffs or a real healer
 
@@ -1174,56 +1486,23 @@ TableUtil.TrySet(nameplate.optionTable, "colorNameBySelection")
 -- SafeSetCVar generates ADDON_ACTION_BLOCKED noise (pcall-caught) but CVars apply
 ```
 
-### PrivateAuras
-
-**Purpose:** reposition Blizzard private auras to freely placed anchors.
-
-#### AddPrivateAuraAnchor (12.x)
+### PrivateAuras — REMOVED (2026-08-28, user request: "useless module, remove it")
 
 ```lua
--- Always pcall — blocked in combat and can fail silently
-local ok, id = pcall(C_UnitAuras.AddPrivateAuraAnchor, anchorTable)
-
--- anchorTable structure:
-{
-    unitToken    = "player",   -- or tank unit token
-    auraIndex    = 1,          -- 1..N slot
-    parent       = slotFrame,
-    isContainer  = false,
-    showCountdownFrame   = true,
-    showCountdownNumbers = true,
-    iconInfo = {
-        borderScale = N,       -- use (iconSize / 32 * 2) for visible border
-                               -- use -10000 to hide dispel border (NOT 0 — 0 still shows)
-        iconWidth   = slotSz,
-        iconHeight  = slotSz,
-        iconAnchor  = { relativeTo=slot, point="CENTER", relativePoint="CENTER", offsetX=0, offsetY=0 },
-    },
-    -- optional durationAnchor for duration text
-}
-
--- Remove all anchors before rebuilding:
-for _, id in ipairs(ids) do pcall(C_UnitAuras.RemovePrivateAuraAnchor, id) end
-wipe(ids)
-```
-
-#### Tank section
-
-```lua
--- FindTankUnit() scans raid/party for tanks
--- Refresh on GROUP_ROSTER_UPDATE + PLAYER_ROLES_ASSIGNED
--- E:GetModule("PrivateAuras", true)  -- true = silent if module missing
-```
-
-#### ElvUI PrivateAuras conflict
-
-```lua
--- ElvUI's paModule.Update() resets anchor positions.
--- Hook it to restore our positioning after every ElvUI update:
-hooksecurefunc(paModule, "Update", function()
-    pcall(paModule.RemoveAuras, paModule, paModule.Auras)
-    pcall(E.DisableMover, E, paModule.Auras.mover.name)
-end)
+-- Repositioned Blizzard private auras (player + co-tank rows) to freely placed
+-- anchors via C_UnitAuras.AddPrivateAuraAnchor. Earlier in this same session the
+-- user asked to remove it on the (incorrect) premise that private auras had been
+-- removed from the game entirely - that premise was checked and found FALSE, so
+-- the module was kept at the time. User circled back and asked again, this time
+-- on different, concrete grounds: the mover anchor was still showing, and in some
+-- dungeons debuffs were appearing at that anchor unwanted - regardless of whether
+-- the underlying API still exists, the module wasn't earning its place. Deleted
+-- Modules/PrivateAuras.lua outright and removed its line from the .toc. No other
+-- module in this addon referenced VT's own PrivateAuras sub-module or its DB key
+-- (confirmed via grep before deleting), so removal was clean - no cross-file
+-- cleanup needed. E.db.ValuTools.privateAuras is left orphaned in existing
+-- SavedVariables (harmless, unread by anything now) rather than migrated/cleaned,
+-- matching this addon's usual proportional-effort bar for a fully-removed feature.
 ```
 
 ### CastColors
@@ -1239,8 +1518,9 @@ end)
 
 ```lua
 -- kick on CD AND cast interruptible → kickDown color (the only real override)
--- everything else (kick ready, OR cast not interruptible)  → defer to ElvUI's own
---   color entirely - do NOT re-paint it, see the staleness bug below.
+-- everything else (kick ready, OR cast not interruptible)  → repaint ElvUI's OWN
+--   true current color, recomputed FRESH every call via ElvUI's own public color
+--   functions (never cached/read-back) - see the "REWRITTEN" section below for why.
 ```
 
 #### ElvUI's OWN nameplate cast color scheme (counter-intuitive — check before assuming a bug)
@@ -1362,6 +1642,139 @@ local curR, curG, curB = castbar:GetStatusBarColor() -- plain UI getter, no secr
 castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB = curR or 1, curG or 1, curB or 1
 ```
 
+#### BUG (fixed, then reported STILL BROKEN): pooled nameplate castbar frame could leak a stale color onto a DIFFERENT enemy
+
+```lua
+-- Reported 2026-08-24: "sometimes I have my kick up and it shows a dark grey or still
+-- pink cast bar" in M+. Root-caused via a dedicated debugger-agent investigation (not
+-- a guess) that also cross-referenced EllesmereUI's own kick/castbar-color code
+-- (EllesmereUI_Kick.lua) for comparison.
+--
+-- ROOT CAUSE: NAME_PLATE_UNIT_REMOVED never cleared any active color override on the
+-- outgoing enemy's castbar - unlike every actual cast-end event (UNIT_SPELLCAST_STOP/
+-- INTERRUPTED/CHANNEL_STOP), which already called ResetCastbarForUnit ->
+-- ClearCastbarColor. Nameplate castbar frame OBJECTS are Blizzard-pooled and get
+-- reused for a DIFFERENT enemy later - _vtHasOverride/_vtBaseR/G/B/A lived on that
+-- pooled frame object with nothing else keying them to "this enemy", so they survived
+-- across reuse.
+--
+-- FIX SHIPPED: NAME_PLATE_UNIT_REMOVED made to call the same ResetCastbarForUnit
+-- already used by every other cast-end event, clearing any override before the frame
+-- could be handed to a new enemy.
+--
+-- USER RETEST (2026-08-24, same day): still broken. This fix closed the ONE leak path
+-- it targeted but the user correctly pointed out (after declining to type debug
+-- commands mid-M+-tank, reasonably) that patching individual leak paths one at a time
+-- in a fundamentally cache-and-replay design was never going to converge - EllesmereUI
+-- already solves this class of bug structurally, so port that instead of finding the
+-- NEXT leak path by guessing. See the "REWRITTEN" section immediately below - the
+-- entire _vtHasOverride/_vtBase caching mechanism this bug lived in has since been
+-- removed, not just this one call site's gap in it.
+```
+
+#### REWRITTEN (2026-08-24): color caching removed entirely — ported EllesmereUI's structural fix
+
+```lua
+-- After the pooled-frame leak fix above still reproduced, stopped patching individual
+-- leak paths (this was already the 4th round: latching, a hardcoded seed, the missing
+-- NAME_PLATE_UNIT_REMOVED reset, still broken) and removed the underlying cache-and-
+-- replay design instead. Read EllesmereUI_Kick.lua's ComputeCastBarTint in full: it
+-- never caches or reads back a previously-painted color AT ALL - it recomputes the
+-- base tint fresh from its OWN live config on every single call. There is structurally
+-- nothing to go stale, because nothing is ever remembered from "whatever was last
+-- painted" in the first place.
+--
+-- Ported that idea, but reading ElvUI's OWN config through ElvUI's OWN public color
+-- functions instead of a separate ValuTools color table - so a user's ElvUI
+-- customization (custom cast colors, class-color casts, reaction-color casts) is
+-- still respected exactly as ElvUI intends, just never cached:
+--   Nameplates:      castbar:CheckInterrupt(unit) - this IS ElvUI's own
+--                     NP.Castbar_CheckInterrupt (Nameplates/Elements/CastBar.lua:22-41),
+--                     unconditionally wired onto EVERY nameplate castbar at
+--                     construction (CastBar.lua:191, castbar.CheckInterrupt =
+--                     NP.Castbar_CheckInterrupt - confirmed via grep the ONLY place
+--                     .CheckInterrupt is ever assigned anywhere in ElvUI, so checking
+--                     for its presence safely distinguishes nameplate castbars from
+--                     unit-frame ones). Reads NP.db.colors.castColor/
+--                     castNoInterruptColor fresh from self.notInterruptible every call.
+--   Target/Focus UF: UF.GetInterruptColor(castbar, db, unit) - ElvUI's own PURE getter
+--                     (UnitFrames/Elements/Castbar.lua:515-540), called with the
+--                     castbar itself as `self` via dot-syntax (matching ElvUI's own
+--                     internal caller at Castbar.lua:681 exactly:
+--                     `UF.GetInterruptColor(self, db, unit)` where that `self` is the
+--                     castbar). Reads ElvUF.colors.castColor/castNoInterrupt, or a
+--                     custom/class-color/reaction-color override, fresh every call,
+--                     and just RETURNS r,g,b - it never paints anything itself.
+-- Both are ElvUI's OWN functions, called directly - nothing reimplemented, so any
+-- future ElvUI color feature (a new custom-color option, a new class-color rule) is
+-- picked up automatically without this addon needing to track it.
+--
+-- REENTRANCY GUARD (nameplates only): this module ALSO hooks Castbar_CheckInterrupt
+-- (to re-run our own UpdateCastbar whenever ElvUI itself repaints, e.g. on the
+-- interruptible-state-change events ElvUI listens for). Since our OWN "defer to
+-- ElvUI" path now calls castbar:CheckInterrupt(unit) - the EXACT function we hooked -
+-- without a guard that call would re-trigger the hook, which calls UpdateCastbar
+-- again, which could call ClearCastbarColor again: infinite recursion. Guarded with a
+-- plain reentrancy flag (castbar._vtApplyingNative) set around our own call, checked
+-- at the top of the hook - same pattern as CastColors' existing _vtApplying guard
+-- used to be, just for this one call site now instead of every SetStatusBarColor call.
+-- No equivalent risk on the unit-frame side: UF.GetInterruptColor is a pure getter
+-- that never calls SetStatusBarColor itself, so nothing we hook there can be re-
+-- entered by calling it.
+--
+-- ELIMINATED entirely by this rewrite: HookCastbarIfNeeded, the SetStatusBarColor
+-- hooksecurefunc interception, and every _vt* field that lived on a castbar object
+-- (_vtHooked/_vtApplying/_vtOverride*/_vtBase*/_vtHasOverride) - there is nothing left
+-- to cache, so the entire "stale cached color" bug class (four rounds of fixes,
+-- described in the entries above) cannot recur in this shape again. The
+-- NAME_PLATE_UNIT_REMOVED reset from the previous fix is kept (harmless, gives an
+-- immediate visual reset the instant a plate disappears) but is no longer load-
+-- bearing - a pooled frame reused for a new enemy now always repaints fresh for that
+-- new enemy regardless of what it last showed, with or without that reset.
+--
+-- NOT YET LIVE-CONFIRMED. The user explicitly declined to test this live mid-M+ while
+-- tanking (reasonably - typing debug commands mid-pull is not something to ask of
+-- someone holding threat), so this shipped from static analysis + cross-referencing
+-- ElvUI's own source, not a debug-command retest. Confirmed via source: .CheckInterrupt
+-- is nameplate-only (grepped the whole ElvUI addon, one assignment site), and
+-- UF.GetInterruptColor's calling convention matches ElvUI's own internal caller
+-- exactly. Debug: /vtcastcolors now prints only `actual` per castbar (no more
+-- base/hasOverride - nothing is cached to report) plus our configured Kick Down color
+-- and ElvUI's own castColor/castNoInterruptColor, for comparison.
+--
+-- USER RETEST (2026-08-25): STILL reported broken - "cast bar staying fully pink
+-- when my kick is up". The user distinguishes colors precisely (light grey = ElvUI
+-- interruptible default, red = ElvUI non-interruptible default, dark grey = ElvUI
+-- interrupted-flash default, pink = OUR kickDown override) - confirmed it's
+-- specifically OUR override stuck showing, not ElvUI's own castNoInterruptColor
+-- being mistaken for a bug (the leading alternative theory going into this retest).
+-- /vtcastcolors, checked out of combat, confirmed activeKickSpell is the CORRECT
+-- spell for the user's class/spec and cd=ready - ruling out a wrong-spell-tracked or
+-- misread-cooldown explanation, at least at rest.
+--
+-- NEAR-MISS CAUGHT IN REVIEW (2026-08-25, before another live round-trip): re-reading
+-- ClearCastbarColor's own nameplate branch found `pcall(castbar.CheckInterrupt,
+-- castbar, unit)` with the result completely discarded - the exact "silently-
+-- discarded pcall around a fire-and-forget call" anti-pattern this file's own
+-- comments already warn about (see the ORIGINAL SetCastbarColor-staleness bug's
+-- history above - identical mistake, reintroduced during this rewrite). If
+-- CheckInterrupt ever throws, the repaint silently never happens and the bar is left
+-- stuck on whatever was painted before it - e.g. stuck on our own kickDown color even
+-- after the kick comes back off cooldown, matching the reported symptom exactly.
+-- FIX: capture ok/err and report via ReportCastColorsError (moved earlier in the file,
+-- right after IsEnabled(), so ClearCastbarColor can reach it) instead of discarding it.
+--
+-- NOT YET CONFIRMED this pcall was actually throwing - only confirmed it COULD have
+-- been silently hiding the real cause if it was. If a "VT CastColors:" error now
+-- appears in chat when the stuck-pink symptom happens, that error text IS the next
+-- lead - do not guess further, read it. If no error appears and the bug still
+-- reproduces, this rules out an exception in ElvUI's CheckInterrupt and the next
+-- place to look is whether UpdateCastbar's per-tick re-check is even running for that
+-- castbar at all when it should be (ticker stopped, unit dropped from
+-- activePlateUnits, etc.) - not the wantOverride decision math itself, which
+-- /vtcastcolors already showed reads correctly at rest.
+```
+
 #### Legacy SavedVariables cleanup
 
 ```lua
@@ -1442,16 +1855,234 @@ ENCOUNTER_END      → stop logging in raid instances
 CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 ```
 
+#### NOT a VT bug (ROOT CAUSE: downstream, not this addon): M+ runs show "Depleted" in an external log viewer despite being timed in-game
+
+```lua
+-- Reported 2026-08-23: ran M+ on several tank characters, then found every resulting
+-- log segment classified "Depleted" by an external log viewer, even though the keys
+-- were completed in time in-game. Initial hypothesis was LoggingCombat(false) firing
+-- early (around the first boss) - instrumented every StartLogging()/StopLogging()
+-- call site with a `reason` string, and every event branch (ENCOUNTER_START/END,
+-- CHALLENGE_MODE_START/COMPLETED/RESET, both BigWigs messages) with an unconditional
+-- DebugTrace line (instType/weStartedLogging/relevant enabled flag), so a SKIPPED
+-- branch would be as visible as an acted-on one.
+--
+-- LIVE TRACE (2026-08-23, a real 29:46 timed +11 Murder Row, "new record", +340
+-- rating, "Keystone upgraded +1") CONCLUSIVELY CLEARS this addon:
+--   ENCOUNTER_START/END x2 (both bosses)  → instType=party the whole time (never
+--                                            "raid" - rules out the legacy-raid-zone
+--                                            IsInInstance() quirk that was the leading
+--                                            suspect), weStartedLogging=true throughout
+--                                            (never toggled off mid-run)
+--   CHALLENGE_MODE_COMPLETED               → fired exactly at Blizzard's own
+--                                            confirmation of a timed, upgraded key
+-- LoggingCombat() was ON for the full span from pull to completion, no early stop
+-- anywhere. Since Blizzard's OWN systems already agreed the run was timed (rating
+-- gain, keystone upgrade) at the exact moment logging stopped, there is no gap for
+-- an addon-side timing bug to hide in - the log content itself covers the whole key.
+--
+-- CONCLUSION: "Depleted" is being decided by whatever tool reads the resulting log
+-- file afterward (Warcraft Logs website, a local parser, etc.), not by when this
+-- addon starts/stops LoggingCombat(). Do not re-investigate AutoLogger.lua for this
+-- symptom again without new evidence the addon-side boundary is actually wrong - the
+-- trace above already proves it isn't, for at least this run. Web research (2026-08-23,
+-- forums.combatlogforums.com) surfaced one plausible external mechanism worth checking
+-- next, structural rather than timing-related: an uploader that only parses a finished
+-- log file cold (rather than watching the key start live) can fail to capture M+-
+-- specific metadata (keystone level/affixes) and default to a generic/depleted
+-- classification independent of whether the combat data itself is complete - not
+-- confirmed against this user's specific tool, which is still unidentified as of this
+-- writing. Ask which tool is producing the "Depleted" label before investigating
+-- further; the fix, if any, lives in that tool's upload/parsing flow, not here.
+```
+
+### BonusRollConfirm
+
+**Purpose:** a plain confirmation popup ("Are you sure you want to use your bonus
+roll?") before a bonus roll actually fires, so a misclick during loot doesn't spend it.
+
+```lua
+-- Ported 2026-08-26 from a reference addon (BonusRollConfirm) the user tried but
+-- didn't want to install standalone - rewritten same-day after a live report that it
+-- "hides the frame for bonus roll".
+--
+-- ROOT CAUSE (confirmed via Blizzard's actual client source,
+-- Blizzard_UIPanels_Game/Mainline/GroupLootFrame.lua, not a guess): the ORIGINAL port
+-- recursively hooked EVERY Button-type descendant of BonusRollFrame, treating any
+-- non-Roll button as a "Pass" button and wrapping it with a confirmation popup too.
+-- Two problems: (1) there is no "Pass" button in the current client at all - grepped
+-- the whole file for "pass" (any case), zero matches; passing is just letting the
+-- timer expire, the reference addon's Pass feature is stale/legacy. (2)
+-- BonusRollFrame DOES have other real buttons (e.g.
+-- PromptFrame.EncounterJournalLinkButton, opens the Encounter Journal) that the
+-- recursive walk wrapped too - clicking one showed an irrelevant "Pass on this bonus
+-- roll?" popup. BonusRollFrame itself is a genuinely time-limited AlertFrame
+-- subsystem (frame.endTime = time() + duration, its own visible countdown) - any
+-- delay from a wrongly-triggered popup risked the roll opportunity itself expiring
+-- while the user dismissed something unrelated, which is what "hides the frame"
+-- almost certainly was: not a crash, the bonus roll timing out.
+--
+-- FIX: only hook the ONE confirmed, stable, by-name button -
+-- BonusRollFrame.PromptFrame.RollButton (confirmed via source: BonusRollFrame's
+-- StartBonusRoll reconfigures the SAME persistent frame/buttons on every new bonus
+-- roll opportunity, never recreates them - hooking once is safe). No recursive walk,
+-- no Pass feature. Captures the button's real OnClick and only calls it from the
+-- popup's OnAccept:
+StaticPopupDialogs["VT_BONUS_ROLL_CONFIRM"] = {
+    text = "Are you sure you want to use your bonus roll?",
+    button1 = "Confirm", button2 = "Cancel",
+    OnAccept = nil, -- set per-use, right before StaticPopup_Show
+    timeout = 0, whileDead = false, hideOnEscape = true, preferredIndex = 3,
+}
+local originalOnClick = btn:GetScript("OnClick")
+btn:SetScript("OnClick", function(self, button, down)
+    if not IsEnabled() then originalOnClick(self, button, down); return end
+    StaticPopupDialogs["VT_BONUS_ROLL_CONFIRM"].OnAccept = function() originalOnClick(self, button, down) end
+    StaticPopup_Show("VT_BONUS_ROLL_CONFIRM")
+end)
+-- Re-hooked (once, guarded by rollButtonHooked) on both
+-- hooksecurefunc("BonusRollFrame_StartBonusRoll", ...) and BONUS_ROLL_STARTED, plus
+-- an immediate attempt at init in case the frame already exists (e.g. after a UI
+-- reload mid-prompt).
+```
+
+### ReleaseGuard
+
+**Purpose:** while dead near a boss, disable the Release Spirit button and require
+holding Ctrl for a couple seconds (with a countdown on the button itself) to actually
+release - guards against a misclick forfeiting a pending battle rez.
+
+```lua
+-- Ported 2026-08-26 from a reference addon (DoNotRelease) the user tried but didn't
+-- want to install standalone - re-scoped TWICE after feedback on the first two
+-- versions:
+--   1. Only relevant around a BOSS (ENCOUNTER_START/END + a 60s grace window after),
+--      not any death anywhere in a dungeon/raid - trash deaths don't warrant this
+--      friction, nobody's saving a battle rez for trash.
+--   2. Hold-CTRL-for-holdSeconds (default 2) to confirm, with a live countdown drawn
+--      directly on Blizzard's own release button, instead of a Shift+Click backstop.
+--   3. NO full-screen warning text at all ("DO NOT RELEASE" etc. in the middle of the
+--      screen) - removed entirely per explicit feedback. The disabled button plus its
+--      own cooldown-swipe + countdown number IS the guard now; state info (a pending
+--      rez offer, or one incoming) moved to the button's hover tooltip instead, since
+--      that's information you only need if you go looking for it.
+--   4. The on-button countdown text (font/size/outline/color) and the hold modifier
+--      itself (Ctrl/Shift/Alt) are both user-configurable - see options below.
+--
+-- A separate, standalone reference addon (DoNotRelease) was found ACTUALLY INSTALLED
+-- and enabled in the live AddOns folder (not just sitting in Downloads, as assumed
+-- when this was first ported) - it was the real source of a "DO NOT RELEASE" message
+-- the user kept seeing even after this module's own overlay text was removed, since
+-- it's a fully separate addon with its own text, untouched by anything in
+-- ReleaseGuard.lua. Deleted outright (2026-08-27) once confirmed via grep of its own
+-- source that it was the actual origin.
+--
+-- CONDITION IS DELIBERATELY COMBAT-AGNOSTIC within its boss window: a rez can be
+-- offered or incoming whether or not combat is still technically active (e.g. right
+-- after a kill), and RepopMe() (Release Spirit) is NOT a protected action, so the
+-- whole guard stays in the insecure environment and needs no secure-frame handling
+-- either way.
+--
+-- Mechanism: finds the live release button off whichever StaticPopup is showing
+-- (matched by button text containing "release" + "spirit"/"corpse", with a
+-- RELEASE_SPIRIT global-string fast path first), hard-:Disable()'s it, and parents an
+-- invisible overlay Button (with a child Cooldown widget + countdown FontString) to
+-- cover it exactly. Holding Ctrl (MODIFIER_STATE_CHANGED + a 0.25s ticker fallback so
+-- a key already held when the overlay appears is still caught) starts a
+-- SetCooldown(start, holdSeconds) swipe and a live ".Xs" countdown text; releasing
+-- Ctrl early cancels it (SetCooldown(0,0), hide text); reaching 0 calls RepopMe()
+-- directly. Hovering the overlay shows a tooltip with the hold instructions plus,
+-- when relevant, "A resurrection is being offered - accept that instead!" (green) or
+-- "A resurrection is incoming - releasing now would waste it!" (gold) -
+-- HasPendingRezOffer()/RezIsIncoming() are only ever read for this tooltip now, not
+-- for any on-screen text.
+--
+-- A 0.25s ticker (only runs while actually dead in a group) catches state changes
+-- that fire no event - a rez offer being declined or timing out, and the boss grace
+-- window expiring on its own.
+--
+-- Modifier + text customization (added 2026-08-27, user request): db.modifier
+-- ("CTRL"/"SHIFT"/"ALT") picks which key IsGuardModifierDown() polls, via a
+-- MODIFIER_CHECKS lookup table rather than a hardcoded IsControlKeyDown() call -
+-- MODIFIER_STATE_CHANGED already fires for any modifier, so no event-registration
+-- change was needed, just what the poll checks. Changing the modifier mid-hold
+-- cancels any in-progress hold (CancelHold() in the option's set()) rather than
+-- letting a hold started against the old modifier carry over. The countdown
+-- FontString's font/size/outline/color are all read from the profile via
+-- ApplyHoldTextFont(), called once at creation and again from every relevant
+-- option's set() - font lookup follows this addon's own established LSM pattern
+-- (dialogControl="LSM30_Font", dynamic values=function() ... lsm:HashTable("font")
+-- end matching GlobalStyle.lua's fontName option, never a static snapshot or
+-- lsm:List) with a guard for the empty-string "no override" default (empty string
+-- is truthy in Lua - `db.font and lsm:Fetch(...)` alone would call Fetch("") on
+-- the default; needs an explicit `db.font ~= ""` check too).
+```
+
 ### Tags
 
 ```lua
--- [vt:absorbs]           -- absorb amount
--- [vt:healabsorbs]       -- heal absorb
--- [vt:smart-power-nosign] -- power without sign
+-- [vt:smart-power-nosign] -- power value, hidden when 0; mana as %, others raw
+-- [vt:perhp]              -- health %, hidden when 0/dead/ghost/offline
+-- [vt:curhp]               -- current health shortvalue (e.g. "81k"); "Dead" when
+--                             dead/ghost, "Offline" (PLAYER_OFFLINE) when disconnected
+--                             - checked BEFORE dead/ghost so a disconnected unit always
+--                             reads Offline regardless of what alive/dead state it was
+--                             frozen in when it dropped
+-- [vt:name] / :veryshort / :short / :medium / :long / :fit
+--                          -- instance-safe [name:abbrev] equivalent (see below)
+--
+-- NO numeric absorb/heal-absorb tags (deliberately not built, not just missing):
+-- in 12.x absorb values are secret even for the player, so a Lua tag can't both
+-- "abbreviate (81k)" AND "hide when 0" - AbbreviateNumbers turns a secret 0 into
+-- the string "0", TruncateWhenZero hides 0 but won't abbreviate, and you can't
+-- branch on a secret value to combine the two. EllesmereUI hits the same wall and
+-- renders absorbs as a health-bar overlay instead of text - use ElvUI's own
+-- unitframe absorb overlay for this instead of a tag.
+--
 -- Registered via E:AddTag() / E:AddTagInfo()
 -- Tags file loaded LAST in TOC (must come after all other modules)
 -- All tag functions run in tainted context (called from ElvUI/oUF UpdateAllElements C chain)
--- TruncateWhenZero handles secret absorb values safely (see taint rules below)
+-- TruncateWhenZero handles secret health/power values safely (see taint rules below)
+```
+
+#### [vt:name] and friends — instance-safe [name:abbrev]
+
+```lua
+-- ElvUI's own [name:abbrev] calls strfind(name, '%s') with NO secret guard. In
+-- 12.x, UnitName() returns a SECRET value for enemy units during instance
+-- encounters (why ElvUI registers INSTANCE_ENCOUNTER_ENGAGE_UNIT on its own name
+-- tags) - every Lua string op inside Abbrev (gsub/strmatch/gmatch/utf8sub) THROWS
+-- on a secret, so [name:abbrev] breaks in instances. Abbreviating a secret name is
+-- impossible (no C fn abbreviates a secret string) - [vt:name] instead falls back
+-- to showing the FULL name when abbreviation isn't safely possible, rather than
+-- throwing or blanking. :veryshort/:short/:medium/:long truncate to a fixed
+-- character count; :fit auto-truncates to the frame's actual pixel width.
+```
+
+#### BUG (fixed, 2026-08-25): [vt:curhp]/[vt:perhp] showed a stale HP for disconnected group members
+
+```lua
+-- Reported: "the thing that says dead and formats number when alive" (i.e.
+-- [vt:curhp], used across party/raid/target/focus per the user's live
+-- SavedVariables) should also show "Offline" instead of a leftover HP number or
+-- Dead label when someone disconnects. Confirmed via the user's own live
+-- SavedVariables (WTF/Account/<ACCT>/SavedVariables/ElvUI.lua) that [vt:curhp]
+-- and [vt:perhp] are the tags actually wired to health text_format across most of
+-- their frames - this file's own Tags section had gone stale (still listed a
+-- removed [vt:absorbs]/[vt:healabsorbs] pair and never mentioned vt:curhp/vt:perhp/
+-- vt:name at all), so identifying "the thing" required reading the live config
+-- rather than trusting this doc.
+--
+-- FIX: both tags now check UnitIsConnected(unit) FIRST, before the existing dead/
+-- ghost check - a disconnected unit's dead/alive state is whatever it was frozen
+-- at the moment it dropped, not meaningful info, so Offline always wins over Dead.
+-- UnitIsConnected is a plain, safe boolean API, same class as UnitIsDeadOrGhost -
+-- no secret-value concern. [vt:curhp] returns PLAYER_OFFLINE (the same Blizzard
+-- global raid/guild frames use for this exact case - added to .luacheckrc
+-- alongside DEAD, which was already there); [vt:perhp] blanks (nil) on offline,
+-- matching its existing blank-on-dead behavior rather than introducing a new
+-- "show text" behavior for a tag whose whole design is "just the number or
+-- nothing".
 ```
 
 ### FCT (Floating Combat Text)
@@ -1465,7 +2096,16 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 
 ```lua
 -- Boss Banner: hook CinematicFrame / BossBanner + HookScript OnShow → Hide
--- M+ End Banner: separate hook
+-- M+ End Banner: separate hook. Hides ChallengeModeDungeonCompleteFrame /
+--   ChallengeModeBannerFrame on CHALLENGE_MODE_COMPLETED (+ 0.5s/1.0s retries,
+--   since the frame appears asynchronously) via TryHideMPlusBanner(). Default
+--   flipped false -> true 2026-08-28 (user request: "hide the end of m+ panel") -
+--   the feature was already fully built and wired up, just shipped off by
+--   default like every other BlizzardTweaks toggle; changed only this one's
+--   default rather than the whole file's off-by-default convention, since the
+--   user explicitly asked for this specific behavior. If Blizzard ever renames
+--   these frames again, re-identify via /fstack (per this section's own existing
+--   comment in BlizzardTweaks.lua).
 -- WQ Popup: event-based (SUPER_TRACKING_CHANGED, zone events) — NO broad UIParent scan
 -- UIWidgetBelowMinimapFrame: intentionally EXCLUDED — hiding it taints Blizzard's
 --   UIWidget layout system causing 600+ LayoutFrame.lua errors
@@ -1609,8 +2249,125 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 ### AddonTweaks
 
 **Purpose:** fixes for specific third-party addons (Immersion, WaypointUI, TrueStatValues,
-ElvUI_WindTools) plus, more recently, workarounds for ElvUI's OWN Retail-only regressions
-in player-frame Debuffs filtering — patched from the outside, without editing ElvUI itself.
+ElvUI_WindTools, Details!) plus, more recently, workarounds for ElvUI's OWN Retail-only
+regressions in player-frame Debuffs filtering — patched from the outside, without editing
+ElvUI (or any other addon's) files directly.
+
+#### Details!: stray unconditional debug print, suppressed by filtering print() itself
+
+```lua
+-- Reported 2026-08-25: "Details! (debug) auto swapping." spamming chat on every
+-- combat start (pulls, M+ starts, instance-transition combat), with no debug
+-- setting visible anywhere in Details' own options to turn it off.
+--
+-- CONFIRMED via source read (Details/classes/class_instance.lua:1017, inside the
+-- SERVER_COMBAT_STARTED handler): the print is NOT actually gated by any debug
+-- flag at all, despite the "(debug)" label - it's unconditional inside the event
+-- handler whenever detailsFramework.IsAddonApocalypseWow() is true. There is
+-- genuinely no in-Details setting to disable it; this is a stray developer print
+-- that shipped in a release build.
+--
+-- hooksecurefunc can't suppress a call - it only runs something AFTER the
+-- original, and the message would already have printed by then. The only way to
+-- stop it is to filter print() itself for this one exact message string:
+local DETAILS_DEBUG_MSG = "Details! (debug) auto swapping."
+local origPrint = _G.print
+_G.print = function(msg, ...)
+    if msg == DETAILS_DEBUG_MSG then return end
+    return origPrint(msg, ...)
+end
+-- Overriding _G.print is a well-established, safe technique for exactly this -
+-- print is a plain global Lua convenience function, not a Blizzard secure/
+-- protected widget method, a fundamentally different category from "NEVER
+-- override a secure C method on GameTooltip" documented elsewhere in this file.
+-- Captures whatever print was BEFORE this line runs and always chains to it for
+-- every other message, so this coexists correctly with any other addon (BugSack,
+-- etc.) that also wraps print, regardless of load order.
+--
+-- Installed at FILE LOAD TIME (top-level code, not deferred to init()) - combat,
+-- and therefore this print, can happen before VT:Initialize() ever runs.
+-- Toggle: detailsDebugPrintFix (default true).
+```
+
+#### WindTools (ElvUI_WindTools) Fix 5: keystone announcement re-fires on every loot, sends a REAL party/raid chat message
+
+```lua
+-- Reported 2026-08-25: "My new keystone is [Keystone: ...]." popping up every
+-- time the user loots ANYTHING, well after they already had (and knew about)
+-- that exact keystone. Not just chat clutter - confirmed via source read this can
+-- send a REAL chat message: WindTools' own default profile
+-- (Settings/Profile.lua) sets announcement.keystone.channel.party = "PARTY", and
+-- Announcement:SendMessage (Modules/Announcement/Core.lua) routes a "PARTY"
+-- channel through ChatThrottleLib:SendChatMessage - an actual network send, not
+-- a local print. So this was spamming the user's own M+ group on every loot
+-- drop, not just their own chat window.
+--
+-- ROOT CAUSE (not fully isolated - the exact internal trigger wasn't proven, only
+-- the mechanism): KeystoneInfo:CheckPlayerKeystone (Core/KeystoneInfo.lua) runs
+-- on EVERY ITEM_PUSH/ITEM_CHANGED event (registered directly, no keystone-
+-- specific filter - i.e. every single item looted, not just keystones), and
+-- compares a fresh C_Container bag scan against its own last-known
+-- self.PlayerKeystone.mapID/level. When that comparison sees a difference it
+-- fires WINDTOOLS_PLAYER_KEYSTONE_CHANGED, which Announcement:Keystone turns
+-- into the chat send. Something about that comparison intermittently reads as
+-- "changed" even when the actual keystone hasn't (leading guess: the bag scan
+-- racing the loot animation on a totally unrelated item pickup) - not confirmed
+-- live, per this project's standing rule not to guess a fix from an
+-- unreproduced internal race.
+--
+-- FIX (AddonTweaks.lua's WindTools section, Fix 5, part of the existing
+-- windToolsFix toggle): dedupe one layer downstream instead of touching
+-- KeystoneInfo's own detection logic - wrap Announcement:Keystone (the ONE
+-- method that can actually trigger an outgoing chat message) and skip the call
+-- through to the original when the item link matches the last one actually
+-- announced. The link encodes item ID + keystone level + challenge map ID, so
+-- it's stable for a repeat of the same keystone and different for a genuinely
+-- new one - this catches the bug regardless of what's actually causing
+-- KeystoneInfo's internal state to flag a false change.
+```
+
+#### BUG (fixed): aura row (line) spacing reads 0 for any "1 icon per row" layout, on ANY frame
+
+```lua
+-- Reported 2026-08-25: player Buffs configured 1 icon per row / N rows (a single
+-- column) - ElvUI's own Spacing slider set to 10, actual rendered gap 0. Not
+-- specific to the player frame or to Buffs - confirmed via source read
+-- (Containers.lua) this is a general ElvUI inconsistency that affects every aura
+-- container on every frame, just most visible in a 1-per-row layout where the
+-- row-to-row gap IS the entire visible spacing.
+--
+-- ROOT CAUSE: E:Auras_GetSpacing(container) gives elementSpacing (within-row gap)
+-- a fallback to the combined container.spacing value:
+--   function E:Auras_GetSpacing(container)
+--       return container.elementSpacing or container.spacing or 1
+--   end
+-- but E:Auras_UpdateLayout never gives lineSpacing (row-to-row gap) the same
+-- treatment:
+--   layout.lineSpacing = container.lineSpacing              -- NO fallback
+--   layout.elementSpacing = E:Auras_GetSpacing(container)    -- falls back
+-- ElvUI's own options UI only ever sets container.spacing (the single combined
+-- slider) - it never sets container.lineSpacing directly (that's a ValuTools-only
+-- mechanism, see DetachedDebuffs.lua's Icon Spacing feature, which is why player
+-- Debuffs with "Detach from Frame" on was never affected by this - only Buffs, and
+-- Debuffs with detach off, hit the missing fallback).
+--
+-- FIX (AddonTweaks.lua, auraLineSpacingFix toggle, default ON): hooksecurefunc on
+-- the shared E:Auras_UpdateLayout itself, completing the fallback ElvUI's own code
+-- already does for elementSpacing:
+local function FixAuraLineSpacing(_, container)
+    local layout = container.layout
+    if layout and layout.lineSpacing == nil then
+        layout.lineSpacing = layout.elementSpacing
+    end
+end
+-- Hooking the shared layout function (not a specific frame) means this covers
+-- EVERY aura container - Buffs, Debuffs, any unit, any nameplate - automatically,
+-- not just the player frame that was actually reported. A one-time
+-- UF:Configure_Auras(player, "Buffs"/"Debuffs") rebuild at init/update makes it
+-- apply immediately to the player's own frame without needing a profile change or
+-- /reload to trigger ElvUI's next natural rebuild; every other frame picks it up
+-- the next time ElvUI rebuilds it for any other reason.
+```
 
 #### ElvUI v15.25: likely REAL root cause of the party-debuffs-invisible saga found, in ElvUI itself
 
@@ -1975,48 +2732,97 @@ end
 -- UNCONFIRMED LIVE as of this writing.
 ```
 
-#### ElvUI's player Debuffs Allowlist/Blocklist doesn't apply on Retail (worked around)
+#### ElvUI's Allowlist/Blocklist "doesn't apply" — ROOT CAUSE CONFIRMED: hard Blizzard restriction, not a bug
 
 ```lua
--- Traced the entire addon-side chain via source reading, and every link checks out:
--- the "Use Blocklist"/"Use Allowlist" toggle is on, the correct named list is selected,
--- and ElvUI_Options' own input handler (Game/Shared/Filters.lua AddOrRemoveSpellID:
--- `value = tonumber(value)`) already stores spell IDs as numeric keys, matching what
--- E:Auras_GetFilter (ElvUI's Containers.lua, `type(spellID) == 'number'`) requires.
--- User-confirmed on their own profile: entries present with enable=true, correct list
--- selected, toggle on - filter still not applied. With every addon-side condition
--- satisfied, the remaining candidate is Blizzard's native AuraContainer filtering
--- itself (container:SetAuraGroupCandidateFilters, an opaque C widget method - no
--- further Lua to inspect) not honoring excludeSpellIDs/includeSpellIDs correctly.
+-- ROOT CAUSE (2026-08-23, confirmed via ElvUI's OWN in-game Filters guide/tooltip,
+-- not a guess - supersedes every theory below): Blizzard restricts ID-based aura
+-- allow/block filtering to exactly two combinations, always, with no addon-side way
+-- around it:
+--   1. Allow List → can ONLY allow BUFFS on FRIENDLY units, by spell ID.
+--   2. Block List → can ONLY block DEBUFFS on ENEMY units, by spell ID.
+--   3. You canNOT allow-list DEBUFFS on FRIENDLY units, by ID. (this is the one that
+--      bit both investigations below - player's own Debuffs AND party Debuffs are
+--      both "debuffs on a friendly unit")
+--   4. You canNOT block-list BUFFS on ENEMY units, by ID.
+-- This is a documented, permanent Blizzard API restriction on the underlying
+-- SetAuraGroupCandidateFilters widget method, not a version-specific regression, a
+-- cap, or anything ElvUI (or ValuTools) can route around - "no errors, but doesn't
+-- work as intended" is the EXPECTED behavior for an unsupported combination, not a
+-- malfunction. Coarse category tokens (HARMFUL, isFromPlayerOrPlayerPet,
+-- isBossOrRoleAura, DISPELLABLE, etc.) are a SEPARATE mechanism from the ID list and
+-- are NOT covered by this restriction - that's why a friendly-Debuffs group with an
+-- allowlist still correctly shows "every player/pet-sourced debuff" (the category
+-- token works) while silently ignoring the specific ID narrowing (the disallowed
+-- combination). Both the "player Debuffs allowlist/blocklist" investigation AND the
+-- "party ClassDebuffs allowlist showing every player/pet debuff" report are THE SAME
+-- restriction, rule 3 specifically - not two separate bugs, and not a cap issue.
 --
--- Also found a SEPARATE regression while investigating: UF:Aura_OnClick (the
--- right-click "add aura to filter list" handler) is only ever wired up in
--- Construct_AuraIcon - the OLD non-Retail oUF-style aura button constructor.
--- E:Auras_CreateButton (Containers.lua, the Retail path) has no RegisterForClicks/
--- OnClick at all - right-clicking an aura to filter it does nothing on Retail. Not
--- the cause of the reported bug (entries were added via the options UI, not
--- right-click) but worth knowing if a future report says right-click does nothing.
+-- CONSEQUENCE: an ID-based allow OR block list on any FRIENDLY unit's Debuffs
+-- (player, party, raid) can never work natively, full stop - regardless of ElvUI
+-- version, list size, or profile config. If you want to include/exclude specific
+-- debuffs on a friendly frame, it has to be done via the coarse filter tokens
+-- (Dispellable / Important / Big Defensive / Crowd Control / Raid / etc.) or not at
+-- all - there is no "allow just these 3 spell IDs" path for friendly debuffs, ever.
+-- Symmetric case for reference: an ID block-list on ENEMY buffs (e.g. "hide this one
+-- enemy buff icon by ID on a target/nameplate frame") is equally unsupported.
 --
--- WORKAROUND: enforce the selected list ourselves via hooksecurefunc(E,
--- "Auras_UpdateButton", ...) filtered to the player Debuffs container, matching
--- icon TEXTURE against C_Spell.GetSpellTexture(spellID) for each enabled entry and
--- Hide()ing on a match - same technique the since-removed Stagger filter used
--- (Retail aura buttons expose no spellID/name field to match on directly). Two
--- different spells sharing one icon texture would be filtered together - an
--- accepted tradeoff given the API exposes nothing more specific on this button type.
+-- Do NOT re-investigate this as if it were fixable - the fix is "don't rely on an
+-- ID allow/block list for friendly debuffs", not a workaround to find. The prior
+-- addon-side texture-matching workaround (removed) and the "64-entry cap" theory
+-- (below, now superseded) were both chasing a symptom that Blizzard's own
+-- documentation already explains directly.
 --
--- LIKELY ROOT CAUSE (user-sourced, not independently verified against Blizzard's
--- client): Blizzard's native aura-group candidate filter (SetAuraGroupCandidateFilters,
--- the opaque C widget method above) caps combined includeSpellIDs/excludeSpellIDs at
--- 64 entries. ElvUI ships its own default Blocklist/Allowlist entries already
--- populated for the player Debuffs container, so a user's own additions can silently
--- stop taking effect once the combined count crosses that cap - no error, no addon-side
--- symptom, matching exactly what the trace above already found ("every addon-side
--- condition satisfied, filter still not applied"). Not something ValuTools can work
--- around (the enforcement workaround above was already removed as unreliable for a
--- separate reason - texture-based matching is fundamentally broken by secret aura
--- textures, confirmed via a self-applied Stagger test). If a user hits this, the only
--- fix is trimming ElvUI's own list to make room, not an addon-side change here.
+-- --- History kept for context (root cause was NOT yet known at the time) ---
+--
+-- Traced the entire addon-side chain via source reading and every link checked out:
+-- the "Use Blocklist"/"Use Allowlist" toggle was on, the correct named list was
+-- selected, and ElvUI_Options' own input handler (Game/Shared/Filters.lua
+-- AddOrRemoveSpellID: `value = tonumber(value)`) stores spell IDs as numeric keys,
+-- matching what E:Auras_GetFilter (Containers.lua, `type(spellID) == 'number'`)
+-- requires - config was never the problem, matching what we now know is a Blizzard-
+-- side restriction rather than an addon-side misconfiguration.
+--
+-- Also found a SEPARATE regression while investigating (still true, unrelated to the
+-- above): UF:Aura_OnClick (the right-click "add aura to filter list" handler) is only
+-- ever wired up in Construct_AuraIcon - the OLD non-Retail oUF-style aura button
+-- constructor. E:Auras_CreateButton (Containers.lua, the Retail path) has no
+-- RegisterForClicks/OnClick at all - right-clicking an aura to filter it does nothing
+-- on Retail.
+--
+-- CONFIRMED NOT FIXABLE FROM AN ADDON, EVER (2026-08-24, static trace of the actual
+-- button-population pipeline, not a guess): a shift/right-click-to-blacklist feature
+-- (user request) would need SOME way to read a spell ID off a clicked button. Traced
+-- E:Auras_GenerateButton (Containers.lua:491-503) - the exact callback Blizzard's
+-- native AuraContainer calls to hand ElvUI a button to populate:
+--   function E:Auras_GenerateButton(container, key, filter, data)
+--       return function(button)
+--           button.key = key; button.data = data; button.filter = filter -- all
+--           -- describe the FILTER GROUP config, never the specific aura instance
+--           E:Auras_CreateButton(button); E:Auras_UpdateButton(container, button)
+--       end
+--   end
+-- Blizzard calls this closure with ONLY `button` - the aura's spellId/auraInstanceID/
+-- name is never handed to Lua at any point in this pipeline, for ANY button this
+-- constructor makes (player, target, nameplate - same function, same generation path).
+-- This is a stronger conclusion than the secret-value wall documented elsewhere in
+-- this file (which is context-dependent - combat, instance type, etc.): here there is
+-- structurally NOTHING to read, in any context, because Blizzard's
+-- CustomAuraContainerTemplate/DisableUntrustedLayoutScriptsTemplate never exposes
+-- aura identity to addon code at the button level at all. Re-wiring OnClick (even if
+-- it worked on Retail, which it doesn't per the paragraph above) would have nothing
+-- to read once clicked. Do not re-investigate this as "maybe possible in some
+-- context" - it isn't, anywhere, confirmed via the generation code itself rather than
+-- failed attempts to read fields after the fact.
+--
+-- Attempted workaround (REMOVED, dead end - now known unnecessary; the restriction
+-- can't be routed around from an addon regardless): hooksecurefunc(E,
+-- "Auras_UpdateButton", ...) matching icon TEXTURE against C_Spell.GetSpellTexture
+-- (spellID) per enabled list entry, Hide()ing on a match. Confirmed dead end anyway -
+-- button.texture:GetTexture() came back secret for every sampled button, even for a
+-- purely self-applied debuff (Stagger, zero enemy involvement), and no other
+-- identifying field survives either (no spellID/name, geometry secret, GetPoint
+-- throws forbidden-object).
 ```
 
 #### Player Debuffs "player" vs "others" split, inconsistent gap (fixed — settings-toggle approach, not container writes)
@@ -2328,6 +3134,25 @@ UnitChannelInfo(unit)   -- 8 values: NO protected field
 
 -- C_Spell.GetSpellInfo.castTime: restricted secret value — comparisons always fail
 -- Use pcall + fallback window instead
+
+-- COMBAT_LOG_EVENT_UNFILTERED is HasRestrictions-flagged in 12.x ("Midnight") — ANY
+-- addon calling Frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") throws
+-- ADDON_ACTION_FORBIDDEN, unconditionally, for every addon, confirmed via a real
+-- external addon's own source (KiraUI-Plugin, inspected 2026-08-28 at the user's
+-- direction: KiraUI-Plugin_ToS.lua's own header comment states "COMBAT_LOG_EVENT_
+-- UNFILTERED is flagged HasRestrictions, so an addon registering it triggers
+-- ADDON_ACTION_FORBIDDEN - it is not a thing that can be pcalled around" and
+-- KiraUI-Plugin_CombatText.lua/Externals.lua both independently confirm the same
+-- thing). This is a hard client restriction, NOT a taint/timing issue — it is NOT
+-- fixable by pcall, by deferring via C_Timer.After, or by moving the call to a
+-- later lifecycle hook (update() instead of init(), etc.) - three separate attempts
+-- at exactly that, chasing a SoundAlerts.lua Bloodlust-detection bug, all failed
+-- identically before this was root-caused. GroupInterrupts.lua already knew this
+-- and works around it via UNIT_SPELLCAST_SUCCEEDED instead (see its own comment:
+-- "COMBAT_LOG_EVENT_UNFILTERED is blocked via Frame:RegisterEvent() in WoW 12.x") -
+-- that fact just hadn't made it into this file until now. NEVER register this
+-- event again anywhere in this addon; use UNIT_AURA/UNIT_SPELLCAST_SUCCEEDED/other
+-- unit events and re-query ground truth instead of reading the combat log.
 
 -- Interface version: 120100 (WoW 12.1)
 ```
@@ -2721,8 +3546,24 @@ local myVar = 42                       -- captured too late!
 /vtloot       — open loot history (VT.OpenLootHistory) — real feature, not just debug
 /vtbufftest   — toggle BuffReminders Test Mode (VT.ToggleBuffRemindersTestMode) —
                 real feature (mirrors the options-panel toggle), not just debug
-/vtlogger     — AutoLogger debug + force StartLogging() — real feature, not just debug
-/vtdebuffs    — DetachedDebuffs container/button field dump (post-12.1 AuraContainer)
+/vtlogger     — AutoLogger debug + force StartLogging() — real feature, not just debug.
+                `/vtlogger debug` toggles autoLogger.debug (verbose per-event trace,
+                instType/state on every ENCOUNTER_START/END, CHALLENGE_MODE_*, and
+                BigWigs countdown fire - off by default; normal "Autologging
+                start/end" prints stay silent-of-reason unless this is on).
+/vtdebuffs    — DetachedDebuffs container/button field dump (post-12.1 AuraContainer).
+                Includes "spacing: element=... line=... group=... (fallback)spacing=...
+                filterGroups=N" - the tool for checking the row/icon-gap symptom below
+                against live numbers instead of guessing.
+/vtcastcolors — CastColors live state dump (kick CD, ticker, our configured Kick Down
+                color, per-castbar actual rendered color for target/focus/every active
+                nameplate, plus ElvUI's own configured castColor/castNoInterruptColor).
+                Same dump as the options panel's "Print State" button (Cast Colors >
+                Debug), just reachable without leaving combat to open config. Built for
+                checking a "wrong color while kick is up" report against live data -
+                this bug class has been mis-diagnosed from guesses multiple times
+                already (see CastColors' own bug history below, including the
+                2026-08-24 rewrite that removed color caching entirely).
 /vtcdmextdef  — CDM External Defensives probe (REOPENED 2026-08-17 - see
                 CooldownManagerCenter's "vtCooldown text missing IN COMBAT" bug;
                 dumps per-button inCombat/iid-secrecy/duration state and the full
@@ -2751,7 +3592,7 @@ addons referenced by removed commands may have changed since removal.
 | ElvUI_FCT | Floating combat text reference |
 | BigWigs (full suite) + LittleWigs | BossModTweaks, AutoLogger, AbilityTimeline |
 | DBM (full suite) | Alternative boss mod reference |
-| Details (full suite) | Combat log / DPS meter reference |
+| Details (full suite) | Combat log / DPS meter reference; AddonTweaks (stray debug print fix) |
 | Masque + Masque_ElvUI | Icon skinning reference |
 | SharedMedia + SharedMedia_MyMedia + SharedMedia_Causese | LSM sound/font/texture names |
 | Plumber, MPlusTimer | M+ utility reference |
