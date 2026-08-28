@@ -47,6 +47,24 @@ local lastLinkClick = 0
 local RECENT_CLICK_WINDOW = 1 -- seconds
 local hooked = {} -- frameName → true once HookScript is installed
 
+-- BUG (still being chased): user reports the [View Loot Rolls] click still
+-- doesn't open the panel even after the ToggleLootHistoryFrame retry fix.
+-- Rather than guess a 4th time, added passive diagnostics (no debug command
+-- needed - these fire on their own the next time the user clicks the link)
+-- to answer the open questions this class of bug could hinge on:
+--   1. Does the wrap ever successfully install (EnsureToggleWrapped)?
+--   2. Does the wrapped ToggleLootHistoryFrame ever actually get CALLED?
+--   3. Does SetItemRef ever get called with something loot-related?
+--   4. Does OnShow ever fire, and which branch does it take?
+-- Each is a one-time or rate-limited print so this can't spam chat.
+local lastLootDiagPrint = 0
+local function ReportLootDiag(msg)
+	local now = GetTime()
+	if now - lastLootDiagPrint < 2 then return end
+	lastLootDiagPrint = now
+	E:Print("|cffff0000VT LootRollHistory:|r " .. msg)
+end
+
 local function HookHistoryFrame(frameName)
 	if hooked[frameName] then return end
 	local frame = _G[frameName]
@@ -57,9 +75,17 @@ local function HookHistoryFrame(frameName)
 		if not (db and db.enable) then return end
 		if allowShow then
 			allowShow = false -- consume the one-time allow
+			ReportLootDiag(frameName .. " OnShow: allowed via /vtloot's one-shot flag.")
 		elseif GetTime() - lastLinkClick <= RECENT_CLICK_WINDOW then
+			ReportLootDiag(frameName .. " OnShow: recognised a recent chat-link click, letting it stay open.")
 			return -- a chat link click just asked for this — let it stay open
 		else
+			ReportLootDiag(
+				frameName
+					.. " OnShow: treated as an auto-open and HID it (no recent click seen - lastLinkClick age = "
+					.. string.format("%.1f", GetTime() - lastLinkClick)
+					.. "s)."
+			)
 			self:Hide()
 		end
 	end)
@@ -109,8 +135,10 @@ end
 ----------------------------------------------------------------
 local toggleWrapped = false
 local function EnsureToggleWrapped()
-	if toggleWrapped or not _G.ToggleLootHistoryFrame then return end
+	if toggleWrapped then return end
+	if not _G.ToggleLootHistoryFrame then return end
 	toggleWrapped = true
+	ReportLootDiag("wrapped _G.ToggleLootHistoryFrame successfully.")
 	-- BUG (fixed): clicking [Loot]/[View Loot Rolls] in chat still didn't open
 	-- the window (with Block Auto-Open on). CONFIRMED via Blizzard's actual
 	-- client source (Blizzard_ChatFrameBase/Shared/SlashCommands.lua,
@@ -132,6 +160,7 @@ local function EnsureToggleWrapped()
 	_G.ToggleLootHistoryFrame = function(...) -- luacheck: ignore 111 113 122
 		local db = GetDB()
 		if db and db.enable then lastLinkClick = GetTime() end
+		ReportLootDiag("ToggleLootHistoryFrame() was called (Block Auto-Open = " .. tostring(db and db.enable) .. ").")
 		return origToggle(...)
 	end
 end
@@ -188,10 +217,11 @@ VT:RegisterSubModule({
 		-- Direct wrap, not hooksecurefunc - see the comment on lastLinkClick above for
 		-- why a post-hook can't work here.
 		local origSetItemRef = _G.SetItemRef -- luacheck: ignore 113
-		_G.SetItemRef = function(...) -- luacheck: ignore 111 113 122
+		_G.SetItemRef = function(link, ...) -- luacheck: ignore 111 113 122
 			local db = GetDB()
 			if db and db.enable then lastLinkClick = GetTime() end
-			return origSetItemRef(...)
+			if type(link) == "string" and link:lower():find("loot") then ReportLootDiag("SetItemRef() called with a loot-related link: " .. tostring(link)) end
+			return origSetItemRef(link, ...)
 		end
 	end,
 
