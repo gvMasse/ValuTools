@@ -284,7 +284,6 @@ local SATED_DEBUFFS = {
 	[160455] = true, -- Fatigued (Netherwinds)
 	[264689] = true, -- Fatigued (Primal Rage)
 	[390435] = true, -- Exhaustion (Fury of the Aspects)
-	[428628] = true, -- Exhaustion (variant)
 }
 
 -- A lust lasts 40s and its lockout debuff far longer, so one alert per 40s can
@@ -386,6 +385,21 @@ local bloodlustWasActive = false -- edge-detection baseline; set fresh on PLAYER
 -- were silently suppressed by that same shared cooldown, giving an incomplete
 -- (and misleading) picture of which IDs are actually affected. Rate-limit is now
 -- keyed PER spell ID instead.
+--
+-- CONFIRMED (2026-08-28, live, across two separate test sessions after the
+-- per-ID fix above): only 428628 was EVER flagged secret - never any of the
+-- other 7 real, well-known Sated-class IDs (including 57724 Sated and 57723
+-- Exhaustion, the ones that matter most). With per-ID reporting now correctly
+-- surfacing every affected ID independently, this rules out the "hiding other
+-- IDs" theory - 428628 really is the only one, every time. It was always a
+-- speculative, unconfirmed "Exhaustion (variant)" entry with no real source;
+-- this result strongly suggests it isn't even a genuine Bloodlust-related
+-- debuff, just noise. Removed from SATED_DEBUFFS entirely (also removed from
+-- BuffReminders.lua's own copy for consistency) rather than kept as inert
+-- data - it was never observed to correspond to a present aura either, so
+-- coverage is unaffected. This also means the core Sated-class detection is
+-- NOT broadly secret-restricted, contrary to the leading hypothesis - if the
+-- "used" alert is still unreliable, the aura-read layer is probably not why.
 local lastSatedRestrictedPrint = {}
 local function ReportSatedRestricted(spellID)
 	local now = GetTime()

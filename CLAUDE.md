@@ -1025,7 +1025,11 @@ local SATED_DEBUFFS = {
     [160455]=true, -- Fatigued (Netherwinds)
     [264689]=true, -- Fatigued (Primal Rage)
     [390435]=true, -- Exhaustion (Fury of the Aspects)
-    [428628]=true, -- Exhaustion (variant)
+    -- 428628 ("Exhaustion (variant)") was tried and removed 2026-08-28 - live
+    -- testing (C_Secrets.ShouldSpellAuraBeSecret probe) showed it's the ONLY
+    -- ID of this whole set ever flagged secret, consistently, across separate
+    -- sessions - almost certainly not a real Bloodlust-related debuff at all.
+    -- See SoundAlerts.lua's own bug history for the full investigation.
 }
 -- Rising edge = lust was just cast on you. Read UNIT_AURA's updateInfo.addedAuras
 -- (RegisterUnitEvent "player"); SKIP updateInfo.isFullUpdate — zoning/login resend
@@ -1221,19 +1225,51 @@ around it, and is proven live by a real, working reference addon.
 -- Also added: 428628 ("Exhaustion (variant)") was always a speculative,
 -- unconfirmed entry in SATED_DEBUFFS to begin with - worth treating its result
 -- with suspicion regardless of the rate-limit bug, since it may not even
--- correspond to a real Bloodlust-relevant debuff at all. Left in place (removing
--- it doesn't reduce false positives now that reporting is per-ID and won't drown
--- out the IDs that actually matter).
+-- correspond to a real Bloodlust-relevant debuff at all. Left in place at the
+-- time (removing it doesn't reduce false positives now that reporting is
+-- per-ID and won't drown out the IDs that actually matter) - see the follow-up
+-- entry below; it was later removed once its result was confirmed reproducible.
 --
 -- Separately: NONE of the restriction/error diagnostics can distinguish "an
 -- edge was never detected" from "an edge fired but nothing played because the
 -- alert toggle is off" - after this much focus on detection reliability, the
 -- toggle itself was never actually confirmed live. Added ReportBloodlustEdge(),
--- called from both TryTriggerBloodlustAlert() and TryTriggerBloodlustReadyAlert():
--- edges are rare (once or twice per key at most) so an unconditional print here
--- isn't spammy, and it prints specifically when an edge WAS detected but that
--- alert's own Enable toggle is off - the single most likely oversight left
--- unexamined by every fix so far in this saga.
+-- called from TryTriggerBloodlustAlert(): edges are rare (once or twice per
+-- key at most) so an unconditional print here isn't spammy, and it prints
+-- specifically when an edge WAS detected but the alert's own Enable toggle is
+-- off - the single most likely oversight left unexamined by every fix so far
+-- in this saga.
+```
+
+#### CONFIRMED (2026-08-28, live, two separate test sessions): 428628 was noise, not signal — removed
+
+```lua
+-- With per-ID reporting now correctly surfacing every affected spell ID
+-- independently (the bug above fixed), the user tested twice more (including
+-- after a fresh /reload) and got the IDENTICAL result both times: only 428628
+-- was ever flagged secret, never any of the other 7 real Sated-class IDs -
+-- including 57724 Sated and 57723 Exhaustion, the ones that actually matter.
+-- This rules out the "hiding other IDs" theory conclusively - 428628 really is
+-- the only one, consistently, across independent sessions.
+--
+-- CONCLUSION: 428628 was always a speculative, unconfirmed "Exhaustion
+-- (variant)" entry with no real source, and this result strongly suggests it
+-- isn't even a genuine Bloodlust-related debuff - just some other secret-
+-- flagged debuff that happens to share a numeric ID coincidentally present in
+-- this table. It was never once observed to correspond to a present aura
+-- either (no TryTriggerBloodlustAlert() call was ever preceded by it), so
+-- removing it costs nothing. Removed from SATED_DEBUFFS (SoundAlerts.lua) and
+-- LUST_SATED_DEBUFFS (BuffReminders.lua, kept in sync per this addon's own
+-- per-module-copy convention).
+--
+-- This also settles the broader question the whole secret-probe diagnostic was
+-- added to answer: the core Sated-class detection is NOT broadly restricted by
+-- Challenge Mode/Encounter secrecy, contrary to the leading hypothesis that
+-- drove the COMBAT_LOG_EVENT_UNFILTERED and UNIT_SPELLCAST_SUCCEEDED work
+-- earlier in this saga. If the "used" alert is still unreliable, the aura-read
+-- layer is very unlikely to be why - the next place to look, if it recurs, is
+-- ReportBloodlustEdge's own output (toggle state) or PlayAlert/PlaySoundID
+-- itself, not detection.
 ```
 
 #### BUG (fixed): Bloodlust sound "half working (only out of combat)" — trusted the event's own spellId field
