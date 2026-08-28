@@ -89,6 +89,7 @@ read_globals = {
     "UnitIsPlayer",
     "UnitIsDeadOrGhost",
     "DEAD",
+    "PLAYER_OFFLINE",
     "IsInRaid",
     "GetNumGroupMembers",
     "UnitIsFriend",
@@ -303,6 +304,7 @@ globals = {
     "GameTooltip",
     "ChallengesFrame",
     "LossOfControlFrame",
+    "StaticPopupDialogs",
 
     -- WoW slash command registration (write pattern required by the game)
     "SlashCmdList",
