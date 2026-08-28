@@ -271,17 +271,38 @@ local function Update()
 	-- unconditionally again, matching their original intent (independent of
 	-- whether debuffs are actually detached).
 	HookClickThrough()
-	-- Just sets container.elementSpacing/lineSpacing/groupSpacing - does NOT force a
-	-- Configure_Auras rebuild here. An earlier version called RestoreAttach()
-	-- (Configure_Auras) unconditionally right after this, on the theory that it was
-	-- needed to make the spacing fields take effect at login - that broke debuff
-	-- visibility entirely (confirmed by user report: active debuffs stopped
-	-- rendering in the detached display). Root cause not yet isolated; reverted
-	-- rather than guess again. The option sliders' own set handlers already call
-	-- RestoreAttach() directly for immediate effect, and ElvUI's own natural
-	-- Configure_Auras calls (profile load, any other Debuffs setting change) will
-	-- pick up these persisted fields too - the only loss is spacing not applying
-	-- from a cold login until something else triggers a rebuild.
+	-- Just sets container.elementSpacing/lineSpacing/groupSpacing - by itself this does
+	-- NOT reach the native AuraContainer widget. ElvUI only pushes these fields to it
+	-- via container:SetAuraGroupLayout()/AddAuraGroup(), called from E:Auras_SetContainer,
+	-- itself only reached through UF:Configure_Auras - i.e. a REAL rebuild is required
+	-- for a spacing change to actually render, not just setting the field.
+	--
+	-- An earlier version called RestoreAttach() (a synchronous, immediate
+	-- Configure_Auras) unconditionally right after this, on that same theory - that
+	-- broke debuff visibility entirely (confirmed by user report) and was reverted
+	-- without full root-cause, rather than guess again.
+	--
+	-- Investigated further (2026-08-24) after a user report of a real, non-preview
+	-- row-gap collapsing to zero on wrapped debuffs, via a dedicated debugger-agent
+	-- pass cross-referencing ElvUI's own source: a rebuild IS genuinely required for
+	-- these fields to reach the render - EllesmereUI's EUI_UnitFrames_AuraContainers.lua
+	-- and ElvUI's own Top Auras feature (Auras.lua's header.lineSpacing) both push
+	-- lineSpacing through this exact SetAuraGroupLayout/AddAuraGroup path successfully
+	-- for real (non-preview) rendering, so the native widget does honor it once actually
+	-- pushed - the reported symptom is consistent with stale layout data never getting
+	-- rebuilt, not the widget ignoring the field. NOT YET independently live-confirmed
+	-- that adding the rebuild here specifically fixes it - that still needs an in-game
+	-- check (does the row gap render correctly from a cold login/reload now, without
+	-- needing to manually nudge the Vertical Spacing slider first).
+	--
+	-- Retrying the rebuild here using the DEBOUNCED path instead of the synchronous one
+	-- that broke things before - the sliders' own set handlers already use
+	-- RestoreAttachDebounced() safely, so reusing it (rather than a raw RestoreAttach())
+	-- is the one meaningful difference from the failed earlier attempt, and the most
+	-- likely reason it should behave differently this time. If debuff visibility breaks
+	-- again after this change, revert this one line (RestoreAttachDebounced() below)
+	-- rather than re-guessing further - that would mean even the debounced path isn't
+	-- safe at this call site and the real fix needs a different trigger point.
 	ApplyIconSpacing()
 
 	local db = GetDB()
@@ -291,6 +312,7 @@ local function Update()
 		SyncAnchorSize()
 		ApplyDetach()
 		ApplyDurationFontToAll()
+		RestoreAttachDebounced()
 		anchorFrame:Show()
 	else
 		anchorFrame:Hide()
