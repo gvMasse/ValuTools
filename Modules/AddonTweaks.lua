@@ -12,6 +12,8 @@ P.ValuTools.addonTweaks = {
 	windToolsFix = true,
 	playerDebuffGroupingFix = true,
 	auraRestrictionFix = true,
+	auraLineSpacingFix = true,
+	detailsDebugPrintFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -19,6 +21,40 @@ local function IsEnabled(key)
 	local db = GetDB()
 	return db and db[key]
 end
+
+----------------------------------------------------------------
+-- Details!: suppress a stray, permanently-unconditional debug print.
+--
+-- Details/classes/class_instance.lua's SERVER_COMBAT_STARTED handler
+-- unconditionally prints "Details! (debug) auto swapping." on every combat
+-- start (pulls, M+ starts, any instance-transition combat) - confirmed via
+-- source read: despite the "(debug)" label, it is NOT gated by any user-facing
+-- debug setting at all, so there is genuinely no in-Details option to turn it
+-- off. hooksecurefunc can't suppress a call (only run something AFTER it), so
+-- the only way to stop this is to filter print() itself for this one exact
+-- message, the same "patch another addon from the outside" pattern already
+-- used for Immersion/WaypointUI/WindTools above.
+--
+-- Overriding _G.print (a plain global Lua convenience function, not a Blizzard
+-- secure/protected widget method - a fundamentally different, safe category
+-- from "NEVER override a secure C method on GameTooltip" elsewhere in this
+-- file) is a well-established, safe technique. Captures whatever print was
+-- BEFORE this runs and always chains to it for every other message, so this
+-- coexists correctly with any other addon that also wraps print.
+----------------------------------------------------------------
+local DETAILS_DEBUG_MSG = "Details! (debug) auto swapping."
+local origPrint = _G.print
+local function FilteredPrint(msg, ...)
+	if IsEnabled("detailsDebugPrintFix") and msg == DETAILS_DEBUG_MSG then return end
+	return origPrint(msg, ...)
+end
+
+local function SetupDetailsDebugPrintFix()
+	if _G.print ~= FilteredPrint then _G.print = FilteredPrint end -- luacheck: ignore 122
+end
+-- Installed at FILE LOAD TIME, not deferred to init() - combat (and therefore
+-- the print this suppresses) can start before VT:Initialize() ever runs.
+SetupDetailsDebugPrintFix()
 
 ----------------------------------------------------------------
 -- Immersion: rescue stuck gossip dialogs.
@@ -445,6 +481,44 @@ local function ApplyWindToolsFix()
 		done = false
 	end
 
+	-- Fix 5: KeystoneInfo re-fires WINDTOOLS_PLAYER_KEYSTONE_CHANGED (and therefore
+	-- Announcement:Keystone, which can send a REAL party/raid chat message via
+	-- ChatThrottleLib:SendChatMessage - not just a local print) far more often than
+	-- an actual keystone change. Confirmed via source read: KI:CheckPlayerKeystone
+	-- (Core/KeystoneInfo.lua) runs on EVERY ITEM_PUSH/ITEM_CHANGED event - i.e. every
+	-- single item looted, not just keystones - and compares a fresh bag scan against
+	-- its own last-known mapID/level. Whatever the exact internal cause (not fully
+	-- isolated - the bag scan racing a loot animation is the leading guess, not
+	-- confirmed), the comparison intermittently flags a false "changed" and
+	-- Announcement:Keystone re-sends "My new keystone is..." to whatever channel is
+	-- configured (PARTY by default in WindTools' own profile defaults) - spamming
+	-- the user's own group on every loot drop, not just cluttering local chat.
+	--
+	-- FIX: dedupe at Announcement:Keystone itself, based on the full item link
+	-- (encodes item ID + keystone level + challenge map ID, so it's stable for the
+	-- same keystone and different for a genuinely new one) - skip re-announcing
+	-- when the link matches the last one actually announced, regardless of what
+	-- caused KeystoneInfo's own internal state to flag a spurious change. Doesn't
+	-- touch KeystoneInfo's detection logic at all - only gates the one method that
+	-- can actually trigger an outgoing chat message.
+	local AN = W:GetModule("Announcement", true)
+	if AN then
+		if not AN._vtKeystoneDeduped and type(AN.Keystone) == "function" then
+			AN._vtKeystoneDeduped = true
+			local origKeystone = AN.Keystone
+			local lastAnnouncedLink
+			AN.Keystone = function(self, mapID, level, link)
+				if IsEnabled("windToolsFix") then
+					if link and link == lastAnnouncedLink then return end
+					lastAnnouncedLink = link
+				end
+				return origKeystone(self, mapID, level, link)
+			end
+		end
+	else
+		done = false
+	end
+
 	return done
 end
 
@@ -490,13 +564,18 @@ end
 -- object errors, and now texture is secret too. Same class of hard 12.x limitation
 -- as the removed SoundAlerts "Low HP alert" (see that module's section).
 --
--- Also confirmed a SEPARATE regression while investigating (independent finding,
--- may still be worth fixing on its own someday): the right-click "add aura to
--- filter list" handler (UF:Aura_OnClick, wired up in Elements/Auras.lua's
+-- Also confirmed a SEPARATE regression while investigating: the right-click "add aura
+-- to filter list" handler (UF:Aura_OnClick, wired up in Elements/Auras.lua's
 -- Construct_AuraIcon) is only ever attached to the OLD non-Retail oUF-style aura
 -- buttons. E:Auras_CreateButton (Containers.lua, the Retail path) has no
 -- RegisterForClicks/OnClick at all - right-clicking an aura to filter it does
--- nothing on Retail.
+-- nothing on Retail. NOT "worth fixing someday" - confirmed unfixable, from either
+-- side (ElvUI's or ours): traced E:Auras_GenerateButton (Containers.lua:491-503),
+-- the actual callback Blizzard's native container calls to populate a button, and
+-- it never receives the aura's spellId/auraInstanceID/name at all - only filter-
+-- group config (key/data/filter). There is nothing to read off a clicked button
+-- regardless of who wires up the click handler. See CLAUDE.md's own "ElvUI's
+-- Allowlist/Blocklist" section for the full trace.
 ----------------------------------------------------------------
 
 ----------------------------------------------------------------
@@ -735,6 +814,56 @@ local function SetupAuraRestrictionFix()
 end
 
 ----------------------------------------------------------------
+-- Aura row (line) spacing: ElvUI's own inconsistency, not a version-specific
+-- regression - confirmed by reading Containers.lua's E:Auras_UpdateLayout directly:
+--
+--   function E:Auras_GetSpacing(container)
+--       return container.elementSpacing or container.spacing or 1
+--   end
+--   function E:Auras_UpdateLayout(container)
+--       ...
+--       layout.lineSpacing = container.lineSpacing              -- NO fallback
+--       layout.elementSpacing = E:Auras_GetSpacing(container)   -- falls back to
+--   end                                                          -- container.spacing
+--
+-- ElvUI's own options UI only ever sets container.spacing (the single combined
+-- "Spacing" slider under Buffs/Debuffs) - it never sets container.lineSpacing
+-- directly (that's a ValuTools-only mechanism, see DetachedDebuffs.lua's Icon
+-- Spacing feature). elementSpacing has a fallback to that combined value;
+-- lineSpacing does not. For any layout where the row-to-row gap is the only gap
+-- that matters (e.g. "1 icon per row" - N rows stacked into a single column,
+-- reported for player Buffs), the configured Spacing value never reaches the
+-- axis that actually renders, and the visible gap is 0 regardless of what
+-- Spacing is set to.
+--
+-- FIX: hook the shared layout function itself (applies to EVERY aura container -
+-- Buffs, Debuffs, any unit, any nameplate - not just player Buffs) and complete
+-- the fallback ElvUI's own code already does for elementSpacing:
+local function FixAuraLineSpacing(_, container)
+	if not IsEnabled("auraLineSpacingFix") then return end
+	local layout = container.layout
+	if layout and layout.lineSpacing == nil then layout.lineSpacing = layout.elementSpacing end
+end
+
+local function SetupAuraLineSpacingFix()
+	if not E.Auras_UpdateLayout then return end
+	hooksecurefunc(E, "Auras_UpdateLayout", FixAuraLineSpacing)
+end
+
+-- One-time rebuild so the fix applies immediately to the player's own Buffs/
+-- Debuffs without needing a profile change or /reload to trigger ElvUI's next
+-- natural Configure_Auras call. Scoped to the player frame (what was actually
+-- reported) rather than every frame in the game - the hook above already covers
+-- every OTHER frame automatically the next time ElvUI rebuilds it for any reason.
+local function RebuildPlayerAuraLayouts()
+	if not IsEnabled("auraLineSpacingFix") then return end
+	local player = _G["ElvUF_Player"] -- luacheck: ignore 113
+	if not (player and UF and UF.Configure_Auras) then return end
+	pcall(UF.Configure_Auras, UF, player, "Buffs")
+	pcall(UF.Configure_Auras, UF, player, "Debuffs")
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -745,12 +874,17 @@ VT:RegisterSubModule({
 		SetupWindToolsFix()
 		ApplySingleDebuffGroupFix()
 		SetupAuraRestrictionFix()
+		SetupAuraLineSpacingFix()
+		RebuildPlayerAuraLayouts()
 	end,
 
 	-- Re-assert at PLAYER_ENTERING_WORLD + 1s too (E.db.unitframe should already be
 	-- populated at init time via AceDB's CopyDefaults, but this costs nothing and
 	-- guards against any load-order edge case for this specific ElvUI settings path).
-	update = function() ApplySingleDebuffGroupFix() end,
+	update = function()
+		ApplySingleDebuffGroupFix()
+		RebuildPlayerAuraLayouts()
+	end,
 
 	options = function(args)
 		args.addonTweaks = {
@@ -837,7 +971,10 @@ VT:RegisterSubModule({
 						.. "  \u{2022} Chat guild class-colours throw on login (C_Club member IDs are a secret table) — "
 						.. "the cache is skipped instead of erroring.\n"
 						.. "  \u{2022} Loss of Control icon shows a pixelated font — ElvUI's and WindTools' own skins "
-						.. "both fight over it; ValuTools' own font is now forced on top.\n",
+						.. "both fight over it; ValuTools' own font is now forced on top.\n"
+						.. "  \u{2022} Keystone announcement can spuriously re-fire on every loot (not just a real "
+						.. "keystone change) and re-send a real PARTY/RAID chat message — deduped so a repeat of "
+						.. "the same keystone never re-announces.\n",
 				},
 				windToolsFix = {
 					order = 42,
@@ -897,6 +1034,45 @@ VT:RegisterSubModule({
 					name = "Fix Aura Updates During Restriction",
 					get = function() return E.db.ValuTools.addonTweaks.auraRestrictionFix end,
 					set = function(_, v) E.db.ValuTools.addonTweaks.auraRestrictionFix = v end,
+				},
+
+				-- ── Aura Line Spacing Fix ────────────────────────────────
+				auraLineSpacingHeader = { order = 70, type = "header", name = "Aura Row Spacing" },
+				auraLineSpacingDesc = {
+					order = 71,
+					type = "description",
+					name = "ElvUI's own Spacing setting under Buffs/Debuffs only reaches the gap BETWEEN icons "
+						.. "on the same row - the gap between wrapped rows has no fallback to it at all, so a "
+						.. "layout like '1 icon per row' (a single column) shows 0 gap no matter what Spacing is "
+						.. "set to. This completes ElvUI's own fallback so Spacing applies to both. Applies to "
+						.. "every Buffs/Debuffs display, not just the player frame.\n",
+				},
+				auraLineSpacingFix = {
+					order = 72,
+					type = "toggle",
+					name = "Fix Row Spacing",
+					get = function() return E.db.ValuTools.addonTweaks.auraLineSpacingFix end,
+					set = function(_, v)
+						E.db.ValuTools.addonTweaks.auraLineSpacingFix = v
+						if v then RebuildPlayerAuraLayouts() end
+					end,
+				},
+
+				-- ── Details! Debug Print ─────────────────────────────────
+				detailsDebugPrintHeader = { order = 80, type = "header", name = "Details! Debug Print" },
+				detailsDebugPrintDesc = {
+					order = 81,
+					type = "description",
+					name = 'Details! prints "Details! (debug) auto swapping." on every combat start '
+						.. "(pulls, M+ starts, instance-transition combat) - unconditionally, with no debug "
+						.. "setting in Details itself to turn it off. Filters just that one message out of chat.\n",
+				},
+				detailsDebugPrintFix = {
+					order = 82,
+					type = "toggle",
+					name = "Suppress Details! Debug Print",
+					get = function() return E.db.ValuTools.addonTweaks.detailsDebugPrintFix end,
+					set = function(_, v) E.db.ValuTools.addonTweaks.detailsDebugPrintFix = v end,
 				},
 			},
 		}
