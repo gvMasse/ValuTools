@@ -1,12 +1,13 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local UF = E:GetModule("UnitFrames")
 
 -- Architecture: the player's own interrupt cooldown is a SECRET value in 12.x
 -- (C_Spell.GetSpellCooldownDuration():GetRemainingDuration()/:IsZero() are safe for
 -- Blizzard C fns but throw in Lua < > == math / boolean tests). So both the colour
 -- and the tick are driven straight off that duration object — never compared in Lua.
 --
--- COLOR DECISION (kickDown): plain-only, and DEFER rather than re-paint.
+-- COLOR DECISION (kickDown): plain-only.
 -- Whether to override is decided ENTIRELY from already-plain sources
 -- (ReadRealKickRemaining / GetKickState, both issecretvalue-guarded) - never from
 -- icd/ni. A prior version tried chaining EvaluateColorValueFromBoolean into a single
@@ -14,14 +15,21 @@ local VT = E:GetModule("ValuTools")
 -- return made that safe; it still threw in-game. Every OTHER use of that function in
 -- this file only ever feeds its result to a Blizzard C fn (SetAlpha) and never
 -- compares it in Lua - that turned out to be the load-bearing distinction, not the
--- "plain float" claim itself. Only when the plain decision says "on CD AND
--- interruptible" do we call SetCastbarColor with the kickDown colour; every other case
--- calls ClearCastbarColor, which does NOT re-paint a remembered base colour over
--- ElvUI's own - it lets ElvUI's SetStatusBarColor calls flow through untouched so its
--- own colour always reflects the TRUE, talent-adjusted cooldown state, no hardcoded
--- CD. Calling SetCastbarColor even for the "just show ElvUI's colour" case used to
--- permanently latch the hook below into intercept mode, freezing a stale colour
--- forever (see HookCastbarIfNeeded) - never do that again.
+-- "plain float" claim itself.
+--
+-- COLOR APPLICATION: never cache, always recompute fresh. Only when the plain
+-- decision says "on CD AND interruptible" do we paint the kickDown colour; every
+-- other case repaints ElvUI's OWN true current colour, computed FRESH from ElvUI's
+-- own live config via ElvUI's own public color functions (UF.GetInterruptColor /
+-- NP.Castbar_CheckInterrupt) - never by capturing and replaying whatever ElvUI
+-- last happened to paint. An earlier design DID cache/replay a captured colour
+-- (hooking SetStatusBarColor, storing _vtBase) and went through four rounds of
+-- fixes chasing staleness bugs in it (latching, a hardcoded seed, a missing
+-- NAME_PLATE_UNIT_REMOVED reset) before still reproducing - see CLAUDE.md for the
+-- full history. Ported the fix from EllesmereUI_Kick.lua's ComputeCastBarTint,
+-- which sidesteps the entire bug class structurally by never caching a base colour
+-- at all. Nothing here is ever captured from "whatever was last painted", so
+-- there's nothing to leak across pooled nameplate frame reuse in the first place.
 --
 -- TICK POSITION: duration-object APIs only.
 -- :GetElapsedDuration() / :GetRemainingDuration() passed directly to StatusBar
@@ -64,6 +72,21 @@ local function GetDB() return E.db.ValuTools and E.db.ValuTools.castColors end
 local function IsEnabled()
 	local db = GetDB()
 	return db and db.enable
+end
+
+-- A silently-discarded pcall() around a fire-and-forget call is how the OLD
+-- SetCastbarColor staleness bug went unnoticed for so long (see CLAUDE.md) - the
+-- error fired repeatedly with nothing ever printed. Capture and report every pcall
+-- result in this file instead of discarding it, rate-limited so a persistent error
+-- can't spam chat. Declared early (moved up from near the ticker) so ClearCastbarColor
+-- can use it too - it's the very call that most needs this after almost repeating the
+-- same silent-pcall mistake during the 2026-08-24 color-caching rewrite.
+local lastCastColorsErrorPrint = 0
+local function ReportCastColorsError(err)
+	local now = GetTime() -- luacheck: ignore 113
+	if now - lastCastColorsErrorPrint < 10 then return end
+	lastCastColorsErrorPrint = now
+	E:Print("|cffff0000VT CastColors:|r " .. tostring(err))
 end
 
 ----------------------------------------------------------------
@@ -330,66 +353,48 @@ local function GetCastbarForUnit(unit)
 end
 
 ----------------------------------------------------------------
--- Per-castbar color override.
---
--- INVARIANT: only call SetCastbarColor when a real override colour is wanted. While
--- _vtHasOverride is true, the hook below intercepts and discards EVERY call to
--- SetStatusBarColor on this bar - including ElvUI's own legitimate colour updates -
--- so _vtBase can never refresh. Calling SetCastbarColor "just to paint the base
--- colour back" latches that interception forever and freezes whatever _vtBase
--- happened to hold at that moment (confirmed in-game: a stale post-interrupt grey
--- that didn't match any configured colour, persisting indefinitely). When no override
--- is wanted, call ClearCastbarColor instead - it lets ElvUI's own calls flow through
--- and get captured as the new _vtBase.
+-- Per-castbar color: paint our own override, or repaint ElvUI's OWN true current
+-- colour - recomputed FRESH via ElvUI's own public color functions every call,
+-- never cached, never read back from the bar. See the top-of-file comment for why.
 ----------------------------------------------------------------
-local function HookCastbarIfNeeded(castbar)
-	if castbar._vtHooked then return end
-	castbar._vtHooked = true
-	-- Seed from the bar's ACTUAL current color (a plain UI getter - this reads our
-	-- own rendering state, not anything about the unit, so no secret-value concern).
-	-- A hardcoded 1,1,1 guess here was wrong the instant the bar wasn't already pure
-	-- white, and this function only runs once per castbar OBJECT (guarded by
-	-- _vtHooked) - the first time an override is needed for a given enemy's
-	-- nameplate. Nameplates get fresh castbar objects often (new enemy = new frame,
-	-- not always a reused pooled one), so a bad one-time seed here could recur
-	-- constantly as you fight different enemies, not just once per session.
-	--
-	-- BUG (found while chasing a "wrong grey" report): ElvUI's own NP:SetStatusBarColor
-	-- calls castbar:SetStatusBarColor(r, g, b, a) with a 4th ALPHA argument (its
-	-- castColor/castNoInterruptColor entries carry an .a field). The hook below used to
-	-- only capture (self, r, g, b) and drop alpha entirely, so ClearCastbarColor always
-	-- restored with implicit alpha=1 regardless of ElvUI's real configured alpha -
-	-- capture and restore it too.
-	local curR, curG, curB, curA = castbar:GetStatusBarColor()
-	castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB, castbar._vtBaseA = curR or 1, curG or 1, curB or 1, curA or 1
-	castbar._vtApplying = false
-	hooksecurefunc(castbar, "SetStatusBarColor", function(self, r, g, b, a)
-		if self._vtApplying then return end
-		if self._vtHasOverride then
-			self._vtApplying = true
-			self:SetStatusBarColor(self._vtOverrideR, self._vtOverrideG, self._vtOverrideB)
-			self._vtApplying = false
-		else
-			self._vtBaseR, self._vtBaseG, self._vtBaseB, self._vtBaseA = r, g, b, a
-		end
-	end)
-end
+local function SetCastbarColor(castbar, r, g, b) castbar:SetStatusBarColor(r, g, b) end
 
-local function SetCastbarColor(castbar, r, g, b)
-	HookCastbarIfNeeded(castbar)
-	castbar._vtOverrideR, castbar._vtOverrideG, castbar._vtOverrideB = r, g, b
-	castbar._vtHasOverride = true
-	castbar._vtApplying = true
-	castbar:SetStatusBarColor(r, g, b)
-	castbar._vtApplying = false
-end
+-- Repaint ElvUI's own true current colour for this castbar/unit.
+--
+-- Nameplates: castbar:CheckInterrupt(unit) IS ElvUI's own NP.Castbar_CheckInterrupt,
+-- unconditionally wired onto every nameplate castbar at construction (Nameplates/
+-- Elements/Castbar.lua) - it reads NP.db.colors.castColor/castNoInterruptColor
+-- fresh from self.notInterruptible every call. We also hook this exact function
+-- below (to re-run our own UpdateCastbar whenever ElvUI repaints); _vtApplyingNative
+-- guards against that hook re-entering here, which would otherwise be infinite
+-- recursion (our call -> ElvUI's function -> our hook -> our call -> ...).
+--
+-- Target/Focus unit frames: UF.GetInterruptColor(castbar, db, unit) is ElvUI's own
+-- pure getter (Elements/Castbar.lua) - reads ElvUF.colors.castColor/castNoInterrupt,
+-- or a custom/class-color/reaction-color override, fresh every call. It returns
+-- r,g,b for us to paint; it never paints anything itself, so no recursion risk here.
+local function ClearCastbarColor(castbar, unit)
+	if castbar.CheckInterrupt then
+		castbar._vtApplyingNative = true
+		local ok, err = pcall(castbar.CheckInterrupt, castbar, unit)
+		castbar._vtApplyingNative = false
+		-- CONFIRMED near-miss (2026-08-25 review): this pcall's result used to be
+		-- discarded entirely. If CheckInterrupt ever throws, the repaint silently
+		-- never happens and the bar is left stuck on whatever was painted before -
+		-- e.g. stuck on our own kickDown color even after the kick comes back off
+		-- cooldown, matching a reported "stays fully pink" symptom. Report it
+		-- instead of hiding it, same as every other pcall in this file.
+		if not ok then ReportCastColorsError(err) end
+		return
+	end
 
-local function ClearCastbarColor(castbar)
-	if not castbar._vtHasOverride then return end
-	castbar._vtHasOverride = false
-	castbar._vtApplying = true
-	castbar:SetStatusBarColor(castbar._vtBaseR or 1, castbar._vtBaseG or 1, castbar._vtBaseB or 1, castbar._vtBaseA or 1)
-	castbar._vtApplying = false
+	local fname = UF_NAMES[unit]
+	local frame = fname and _G[fname] -- luacheck: ignore 113
+	local db = frame and frame.db
+	if db and UF and UF.GetInterruptColor then
+		local ok, r, g, b = pcall(UF.GetInterruptColor, castbar, db, unit)
+		if ok and r then castbar:SetStatusBarColor(r, g, b) end
+	end
 end
 
 ----------------------------------------------------------------
@@ -599,7 +604,7 @@ end
 local function UpdateCastbar(castbar, unit)
 	local db = GetDB()
 	if not db or not db.enable then
-		ClearCastbarColor(castbar)
+		ClearCastbarColor(castbar, unit)
 		HideTickOnCastbar(castbar)
 		return
 	end
@@ -608,7 +613,7 @@ local function UpdateCastbar(castbar, unit)
 	-- nil  = event not yet received → assume interruptible (optimistic).
 	-- true = UNIT_SPELLCAST_INTERRUPTIBLE confirmed.
 	if castInterruptible[unit] == false then
-		ClearCastbarColor(castbar)
+		ClearCastbarColor(castbar, unit)
 		HideTickOnCastbar(castbar)
 		return
 	end
@@ -616,21 +621,21 @@ local function UpdateCastbar(castbar, unit)
 	-- Cast must be active (plain event/timestamp tracking — no secret values).
 	local _, startSec, endSec = GetCastInfo(unit)
 	if not startSec then
-		ClearCastbarColor(castbar)
+		ClearCastbarColor(castbar, unit)
 		HideTickOnCastbar(castbar)
 		return
 	end
 
 	local castRem = endSec and (endSec - GetTime()) or nil -- luacheck: ignore 113
 	if castRem and castRem <= 0 then
-		ClearCastbarColor(castbar)
+		ClearCastbarColor(castbar, unit)
 		HideTickOnCastbar(castbar)
 		return
 	end
 
 	-- No tracked interrupt for this class/spec → leave the bar's colour alone.
 	if not activeKickSpell then
-		ClearCastbarColor(castbar)
+		ClearCastbarColor(castbar, unit)
 		HideTickOnCastbar(castbar)
 		return
 	end
@@ -686,7 +691,7 @@ local function UpdateCastbar(castbar, unit)
 		if wantOverride then
 			SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
 		else
-			ClearCastbarColor(castbar)
+			ClearCastbarColor(castbar, unit)
 		end
 
 		if castDur then
@@ -699,7 +704,7 @@ local function UpdateCastbar(castbar, unit)
 		-- using event tracking + KICK_BASE_CD.  No tick/fill without the object.
 		local kickReady = GetKickState()
 		if kickReady == nil or kickReady then
-			ClearCastbarColor(castbar)
+			ClearCastbarColor(castbar, unit)
 		else
 			SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
 		end
@@ -707,15 +712,15 @@ local function UpdateCastbar(castbar, unit)
 	end
 end
 
-local function ResetCastbar(castbar)
+local function ResetCastbar(castbar, unit)
 	if not castbar then return end
-	ClearCastbarColor(castbar)
+	ClearCastbarColor(castbar, unit)
 	HideTickOnCastbar(castbar)
 end
 
 local function ResetCastbarForUnit(unit)
 	RecordCastEnd(unit)
-	ResetCastbar(GetCastbarForUnit(unit))
+	ResetCastbar(GetCastbarForUnit(unit), unit)
 end
 
 ----------------------------------------------------------------
@@ -729,18 +734,6 @@ local function StopTicker()
 		castColorTicker:Cancel()
 		castColorTicker = nil
 	end
-end
-
--- A silently-discarded pcall() around a 0.2s ticker is how the SetCastbarColor
--- staleness bug went unnoticed for so long - the error fired 5x/second with nothing
--- ever printed. Capture and report it (rate-limited so a persistent error can't spam
--- chat 5x/second) instead of swallowing it.
-local lastCastColorsErrorPrint = 0
-local function ReportCastColorsError(err)
-	local now = GetTime() -- luacheck: ignore 113
-	if now - lastCastColorsErrorPrint < 10 then return end
-	lastCastColorsErrorPrint = now
-	E:Print("|cffff0000VT CastColors:|r " .. tostring(err))
 end
 
 local function TickBody()
@@ -796,7 +789,13 @@ local function OnEventBody(event, unit, ...)
 		StartTickerIfNeeded()
 	elseif event == "NAME_PLATE_UNIT_REMOVED" then
 		activePlateUnits[unit] = nil
-		RecordCastEnd(unit)
+		-- Not strictly load-bearing since the color-application rewrite (nothing
+		-- is cached on the castbar anymore, so a pooled frame reused for a new
+		-- enemy always repaints fresh for THAT enemy regardless of what this
+		-- unit's cast bar last showed) - kept as an immediate visual reset for
+		-- the outgoing unit rather than waiting for the next tick/event.
+		local ok, err = pcall(ResetCastbarForUnit, unit)
+		if not ok then ReportCastColorsError(err) end
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		if unit == "player" then
 			local _, spellID = ...
@@ -834,7 +833,7 @@ local function OnEventBody(event, unit, ...)
 		castInterruptible[unit] = false
 		local ok, err = pcall(function()
 			local cb = GetCastbarForUnit(unit)
-			if cb then ResetCastbar(cb) end
+			if cb then ResetCastbar(cb, unit) end
 		end)
 		if not ok then ReportCastColorsError(err) end
 	elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
@@ -876,32 +875,60 @@ local function CleanupLegacyKeys()
 	db.kickComingR, db.kickComingG, db.kickComingB = nil, nil, nil
 end
 
--- TEMP DIAGNOSTIC: compare what we THINK the base colour is (_vtBase, what
--- ClearCastbarColor repaints) against the bar's actual current rendered colour,
--- so a "wrong grey" report can be checked against live data instead of guessed at.
--- Remove once root-caused.
+-- Print the castbar's actual rendered colour, for checking a "wrong colour"
+-- report against live data. No more base/hasOverride to report since the
+-- color-application rewrite - nothing is ever cached on the castbar anymore,
+-- so "actual" IS the whole story now (compare it against the configured Kick
+-- Down color and ElvUI's own castColor/castNoInterruptColor, printed below).
 local function DumpCastbarColorState(label, castbar)
 	if not castbar then
 		E:Print("  " .. label .. ": no castbar")
 		return
 	end
 	local actR, actG, actB, actA = castbar:GetStatusBarColor()
-	E:Print(
-		string.format(
-			"  %s: hasOverride=%s base=%.2f,%.2f,%.2f,%.2f actual=%.2f,%.2f,%.2f,%.2f",
-			label,
-			tostring(castbar._vtHasOverride),
-			castbar._vtBaseR or -1,
-			castbar._vtBaseG or -1,
-			castbar._vtBaseB or -1,
-			castbar._vtBaseA or -1,
-			actR or -1,
-			actG or -1,
-			actB or -1,
-			actA or -1
-		)
-	)
+	E:Print(string.format("  %s: actual=%.2f,%.2f,%.2f,%.2f", label, actR or -1, actG or -1, actB or -1, actA or -1))
 end
+
+-- Shared by the options panel's "Print State" button and /vtcastcolors, so both
+-- reach the exact same live dump.
+local function PrintDebugState()
+	local kickName = activeKickSpell and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(activeKickSpell) -- luacheck: ignore 113
+	local kick = activeKickSpell and (tostring(activeKickSpell) .. (kickName and (" (" .. kickName .. ")") or "")) or "nil"
+	local realRem = ReadRealKickRemaining()
+	local ready, rem = GetKickState()
+	local cd
+	if ready == nil then
+		cd = "n/a"
+	elseif ready then
+		cd = "ready"
+	else
+		cd = string.format("%.1fs", rem or 0)
+	end
+	cd = cd .. (realRem ~= nil and " [live]" or " [fallback]")
+	local ticker = castColorTicker and "running" or "stopped"
+	local db = GetDB()
+	if db then E:Print(string.format("  our Kick Down color: %.2f,%.2f,%.2f", db.kickDownR or -1, db.kickDownG or -1, db.kickDownB or -1)) end
+	local cb = GetCastbarForUnit("target")
+	local tCast = castActive["target"] and string.format("%.1fs rem", (castEndSec["target"] or 0) - GetTime()) -- luacheck: ignore 113
+		or "none"
+	E:Print("CastColors: kick=" .. kick .. " cd=" .. cd .. " ticker=" .. ticker .. " targetCB=" .. tostring(cb ~= nil) .. " targetCast=" .. tCast)
+
+	DumpCastbarColorState("target UF", GetCastbarForUnit("target"))
+	DumpCastbarColorState("focus UF", GetCastbarForUnit("focus"))
+	for u in pairs(activePlateUnits) do
+		DumpCastbarColorState("plate:" .. tostring(u), GetCastbarForUnit(u))
+	end
+	local NP_mod = E:GetModule("NamePlates", true)
+	if NP_mod and NP_mod.db and NP_mod.db.colors then
+		local cc = NP_mod.db.colors.castColor
+		local nic = NP_mod.db.colors.castNoInterruptColor
+		if cc then E:Print(string.format("  ElvUI castColor (interruptible): %.2f,%.2f,%.2f", cc.r or -1, cc.g or -1, cc.b or -1)) end
+		if nic then E:Print(string.format("  ElvUI castNoInterruptColor: %.2f,%.2f,%.2f", nic.r or -1, nic.g or -1, nic.b or -1)) end
+	end
+end
+
+SLASH_VTCASTCOLORS1 = "/vtcastcolors" -- luacheck: ignore 111
+SlashCmdList["VTCASTCOLORS"] = PrintDebugState
 
 VT:RegisterSubModule({
 	init = function()
@@ -960,7 +987,7 @@ VT:RegisterSubModule({
 				if not IsEnabled() then return end
 				if unit ~= "target" and unit ~= "focus" then return end
 				RecordCastEnd(unit)
-				local ok, err = pcall(ResetCastbar, castbar)
+				local ok, err = pcall(ResetCastbar, castbar, unit)
 				if not ok then ReportCastColorsError(err) end
 			end)
 		end
@@ -969,6 +996,11 @@ VT:RegisterSubModule({
 		if NP_mod and NP_mod.Castbar_CheckInterrupt then
 			hooksecurefunc(NP_mod, "Castbar_CheckInterrupt", function(castbar, unit)
 				if not IsEnabled() then return end
+				-- ClearCastbarColor calls castbar:CheckInterrupt() itself (this exact
+				-- hooked function) to repaint ElvUI's true color - without this guard
+				-- that call would re-trigger this hook, calling UpdateCastbar again,
+				-- which could call ClearCastbarColor again: infinite recursion.
+				if castbar._vtApplyingNative then return end
 				local ok, err = pcall(UpdateCastbar, castbar, unit)
 				if not ok then ReportCastColorsError(err) end
 			end)
@@ -1138,56 +1170,8 @@ VT:RegisterSubModule({
 					order = 99,
 					type = "execute",
 					name = "Print State",
-					desc = "Print kick tracking state to chat.",
-					func = function()
-						local kickName = activeKickSpell
-							and C_Spell
-							and C_Spell.GetSpellName -- luacheck: ignore 113
-							and C_Spell.GetSpellName(activeKickSpell) -- luacheck: ignore 113
-						local kick = activeKickSpell and (tostring(activeKickSpell) .. (kickName and (" (" .. kickName .. ")") or "")) or "nil"
-						local realRem = ReadRealKickRemaining()
-						local ready, rem = GetKickState()
-						local cd
-						if ready == nil then
-							cd = "n/a"
-						elseif ready then
-							cd = "ready"
-						else
-							cd = string.format("%.1fs", rem or 0)
-						end
-						cd = cd .. (realRem ~= nil and " [live]" or " [fallback]")
-						local ticker = castColorTicker and "running" or "stopped"
-						local cb = GetCastbarForUnit("target")
-						local tCast = castActive["target"] and string.format("%.1fs rem", (castEndSec["target"] or 0) - GetTime()) -- luacheck: ignore 113
-							or "none"
-						E:Print(
-							"CastColors: kick="
-								.. kick
-								.. " cd="
-								.. cd
-								.. " ticker="
-								.. ticker
-								.. " targetCB="
-								.. tostring(cb ~= nil)
-								.. " targetCast="
-								.. tCast
-						)
-
-						-- TEMP DIAGNOSTIC: see the "wrong grey" bug section above. Remove once
-						-- root-caused.
-						DumpCastbarColorState("target UF", GetCastbarForUnit("target"))
-						DumpCastbarColorState("focus UF", GetCastbarForUnit("focus"))
-						for u in pairs(activePlateUnits) do
-							DumpCastbarColorState("plate:" .. tostring(u), GetCastbarForUnit(u))
-						end
-						local NP_mod = E:GetModule("NamePlates", true)
-						if NP_mod and NP_mod.db and NP_mod.db.colors then
-							local cc = NP_mod.db.colors.castColor
-							local nic = NP_mod.db.colors.castNoInterruptColor
-							if cc then E:Print(string.format("  ElvUI castColor (interruptible): %.2f,%.2f,%.2f", cc.r or -1, cc.g or -1, cc.b or -1)) end
-							if nic then E:Print(string.format("  ElvUI castNoInterruptColor: %.2f,%.2f,%.2f", nic.r or -1, nic.g or -1, nic.b or -1)) end
-						end
-					end,
+					desc = "Print kick tracking state to chat. Also available as /vtcastcolors.",
+					func = PrintDebugState,
 				},
 			},
 		}
