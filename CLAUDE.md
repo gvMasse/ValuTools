@@ -2990,6 +2990,38 @@ end
 -- global invoked from chat/slash-command handling, not secure/combat UI.
 ```
 
+#### BUG (fixed): the ToggleLootHistoryFrame wrap above never covered the actual [View Loot Rolls] click either — it was a one-shot check with no retry
+
+```lua
+-- User reported the click stopped working again later, with no code changes to
+-- this file in between. Root cause: the wrap above was installed via a ONE-TIME
+-- `if _G.ToggleLootHistoryFrame then ... end` check, run only once from init().
+-- If that global didn't exist YET at that exact moment, the wrap never got
+-- installed for the rest of the session, ever - unlike GroupLootHistoryFrame's
+-- own frame hook, which already retries via ADDON_LOADED, the FUNCTION wrap had
+-- no equivalent retry at all.
+--
+-- Checked Blizzard's current live source tree for where GroupLootHistoryFrame /
+-- ToggleLootHistoryFrame actually live now (via the GitHub API - contents
+-- listing, git trees API to rule out pagination truncation, not a guess):
+-- Blizzard_GroupLootHistoryFrame does NOT exist as its own top-level addon
+-- folder in the current tree at all (confirmed via a full, untruncated 348-entry
+-- listing of Interface/AddOns). ToggleLootHistoryFrame is still called from
+-- Blizzard_ChatFrameBase/Shared/SlashCommands.lua (confirmed via direct fetch),
+-- but its DEFINITION couldn't be located anywhere in the mirrored tree - Blizzard
+-- has very plausibly consolidated the loot-history lazy addon into something
+-- else without leaving an obvious file to point at.
+--
+-- FIX: rather than guess the new location, made the wrap robust to not knowing
+-- it. EnsureToggleWrapped() is now idempotent (guarded by a toggleWrapped flag)
+-- and retried from multiple points instead of a single check: immediately at
+-- init, on EVERY ADDON_LOADED (widened from just the one specific lazy addon
+-- name, since which addon actually defines it is no longer known), and on a
+-- short timer (1/3/5/10/15s) for the first ~15 seconds after login - so
+-- whenever Blizzard actually defines the global during that window, this addon
+-- catches it instead of depending on a one-shot check racing it.
+```
+
 ---
 
 ## WoW 12.x — Secret Value Taint (CRITICAL)
