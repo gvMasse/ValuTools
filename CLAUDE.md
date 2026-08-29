@@ -2325,6 +2325,68 @@ end
 -- Toggle: detailsDebugPrintFix (default true).
 ```
 
+#### BUG (fixed, CONFIRMED via BugSack): this print() wrapper broke BigWigs' own auto-gossip-selection feature
+
+```lua
+-- User reported "BigWigs normally auto accepts some dialogs [for dungeon
+-- interactable things]... does not seem to work since our fixes". First
+-- suspected a load-order timing race (fixed the Immersion/WaypointUI
+-- IsAddOnLoaded one-shot-check gap, a real bug in its own right - see above) -
+-- WRONG explanation for THIS symptom, confirmed by a live BugSack capture the
+-- user pasted:
+--   14x AddonTweaks.lua:48: attempt to compare local 'msg' (a secret string
+--   value, while execution tainted by 'ElvUI_ValuTools')
+--   in function 'print' <- BigWigs_Core/Core.lua:389 Print() <-
+--   BigWigs_Core/BossPrototype.lua:2836 SelectGossipID() <-
+--   LittleWigs/Midnight/DenOfNalorakk/Trash.lua:75
+--
+-- ROOT CAUSE: _G.print is NOT a Details!-exclusive channel - it's the raw Lua
+-- print(), called by literally any addon for any reason. BigWigs' own
+-- BossPrototype:SelectGossipID (LittleWigs' auto-gossip-selection for dungeon
+-- trash mechanics - exactly the "BigWigs auto-accepts dialogs" feature the user
+-- meant) calls self:Print(...) -> BigWigs Core's Print() -> the global print(),
+-- and in that instanced context the message argument is SECRET. The wrapper's
+-- `msg == DETAILS_DEBUG_MSG` then throws - the exact "never compare a secret
+-- value directly" mistake this file's own top-level Secret Value Taint section
+-- already warns about, just not applied to this one wrapper when it was written.
+-- The throw was UNCAUGHT inside SelectGossipID, aborting it mid-execution, so
+-- the auto-gossip-select never completed - not a timing issue, this print
+-- wrapper was directly breaking a completely unrelated addon's core function
+-- every single time it tried to print anything secret.
+--
+-- FIX: guard the comparison with issecretvalue(), AND pcall the whole decision
+-- (defense in depth - this runs on EVERY print() call from EVERY addon in the
+-- game, so nothing here may ever propagate into the caller uncaught, even an
+-- edge case not anticipated by the guard):
+local function FilteredPrint(msg, ...)
+    local ok, suppress = pcall(function()
+        return IsEnabled("detailsDebugPrintFix") and not issecretvalue(msg) and msg == DETAILS_DEBUG_MSG
+    end)
+    if ok and suppress then return end
+    return origPrint(msg, ...)
+end
+--
+-- LESSON: "overriding _G.print is safe because it's a plain Lua global, not a
+-- secure C method" (the reasoning that shipped the original fix) is true for
+-- the OVERRIDE MECHANISM itself, but says nothing about what VALUES might flow
+-- through it. A global this broadly shared can be handed ANYTHING by ANY addon,
+-- including secret values from restricted content - any comparison inside a
+-- wrapper on a "just a global function" still needs the same secret-value
+-- guards as code that reads aura/combat data directly.
+```
+
+#### NOT a VT bug: Details!'s own playerclass.lua secret-key indexing error
+
+```lua
+-- Same BugSack paste that surfaced the print() bug above also showed 27x
+-- "Details/functions/playerclass.lua:417: attempted to index a table that
+-- cannot be indexed with secret keys", via Details' own AceTimer-3.0 callback
+-- chain. Zero ValuTools frames anywhere in that stack - this is Details!
+-- indexing a table with a secret value somewhere in its own player-class
+-- lookup code, unrelated to anything in this addon. Not something to fix here;
+-- report upstream to Details! if it recurs.
+```
+
 #### WindTools (ElvUI_WindTools) Fix 5: keystone announcement re-fires on every loot, sends a REAL party/raid chat message
 
 ```lua
