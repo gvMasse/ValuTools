@@ -75,8 +75,22 @@ local function ImmersionRescue()
 	pcall(frame.OnEvent, frame, "GOSSIP_SHOW", savedGossipKit)
 end
 
+-- BUG (fixed): SetupImmersionFix used a ONE-TIME `if not IsAddOnLoaded("Immersion")
+-- then return end` check at init() - the exact same shape of bug already found and
+-- fixed twice elsewhere this session (LootRollHistory's ToggleLootHistoryFrame wrap,
+-- the M+ End Banner). If Immersion hadn't finished loading YET at that exact moment,
+-- this whole gossip-rescue feature silently never installed for the rest of the
+-- session, no retry, no error. User reported dungeon interact-object dialogs with
+-- multiple options ("when I have an option to choose") getting stuck - exactly the
+-- symptom this fix exists for - "since our fixes", right after two new files
+-- (BonusRollConfirm.lua, ReleaseGuard.lua) were added to the .toc, which shifts
+-- addon load-order timing and could easily have tipped an existing race the wrong
+-- way. Made idempotent and retried from multiple points instead of a single check.
+local immersionSetupDone = false
 local function SetupImmersionFix()
+	if immersionSetupDone then return end
 	if not C_AddOns.IsAddOnLoaded("Immersion") then return end
+	immersionSetupDone = true
 	local ef = CreateFrame("Frame")
 	ef:RegisterEvent("GOSSIP_SHOW")
 	ef:RegisterEvent("GOSSIP_CLOSED")
@@ -174,8 +188,16 @@ end
 -- PatchWUIFrame already short-circuits instantly on frame.vtTooltipPatched, so
 -- repeating the container walk is nearly free and catches any newly-pooled pin
 -- within one tick.
+-- BUG (fixed): same one-shot IsAddOnLoaded gate as SetupImmersionFix above - if
+-- WaypointUI hadn't finished loading YET at this exact init() moment, the whole
+-- function (including the retry ticker set up below) never installed at all, no
+-- error, no second chance. Made idempotent and retried alongside the addon-loaded
+-- check itself, not just the pin-patching that follows it.
+local waypointUISetupDone = false
 local function SetupWaypointUIFix()
+	if waypointUISetupDone then return end
 	if not C_AddOns.IsAddOnLoaded("WaypointUI") then return end
+	waypointUISetupDone = true
 	-- WaypointUI creates pin frames in a Preload.AddonReady callback.
 	-- Delay past PLAYER_ENTERING_WORLD so that callback has fired.
 	local wuiEv = CreateFrame("Frame")
@@ -876,6 +898,23 @@ VT:RegisterSubModule({
 		SetupAuraRestrictionFix()
 		SetupAuraLineSpacingFix()
 		RebuildPlayerAuraLayouts()
+
+		-- Retry the two addon-loaded-gated setups above (both now idempotent) in
+		-- case Immersion/WaypointUI hadn't finished loading at this exact moment -
+		-- matches the retry pattern already established for LootRollHistory's
+		-- ToggleLootHistoryFrame wrap this same session, for the same reason.
+		local retryEv = CreateFrame("Frame")
+		retryEv:RegisterEvent("ADDON_LOADED")
+		retryEv:SetScript("OnEvent", function()
+			pcall(SetupImmersionFix)
+			pcall(SetupWaypointUIFix)
+		end)
+		for _, delay in ipairs({ 1, 3, 5, 10, 15 }) do
+			C_Timer.After(delay, function()
+				pcall(SetupImmersionFix)
+				pcall(SetupWaypointUIFix)
+			end)
+		end
 	end,
 
 	-- Re-assert at PLAYER_ENTERING_WORLD + 1s too (E.db.unitframe should already be
