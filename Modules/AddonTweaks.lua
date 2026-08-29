@@ -42,10 +42,30 @@ end
 -- BEFORE this runs and always chains to it for every other message, so this
 -- coexists correctly with any other addon that also wraps print.
 ----------------------------------------------------------------
+-- BUG (fixed, CONFIRMED via BugSack): _G.print is not Details!-exclusive - it's
+-- the raw Lua print(), called by ANY addon for ANY reason, and can be handed a
+-- SECRET value as msg. Confirmed live: BigWigs' own BossPrototype:SelectGossipID
+-- (LittleWigs/Midnight/DenOfNalorakk/Trash.lua - the auto-gossip-selection feature
+-- for dungeon trash mechanics, i.e. exactly the "BigWigs auto-accepts some dialogs"
+-- feature the user reported as broken) calls self:Print(...) -> BigWigs Core's
+-- Print() -> print(), and in that instanced context the message is secret.
+-- `msg == DETAILS_DEBUG_MSG` then throws "attempt to compare ... a secret string
+-- value" - the exact class of mistake this addon's own CLAUDE.md warns about
+-- repeatedly (never compare a secret value directly). The throw was UNCAUGHT
+-- inside SelectGossipID, aborting it mid-execution - so the auto-gossip-select
+-- never completed. This was never a load-order/timing issue at all; it was this
+-- print wrapper breaking a completely unrelated addon's core function every time
+-- it tried to print anything secret.
 local DETAILS_DEBUG_MSG = "Details! (debug) auto swapping."
 local origPrint = _G.print
 local function FilteredPrint(msg, ...)
-	if IsEnabled("detailsDebugPrintFix") and msg == DETAILS_DEBUG_MSG then return end
+	-- pcall as a second layer of defense: this runs on every print() call from
+	-- every addon in the game, so any throw here - even one not anticipated by
+	-- the issecretvalue guard - must never propagate into the caller.
+	local ok, suppress = pcall(function()
+		return IsEnabled("detailsDebugPrintFix") and not issecretvalue(msg) and msg == DETAILS_DEBUG_MSG -- luacheck: ignore 113
+	end)
+	if ok and suppress then return end
 	return origPrint(msg, ...)
 end
 
