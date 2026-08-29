@@ -22,15 +22,29 @@ local MAELSTROM_SPELL_ID = 344179
 -- Cached max HP — updated on UNIT_MAXHEALTH when non-secret; used for > 100%/150% checks
 local cachedMaxHP = 1
 
+-- BUG (fixed): the whole module had zero pcall protection anywhere - unlike
+-- every other module in this addon that touches aura/secret-value-adjacent
+-- data (see CLAUDE.md's own "Common Patterns" section) - and this function
+-- specifically read aura.applications with no issecretvalue guard before
+-- returning it to callers that do arithmetic/comparisons on it (stack-count
+-- loops, color thresholds). Found during a full-addon audit prompted by a
+-- suspected quiet Blizzard secret-value tightening (2026-08-29) - not
+-- confirmed as the actual cause, but this was a genuine, pre-existing gap
+-- regardless. Hardened defensively: pcall the query, and treat a secret
+-- applications count the same as "couldn't read it" (fall through to the
+-- AuraUtil fallback, which returns a plain count).
 local function GetMaelstromStacks()
 	if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
-		local aura = C_UnitAuras.GetPlayerAuraBySpellID(MAELSTROM_SPELL_ID)
-		if aura then return aura.applications or 0 end
+		local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, MAELSTROM_SPELL_ID)
+		if ok and aura then
+			local apps = aura.applications
+			if apps and not (issecretvalue and issecretvalue(apps)) then return apps end -- luacheck: ignore 113
+		end
 	end
 	-- Fallback: AuraUtil name scan
 	if AuraUtil and AuraUtil.FindAuraByName then
-		local _, _, count = AuraUtil.FindAuraByName("Maelstrom Weapon", "player", "HELPFUL")
-		if count then return count end
+		local ok, _, _, count = pcall(AuraUtil.FindAuraByName, "Maelstrom Weapon", "player", "HELPFUL")
+		if ok and count and not (issecretvalue and issecretvalue(count)) then return count end -- luacheck: ignore 113
 	end
 	return 0
 end
@@ -1780,30 +1794,40 @@ VT:RegisterSubModule({
 
 		eventFrame = CreateFrame("Frame")
 		eventFrame:SetScript("OnEvent", function(_, event, unit)
-			if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
-				-- Refresh cachedMaxHP on world entry (UnitHealthMax may be non-secret here)
-				local hp = UnitHealthMax("player")
-				if hp and not (issecretvalue and issecretvalue(hp)) then -- luacheck: ignore 113
-					cachedMaxHP = (hp > 0) and hp or 1
-				end
-				C_Timer.After(0.5, Update)
-			elseif event == "UPDATE_SHAPESHIFT_FORM" then
-				C_Timer.After(0.1, Update)
-			else
-				if unit and unit ~= "player" then return end
-				-- Cache max HP when available as a plain value
-				if event == "UNIT_MAXHEALTH" then
+			-- BUG (fixed): this whole handler had no pcall protection anywhere in
+			-- the file - the one module in this addon missing it (see CLAUDE.md's
+			-- "Common Patterns" section; every other module wraps its OnEvent body).
+			-- An uncaught throw anywhere in the UpdatePower chain (stagger/essence/
+			-- Maelstrom/rune reads) wouldn't just break this module for that tick -
+			-- per this addon's own documented taint-cascade lessons, it could
+			-- poison unrelated Blizzard code for the rest of that tick too.
+			local ok, err = pcall(function()
+				if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+					-- Refresh cachedMaxHP on world entry (UnitHealthMax may be non-secret here)
 					local hp = UnitHealthMax("player")
 					if hp and not (issecretvalue and issecretvalue(hp)) then -- luacheck: ignore 113
 						cachedMaxHP = (hp > 0) and hp or 1
 					end
+					C_Timer.After(0.5, Update)
+				elseif event == "UPDATE_SHAPESHIFT_FORM" then
+					C_Timer.After(0.1, Update)
+				else
+					if unit and unit ~= "player" then return end
+					-- Cache max HP when available as a plain value
+					if event == "UNIT_MAXHEALTH" then
+						local hp = UnitHealthMax("player")
+						if hp and not (issecretvalue and issecretvalue(hp)) then -- luacheck: ignore 113
+							cachedMaxHP = (hp > 0) and hp or 1
+						end
+					end
+					if ShouldShow() then
+						UpdatePower()
+					elseif container then
+						container:Hide()
+					end
 				end
-				if ShouldShow() then
-					UpdatePower()
-				elseif container then
-					container:Hide()
-				end
-			end
+			end)
+			if not ok then E:Print("|cffff0000VT ClassResources:|r " .. tostring(err)) end
 		end)
 
 		RegisterEvents()
