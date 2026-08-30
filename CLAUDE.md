@@ -3127,12 +3127,37 @@ local function SetLootHistoryFrameToEncounter(encounterID)
 end
 -- Two ways this can legitimately do NOTHING, entirely Blizzard-side, regardless
 -- of anything this addon does: the encounter is already selected, or its loot
--- history has aged out of the client's buffer (plausible for a link clicked
--- from further back in chat scrollback, which is exactly what a repeat click on
--- the SAME encounterID across multiple test attempts would look like). Added a
--- diagnostic wrap on SetLootHistoryFrameToEncounter itself reporting both of
--- these conditions, so a genuine VT-side gap is now distinguishable from
--- Blizzard's own function correctly declining to act.
+-- history has aged out of the client's buffer. Added a diagnostic wrap on
+-- SetLootHistoryFrameToEncounter itself reporting both conditions.
+```
+
+#### BUG (fixed): "already selected" was a real, fixable gap, not just a diagnostic data point
+
+```lua
+-- CONFIRMED live (2026-08-30): a real click produced
+-- "SetLootHistoryFrameToEncounter(2922) called - already selected: true, found
+-- in current history: false". The "already selected" branch is genuinely worth
+-- fixing: Blizzard's own function returns immediately in that case, and Show()
+-- only ever happens as a side effect of the OpenToEncounter path that early
+-- return skips - so if the panel is actually hidden right now (Block Auto-Open
+-- closed it, or the user closed it manually), that guard leaves it hidden even
+-- though the click was an unambiguous request to see it.
+--
+-- FIX: force the panel open ourselves when this specific case is detected
+-- (already selected AND not currently shown):
+local result = origSetEncounter(encounterID, ...)
+if alreadySelected and frame and not frame:IsShown() then
+    allowShow = true
+    pcall(frame.Show, frame)
+end
+return result
+-- Deliberately did NOT also force a DoFullRefresh: the SAME click showed
+-- "found in current history: false" too - this encounter's data has aged out
+-- of C_LootHistory entirely, and DoFullRefresh indexes self.encounterInfo
+-- fields directly with no nil guard on Blizzard's side. Revealing whatever the
+-- panel already has cached is safe; forcing a refresh against data Blizzard's
+-- own client has already discarded is not, and there is nothing this addon can
+-- do to bring that data back regardless.
 ```
 
 ---
