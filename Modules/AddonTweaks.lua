@@ -448,82 +448,33 @@ local function ApplyWindToolsFix()
 		done = false
 	end
 
-	-- Fix 5: TopCenterWidget (Blizzard's UIWidgetTopCenterContainerFrame, the
-	-- encounter/mechanic text display ElvUI itself labels "TopCenterWidget" -
-	-- WidgetsUI.lua's own locale string) shows an inconsistent font: sometimes
-	-- the user's configured Expressway/Outline/16px, sometimes something else
-	-- entirely ("random gigantic font").
-	--
-	-- ROOT CAUSE (root-caused via a dedicated debugger agent, corroborated by an
-	-- independent third party): WindTools' own UIWidget.lua reskins each
-	-- widget's Text FontString via a ONE-TIME `widget.__windSkin` guard
-	-- (ReskinUIWidgetContainer), never reset. That assumption is defeated by
-	-- Blizzard's own frame pooling for this exact template -
-	-- EllesmereUIQuestTracker_Skin.lua independently documents that
-	-- UIWidgetTemplateTextWithState's underlying frames are POOLED and REUSED
-	-- across different logical widget instances, so a reused frame carries
-	-- __windSkin=true from its PRIOR life and a brand-new widget assigned to it
-	-- is silently skipped, keeping whatever font state it happened to have.
-	-- (Plausibly compounded by Blizzard's own Setup() re-applying its own font
-	-- on every state refresh, the same class of behavior already confirmed for
-	-- DetachedDebuffs' duration text and LossOfControlFrame above - not
-	-- independently confirmed here since no local Blizzard source exists to
-	-- grep, but a reasonable second contributor.)
-	--
-	-- FIX: same "hook SetFont on the FontString" technique as Fix 4, but with a
-	-- DELIBERATELY DIFFERENT guard. Fix 4 compares Blizzard's returned
-	-- font/size against our own values before re-applying - NOT safe here: this
-	-- exact widget template (Blizzard_UIWidgetTemplateTextWithState.lua:35)
-	-- already threw "arithmetic on a secret number value" for BOTH WindTools
-	-- and ElvUI this same session (see this file's own "NOT a VT bug" entries
-	-- above), so its size argument may arrive secret - comparing a secret
-	-- number in Lua throws, and an uncaught throw inside a hooksecurefunc
-	-- running inside Blizzard's widget-update chain risks the exact
-	-- taint-cascade class this codebase has hit repeatedly. Use a
-	-- non-comparing reentrancy flag instead (matching CastColors' _vtApplying
-	-- pattern) - never read or compare the incoming font/size/flags at all,
-	-- just unconditionally re-apply ours every time SetFont is called on it.
-	local function ForceWidgetTextFont(text)
-		if not text or not text.SetFont then return end
-		if text.IsForbidden and text:IsForbidden() then return end
-		if not text._vtWidgetFontHooked then
-			text._vtWidgetFontHooked = true
-			hooksecurefunc(text, "SetFont", function(self)
-				if not IsEnabled("windToolsFix") then return end
-				if self._vtApplyingWidgetFont then return end
-				if self.IsForbidden and self:IsForbidden() then return end
-				self._vtApplyingWidgetFont = true
-				pcall(VT.ApplyFontStyle, VT, self, 16)
-				self._vtApplyingWidgetFont = nil
-			end)
-		end
-		VT:ApplyFontStyle(text, 16)
-	end
+	-- Fix 5 (TopCenterWidget font consistency) was REMOVED 2026-08-29. It hooked
+	-- container:ProcessWidget on UIWidgetTopCenterContainerFrame and iterated
+	-- EVERY active widget in that container (container.widgetFrames), touching
+	-- widget.Text on any that had one. It was never confirmed live/working (this
+	-- file's own history marked it "UNCONFIRMED LIVE" from the day it was added)
+	-- and a NEW live error then appeared in the exact same functional area:
+	--   Blizzard_GameTooltip/Mainline/GameTooltip.lua:779: calling 'Hide' on bad
+	--   self (Attempt to access forbidden object from code tainted by an AddOn)
+	--   ... in function 'EmbeddedItemTooltip_Hide'
+	--   ... Blizzard_UIWidgetTemplateSpellDisplay.lua / Blizzard_UIWidgetTemplateBase.lua OnLeave
+	-- SpellDisplay-type widgets share UIWidgetBaseTemplateMixin with
+	-- TextWithState (confirmed via Blizzard's own source - both call
+	-- UIWidgetBaseTemplateMixin:Setup, which wires up a shared tooltip system),
+	-- so a container hosting BOTH types at once (plausible for a rich encounter
+	-- widget, e.g. mechanic text plus an associated spell icon) means code
+	-- touching one widget type's objects runs in the same tainted execution as
+	-- the shared tooltip infrastructure other widgets in that container rely on.
+	-- The exact taint-propagation mechanism wasn't pinned down further (no live
+	-- client access to trace it), but per this file's own established rule for
+	-- unproven fixes correlating with new errors ("turn it off FIRST before
+	-- investigating further, don't assume it's automatically safe" - see the
+	-- auraRestrictionFix comment elsewhere in this file) - a minor font-
+	-- consistency cosmetic fix is not worth risking breaking Blizzard's own
+	-- tooltip/gossip system over. Removed rather than narrowed, since any
+	-- narrowing attempt would be an equally unverified guess.
 
-	local function HookWidgetContainerFont(container)
-		if not container or container._vtWidgetContainerHooked then return end
-		container._vtWidgetContainerHooked = true
-		local function ReskinAll()
-			if not IsEnabled("windToolsFix") then return end
-			local rok, rerr = pcall(function()
-				if not container.widgetFrames then return end
-				for _, widget in pairs(container.widgetFrames) do
-					if widget.Text then ForceWidgetTextFont(widget.Text) end
-				end
-			end)
-			if not rok then E:Print("|cffff0000VT WindTools widget font:|r " .. tostring(rerr)) end
-		end
-		hooksecurefunc(container, "ProcessWidget", ReskinAll)
-		ReskinAll()
-	end
-
-	if _G.UIWidgetTopCenterContainerFrame then
-		HookWidgetContainerFont(_G.UIWidgetTopCenterContainerFrame)
-	else
-		done = false
-	end
-
-	-- Fix 5: KeystoneInfo re-fires WINDTOOLS_PLAYER_KEYSTONE_CHANGED (and therefore
+	-- Fix 6: KeystoneInfo re-fires WINDTOOLS_PLAYER_KEYSTONE_CHANGED (and therefore
 	-- Announcement:Keystone, which can send a REAL party/raid chat message via
 	-- ChatThrottleLib:SendChatMessage - not just a local print) far more often than
 	-- an actual keystone change. Confirmed via source read: KI:CheckPlayerKeystone
