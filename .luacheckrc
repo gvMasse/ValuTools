@@ -191,6 +191,7 @@ read_globals = {
     -- Item / spell info
     "C_Item",
     "C_Spell",
+    "C_LootHistory",
 
     -- Merchant
     "C_MerchantFrame",

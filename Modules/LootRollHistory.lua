@@ -9,17 +9,22 @@ P.ValuTools.lootRollHistory = {
 }
 
 ----------------------------------------------------------------
--- The loot roll window (who rolled on what, and who won) lives in the lazy
--- addon Blizzard_GroupLootHistoryFrame and does not exist at addon load time
--- — we load it on demand and hook it on ADDON_LOADED.
--- Older frame names are kept for cross-version safety; only one will exist.
+-- The loot roll window is _G.GroupLootHistoryFrame.
+--
+-- CORRECTED (2026-08-30, via Blizzard's actual live source, not a guess): this
+-- file previously assumed GroupLootHistoryFrame lived in a lazy addon
+-- ("Blizzard_GroupLootHistoryFrame") that had to be C_AddOns.LoadAddOn()'d on
+-- demand - that lazy addon never existed in the current client at all. Fetched
+-- Blizzard_FrameXML/Mainline/LootHistory.lua directly: GroupLootHistoryFrame,
+-- ToggleLootHistoryFrame(), and SetLootHistoryFrameToEncounter() are all defined
+-- there, in base FrameXML, always loaded from login - there was never anything
+-- to lazy-load. The old LoadAddOn call was a harmless no-op (the addon name
+-- doesn't exist, so it just silently failed) that happened to never matter
+-- because the frame was already there regardless. Removed the dead lazy-load
+-- code entirely rather than leave it as confusing, load-bearing-looking dead
+-- weight.
 ----------------------------------------------------------------
-local HISTORY_FRAMES = {
-	"GroupLootHistoryFrame",
-	"LootHistoryFrame",
-	"LootRollHistoryFrame",
-}
-local LAZY_ADDON = "Blizzard_GroupLootHistoryFrame"
+local HISTORY_FRAME = "GroupLootHistoryFrame"
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.lootRollHistory end
 
@@ -45,7 +50,7 @@ local allowShow = false
 -- actual secure method on a protected frame.
 local lastLinkClick = 0
 local RECENT_CLICK_WINDOW = 1 -- seconds
-local hooked = {} -- frameName → true once HookScript is installed
+local hooked = false
 
 -- Diagnostic prints (no debug command needed - fire on their own). Rate-limited
 -- PER KEY, not shared, so one message type can never mask another - the same
@@ -59,24 +64,24 @@ local function ReportLootDiag(key, msg)
 	E:Print("|cffff0000VT LootRollHistory:|r " .. msg)
 end
 
-local function HookHistoryFrame(frameName)
-	if hooked[frameName] then return end
-	local frame = _G[frameName]
+local function HookHistoryFrame()
+	if hooked then return end
+	local frame = _G[HISTORY_FRAME]
 	if not frame then return end
-	hooked[frameName] = true
+	hooked = true
 	frame:HookScript("OnShow", function(self)
 		local db = GetDB()
 		if not (db and db.enable) then return end
 		if allowShow then
 			allowShow = false -- consume the one-time allow
-			ReportLootDiag("onshow_allow", frameName .. " OnShow: allowed via /vtloot's one-shot flag.")
+			ReportLootDiag("onshow_allow", HISTORY_FRAME .. " OnShow: allowed via /vtloot's one-shot flag.")
 		elseif GetTime() - lastLinkClick <= RECENT_CLICK_WINDOW then
-			ReportLootDiag("onshow_recent", frameName .. " OnShow: recognised a recent chat-link click, letting it stay open.")
+			ReportLootDiag("onshow_recent", HISTORY_FRAME .. " OnShow: recognised a recent chat-link click, letting it stay open.")
 			return -- a chat link click just asked for this — let it stay open
 		else
 			ReportLootDiag(
 				"onshow_hide",
-				frameName
+				HISTORY_FRAME
 					.. " OnShow: treated as an auto-open and HID it (no recent click seen - lastLinkClick age = "
 					.. string.format("%.1f", GetTime() - lastLinkClick)
 					.. "s)."
@@ -86,47 +91,25 @@ local function HookHistoryFrame(frameName)
 	end)
 end
 
--- Load the lazy addon (if present) so GroupLootHistoryFrame exists, then hook it.
--- Returns true once a history frame is available.
-local function EnsureHistoryFrame()
-	for _, name in ipairs(HISTORY_FRAMES) do
-		if _G[name] then return true end
-	end
-	local load = (C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn -- luacheck: ignore 113
-	if load then
-		pcall(load, LAZY_ADDON)
-		HookHistoryFrame("GroupLootHistoryFrame")
-	end
-	for _, name in ipairs(HISTORY_FRAMES) do
-		if _G[name] then return true end
-	end
-	return false
-end
-
 ----------------------------------------------------------------
 -- Public: open the loot roll window, bypassing the auto-open block.
 -- Works whether or not the block is enabled. Called by /vtloot and the
 -- [Loot] chat-link handler.
 ----------------------------------------------------------------
 function VT.OpenLootHistory()
-	EnsureHistoryFrame()
 	allowShow = true -- let it through our OnShow block (harmless when block is off)
-	for _, name in ipairs(HISTORY_FRAMES) do
-		local f = _G[name]
-		if f then
-			pcall(f.Show, f)
-			return
-		end
+	local f = _G[HISTORY_FRAME]
+	if f then
+		pcall(f.Show, f)
+	else
+		allowShow = false -- nothing to show — don't leave the one-shot allow armed
 	end
-	-- Nothing to show — don't leave the one-shot allow armed.
-	allowShow = false
 end
 
 ----------------------------------------------------------------
--- Wrap ToggleLootHistoryFrame so a [Loot]/[View Loot Rolls] chat-link click is
--- recognised as a manual open (see the BUG comments below for why this exists
--- and why it's structured as a retried, idempotent helper rather than a
--- one-shot check).
+-- Wrap ToggleLootHistoryFrame - the OPEN_LOOT_HISTORY slash command's handler,
+-- fired by the "[View Loot Rolls]" chat link - so it's recognised as a manual
+-- open, not an auto-open.
 ----------------------------------------------------------------
 local toggleWrapped = false
 local function EnsureToggleWrapped()
@@ -134,38 +117,65 @@ local function EnsureToggleWrapped()
 	if not _G.ToggleLootHistoryFrame then return end
 	toggleWrapped = true
 	ReportLootDiag("toggle_wrapped", "wrapped _G.ToggleLootHistoryFrame successfully.")
-	-- BUG (fixed): clicking [Loot]/[View Loot Rolls] in chat still didn't open
-	-- the window (with Block Auto-Open on). CONFIRMED via Blizzard's actual
-	-- client source (Blizzard_ChatFrameBase/Shared/SlashCommands.lua,
-	-- OPEN_LOOT_HISTORY): that text is NOT a hyperlink at all - it's a
-	-- slash-command-style chat link. Clicking it runs a registered slash
-	-- command that calls ToggleLootHistoryFrame() directly, never touching
-	-- SetItemRef. So lastLinkClick never got set for this click, the "was
-	-- this a recent manual click" check always failed, and our own OnShow
-	-- hook immediately hid the window Blizzard had just correctly opened -
-	-- the click wasn't being ignored, we were closing it ourselves right
-	-- after. Fix: wrap ToggleLootHistoryFrame itself the same way SetItemRef
-	-- is wrapped above (direct wrap, not hooksecurefunc - it very plausibly
-	-- calls Show() synchronously inside itself too, same nested-call
-	-- ordering problem the SetItemRef fix above already had to solve once).
-	-- ToggleLootHistoryFrame is a plain, addon-extensible Blizzard global
-	-- (called from chat/slash-command handling, not secure/combat UI) -
-	-- same safety class as SetItemRef itself.
 	local origToggle = _G.ToggleLootHistoryFrame -- luacheck: ignore 113
 	_G.ToggleLootHistoryFrame = function(...) -- luacheck: ignore 111 113 122
 		local db = GetDB()
 		if db and db.enable then lastLinkClick = GetTime() end
 		ReportLootDiag("toggle_called", "ToggleLootHistoryFrame() was called (Block Auto-Open = " .. tostring(db and db.enable) .. ").")
-		-- BUG (fixed): tracking the click was never enough on its own - live data
-		-- confirmed a click WAS detected (SetItemRef/toggle fired) but the panel
-		-- still never appeared. If the lazy addon (Blizzard_GroupLootHistoryFrame)
-		-- hasn't loaded yet (nobody has rolled on loot this session), Blizzard's
-		-- own click handler has nothing to Show() and can silently do nothing,
-		-- regardless of how correctly we recognise the click as recent. Ensure the
-		-- frame actually exists BEFORE calling the original, not just track that a
-		-- click happened.
-		EnsureHistoryFrame()
 		return origToggle(...)
+	end
+end
+
+----------------------------------------------------------------
+-- Wrap SetLootHistoryFrameToEncounter - the handler for a "lootHistory:<id>"
+-- style chat link (a DIFFERENT mechanism from the OPEN_LOOT_HISTORY slash
+-- command above - confirmed live, both are in active use).
+--
+-- BUG (still being chased): user reports the panel doesn't show even though
+-- SetItemRef is confirmed firing with a loot-related link. Read Blizzard's own
+-- SetLootHistoryFrameToEncounter (Blizzard_FrameXML/Mainline/LootHistory.lua):
+--   function SetLootHistoryFrameToEncounter(encounterID)
+--       if GroupLootHistoryFrame.selectedEncounterID == encounterID then return end
+--       -- ... only calls Show() if encounterID is found in
+--       -- C_LootHistory.GetAllEncounterInfos()
+--   end
+-- Two ways this can legitimately do NOTHING, entirely on Blizzard's own side,
+-- independent of anything this addon does: the encounter is already selected,
+-- or its loot history has aged out of the client's current buffer (plausible if
+-- the link being clicked is from further back in chat scrollback). Added a
+-- diagnostic wrap to tell these apart from an actual VT-side bug next time.
+----------------------------------------------------------------
+local setEncounterWrapped = false
+local function EnsureSetEncounterWrapped()
+	if setEncounterWrapped then return end
+	if not _G.SetLootHistoryFrameToEncounter then return end
+	setEncounterWrapped = true
+	local origSetEncounter = _G.SetLootHistoryFrameToEncounter -- luacheck: ignore 113
+	_G.SetLootHistoryFrameToEncounter = function(encounterID, ...) -- luacheck: ignore 111 113 122
+		local frame = _G[HISTORY_FRAME]
+		local alreadySelected = frame and frame.selectedEncounterID == encounterID
+		local found = false
+		if not alreadySelected and C_LootHistory and C_LootHistory.GetAllEncounterInfos then
+			local ok, encounters = pcall(C_LootHistory.GetAllEncounterInfos)
+			if ok and encounters then
+				for _, enc in ipairs(encounters) do
+					if enc.encounterID == encounterID then
+						found = true
+						break
+					end
+				end
+			end
+		end
+		ReportLootDiag(
+			"set_encounter_called",
+			"SetLootHistoryFrameToEncounter("
+				.. tostring(encounterID)
+				.. ") called - already selected: "
+				.. tostring(alreadySelected)
+				.. ", found in current history: "
+				.. tostring(found)
+		)
+		return origSetEncounter(encounterID, ...)
 	end
 end
 
@@ -174,43 +184,20 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		-- Hook any frames already present.
-		for _, name in ipairs(HISTORY_FRAMES) do
-			pcall(HookHistoryFrame, name)
-		end
-
-		-- BUG (fixed): user reported the click stopped working again later, with
-		-- no code changes to this file in between. EnsureToggleWrapped() above
-		-- was previously a ONE-TIME `if _G.ToggleLootHistoryFrame then` check run
-		-- only from here at init() - if that global didn't exist YET at that
-		-- exact moment, the wrap never got installed for the rest of the
-		-- session, ever (unlike GroupLootHistoryFrame's own frame hook, which
-		-- already retries via ADDON_LOADED below - the FUNCTION wrap had no
-		-- equivalent retry at all). Checked Blizzard's current live source tree
-		-- (via the GitHub API, not a guess) for where GroupLootHistoryFrame /
-		-- ToggleLootHistoryFrame actually live now - Blizzard_GroupLootHistoryFrame
-		-- doesn't exist as its own top-level addon folder in the current tree at
-		-- all, consistent with Blizzard having consolidated it into something
-		-- else without a clean file to point at. Rather than guess the new
-		-- location, made the wrap robust to not knowing it: EnsureToggleWrapped
-		-- is idempotent and now retried from multiple points - immediately, on
-		-- EVERY ADDON_LOADED (widened from just the one specific lazy addon name,
-		-- since we no longer know for sure which addon defines it), and on a
-		-- short timer for the first ~15s after login - so whenever Blizzard
-		-- actually defines the global, this addon catches it instead of
-		-- depending on a one-shot check racing it.
+		HookHistoryFrame()
 		EnsureToggleWrapped()
-		for _, delay in ipairs({ 1, 3, 5, 10, 15 }) do
-			C_Timer.After(delay, EnsureToggleWrapped)
-		end
+		EnsureSetEncounterWrapped()
 
-		-- Hook GroupLootHistoryFrame once its lazy addon loads, and retry the
-		-- ToggleLootHistoryFrame wrap on every ADDON_LOADED too (see above).
+		-- GroupLootHistoryFrame is base FrameXML (always loaded), but retry once
+		-- on PLAYER_ENTERING_WORLD anyway as cheap insurance against any load-
+		-- order edge case, matching this addon's own established caution for
+		-- exactly this class of "global not there yet at init()" bug.
 		local ef = CreateFrame("Frame")
-		ef:RegisterEvent("ADDON_LOADED")
-		ef:SetScript("OnEvent", function(_, _, addonName)
-			if addonName == LAZY_ADDON then pcall(HookHistoryFrame, "GroupLootHistoryFrame") end
+		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+		ef:SetScript("OnEvent", function()
+			pcall(HookHistoryFrame)
 			pcall(EnsureToggleWrapped)
+			pcall(EnsureSetEncounterWrapped)
 		end)
 
 		-- Record chat hyperlink clicks so the OnShow hook above can recognise a
@@ -226,12 +213,6 @@ VT:RegisterSubModule({
 			if db and db.enable then lastLinkClick = GetTime() end
 			if type(link) == "string" and link:lower():find("loot") then
 				ReportLootDiag("setitemref_loot", "SetItemRef() called with a loot-related link: " .. tostring(link))
-				-- BUG (fixed): same gap as ToggleLootHistoryFrame above - a
-				-- "lootHistory:<id>" style link (confirmed live - a DIFFERENT
-				-- mechanism from the OPEN_LOOT_HISTORY slash command this file
-				-- already handles) was detected here, but the panel still never
-				-- showed. Ensure the frame exists before the original runs.
-				EnsureHistoryFrame()
 			end
 			return origSetItemRef(link, ...)
 		end

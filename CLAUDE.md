@@ -2972,11 +2972,22 @@ end
 ### LootRollHistory
 
 ```lua
--- The loot roll window is _G.GroupLootHistoryFrame, in the lazy addon
--- Blizzard_GroupLootHistoryFrame (does not exist at login). Load it on demand
--- with (C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn — _G.LoadAddOn is
--- deprecated/absent in 12.x, so relying on it alone is why /vtloot silently
--- did nothing. VT.OpenLootHistory() loads+shows it regardless of block state.
+-- The loot roll window is _G.GroupLootHistoryFrame.
+--
+-- CORRECTED (2026-08-30, via Blizzard's actual live source, not a guess): every
+-- earlier version of this file assumed GroupLootHistoryFrame lived in a lazy
+-- addon ("Blizzard_GroupLootHistoryFrame") that had to be loaded on demand -
+-- that lazy addon NEVER EXISTED in the current client. Fetched
+-- Blizzard_FrameXML/Mainline/LootHistory.lua directly (raw.githubusercontent.com,
+-- Gethe/wow-ui-source): GroupLootHistoryFrame, ToggleLootHistoryFrame(), and
+-- SetLootHistoryFrameToEncounter() are all defined there, in base FrameXML,
+-- always loaded from login. There was never anything to lazy-load - the old
+-- C_AddOns.LoadAddOn("Blizzard_GroupLootHistoryFrame") call was a harmless
+-- no-op (unknown addon name, silently fails) that happened to never matter
+-- because the frame was already there regardless. Removed the dead lazy-load
+-- code entirely.
+--
+-- VT.OpenLootHistory() shows it regardless of block state (for /vtloot).
 -- Block on show: HookScript("OnShow") → self:Hide() unless allowShow was armed.
 -- Options live under the blizzardTweaks group (loads earlier in the TOC).
 ```
@@ -3082,6 +3093,46 @@ end
 -- short timer (1/3/5/10/15s) for the first ~15 seconds after login - so
 -- whenever Blizzard actually defines the global during that window, this addon
 -- catches it instead of depending on a one-shot check racing it.
+```
+
+#### RESOLVED: the "lazy addon" was never real — found via Blizzard's actual source, plus a second link-click mechanism identified
+
+```lua
+-- The retry fix above still didn't make the panel appear for a "lootHistory:2898"
+-- style link click (confirmed via diagnostics: SetItemRef WAS firing with the
+-- link). Rather than guess a further retry tweak, fetched Blizzard's actual live
+-- source directly (raw.githubusercontent.com/Gethe/wow-ui-source,
+-- Blizzard_FrameXML/Mainline/LootHistory.lua) and got the definitive answer:
+--
+-- GroupLootHistoryFrame, ToggleLootHistoryFrame(), and a THIRD function,
+-- SetLootHistoryFrameToEncounter(encounterID), are ALL defined in base
+-- FrameXML - always loaded from login, never a lazy addon. The
+-- "Blizzard_GroupLootHistoryFrame" lazy addon this file had assumed existed
+-- since the very first version was never real in the current client - every
+-- C_AddOns.LoadAddOn() call against it was a harmless no-op the whole time,
+-- coincidentally never mattering because the frame was already there
+-- regardless. Removed the dead lazy-load code entirely (HISTORY_FRAMES
+-- simplified to a single confirmed name, LAZY_ADDON and its ADDON_LOADED
+-- listener removed, replaced with a plain PLAYER_ENTERING_WORLD retry as
+-- cheap insurance).
+--
+-- Also found: "[View Loot Rolls]"-in-chat and "lootHistory:<id>" links are TWO
+-- DIFFERENT mechanisms, both confirmed live in this session. The first goes
+-- through the OPEN_LOOT_HISTORY slash command -> ToggleLootHistoryFrame() (the
+-- one this file already wrapped). The second goes through
+-- SetLootHistoryFrameToEncounter(), whose own Blizzard source reads:
+local function SetLootHistoryFrameToEncounter(encounterID)
+    if GroupLootHistoryFrame.selectedEncounterID == encounterID then return end -- no-op
+    -- ...only Show()s if encounterID is found in C_LootHistory.GetAllEncounterInfos()
+end
+-- Two ways this can legitimately do NOTHING, entirely Blizzard-side, regardless
+-- of anything this addon does: the encounter is already selected, or its loot
+-- history has aged out of the client's buffer (plausible for a link clicked
+-- from further back in chat scrollback, which is exactly what a repeat click on
+-- the SAME encounterID across multiple test attempts would look like). Added a
+-- diagnostic wrap on SetLootHistoryFrameToEncounter itself reporting both of
+-- these conditions, so a genuine VT-side gap is now distinguishable from
+-- Blizzard's own function correctly declining to act.
 ```
 
 ---
