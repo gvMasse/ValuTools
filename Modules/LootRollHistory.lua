@@ -131,19 +131,28 @@ end
 -- style chat link (a DIFFERENT mechanism from the OPEN_LOOT_HISTORY slash
 -- command above - confirmed live, both are in active use).
 --
--- BUG (still being chased): user reports the panel doesn't show even though
--- SetItemRef is confirmed firing with a loot-related link. Read Blizzard's own
--- SetLootHistoryFrameToEncounter (Blizzard_FrameXML/Mainline/LootHistory.lua):
+-- CONFIRMED live (2026-08-30, via the diagnostic below): "already selected"
+-- fires on repeated real-world clicks. Blizzard's own function:
 --   function SetLootHistoryFrameToEncounter(encounterID)
 --       if GroupLootHistoryFrame.selectedEncounterID == encounterID then return end
 --       -- ... only calls Show() if encounterID is found in
 --       -- C_LootHistory.GetAllEncounterInfos()
 --   end
--- Two ways this can legitimately do NOTHING, entirely on Blizzard's own side,
--- independent of anything this addon does: the encounter is already selected,
--- or its loot history has aged out of the client's current buffer (plausible if
--- the link being clicked is from further back in chat scrollback). Added a
--- diagnostic wrap to tell these apart from an actual VT-side bug next time.
+-- returns immediately when the encounter is already selected - Show() only ever
+-- happens as a side effect of the OpenToEncounter path that early return skips.
+-- If the panel is genuinely hidden right now (Block Auto-Open closed it, or the
+-- user closed it manually) that guard leaves it hidden even though the click
+-- was an unambiguous request to see it - a real, fixable gap, not just a data
+-- point. Force it open in that one case.
+--
+-- Deliberately NOT forcing a DoFullRefresh alongside it: if the encounter has
+-- ALSO aged out of the current history buffer ("found in current history:
+-- false" - confirmed happening in practice too, separately from "already
+-- selected"), its underlying data may be gone, and DoFullRefresh indexes
+-- self.encounterInfo fields directly with no nil guard on Blizzard's side.
+-- Revealing whatever the panel already has cached is safe; forcing a refresh
+-- against missing data is not - and there is nothing this addon can do to
+-- resurrect data Blizzard's own client has already discarded.
 ----------------------------------------------------------------
 local setEncounterWrapped = false
 local function EnsureSetEncounterWrapped()
@@ -175,7 +184,12 @@ local function EnsureSetEncounterWrapped()
 				.. ", found in current history: "
 				.. tostring(found)
 		)
-		return origSetEncounter(encounterID, ...)
+		local result = origSetEncounter(encounterID, ...)
+		if alreadySelected and frame and not frame:IsShown() then
+			allowShow = true
+			pcall(frame.Show, frame)
+		end
+		return result
 	end
 end
 
