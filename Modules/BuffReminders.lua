@@ -1043,6 +1043,22 @@ end
 local currentValidUnits = {}
 local classMaxLevels = {} -- class → max player level among group members
 
+-- BUG (fixed): BuildValidUnitCache required UnitIsVisible(unit) for a group member
+-- to enter the cache at all - a 3D-render-distance check, not a group-membership or
+-- aura-readability one. A Shaman's Earth Shield target (usually the tank) routinely
+-- falls outside it while pulling ahead in M+, silently dropping them from the cache
+-- entirely; every checkAny scan below then finds nobody to check and reports the
+-- buff "missing" forever, regardless of whether it's actually placed and active.
+-- Confirmed via EllesmereUI's own equivalent (_unitOk/BuffExistsOnAnyGroupMember,
+-- EllesmereUIAuraBuffReminders.lua) - it never gates aura reads on visibility, only
+-- UnitExists/UnitIsConnected/alive; aura data syncs to the client regardless of
+-- whether a unit is currently rendered. Git history shows UnitIsVisible was removed
+-- from the per-unit isCheckable filters elsewhere in this file in the same commit
+-- that added it here (07d1dd68) - the intent was clearly to stop gating on
+-- visibility, this one call site was just missed. Affected every checkAny def
+-- (Soulstone, Source of Magic, Blistering Scales, Symbiotic Relationship, both
+-- Beacons), not just Earth Shield.
+
 local function BuildValidUnitCache()
 	wipe(currentValidUnits)
 	wipe(classMaxLevels)
@@ -1059,10 +1075,7 @@ local function BuildValidUnitCache()
 		local unit = inRaid and ("raid" .. i) or (i == 1 and "player" or ("party" .. (i - 1)))
 		if
 			UnitExists(unit)
-			and (
-				unit == "player"
-				or (UnitIsPlayer(unit) and UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitIsVisible(unit) and UnitPhaseReason(unit) == nil)
-			)
+			and (unit == "player" or (UnitIsPlayer(unit) and UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitPhaseReason(unit) == nil))
 		then
 			local _, cls = UnitClass(unit)
 			if cls then
@@ -1937,7 +1950,7 @@ brLogFrame:SetScript("OnEvent", function(_, event)
 			UpdateAllIcons()
 		end
 	end)
-	if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+	if not ok then VT:DebugPrint("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 end)
 
 ----------------------------------------------------------------
@@ -2036,7 +2049,7 @@ VT:RegisterSubModule({
 				-- Delayed refresh: on zone-in group members may not be loaded yet.
 				if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(3, UpdateAllIcons) end
 			end)
-			if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 		end)
 
 		-- Aura updates → throttled refresh
@@ -2049,7 +2062,7 @@ VT:RegisterSubModule({
 				auraTimer = C_Timer.After(0.5, function()
 					auraTimer = nil
 					local ok, err = pcall(UpdateAllIcons)
-					if not ok then E:Print("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+					if not ok then VT:DebugPrint("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 				end)
 			end
 		end)
@@ -2067,11 +2080,11 @@ VT:RegisterSubModule({
 					manaUpdateTimer = C_Timer.After(0.15, function()
 						manaUpdateTimer = nil
 						local ok2, err2 = pcall(UpdateManaBar)
-						if not ok2 then E:Print("|cffff0000VT HealerMana:|r " .. tostring(err2)) end
+						if not ok2 then VT:DebugPrint("|cffff0000VT HealerMana:|r " .. tostring(err2)) end
 					end)
 				end
 			end)
-			if not ok then E:Print("|cffff0000VT HealerMana:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("|cffff0000VT HealerMana:|r " .. tostring(err)) end
 		end)
 
 		C_Timer.After(1, RefreshAll)
