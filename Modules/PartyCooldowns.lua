@@ -583,7 +583,7 @@ do
 	local f = CreateFrame("Frame")
 	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
 		local ok, err = pcall(SpellCastBody, unit, spellID)
-		if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("|cffff0000ValuTools PC:|r " .. tostring(err)) end
 	end)
 	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 end
@@ -611,7 +611,7 @@ do
 			local container = pcContainers[unit]
 			if container and container:IsShown() then RefreshContainerSlots(unit, db) end
 		end)
-		if not ok then E:Print("|cffff0000ValuTools PC (party cast):|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("|cffff0000ValuTools PC (party cast):|r " .. tostring(err)) end
 	end)
 	for i = 1, 4 do
 		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "party" .. i)
@@ -685,7 +685,7 @@ do
 				AuraBody(a1, a2) -- a1=unit, a2=updateInfo
 			end
 		end)
-		if not ok then E:Print("|cffff0000ValuTools PC:|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("|cffff0000ValuTools PC:|r " .. tostring(err)) end
 	end)
 end
 

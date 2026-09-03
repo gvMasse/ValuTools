@@ -86,7 +86,7 @@ local function ReportCastColorsError(err)
 	local now = GetTime() -- luacheck: ignore 113
 	if now - lastCastColorsErrorPrint < 10 then return end
 	lastCastColorsErrorPrint = now
-	E:Print("|cffff0000VT CastColors:|r " .. tostring(err))
+	VT:DebugPrint("|cffff0000VT CastColors:|r " .. tostring(err))
 end
 
 ----------------------------------------------------------------
@@ -958,7 +958,7 @@ VT:RegisterSubModule({
 
 		ef:SetScript("OnEvent", function(_, event, ...)
 			local ok, err = pcall(OnEventBody, event, ...)
-			if not ok then E:Print("|cffff0000ValuTools CastColors:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("|cffff0000ValuTools CastColors:|r " .. tostring(err)) end
 		end)
 
 		local UF_mod = E:GetModule("UnitFrames")

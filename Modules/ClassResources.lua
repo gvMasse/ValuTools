@@ -1827,7 +1827,7 @@ VT:RegisterSubModule({
 					end
 				end
 			end)
-			if not ok then E:Print("|cffff0000VT ClassResources:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("|cffff0000VT ClassResources:|r " .. tostring(err)) end
 		end)
 
 		RegisterEvents()
