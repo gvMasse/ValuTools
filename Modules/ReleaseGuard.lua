@@ -120,6 +120,34 @@ local releaseOverlayBtn
 local lastReleaseButton
 local disabledButton -- the Blizzard release button we've :Disable()'d, to restore later
 
+-- BUG (fixed): an earlier version of this "can't click yet" visual cue called
+-- fs:SetTextColor() directly on the real StaticPopup button's own FontString.
+-- That FontString belongs to one of only 4 physical button objects
+-- (StaticPopup1Button1..StaticPopup4Button1) Blizzard reuses for EVERY popup in
+-- the game, not something private to a release-spirit prompt. Confirmed via
+-- Blizzard's own XML (GameDialog.xml): StaticPopupButtonTemplate already has a
+-- NormalFont/DisabledFont pair, so Disable() was already visually correct on
+-- Blizzard's side - the manual color override was both unnecessary and, once
+-- applied, had no guaranteed restore path: the "Hold Modifier" option's own
+-- set() handler called CancelHold() (which greys the button) completely outside
+-- the guard's normal active window, and any such gap left the grey color
+-- permanently stuck on that shared object - visibly contaminating whatever
+-- UNRELATED popup Blizzard handed that same physical button to next (reported:
+-- "the fix... now grey out every popup first option even tho I can click").
+--
+-- FIX: never touch the real button's own state for this. Draw a semi-
+-- transparent dark texture on OUR OWN overlay frame instead (already parented
+-- and sized exactly over the real button) and toggle ITS visibility - a private
+-- object nothing else can ever be handed, so there is nothing to leak onto a
+-- future popup even if hiding it were somehow delayed. Disable()/Enable() on
+-- the real button (see UpdateReleaseBlocker/RestoreReleaseButton below) is kept
+-- as-is - that part was never the problem, and is Blizzard's own idempotent,
+-- self-correcting mechanism.
+local function SetReleaseOverlayDimmed(dimmed)
+	if not releaseOverlayBtn or not releaseOverlayBtn.dimTexture then return end
+	releaseOverlayBtn.dimTexture:SetShown(dimmed)
+end
+
 local function RestoreReleaseButton()
 	if disabledButton then
 		if disabledButton.Enable then disabledButton:Enable() end
@@ -164,10 +192,12 @@ local function CancelHold()
 	releaseOverlayBtn:SetScript("OnUpdate", nil)
 	if releaseOverlayBtn.cooldown then releaseOverlayBtn.cooldown:SetCooldown(0, 0) end
 	if releaseOverlayBtn.holdText then releaseOverlayBtn.holdText:Hide() end
+	SetReleaseOverlayDimmed(true)
 end
 
 local function StartHold()
 	if not releaseOverlayBtn or releaseOverlayBtn.holdStart then return end
+	SetReleaseOverlayDimmed(false)
 	local db = GetDB()
 	local duration = (db and db.holdSeconds) or 2
 	local start = GetTime() -- luacheck: ignore 113
@@ -213,6 +243,15 @@ local function EnsureOverlayButton()
 	releaseOverlayBtn:SetFrameStrata("TOOLTIP")
 	releaseOverlayBtn:SetFrameLevel(9999)
 	releaseOverlayBtn:EnableMouse(true)
+
+	-- "Can't click yet" visual cue - a private texture on OUR OWN frame, never
+	-- the real button's own state. See the comment above SetReleaseOverlayDimmed
+	-- for why this replaced an earlier direct-FontString-color approach.
+	local dim = releaseOverlayBtn:CreateTexture(nil, "ARTWORK")
+	dim:SetAllPoints()
+	dim:SetColorTexture(0, 0, 0, 0.55)
+	dim:Hide()
+	releaseOverlayBtn.dimTexture = dim
 
 	local cd = CreateFrame("Cooldown", nil, releaseOverlayBtn, "CooldownFrameTemplate")
 	cd:SetAllPoints()
@@ -339,7 +378,7 @@ VT:RegisterSubModule({
 				end
 				UpdateVisibility()
 			end)
-			if not ok then E:Print("|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
 		end)
 
 		-- Catch-all: a rez offer being declined or timing out fires no event, and the
@@ -349,7 +388,7 @@ VT:RegisterSubModule({
 			local db = GetDB()
 			if db and db.enable and IsInDungeonOrRaid() and PlayerIsDead() then
 				local ok, err = pcall(UpdateVisibility)
-				if not ok then E:Print("|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
+				if not ok then VT:DebugPrint("|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
 			end
 		end)
 
