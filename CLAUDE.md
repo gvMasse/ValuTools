@@ -1373,6 +1373,53 @@ end
 -- registration needed. Toggle: db.bloodlust.enable (default true).
 ```
 
+#### BUG (fixed): "Earth Shield (Ally)" (and every other checkAny reminder) never cleared for a target out of visual range
+
+```lua
+-- Reported 2026-08-31: "shaman ally earth shield is always showing in buff
+-- reminders even when an ally is buffed." Root-caused via static investigation
+-- (no live/debug round-trip needed) by re-reading BuildValidUnitCache, the group
+-- roster cache every checkAny/CountMissingBuff scan runs against:
+--   if UnitExists(unit) and (unit == "player" or (UnitIsPlayer(unit)
+--       and UnitIsConnected(unit) and UnitCanAssist("player", unit)
+--       and UnitIsVisible(unit) and UnitPhaseReason(unit) == nil)) then
+-- UnitIsVisible(unit) required the target to be within the client's 3D render
+-- distance just to enter the cache AT ALL - a Resto Shaman's Earth Shield target
+-- (almost always the tank) routinely falls outside that while the tank pulls
+-- ahead in M+, which is constant, not an edge case. Once excluded, the checkAny
+-- loop for earthShieldOthers has nobody left to find the buff on, so it reports
+-- "missing" no matter how correctly the shield is actually placed and active.
+--
+-- Confirmed wrong via EllesmereUI's own equivalent (_unitOk /
+-- BuffExistsOnAnyGroupMember, EllesmereUIAuraBuffReminders.lua): it gates only on
+-- UnitExists/UnitIsConnected/alive, never visibility - aura data syncs to the
+-- client for any connected group member regardless of whether their model is
+-- currently rendered, the same reason raid frames show HP/buffs for people you
+-- can't see across a room. Git history confirms this was an oversight, not a
+-- deliberate choice: commit 07d1dd68 REMOVED an equivalent UnitIsVisible check
+-- from the per-unit isCheckable filters in CountMissingBuff and the checkAny loop
+-- in this same file, in the same commit that added it here - the intent was
+-- clearly to stop gating on visibility, this one call site just got missed.
+--
+-- FIX: drop UnitIsVisible from BuildValidUnitCache's membership gate entirely.
+-- UnitCanAssist and UnitPhaseReason==nil already cover the real exclusion cases
+-- (hostile/uninteractable, out-of-phase); visibility was never a legitimate one.
+--
+-- Not Earth-Shield-specific: this was silently under-reporting/over-reporting
+-- for EVERY checkAny def (Soulstone, Source of Magic, Blistering Scales,
+-- Symbiotic Relationship, Beacon of Light, Beacon of Faith) and skipping
+-- out-of-range members entirely in the raid-buff missing-count, any time the
+-- relevant unit was simply far away on-screen.
+--
+-- Distinct from the top-level "Range check: UnitInRange returns secret bool -
+-- use UnitIsVisible instead" pattern documented elsewhere in this file - that's
+-- about a completely different usage (dimming a frame for out-of-spell-range),
+-- where UnitIsVisible IS the correct, safe choice. Gating group-roster
+-- membership on it is not the same operation and was never safe here - same
+-- "verify the SPECIFIC operation, not just the function" lesson as CastColors'
+-- EvaluateColorValueFromBoolean bug.
+```
+
 #### Test Mode — preview/position the whole layout without real missing buffs or a real healer
 
 ```lua
@@ -1982,6 +2029,61 @@ end)
 -- reload mid-prompt).
 ```
 
+#### NOT a VT bug, likely NOT fixable at all: end-of-raid cinematic can outlast the bonus roll window
+
+```lua
+-- Reported 2026-09-01: killing the final boss of the new raid plays a cinematic;
+-- the bonus roll prompt appears, then the cutscene, then the prompt is simply
+-- gone - "even if I wanted [to use it], I could not." Confirmed via grep: zero
+-- ValuTools code anywhere touches CinematicFrame/MovieFrame, and
+-- BonusRollConfirm.lua's only active hook is the Roll BUTTON's OnClick (see its
+-- own section above) - it never fires passively, so it can't explain a prompt
+-- that vanishes without being clicked.
+--
+-- ROOT CAUSE (confirmed via Blizzard's own live source,
+-- Blizzard_UIPanels_Game/Mainline/GroupLootFrame.lua, fetched via `gh api`, not
+-- guessed): BonusRollFrame's countdown is a real wall-clock deadline, not a pure
+-- UI timer:
+--   function BonusRollFrame_StartBonusRoll(...)
+--       ...
+--       frame.endTime = time() + duration;   -- absolute deadline, set once
+--   end
+--   function BonusRollFrame_OnUpdate(self, elapsed)
+--       if self.state == "prompt" then
+--           self.remaining = self.remaining - elapsed;   -- only runs while SHOWN
+--       end
+--   end
+--   function BonusRollFrame_OnShow(self)
+--       --Update the remaining time in case we were hidden for some reason
+--       if self.state == "prompt" then
+--           self.remaining = self.endTime - time();      -- Blizzard's OWN comment
+--       end                                                -- anticipates exactly this
+--   end
+-- OnUpdate only fires while the frame is actually shown, so hiding it (a
+-- cinematic hiding the UI, same as any other frame) PAUSES the visible
+-- countdown - but OnShow unconditionally recomputes `remaining` from the
+-- original absolute `endTime`, wall-clock, regardless of how long the frame was
+-- hidden. Blizzard's own code comment ("in case we were hidden for some
+-- reason") shows this exact scenario was anticipated - but only as far as
+-- correcting the displayed time, not extending the deadline itself.
+--
+-- CONCLUSION: if a cinematic (this new raid's final-boss death cutscene, in
+-- this report) runs LONGER than the bonus roll's own duration, the wall-clock
+-- deadline elapses while the frame is hidden - by the time it could show again,
+-- `endTime - time()` is already <= 0, and the opportunity is genuinely gone.
+-- This is a Blizzard content/timer design gap (a forced cinematic can outlast a
+-- short loot-decision window), not a bug either ValuTools or any other addon is
+-- causing, and NOT fixable from an addon: the deadline is wall-clock/server-
+-- driven, not a value any UI code can pause or extend. The only mitigation
+-- available to the user is skipping the cinematic quickly (ESC / the client's
+-- own skip control) to get back to the prompt before time runs out - not
+-- guaranteed to be enough if the window is short and the cutscene long.
+--
+-- Do not attempt a UI-side "restore the prompt after the cinematic" fix without
+-- new evidence this is actually a visibility bug rather than a genuine expired
+-- deadline - the source above says it's very unlikely to be the former.
+```
+
 ### ReleaseGuard
 
 **Purpose:** while dead near a boss, disable the Release Spirit button and require
@@ -2052,6 +2154,87 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- lsm:List) with a guard for the empty-string "no override" default (empty string
 -- is truthy in Lua - `db.font and lsm:Fetch(...)` alone would call Fetch("") on
 -- the default; needs an explicit `db.font ~= ""` check too).
+```
+
+#### BUG (fixed): Disable() blocks the click but doesn't grey the button - looked fully clickable while guarded
+
+```lua
+-- User report, 2026-08-31: "I see it not greyed out, try to click it... kinda bait
+-- me to think I can just release when I cannot without holding." Confirmed: btn:
+-- Disable() correctly blocks the click (the functional guard was never broken),
+-- but this StaticPopup button's template doesn't visually grey its text on
+-- disable the way a standard UIPanelButtonTemplate button normally would - so it
+-- reads as a perfectly normal, clickable button the whole time it's actually
+-- inert. Exactly the "looks safe to click, isn't" trap this module exists to
+-- prevent, just relocated from the missing full-screen warning (removed earlier
+-- per user feedback, see above) onto the button's own disabled-state styling.
+--
+-- FIX: stop trusting Blizzard's disabled-state styling and force the button's
+-- own FontString color directly - SetReleaseButtonGreyed(btn, greyed) dims it to
+-- a flat grey (0.5/0.5/0.5) while the hold hasn't started, and restores its real
+-- captured color (read once via GetTextColor(), before we ever touch it) while
+-- actively holding. Wired into the exact two transition points that already
+-- exist for this (StartHold/CancelHold), not into UpdateReleaseBlocker's own
+-- per-poll disable call - UpdateReleaseBlocker runs on a 0.25s ticker AND events,
+-- so re-greying unconditionally there would stomp the "un-greyed while holding"
+-- state on every subsequent tick during an in-progress hold (StartHold's own
+-- holdStart guard means it never reruns to re-apply the un-grey). CancelHold/
+-- StartHold are the only places the hold state actually changes, so they're the
+-- only places the color needs to change too - self-correcting regardless of how
+-- often UpdateReleaseBlocker itself is called.
+--
+-- origButtonTextColor is captured once per guard session and cleared in
+-- RestoreReleaseButton (alongside the real :Enable()) - so a death that never
+-- gets held through still leaves the button in its real, original color once the
+-- guard clears, not stuck grey.
+```
+
+#### BUG (fixed, REDESIGNED): the grey-text fix above leaked onto UNRELATED popups
+
+```lua
+-- User report, 2026-09-03: "the fix you did to grey out the button when dead
+-- now grey out every popup first option even tho I can click." The FontString
+-- SetReleaseButtonGreyed touched directly (btn:GetFontString()) is NOT private
+-- to the release-spirit prompt - it belongs to one of only 4 physical button
+-- objects (StaticPopup1Button1..StaticPopup4Button1) Blizzard reuses for EVERY
+-- popup in the entire game. Any gap in restoring it left the grey color
+-- permanently stuck on that shared object, and the NEXT unrelated popup
+-- Blizzard happened to hand that same physical button to inherited the stuck
+-- grey text - exactly the reported symptom.
+--
+-- A concrete leak was found: the Hold Modifier option's own set() handler calls
+-- CancelHold() (which greys the button) unconditionally, completely outside the
+-- guard's normal active window - if a stale disabledButton reference existed at
+-- that moment, this alone could grey a button with nothing dead going on. There
+-- may be other gaps too; rather than patch this one hole and keep whack-a-moling
+-- the next one, the whole mechanism was redesigned to make the leak class
+-- structurally impossible.
+--
+-- Also re-examined the ORIGINAL premise: Blizzard's own XML (GameDialog.xml,
+-- fetched via `gh api`, not guessed) shows StaticPopupButtonTemplate already
+-- declares a NormalFont/DisabledFont pair - Disable() was very likely ALREADY
+-- visually correct on Blizzard's own side. The manual color override this fix
+-- introduced was probably never necessary in the first place (the true cause of
+-- the original "not greyed out" report is unconfirmed - possibly ElvUI's own
+-- StaticPopup skin defeating the disabled-font distinction, not "Blizzard
+-- doesn't grey it at all"), and even if some visual reinforcement is still
+-- useful, it should never be implemented by mutating shared state.
+--
+-- FIX: never touch the real button's own FontString/color again. Draw a
+-- semi-transparent dark texture on OUR OWN overlay frame instead (already
+-- parented and SetAllPoints()'d over the real button for the countdown swipe) -
+-- SetReleaseOverlayDimmed(dimmed) just Shows/Hides that private texture. A
+-- private object nothing else can ever be handed, so there is nothing to leak
+-- onto a future popup even if hiding it were somehow delayed - the entire class
+-- of bug this session kept hitting elsewhere (pooled/shared Blizzard objects:
+-- UIWidget containers, GameTooltip clones, and now StaticPopup buttons) is
+-- avoided by construction rather than patched case by case. Disable()/Enable()
+-- on the real button is untouched - that part was never the problem.
+--
+-- Any StaticPopup slot already contaminated by the old bug stays stuck grey
+-- until the user's next /reload (nothing else ever calls SetTextColor on it to
+-- clear it) - the fix stops new contamination, it doesn't retroactively clean
+-- up what's already stuck.
 ```
 
 ### Tags
@@ -2131,23 +2314,77 @@ release - guards against a misclick forfeiting a pending battle rez.
 ### BlizzardTweaks
 
 ```lua
--- Boss Banner: hook CinematicFrame / BossBanner + HookScript OnShow → Hide
--- M+ End Banner: separate hook. Hides ChallengeModeDungeonCompleteFrame /
---   ChallengeModeBannerFrame on CHALLENGE_MODE_COMPLETED (+ 0.5s/1.0s retries,
---   since the frame appears asynchronously) via TryHideMPlusBanner(). Default
---   flipped false -> true 2026-08-28 (user request: "hide the end of m+ panel") -
---   the feature was already fully built and wired up, just shipped off by
---   default like every other BlizzardTweaks toggle; changed only this one's
---   default rather than the whole file's off-by-default convention, since the
---   user explicitly asked for this specific behavior. If Blizzard ever renames
---   these frames again, re-identify via /fstack (per this section's own existing
---   comment in BlizzardTweaks.lua).
+-- Boss Banner: hook BossBanner / EncounterBannerFrame / BossDefeatedBannerFrame
+--   + HookScript OnShow → Hide (default OFF; CinematicFrame is NOT touched -
+--   this line previously said otherwise, stale doc, fixed 2026-09-01)
+-- M+ End Banner: TryHideMPlusBanner() — SUSPENDED 2026-09-01 (emptied to a no-op,
+--   see BlizzardTweaks.lua's own comment there) after a live tooltip regression;
+--   see its own section below. Default was flipped false -> true 2026-08-28 (user
+--   request: "hide the end of m+ panel"); that default is untouched, only the
+--   frame-hiding behavior itself is currently inert.
 -- WQ Popup: event-based (SUPER_TRACKING_CHANGED, zone events) — NO broad UIParent scan
 -- UIWidgetBelowMinimapFrame: intentionally EXCLUDED — hiding it taints Blizzard's
 --   UIWidget layout system causing 600+ LayoutFrame.lua errors
 -- Event Toasts: EventToastManagerFrame hooks
 -- Info Panel reanchor: SetPoint above health bar
 -- Non-target nameplate alpha: UNIT_NAMEPLATE_SHOW + hooksecurefunc(UpdateAlpha)
+```
+
+#### BUG (SUSPENDED, not yet confirmed): M+ End Banner hide correlates with tooltips silently breaking
+
+```lua
+-- Reported 2026-09-01: "everytime I quit an instance it fails back with no
+-- errors but I don't see tooltip anymore" - reproduced cleanly: tooltips work
+-- after /reload, work through an entire M+ run, then stop the moment the run
+-- ends and the player ports back to capital. No BugSack error at all, either
+-- time it was checked.
+--
+-- Two candidates were live around the same time. AddonTweaks' TopCenterWidget
+-- Fix 7 (see that module's own section) was suspected FIRST and reverted, but it
+-- was only ever active for a few minutes before the revert - it doesn't explain
+-- an "everytime" pattern by itself. TryHideMPlusBanner() has been live (default
+-- ON since 2026-08-28) for several days across many M+ completions, and fires on
+-- exactly the reported trigger, CHALLENGE_MODE_COMPLETED, every single time -
+-- a much stronger match for "everytime I quit an instance."
+--
+-- ROOT-CAUSE THEORY (not proven - no error to confirm it, unlike the precedent
+-- below): the old implementation called frame:Hide() directly on
+-- ChallengeModeDungeonCompleteFrame/ChallengeModeBannerFrame, both from an
+-- OnShow hook and immediately if already shown. This addon already has one
+-- CONFIRMED instance of the same shape of bug: the WQ Popup ticker's original
+-- attempt called Hide()/StopBanner() directly on ObjectiveTrackerTopBannerFrame
+-- and desynced its container-framework bookkeeping REGARDLESS of taint (see
+-- that section below) - reaching into a Blizzard frame's Show/Hide lifecycle
+-- from outside the system that manages it, not necessarily a taint/secret-value
+-- problem at all. Not confirmed to be the SAME mechanism here (that case threw
+-- real errors; this one doesn't), but the same class of risk.
+--
+-- NOT swapped to SetAlpha(0) - the WQ Popup section's own proven fix for THAT
+-- specific frame - without independent verification first. EllesmereUI's own
+-- source (StripTextures helper, EllesmereUIQuestTracker_Skin.lua) documents
+-- SetAlpha(0) as ALSO capable of tainting Blizzard-owned pooled objects,
+-- alongside SetTexture(nil) - "worked for one frame" doesn't establish it's
+-- safe for a structurally different one (a celebration banner vs a quest-
+-- tracker texture region). Shipping a second unproven fix while the first
+-- candidate is still unconfirmed is exactly the mistake to avoid here.
+--
+-- FIX (temporary): TryHideMPlusBanner() emptied to a no-op - the frame is never
+-- touched at all right now, not even read. The old body (HookScript("OnShow",
+-- ...) + an immediate Hide()) and the MPLUS_BANNER_FRAMES/IsMPlusBannerEnabled
+-- helpers it used are deleted, not commented out (git log -p
+-- -S"MPLUS_BANNER_FRAMES" recovers them) - matching this addon's own convention
+-- against inline dead code. The options-panel toggle (Hide M+ End Banner) is
+-- left in place but its desc now says it's temporarily inert, so the setting
+-- isn't silently misleading.
+--
+-- NOT YET CONFIRMED either way. Needs one of: (a) tooltips keep working across
+-- several more M+ completions with this code inert, which would confirm this
+-- was the cause; or (b) tooltips break again even with this suspended, which
+-- would clear this candidate and mean the search continues elsewhere (WindTools/
+-- ElvUI's own tooltip code have both broken before - see the taint entries in
+-- AddonTweaks). Do not re-enable by restoring the old Hide()-calling body without
+-- a genuinely safer technique AND live confirmation - guessing twice in a row on
+-- this exact symptom is the mistake being avoided here.
 ```
 
 #### WQ Popup ticker (fixed): repeated polling caused TWO separate bugs
@@ -2202,6 +2439,59 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- ADDON_ACTION_BLOCKED Button:SetPassThroughButtons() error (~21x) described in item 1
 -- above - that one is a real taint issue, unrelated to the container-bookkeeping
 -- issue in item 2.
+```
+
+#### BUG (fixed): "can't click WQ/quests, icons stuck top-left" — the trigger EVENTS fired too often, not just the calls-per-trigger
+
+```lua
+-- Reported 2026-09-03: "can't click on WQ, can't click on quests on the side,
+-- some WQ icons stuck on the top left of screen when I close [the map]" -
+-- happening while the big world map was open and being used, exactly the
+-- residual risk this section's own history already flagged ("this reduces
+-- exposure... by ~12x; it is a mitigation, not a proven full fix").
+--
+-- Every previous fix attempt reduced calls-PER-trigger (50 -> 4). Nobody had
+-- reduced how often the TRIGGER ITSELF fires. wqEventFrame registered
+-- AREA_POIS_UPDATED and QUEST_POI_UPDATE since this feature's very first
+-- commit - both fire on ANY area/quest-POI data refresh, which happens
+-- constantly while the map is open (panning, zooming, other players' pins
+-- updating), completely independent of whether a WQ actually got auto-tracked.
+-- Every one of those firings calls WQStartTicker(), which re-runs the
+-- taint-risky ClearSuperTrack() up to 4 more times - so heavy map browsing
+-- could still rack up many multiples of the "reduced" call count.
+--
+-- Investigated whether there's a way to PREVENT the auto-track at the source
+-- instead of reactively clearing it (which is what actually touches the tainted
+-- pin pool) - read Blizzard's real source (QuestUtils.lua,
+-- Blizzard_QuestSuperTracking.lua, fetched via `gh api`, not guessed).
+-- QuestUtil.AllowAutoSuperTrackQuest already refuses to auto-track a WQ/bonus
+-- objective if C_SuperTrack.IsSuperTrackingAnything() is true - i.e. Blizzard
+-- itself never steals your tracked quest if you already have ANYTHING tracked.
+-- Interesting, but doesn't translate into a safer fix: keeping something always
+-- tracked still means calling C_SuperTrack.Set/ClearSuperTracked* ourselves,
+-- which is the same class of call already confirmed to reach into the pin pool
+-- - swapping "clear" for "set-back-to-previous" doesn't avoid that. No CVar
+-- gate for "never auto-track world quests" was found either. This avenue is
+-- exhausted for now - the only safe lever left is reducing exposure, not
+-- eliminating the underlying risky call.
+--
+-- FIX: removed the AREA_POIS_UPDATED/QUEST_POI_UPDATE registrations entirely.
+-- SUPER_TRACKING_CHANGED (already registered) is the actual "something just got
+-- auto-tracked" signal, confirmed via source - the two removed events never
+-- carried unique information, only extra firing volume. The remaining triggers
+-- (ZONE_CHANGED*, QUEST_WATCH_LIST_CHANGED, TRACKED_QUEST_LIST_CHANGED,
+-- SUPER_TRACKING_CHANGED, CONTENT_TRACKING_UPDATE) still cover every case that
+-- actually signals a real tracking change, just at zone-transition frequency
+-- instead of firing continuously while the map sits open.
+--
+-- NOT YET LIVE-CONFIRMED. This does not eliminate the underlying pin-pool-taint
+-- risk (ClearSuperTrack() is still called, still not proven safe) - it only
+-- cuts how often the whole chain fires during the specific scenario reported
+-- (map open, browsing). If clicking still breaks with this in place, the next
+-- lever to pull is disabling the feature outright (the user was offered this
+-- and chose to keep investigating instead) - do not keep narrowing the trigger
+-- list indefinitely without new evidence of which specific trigger is still
+-- firing.
 ```
 
 #### BUG (STILL OPEN): banner's own fly-to-tracker animation still visible after the popup itself was hidden
@@ -2387,6 +2677,85 @@ end
 -- report upstream to Details! if it recurs.
 ```
 
+#### FIX: GameTooltip_ClearWidgetSet — Blizzard-side secret-number bug caused "no tooltips" after M+ runs
+
+```lua
+-- Investigation for "no tooltips" (see BlizzardTweaks' own M+ End Banner section,
+-- SUSPENDED the same day chasing a different, unconfirmed candidate) got real
+-- evidence this time: user pasted a live BugSack error, 776x in one session:
+--   Blizzard_SharedXML/LayoutFrame.lua:491: attempt to compare a secret number
+--   value (execution tainted by 'Immersion')
+--   ... DefaultWidgetLayout (Blizzard_UIWidgetManager.lua:213)
+--   ... layoutFunc (GameTooltip.lua:584) ... UpdateWidgetLayout (:606)
+--   ... UnregisterForWidgetSet (:295) ... GameTooltip_ClearWidgetSet (GameTooltip.lua:614)
+--
+-- CONFIRMED NOT caused by ValuTools: zero ValuTools frames in the stack, taint
+-- explicitly attributed to 'Immersion'. Read Immersion's own installed source to
+-- find the trigger: Components/Tooltip.lua's Tooltip:SetFocus() calls
+-- GameTooltip_ShowCompareItem(parent) on a pooled GameTooltip-template clone
+-- (Logic/Inspector.lua's tooltipFramePool, inherit='ImmersionItemTooltipTemplate')
+-- - showing/hiding one of these with secret widget data at the wrong moment is
+-- Immersion's specific trigger for a Blizzard-side bug, not an Immersion bug per
+-- se: this file's own TrueStatValues fix ALREADY reasoned about not causing this
+-- exact throw itself (see that section's "NB: we deliberately do NOT override
+-- GameTooltip.GetFrameLevel" comment, which names HandyNotes map pins as another
+-- possible trigger) - LayoutFrame.lua:491 is missing an issecretvalue() guard on
+-- Blizzard's own side, and ANY addon showing a tooltip with secret widget data
+-- can hit it.
+--
+-- MECHANISM (confirmed via Blizzard's live source, fetched via `gh api`, not
+-- guessed): GameTooltip_ClearWidgetSet(self) is called from GameTooltip_OnHide
+-- (self) - the shared OnHide script for EVERY GameTooltip-type frame, including
+-- the MAIN _G.GameTooltip, not just Immersion's clones:
+--   GameTooltip_ClearMoney(self); GameTooltip_ClearStatusBars(self);
+--   GameTooltip_ClearProgressBars(self); GameTooltip_ClearWidgetSet(self); -- throws here, uncaught
+--   TooltipComparisonManager:Clear(self); GameTooltip_HideBattlePetTooltip();
+--   if self.ItemTooltip then EmbeddedItemTooltip_Hide(self.ItemTooltip) end
+--   self:ClearPadding(); ...
+-- An uncaught throw here ABORTS every line after it in OnHide, every time it
+-- fires. 776x in one session plausibly leaves GameTooltip's internal bookkeeping
+-- (padding, embedded item tooltip, comparison manager) accumulating inconsistent
+-- state until a later Show() simply fails to render correctly - no NEW error
+-- required for that, which fits "tooltips just stop showing, no error" better
+-- than a theory that would need to keep throwing to matter.
+--
+-- FIX: pcall-wrap GameTooltip_ClearWidgetSet itself, not any specific triggering
+-- addon - it's the outermost point in the chain that is a plain, addon-
+-- extensible global function (same safe category as the print()/SetItemRef/
+-- ToggleLootHistoryFrame wraps elsewhere in this file), NOT the "NEVER override
+-- a secure C method on GameTooltip" category the TrueStatValues comment warns
+-- about (a bare global function, not a method ON a frame object). NEVER
+-- inspects or compares the arguments - just calls the original inside pcall -
+-- so this can't repeat the Details! print() wrapper's exact mistake (comparing
+-- a possibly-secret value directly):
+local origGameTooltipClearWidgetSet = _G.GameTooltip_ClearWidgetSet
+_G.GameTooltip_ClearWidgetSet = function(...)
+    local ok, err = pcall(origGameTooltipClearWidgetSet, ...)
+    if not ok then E:Print("...threw (suppressed): " .. tostring(err)) end -- rate-limited 10s
+end
+-- Installed at FILE LOAD TIME, not deferred to init() - tooltips can fire before
+-- VT:Initialize() ever runs. Toggle: gameTooltipWidgetSetFix (default true).
+--
+-- NOT YET LIVE-CONFIRMED as fixing the actual "no tooltips" symptom (only the
+-- throw mechanism and its plausible consequences are confirmed) - a much
+-- stronger, evidence-based candidate than the M+ End Banner theory it sits
+-- alongside, but still worth watching across a few more M+ completions before
+-- calling this closed.
+--
+-- CONFIRMED WORKING (2026-09-03): live "threw (suppressed)" prints appeared,
+-- this time tainted by 'ElvUI_ValuTools' itself rather than Immersion. NOT a
+-- new bug to chase down: ReleaseGuard.lua's overlay button is the only place in
+-- this addon that calls GameTooltip:SetOwner/:Hide() at all (its OnLeave
+-- handler), and the mechanism is caller-agnostic - the taint attributes to
+-- WHOEVER'S code is on the stack when :Hide() triggers GameTooltip_OnHide ->
+-- GameTooltip_ClearWidgetSet, regardless of which addon actually attached the
+-- secret widget-set data to the shared _G.GameTooltip in the first place. Since
+-- literally any addon's Hide() call on the single shared tooltip can be the
+-- unlucky trigger, ValuTools tripping it via a completely ordinary
+-- SetOwner/Hide pair (moving the mouse off the release button) is expected, not
+-- concerning - and it's direct proof the guard is doing exactly its job.
+```
+
 #### WindTools (ElvUI_WindTools) Fix 5: keystone announcement re-fires on every loot, sends a REAL party/raid chat message
 
 ```lua
@@ -2413,7 +2782,7 @@ end
 -- live, per this project's standing rule not to guess a fix from an
 -- unreproduced internal race.
 --
--- FIX (AddonTweaks.lua's WindTools section, Fix 5, part of the existing
+-- FIX v1 (AddonTweaks.lua's WindTools section, Fix 6, part of the existing
 -- windToolsFix toggle): dedupe one layer downstream instead of touching
 -- KeystoneInfo's own detection logic - wrap Announcement:Keystone (the ONE
 -- method that can actually trigger an outgoing chat message) and skip the call
@@ -2422,6 +2791,65 @@ end
 -- it's stable for a repeat of the same keystone and different for a genuinely
 -- new one - this catches the bug regardless of what's actually causing
 -- KeystoneInfo's internal state to flag a false change.
+```
+
+#### FIX v2 (2026-09-01): v1's dedupe wasn't enough — gate on Blizzard's own authoritative keystone getter instead
+
+```lua
+-- User confirmed still reproducing: "I still get this [message]... after
+-- looting boss in raid, it should not only trigger when I loot the key or my
+-- key change" - and separately confirmed the message itself comes from
+-- WindTools' own Announcement module (they identified it directly). v1's
+-- dedupe-by-repeated-link only suppresses CONSECUTIVE repeats of the SAME
+-- false positive - lastAnnouncedLink starts nil every login/reload, so the
+-- FIRST bag-scan glitch each session (e.g. the very first raid-boss loot after
+-- zoning in) always passed straight through untouched. A raid boss loot has
+-- zero keystone involvement at all, confirming the underlying issue is exactly
+-- what v1's own comment already suspected: KI:CheckPlayerKeystone's bag-scan
+-- intermittently misfires on ANY loot event, not just keystone ones.
+--
+-- Read WindTools' own actual, currently-installed source (Core/KeystoneInfo.lua)
+-- rather than reasoning from memory: KI:GetPlayerKeystone() already PREFERS
+-- Blizzard's own authoritative getter when available -
+--   local challengeMapID = C_MythicPlus_GetOwnedKeystoneChallengeMapID and C_MythicPlus_GetOwnedKeystoneChallengeMapID()
+--   local level = C_MythicPlus_GetOwnedKeystoneLevel and C_MythicPlus_GetOwnedKeystoneLevel()
+--   if challengeMapID and level and challengeMapID > 0 and level > 0 then return challengeMapID, level, link end
+--   -- else falls back to parsing the item link's own encoded map/level
+-- - only falling back to parsing the item link when that returns 0. The BUG is
+-- entirely in KI:CheckPlayerKeystone's comparison (self.PlayerKeystone.mapID ~=
+-- mapID or ... .level ~= level), which trusts whatever GetPlayerKeystone()
+-- returned this particular scan - including a transient bad read - and never
+-- re-checks against ground truth itself.
+--
+-- FIX v2: stop trusting WindTools' comparison result at all. Gate
+-- Announcement:Keystone on OUR OWN independent read of the SAME authoritative
+-- API (C_MythicPlus.GetOwnedKeystoneChallengeMapID/GetOwnedKeystoneLevel),
+-- tracked in a closure primed ONCE at fix-install time (not left nil) so the
+-- first call each session is already compared against real ground truth:
+local function GetRealOwnedKeystone()
+    local mapID = C_MythicPlus.GetOwnedKeystoneChallengeMapID and C_MythicPlus.GetOwnedKeystoneChallengeMapID()
+    local level = C_MythicPlus.GetOwnedKeystoneLevel and C_MythicPlus.GetOwnedKeystoneLevel()
+    if mapID and mapID > 0 and level and level > 0 then return mapID, level end
+    return nil, nil
+end
+local lastRealMapID, lastRealLevel = GetRealOwnedKeystone() -- primed at install
+AN.Keystone = function(self, mapID, level, link)
+    local realMapID, realLevel = GetRealOwnedKeystone()
+    if realMapID == lastRealMapID and realLevel == lastRealLevel then
+        return -- Blizzard's own getter disagrees with WindTools' bag-scan: false positive
+    end
+    lastRealMapID, lastRealLevel = realMapID, realLevel
+    return origKeystone(self, mapID, level, link)
+end
+-- Confirmed SAFE to gate every call unconditionally, not just dedupe repeats:
+-- A:Keystone (Modules/Announcement/Keystone.lua) is ONLY ever invoked from
+-- A:WINDTOOLS_PLAYER_KEYSTONE_CHANGED (Modules/Announcement/Events.lua) - no
+-- other call site exists (grepped the whole addon). The "!keys" chat-command
+-- reply is a SEPARATE function, A:KeystoneLink, untouched here - so there is no
+-- legitimate manual "just remind the group what key I have" use of THIS
+-- specific function this fix could accidentally suppress.
+--
+-- NOT YET LIVE-CONFIRMED as of this writing.
 ```
 
 #### BUG (fixed): aura row (line) spacing reads 0 for any "1 icon per row" layout, on ANY frame
@@ -2638,6 +3066,41 @@ end
 -- reload/relog if left on).
 ```
 
+#### SUSPENDED (2026-09-03): the standing "turn it off FIRST" warning above was triggered for real
+
+```lua
+-- Live BugSack, 5x, tainted by 'ElvUI_ValuTools' (not another addon incidentally
+-- on the stack - Blizzard's own attribution):
+--   Blizzard_UIWidgets/Blizzard_UIWidgetTemplateBase.lua:1030: attempt to perform
+--   arithmetic on local 'barWidth' (a secret number value, while execution
+--   tainted by 'ElvUI_ValuTools')
+--   ... InitPartitions ... Setup (Blizzard_UIWidgetTemplateStatusBar.lua) ...
+--   ProcessWidget (Blizzard_UIWidgetManager.lua)
+-- A StatusBar-type UIWidget (drawing a partition tick-mark, not the aura
+-- container itself) throwing while genuinely tainted BY US, in a subsystem
+-- (UIWidgetManager/ProcessWidget) this addon has zero other code touching right
+-- now (TopCenterWidget Fix 5/7 were removed/reverted weeks earlier - grepped to
+-- confirm). auraRestrictionFix is the one piece of currently-shipped code that
+-- deliberately reads restricted/secret aura data mid-encounter from OUTSIDE
+-- ElvUI's own E:IsRestrictedAuras() gate - exactly the scenario its own comment
+-- (immediately above, written when this fix first shipped) already anticipated.
+--
+-- NOT proven this fix is the actual mechanism - pcall stops the crash from
+-- propagating, it does not undo taint already applied by the read that threw
+-- (this file's own top-level Secret Value Taint notes) - but it's the single
+-- strongest, most literal match for a warning this codebase had already written
+-- for itself. Per that same standing rule and this session's broader pattern
+-- (M+ End Banner, TopCenterWidget Fix 7 - both suspended on correlating evidence
+-- rather than guessing a patch), disabled by default (AddonTweaks.lua:
+-- auraRestrictionFix now false) rather than investigated further blind.
+--
+-- Toggle remains available in options for anyone who wants party/raid debuff
+-- visibility back during Mythic+/raid encounters and is fine accepting this
+-- risk - turning it back on does not fix anything, it just re-accepts the same
+-- risk this suspension exists to avoid. If re-enabled and this exact error
+-- recurs, that's confirmation, not new evidence to re-investigate from scratch.
+```
+
 #### Patch-day recurring pattern: "tooltip not showing" (WaypointUI) + "can't select a quest" (ElvUI) together
 
 ```lua
@@ -2676,6 +3139,46 @@ end
 -- error text (BugSack/BugGrabber) while it's happening before attempting any
 -- external patch - guessing a fix for this class of bug without live data has
 -- burned this addon before (see the WQ Popup section's own attempt history).
+```
+
+#### NOT a VT bug: ElvUI's own minimap Store-button click throws ADDON_ACTION_FORBIDDEN (2026-09-01)
+
+```lua
+-- User reported "no more tooltips" + a BugSack error naming 'ElvUI' (not
+-- ElvUI_ValuTools) as the tainting addon:
+--   [ADDON_ACTION_FORBIDDEN] AddOn 'ElvUI' tried to call the protected function
+--   'UNKNOWN()' ... EventStoreUISetShown ... Blizzard_CatalogShop_Inbound.lua
+--   SetShown ... ToggleStoreUI ... MainMenuBarMicroButtons.lua ... Click ...
+--   ElvUI/Game/Shared/Modules/Maps/Minimap.lua:76 ... Blizzard_Menu Pick
+--
+-- CONFIRMED NOT caused by ValuTools: zero ValuTools frames anywhere in the stack,
+-- and grepping this addon's own Modules/ for Minimap/StoreUI/MicroMenu/CatalogShop
+-- turns up only WaypointUI's minimap-PIN scanning (AddonTweaks.lua, a completely
+-- different mechanism - pin frames parented under Minimap, not the right-click
+-- menu) and an unrelated comment. Read ElvUI's own source directly
+-- (ElvUI/Game/Shared/Modules/Maps/Minimap.lua:76, confirmed against the locally
+-- installed copy, not guessed): ElvUI builds its own minimap right-click dropdown
+-- menu and wires the "Store" entry directly to
+-- `func = function() _G.StoreMicroButton:Click() end`. That click cascades through
+-- Blizzard's own MainMenuBarMicroButtons -> ToggleStoreUI ->
+-- Blizzard_CatalogShop_Inbound's SetShown -> the protected EventStoreUISetShown,
+-- called from inside ElvUI's own secure Menu Pick handler chain - a pure
+-- ElvUI-internal bug in how their minimap menu invokes the Store button, not
+-- something this addon touches or could safely patch without reimplementing
+-- ElvUI's own menu handler. Rarely-hit path (manually opening the Blizzard Shop
+-- via the minimap right-click menu) - not worth a workaround unless it recurs
+-- more disruptively.
+--
+-- "No more tooltips" was NOT explained by this trace (a minimap dropdown click,
+-- not a tooltip codepath) and no separate BugSack error was captured for it -
+-- BugSack does not persist its error log to SavedVariables between sessions
+-- (confirmed again this session: BugSack.lua on disk holds only settings), so it
+-- can't be recovered after the fact. Per this file's own established rule for
+-- tooltip-class bugs ("get the actual error text while it's happening before
+-- attempting any external patch" - see WindTools/ElvUI GameTooltip taint entries
+-- below, and the Patch-day recurring pattern entry in AddonTweaks), do NOT guess
+-- a tooltip fix without a live BugSack capture of THAT specific symptom - ask for
+-- it next time it happens, same as those prior investigations required.
 ```
 
 #### NOT a VT bug: ElvUI's own EditMode/GameTooltip taint (2026-08-17)
@@ -2757,77 +3260,149 @@ end
 -- against VT:GetFont()'s own return values before re-applying.
 ```
 
-#### BUG (fixed, unconfirmed live): TopCenterWidget (encounter mechanic text) inconsistent font
+#### FEATURE REMOVED (2026-08-29): TopCenterWidget (encounter mechanic text) font-consistency fix — pulled after a live taint correlation, not currently active
 
 ```lua
--- User report, live in a dungeon (Den of Nalorak): the top-center encounter/
--- mechanic text display - what ElvUI itself labels "TopCenterWidget" (its own
--- locale string, WidgetsUI.lua:153, for Blizzard's UIWidgetTopCenterContainerFrame)
--- - sometimes shows the configured Expressway/Outline/16px font, sometimes a
--- completely different, oversized one. Different frame from LossOfControl above,
--- same general bug class.
+-- ORIGINAL BUG: the top-center encounter/mechanic text display - what ElvUI
+-- itself labels "TopCenterWidget" (WidgetsUI.lua:153, for Blizzard's
+-- UIWidgetTopCenterContainerFrame) - sometimes showed the configured
+-- Expressway/Outline/16px font, sometimes a completely different, oversized
+-- one. Root cause (WindTools' own one-time __windSkin reskin guard defeated by
+-- Blizzard's frame pooling for this template - a reused frame keeps its PRIOR
+-- life's skip flag) documented in the git history of this section; not repeated
+-- here since the fix built on it was pulled.
 --
--- ROOT CAUSE (root-caused via a dedicated debugger agent, corroborated by an
--- INDEPENDENT third party - not just internal analogy): WindTools' own
--- UIWidget.lua reskins each widget's Text FontString via a ONE-TIME
--- `widget.__windSkin` guard (ReskinUIWidgetContainer), never reset after. That
--- assumption is defeated by Blizzard's own frame pooling for this exact
--- template: EllesmereUI's EllesmereUIQuestTracker_Skin.lua independently
--- documents (from investigating an unrelated bug of its own) that
--- UIWidgetTemplateTextWithState's underlying frames are POOLED and REUSED
--- across different logical widget instances - a reused frame carries
--- __windSkin=true from its PRIOR life, so a brand-new widget assigned to it is
--- silently skipped and keeps whatever font state it happened to have.
--- Plausibly compounded by a second mechanism (not independently confirmed, no
--- local Blizzard source to grep): by analogy to DetachedDebuffs' duration text
--- and LossOfControlFrame above, Blizzard's own TextWithState Setup() may
--- re-apply its own font on every state refresh too.
+-- FIX (shipped, commit history): hooksecurefunc'd SetFont on each widget's Text
+-- FontString, forcing VT:ApplyFontStyle(text, 16) unconditionally on every call
+-- (reentrancy-guarded), hooked into container:ProcessWidget so it re-ran for
+-- every widget the container ever populated. Shipped as "UNCONFIRMED LIVE" from
+-- day one - never got a clean confirmation before the next incident below.
 --
--- Confirmed ELEVATED RISK specific to this widget (checked before assuming the
--- LossOfControl fix technique transfers safely): Blizzard_UIWidgetTemplateText-
--- WithState.lua:35 already threw "arithmetic on a secret number value" for BOTH
--- WindTools and ElvUI earlier this same session (see the "NOT a VT bug"
--- WindTools/ElvUI taint entries above) - so this widget's SetFont size argument
--- may arrive secret. The LossOfControl fix's guard compares Blizzard's returned
--- font/size against our own values in plain Lua - comparing a secret number
--- throws, and an uncaught throw inside a hooksecurefunc running inside
--- Blizzard's widget-update chain risks the exact taint-cascade class this
--- codebase has hit repeatedly (see the top-level Secret Value Taint section).
+-- REMOVED (2026-08-29, commit 64ebbc3): a NEW live BugSack error appeared in
+-- the exact same functional area shortly after:
+--   Blizzard_GameTooltip/Mainline/GameTooltip.lua:779: calling 'Hide' on bad
+--   self (Attempt to access forbidden object from code tainted by an AddOn)
+--   ... in function 'EmbeddedItemTooltip_Hide'
+--   ... Blizzard_UIWidgetTemplateSpellDisplay.lua / Blizzard_UIWidgetTemplateBase.lua OnLeave
+-- SpellDisplay-type widgets share UIWidgetBaseTemplateMixin with TextWithState
+-- (confirmed via Blizzard's own source - both call UIWidgetBaseTemplateMixin:
+-- Setup, which wires up a shared tooltip system) - so a container hosting BOTH
+-- widget types at once (plausible for a rich encounter widget: mechanic text
+-- plus an associated spell icon) means code touching one widget type's objects
+-- runs in the same tainted execution as the shared tooltip infrastructure other
+-- widgets in that container rely on. The exact propagation mechanism was never
+-- pinned down further (no live client access to trace it) - this is a
+-- correlation, not a proven causal chain - but per this file's own established
+-- rule for unproven fixes correlating with a new error ("turn it off FIRST
+-- before investigating further, don't assume it's automatically safe"), and
+-- given a minor font-consistency cosmetic fix isn't worth risking Blizzard's
+-- own tooltip/gossip system over, the hook was removed entirely rather than
+-- narrowed - narrowing further would have been an equally unverified guess.
 --
--- FIX: same "hook SetFont on the FontString" technique, but with a DELIBERATELY
--- DIFFERENT, non-comparing guard - never read or compare the incoming
--- font/size/flags at all, just unconditionally re-apply ours every time SetFont
--- fires on it, guarded only by a plain reentrancy flag (matching CastColors'
--- _vtApplying pattern):
-local function ForceWidgetTextFont(text)
-    if not text or not text.SetFont then return end
-    if text.IsForbidden and text:IsForbidden() then return end
-    if not text._vtWidgetFontHooked then
-        text._vtWidgetFontHooked = true
-        hooksecurefunc(text, "SetFont", function(self)
-            if self._vtApplyingWidgetFont then return end
-            if self.IsForbidden and self:IsForbidden() then return end
-            self._vtApplyingWidgetFont = true
-            pcall(VT.ApplyFontStyle, VT, self, 16)
-            self._vtApplyingWidgetFont = nil
-        end)
-    end
-    VT:ApplyFontStyle(text, 16)
-end
--- Hooked into container:ProcessWidget (both WindTools' own hook point and ours),
--- re-scanning container.widgetFrames on every call - this makes the fix robust
--- to EITHER hypothesized root cause (pool-reuse skip or a per-refresh font
--- stomp) without needing to know which one is actually happening, since it
--- doesn't depend on the mechanism, only on "SetFont eventually gets called on
--- this text, whenever and however."
+-- 2026-08-31: user reported the regression again ("texts in TopCenterWidget
+-- are now not the ones I set") - the KNOWN, INTENDED consequence of the
+-- removal above, not a new, unrelated accident. User chose "re-attempt,
+-- narrower" over leaving it removed or re-adding the old hook as-is - see the
+-- REPLACEMENT FIX (Fix 7) in AddonTweaks.lua's WindTools section below, which
+-- takes a deliberately different approach that never touches the FontString or
+-- calls SetFont at all.
+```
+
+#### FIX (2026-08-31, genuinely different mechanism): TopCenterWidget font — fix WindTools' OWN stale-flag bug instead of forcing a font ourselves
+
+```lua
+-- Re-investigated from scratch rather than re-adding the pulled hook. Root cause
+-- was already correctly identified before removal - WindTools' own
+-- ReskinUIWidgetContainer (Modules/Skins/Blizzard/UIWidget.lua) guards its
+-- one-time font-skin with widget.__windSkin, but Blizzard's UIWidgetContainerMixin
+-- reuses the SAME pooled frame object for a DIFFERENT widgetID after a
+-- release/reacquire cycle - CONFIRMED this time via Blizzard's own live source
+-- (Blizzard_UIWidgetManager.lua, fetched via `gh api`, not guessed):
+--   function UIWidgetContainerMixin:CreateWidget(widgetID, widgetType, ...)
+--       local widgetFrame = self:GetWidgetFromPools(...)
+--       widgetFrame.widgetID = widgetID   -- reassigned on every reuse
+--       ...                                -- __windSkin is NEVER touched here
+--       self.widgetFrames[widgetID] = widgetFrame
+--   end
+-- self.widgetFrames is keyed BY widgetID - RemoveWidget releases a frame back to
+-- the pool and clears self.widgetFrames[widgetID], and a later CreateWidget for a
+-- DIFFERENT widgetID can acquire that SAME physical frame back out of the pool.
+-- __windSkin is a WindTools-only field Blizzard's CreateWidget/ResetWidget know
+-- nothing about, so it survives the reuse untouched - exactly the mechanism this
+-- file's own earlier (pre-removal) investigation inferred, now nailed down against
+-- real Blizzard source rather than analogy.
 --
--- Scoped to UIWidgetTopCenterContainerFrame only, not BelowMinimap - the user
--- only reported TopCenterWidget, and this file already has a hard-learned,
--- specific caution about BelowMinimap ("hiding it directly tainted Blizzard's
--- UIWidget layout system, 600+ LayoutFrame.lua errors") - no reason to widen
--- the blast radius to an untested frame.
+-- WHY THIS IS GENUINELY DIFFERENT from the removed fix, not just a retry: the
+-- removed fix hooksecurefunc'd SetFont on the widget's FontString and called
+-- VT:ApplyFontStyle on it directly, forever, on every future SetFont call from
+-- anyone - a persistent method-hook on a Blizzard-pooled, tooltip-integrated
+-- object, which is what correlated with the GameTooltip taint error. This fix
+-- NEVER touches the FontString and NEVER calls SetFont. It only clears WindTools'
+-- OWN __windSkin field - a single plain boolean write, using WindTools' OWN field
+-- name (not a VT invention, but not a Blizzard field either) - whenever
+-- ProcessWidget hands us a widgetID that doesn't match what was last recorded for
+-- that SAME frame object. Once cleared, WindTools' OWN pre-existing
+-- ReskinUIWidgetContainer (hooked on the same ProcessWidget event, registered
+-- separately by WindTools itself) does the actual font work, via the exact code
+-- path that already runs correctly on every widget's FIRST use - never
+-- reimplemented here.
 --
--- UNCONFIRMED LIVE as of this writing.
+-- A plain custom-field write is a materially smaller footprint than a persistent
+-- native-method hook: WindTools itself already writes widget.__windSkin = true
+-- pervasively, on every widget type, all the time, with no documented taint
+-- incident anywhere in this codebase's history - the risk in the removed fix was
+-- much more plausibly the repeated SetFont calls (a real Blizzard C method,
+-- called by our code on an object whose Setup() also wires up shared tooltip
+-- infrastructure) than a bare table-field toggle. Not proven zero-risk - nothing
+-- touching this widget system has been - but a meaningfully different and smaller
+-- one, which is what was asked for.
+--
+-- ORDERING CAVEAT (accepted, not fixed): WindTools registers its own
+-- ProcessWidget hook well before VT's init() runs, so our hook (registered later)
+-- runs AFTER WindTools' on the SAME invocation - the very first refresh right
+-- after a reuse can still show one frame of stale font, since WindTools checks
+-- __windSkin before we've had a chance to clear it. It self-corrects on the NEXT
+-- ProcessWidget call, which fires for ANY widget change in that container -
+-- frequent for a live mechanic-text/timer widget - so correctness doesn't depend
+-- on winning an addon load-order race, unlike a fix that needed to run first to
+-- matter at all.
+--
+-- Toggle: reuses the existing windToolsFix toggle (AddonTweaks options) rather
+-- than adding a new one - this is one more WindTools-specific fix among several
+-- already grouped under it. Gated on ElvUI_WindTools actually being loaded and
+-- _G.UIWidgetTopCenterContainerFrame existing, with the same try-now/retry-on-
+-- PLAYER_ENTERING_WORLD/retry-after-3s pattern SetupWindToolsFix already uses for
+-- WindTools' own modules.
+--
+-- NOT YET LIVE-CONFIRMED as of this writing - ships from source-verified static
+-- analysis, matching the standing rule not to ask for a live mid-key retest.
+```
+
+#### REVERTED (2026-09-01), same day it shipped: the fix above correlated with tooltips silently breaking
+
+```lua
+-- Shortly after Fix 7 (above) landed, the user reported "no more tooltips" -
+-- crucially, NO BugSack error at all this time, tooltips just silently stopped
+-- appearing. That's a WEAKER correlation than the original TopCenterWidget fix's
+-- removal (which had an actual thrown error naming the exact taint chain) - this
+-- time there's no error to point at, so it is NOT confirmed this fix is even the
+-- cause. But per this file's own standing rule ("turn off unproven fixes
+-- correlating with new errors FIRST, don't assume it's automatically safe") and
+-- given the user's own explicit, general feedback earlier this same session about
+-- weighing cross-module blast radius before shipping - reverted immediately as the
+-- prime suspect rather than left active while investigated further, since it
+-- touches the exact functional area (UIWidgetTopCenterContainerFrame's pooled,
+-- tooltip-integrated widget objects) already once linked to a tooltip regression.
+--
+-- SetupWindToolsFix/ApplyTopCenterWidgetFix/ClearStaleWindSkin/
+-- lastSeenTopCenterWidgetID all removed from AddonTweaks.lua; SetupWindToolsFix is
+-- back to exactly its pre-Fix-7 body. The __windSkin root-cause analysis above is
+-- still believed correct (confirmed against real Blizzard source, not guessed) -
+-- what's unresolved is only whether clearing that field via this hook point is
+-- actually safe. Do not re-attempt without a live BugSack capture showing this
+-- specific hook is (or isn't) implicated - a silent, error-free "just stops
+-- working" symptom needs real data, not another guess, per this file's own
+-- repeated lesson about this exact bug class.
 ```
 
 #### ElvUI's Allowlist/Blocklist "doesn't apply" — ROOT CAUSE CONFIRMED: hard Blizzard restriction, not a bug
@@ -3158,6 +3733,27 @@ return result
 -- panel already has cached is safe; forcing a refresh against data Blizzard's
 -- own client has already discarded is not, and there is nothing this addon can
 -- do to bring that data back regardless.
+```
+
+#### CONFIRMED (2026-08-31, live, real boss kill): the fix works — diagnostic prints removed
+
+```lua
+-- User's chat log from a real boss kill showed the exact intended path firing in
+-- order: SetItemRef() caught a "lootHistory:3497" link -> SetLootHistoryFrameTo-
+-- Encounter(3497) hit the "already selected: true, found in current history:
+-- false" case -> the force-Show() fired -> GroupLootHistoryFrame's OnShow saw
+-- allowShow and let it stay open. Not a synthetic test - the panel visibly opened
+-- right when the boss died. This closes the "already selected" investigation for
+-- good; the "found in current history: false" half remains a genuine Blizzard-
+-- side data-retention limit (see above), not something to chase further.
+--
+-- ReportLootDiag and every call site (onshow_allow/onshow_recent/onshow_hide,
+-- toggle_wrapped/toggle_called, set_encounter_called, setitemref_loot) removed
+-- now that they've done their job - this file's own established convention for
+-- debug scaffolding once a bug is confirmed fixed live (see "Debug Slash
+-- Commands" at the end of this file). The underlying fix logic (SetItemRef/
+-- ToggleLootHistoryFrame/SetLootHistoryFrameToEncounter wraps, the OnShow gate)
+-- is untouched - only the chat-print layer is gone.
 ```
 
 ---
