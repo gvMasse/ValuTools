@@ -54,31 +54,40 @@ end
 -- Frame is loaded by Blizzard_ChallengesUI on CHALLENGE_MODE_COMPLETED.
 -- If the banner still appears, use /fstack to click it and find the frame name.
 ----------------------------------------------------------------
-local MPLUS_BANNER_FRAMES = {
-	"ChallengeModeDungeonCompleteFrame",
-	"ChallengeModeBannerFrame",
-}
-
-local function IsMPlusBannerEnabled()
-	local db = GetDB()
-	return db and db.mPlusBanner
-end
-
-local function TryHideMPlusBanner()
-	if not IsMPlusBannerEnabled() then return end
-	for _, name in ipairs(MPLUS_BANNER_FRAMES) do
-		local frame = _G[name]
-		if frame then
-			if not frame.vtMPlusBannerHooked then
-				frame:HookScript("OnShow", function(self)
-					if IsMPlusBannerEnabled() then self:Hide() end
-				end)
-				frame.vtMPlusBannerHooked = true -- luacheck: ignore 122
-			end
-			if frame:IsShown() then frame:Hide() end
-		end
-	end
-end
+-- SUSPENDED (2026-09-01): user reported a reproducible pattern - tooltips work
+-- after /reload, work through an entire M+ run, then stop the moment the run ends
+-- and they port back to capital, with NO BugSack error at all. This feature has
+-- been default-ON since 2026-08-28 and fires on exactly that trigger
+-- (CHALLENGE_MODE_COMPLETED), every single completion - "everytime I quit an
+-- instance" matches this far more consistently than the other candidate
+-- investigated the same day (AddonTweaks' TopCenterWidget Fix 7, which was only
+-- ever live for a few minutes before being reverted).
+--
+-- Calling Hide() directly on a Blizzard-managed celebration/banner frame from
+-- OUTSIDE its own animation/container lifecycle is the EXACT bug class this
+-- addon already hit once before, confirmed: the WQ Popup ticker's original fix
+-- attempt called Hide()/StopBanner() on ObjectiveTrackerTopBannerFrame and
+-- desynced its container-framework bookkeeping REGARDLESS of taint (see that
+-- section below) - not proven to be the SAME mechanism here (no error this time,
+-- unlike that case), but the same shape of risk: reaching into a Blizzard frame's
+-- Show/Hide lifecycle from outside the system that manages it.
+--
+-- NOT swapped to SetAlpha(0) (the WQ Popup section's own proven fix for THAT
+-- frame) without independent verification first - EllesmereUI's own source
+-- (StripTextures, EllesmereUIQuestTracker_Skin.lua) documents SetAlpha(0) as
+-- ALSO capable of tainting Blizzard-owned pooled objects, alongside SetTexture
+-- (nil); "worked for one frame" doesn't establish it's safe for a different one.
+-- Guessing a second unproven fix while the first is still unconfirmed is exactly
+-- what NOT to do here.
+--
+-- Suspended entirely (frame never touched) until this is either cleared (tooltips
+-- keep working across several M+ completions with this code still inert - proves
+-- it was never the cause) or a genuinely safe suppression technique is found and
+-- independently verified. Do not re-enable by just restoring the old body - the
+-- prior implementation (HookScript("OnShow", ...Hide()) + an immediate Hide() if
+-- already shown) is preserved in git history (git log -p -S"MPLUS_BANNER_FRAMES"),
+-- not worth keeping inline as dead code per this addon's own convention.
+local function TryHideMPlusBanner() end
 
 ----------------------------------------------------------------
 -- World Quest Popup
@@ -360,8 +369,23 @@ VT:RegisterSubModule({
 		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "SUPER_TRACKED_QUEST_CHANGED")
 		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "SUPER_TRACKING_CHANGED")
 		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "CONTENT_TRACKING_UPDATE")
-		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "AREA_POIS_UPDATED")
-		pcall(wqEventFrame.RegisterEvent, wqEventFrame, "QUEST_POI_UPDATE")
+		-- BUG (fixed): AREA_POIS_UPDATED/QUEST_POI_UPDATE were registered as extra
+		-- triggers since this feature's very first version, but they fire on ANY
+		-- area-POI/quest-POI data refresh - which happens constantly while the big
+		-- world map is actually open and being used (panning, zooming, other pins
+		-- updating), not just when Blizzard auto-tracks a WQ. Confirmed via source
+		-- (Blizzard_QuestSuperTracking.lua): the real "something got auto-tracked"
+		-- signal is SUPER_TRACKING_CHANGED, already registered above - these two
+		-- never carried unique signal, only extra volume. Every extra firing
+		-- restarts WQStartTicker, which calls the taint-risky ClearSuperTrack() up
+		-- to 4 more times (see that function's own comment) - reported 2026-09-03:
+		-- "can't click on WQ, can't click on quests on the side, some WQ icons
+		-- stuck on the top left of screen when I close [the map]", i.e. the
+		-- pin-pool taint this ticker's own comments already flagged as a risk,
+		-- triggered by ordinary map browsing. Removed both registrations entirely
+		-- - the remaining triggers already cover every case that actually signals
+		-- a real tracking change, at zone-transition-scale frequency instead of a
+		-- while-the-map-is-open one.
 		wqEventFrame:SetScript("OnEvent", function(_, event, questID)
 			if not IsWQPopupEnabled() then return end
 			-- Always defer ClearSuperTrack via C_Timer.After(0) so it runs in a fresh
@@ -375,7 +399,7 @@ VT:RegisterSubModule({
 			elseif event == "QUEST_WATCH_LIST_CHANGED" or event == "TRACKED_QUEST_LIST_CHANGED" then
 				C_Timer.After(0, PurgeWQWatches)
 				WQStartTicker()
-			elseif event == "SUPER_TRACKING_CHANGED" or event == "CONTENT_TRACKING_UPDATE" or event == "AREA_POIS_UPDATED" then
+			elseif event == "SUPER_TRACKING_CHANGED" or event == "CONTENT_TRACKING_UPDATE" then
 				C_Timer.After(0, PurgeWQWatches)
 				WQStartTicker()
 			else
@@ -392,7 +416,7 @@ VT:RegisterSubModule({
 		toastEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		toastEventFrame:SetScript("OnEvent", function()
 			local ok, err = pcall(ApplyEventToast)
-			if not ok then E:Print("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
 		end)
 		C_Timer.After(2, function() pcall(ApplyEventToast) end)
 
@@ -796,7 +820,7 @@ VT:RegisterSubModule({
 							-- actually begins.
 							WQStartTicker()
 						end)
-						if not ok then E:Print("|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
+						if not ok then VT:DebugPrint("|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
 					end)
 				end
 			end)
@@ -834,7 +858,9 @@ VT:RegisterSubModule({
 					order = 13,
 					type = "toggle",
 					name = "Hide M+ End Banner",
-					desc = "Hide the Blizzard portrait/score splash shown at the end of a Mythic+ run.",
+					desc = "Hide the Blizzard portrait/score splash shown at the end of a Mythic+ run.\n"
+						.. "|cffff0000Temporarily inert (2026-09-01) - suspected of causing tooltips to "
+						.. "stop working after a M+ completion. See TryHideMPlusBanner in BlizzardTweaks.lua.|r",
 					get = function() return E.db.ValuTools.blizzardTweaks.mPlusBanner end,
 					set = function(_, v) E.db.ValuTools.blizzardTweaks.mPlusBanner = v end,
 				},
