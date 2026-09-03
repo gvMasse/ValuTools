@@ -621,7 +621,7 @@ local function SkinExternalDef()
 							StyleExtDefCdText(self.vtCooldown)
 						end
 					end)
-					if not ok then E:Print("|cffff0000VT CooldownManagerCenter (ext def):|r " .. tostring(err)) end
+					if not ok then VT:DebugPrint("|cffff0000VT CooldownManagerCenter (ext def):|r " .. tostring(err)) end
 				end)
 				button.vtUpdateHooked = true
 			end

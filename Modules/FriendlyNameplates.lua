@@ -119,12 +119,12 @@ local function RefreshState()
 		ApplyCVars(_cachedPlayerActive, _cachedNpcActive)
 	end)
 	_refreshGuard = false
-	if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
+	if not ok then VT:DebugPrint("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 end
 
 local function SafeRefreshState()
 	local ok, err = pcall(RefreshState)
-	if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
+	if not ok then VT:DebugPrint("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 end
 
 ----------------------------------------------------------------
@@ -185,7 +185,7 @@ VT:RegisterSubModule({
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
 				if not _cachedNpcActive then return end
 				local ok, err = pcall(OnUnitSetBody, self)
-				if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
+				if not ok then VT:DebugPrint("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 			end)
 		end
 
@@ -195,7 +195,7 @@ VT:RegisterSubModule({
 			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
 				if not _cachedNpcActive then return end
 				local ok, err = pcall(UpdateNameClassColorBody, self)
-				if not ok then E:Print("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
+				if not ok then VT:DebugPrint("|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
 			end)
 		end
 	end,

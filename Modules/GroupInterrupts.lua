@@ -290,7 +290,7 @@ end
 
 local function LayoutRows()
 	local ok, err = pcall(LayoutRowsBody)
-	if not ok then E:Print("|cffff0000ValuTools GI Layout:|r " .. tostring(err)) end
+	if not ok then VT:DebugPrint("|cffff0000ValuTools GI Layout:|r " .. tostring(err)) end
 end
 
 ----------------------------------------------------------------
@@ -370,7 +370,7 @@ end
 
 local function UpdateLayout()
 	local ok, err = pcall(UpdateLayoutBody)
-	if not ok then E:Print("|cffff0000ValuTools GI UpdateLayout:|r " .. tostring(err)) end
+	if not ok then VT:DebugPrint("|cffff0000ValuTools GI UpdateLayout:|r " .. tostring(err)) end
 end
 
 ----------------------------------------------------------------
@@ -420,7 +420,7 @@ do
 			data.cd = cd
 			LayoutRows()
 		end)
-		if not ok then E:Print("|cffff0000ValuTools GI (player):|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("|cffff0000ValuTools GI (player):|r " .. tostring(err)) end
 	end)
 	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 end
@@ -453,7 +453,7 @@ do
 			data.cd = cd
 			LayoutRows()
 		end)
-		if not ok then E:Print("|cffff0000ValuTools GI (party cast):|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("|cffff0000ValuTools GI (party cast):|r " .. tostring(err)) end
 	end)
 	for _, u in ipairs({ "party1", "party2", "party3", "party4" }) do
 		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
@@ -505,7 +505,7 @@ do
 				C_Timer.After(0.5, UpdateLayout)
 			end
 		end)
-		if not ok then E:Print("|cffff0000ValuTools GI:|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("|cffff0000ValuTools GI:|r " .. tostring(err)) end
 	end)
 end
 

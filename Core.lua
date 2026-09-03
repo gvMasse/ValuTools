@@ -6,6 +6,7 @@ local addonName = ...
 
 -- Root defaults table (sub-modules add their own keys)
 P.ValuTools = {}
+P.ValuTools.debugMode = false
 
 ----------------------------------------------------------------
 -- Sub-module registry
@@ -13,6 +14,26 @@ P.ValuTools = {}
 VT.subModules = {}
 
 function VT:RegisterSubModule(info) VT.subModules[#VT.subModules + 1] = info end
+
+----------------------------------------------------------------
+-- Debug print gate
+----------------------------------------------------------------
+-- Most modules pcall-wrap their event/hook callback bodies and print on a
+-- caught error so a bug can be root-caused instead of silently vanishing
+-- (see CLAUDE.md's "Common Patterns"). Left unconditional, this floods chat
+-- during completely normal play with catches that are benign and
+-- self-healing (a single missed tick, an already-mitigated Blizzard-side
+-- taint that recovers on its own). Those call sites route through here
+-- instead of E:Print directly, gated on E.db.ValuTools.debugMode (default
+-- off, toggle via /vtdebug or the ValuTools options tab).
+--
+-- A one-time setup failure that leaves a whole feature dead for the rest of
+-- the session (a sub-module failing init entirely, a hard dependency
+-- missing) is a real, always-visible loss regardless of this toggle - those
+-- call sites keep calling E:Print directly, not this.
+function VT:DebugPrint(msg)
+	if E.db.ValuTools.debugMode then E:Print(msg) end
+end
 
 ----------------------------------------------------------------
 -- Initialization
@@ -57,6 +78,13 @@ SlashCmdList["VT"] = function()
 	if InCombatLockdown() then return end
 	E:ToggleOptions()
 	E.Libs["AceConfigDialog"]:SelectGroup("ElvUI", "ValuTools")
+end
+
+-- Quick toggle for the debug-print gate above (mirrors the options checkbox).
+SLASH_VTDEBUG1 = "/vtdebug" -- luacheck: ignore 111
+SlashCmdList["VTDEBUG"] = function()
+	E.db.ValuTools.debugMode = not E.db.ValuTools.debugMode
+	print("|cff52dccdValu|r|cffffd100Tools|r Debug Mode: " .. (E.db.ValuTools.debugMode and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
 end
 
 ----------------------------------------------------------------
@@ -440,6 +468,18 @@ function VT:InsertOptions()
 				order = 1,
 				type = "header",
 				name = "|cff52dccdValu|r|cffffd100Tools|r",
+			},
+			debugMode = {
+				order = 2,
+				type = "toggle",
+				name = "Debug Mode",
+				desc = "Shows diagnostic messages from caught, self-recovering errors throughout ValuTools "
+					.. "(rare edge cases, already-mitigated Blizzard-side quirks, etc). Leave this off for "
+					.. "normal play - a feature that's actually broken still prints regardless of this "
+					.. "setting. Quick toggle: /vtdebug",
+				get = function() return E.db.ValuTools.debugMode end,
+				set = function(_, v) E.db.ValuTools.debugMode = v end,
+				width = "full",
 			},
 		},
 	}

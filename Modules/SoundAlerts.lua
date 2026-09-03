@@ -299,7 +299,7 @@ local function ReportBloodlustError(err)
 	local now = GetTime()
 	if now - lastBloodlustErrorPrint < 10 then return end
 	lastBloodlustErrorPrint = now
-	E:Print("|cffff0000VT SoundAlerts (bloodlust):|r " .. tostring(err))
+	VT:DebugPrint("|cffff0000VT SoundAlerts (bloodlust):|r " .. tostring(err))
 end
 
 -- Edges are rare (once or twice per key at most) so an unconditional trace print
@@ -405,7 +405,7 @@ local function ReportSatedRestricted(spellID)
 	local now = GetTime()
 	if lastSatedRestrictedPrint[spellID] and now - lastSatedRestrictedPrint[spellID] < 30 then return end
 	lastSatedRestrictedPrint[spellID] = now
-	E:Print(
+	VT:DebugPrint(
 		"|cffff0000VT SoundAlerts (bloodlust):|r aura "
 			.. tostring(spellID)
 			.. " is currently flagged secret by the client - Bloodlust detection may be unreliable right now."

@@ -174,7 +174,7 @@ local function HookPostUpdate()
 			local db = GetDB()
 			if db and db.enable then OverrideDurationFont(button) end
 		end)
-		if not ok then E:Print("|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)) end
 	end)
 end
 
@@ -253,7 +253,7 @@ local function HookClickThrough()
 			local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough
 			button:SetMouseMotionEnabled(not clickThrough)
 		end)
-		if not ok then E:Print("|cffff0000VT DetachedDebuffs (click-through):|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("|cffff0000VT DetachedDebuffs (click-through):|r " .. tostring(err)) end
 	end)
 end
 
