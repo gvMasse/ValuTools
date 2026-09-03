@@ -11,9 +11,10 @@ P.ValuTools.addonTweaks = {
 	trueStatValuesFix = true,
 	windToolsFix = true,
 	playerDebuffGroupingFix = true,
-	auraRestrictionFix = true,
+	auraRestrictionFix = false, -- SUSPENDED 2026-09-03: see this file's own bug note near ForceUpdateButtons.
 	auraLineSpacingFix = true,
 	detailsDebugPrintFix = true,
+	gameTooltipWidgetSetFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -21,6 +22,69 @@ local function IsEnabled(key)
 	local db = GetDB()
 	return db and db[key]
 end
+
+----------------------------------------------------------------
+-- GameTooltip_ClearWidgetSet: guard against a Blizzard-side secret-number bug
+-- that can leave GameTooltip's OnHide cleanup half-run.
+--
+-- CONFIRMED live via BugSack (2026-09-01, 776x in one session, "tooltips just
+-- stop showing, no error" after a M+ run): Blizzard_SharedXML/LayoutFrame.lua:491
+-- does an unguarded comparison on a widget-layout number that can be SECRET in
+-- 12.x, reached via GameTooltip_ClearWidgetSet -> UnregisterForWidgetSet ->
+-- UpdateWidgetLayout -> DefaultWidgetLayout -> LayoutFrame. This session's error
+-- was tainted by 'Immersion' - confirmed via Immersion's own installed source
+-- (Components/Tooltip.lua's Tooltip:SetFocus -> GameTooltip_ShowCompareItem,
+-- using its own pool of GameTooltip-template clones, Logic/Inspector.lua) - but
+-- this is a Blizzard-side bug, not an Immersion-only one: this file's own
+-- TrueStatValues fix already reasoned about NOT causing this exact same throw
+-- itself (see that section's "NB: we deliberately do NOT override GameTooltip.
+-- GetFrameLevel" comment, which names HandyNotes map pins as another possible
+-- trigger). Any addon that shows/hides a tooltip with secret widget data at the
+-- wrong moment can hit this.
+--
+-- MECHANISM (confirmed via Blizzard's own live source, Blizzard_GameTooltip/
+-- Mainline/GameTooltip.lua): GameTooltip_ClearWidgetSet(self) is called from
+-- GameTooltip_OnHide(self) - the shared OnHide script for EVERY GameTooltip-type
+-- frame, including the MAIN _G.GameTooltip itself, not just a private clone:
+--   GameTooltip_ClearMoney(self); GameTooltip_ClearStatusBars(self);
+--   GameTooltip_ClearProgressBars(self); GameTooltip_ClearWidgetSet(self); -- <- throws here, uncaught
+--   TooltipComparisonManager:Clear(self); GameTooltip_HideBattlePetTooltip();
+--   if self.ItemTooltip then EmbeddedItemTooltip_Hide(self.ItemTooltip) end
+--   self:ClearPadding(); ...
+-- An uncaught throw here ABORTS every line after it in OnHide, every single
+-- time it fires - comparison-manager clear, embedded item tooltip cleanup,
+-- padding reset all silently skipped. Happening 776x in one session plausibly
+-- leaves GameTooltip's internal bookkeeping accumulating inconsistent state
+-- until it simply fails to lay out/render correctly on a later Show() - no new
+-- error needed for that, which matches the reported "no tooltips, no error"
+-- symptom better than a candidate that would need to throw again to matter.
+--
+-- FIX: pcall-wrap GameTooltip_ClearWidgetSet itself, not any specific
+-- triggering addon - it's the outermost point in the chain that is a plain,
+-- addon-extensible global function (the same safe category as the print()/
+-- SetItemRef/ToggleLootHistoryFrame wraps elsewhere in this file), NOT the
+-- "NEVER override a secure C method on GameTooltip" category the TrueStatValues
+-- comment warns about (we are replacing a bare global function, not a method ON
+-- a frame object). Scoped specifically to widget-set clearing, not a broad
+-- UIWidget hook. NEVER inspects or compares the arguments - just calls the
+-- original inside pcall - so this can't repeat the exact mistake the Details!
+-- print() wrapper made (comparing a possibly-secret value directly).
+local origGameTooltipClearWidgetSet = _G.GameTooltip_ClearWidgetSet
+local lastGTWidgetSetErrorPrint = 0
+local function SafeGameTooltipClearWidgetSet(...)
+	if not IsEnabled("gameTooltipWidgetSetFix") then return origGameTooltipClearWidgetSet(...) end
+	local ok, err = pcall(origGameTooltipClearWidgetSet, ...)
+	if ok then return end
+	local now = GetTime() -- luacheck: ignore 113
+	if now - lastGTWidgetSetErrorPrint > 10 then
+		lastGTWidgetSetErrorPrint = now
+		VT:DebugPrint("|cffff0000VT AddonTweaks:|r GameTooltip_ClearWidgetSet threw (suppressed): " .. tostring(err))
+	end
+end
+-- Installed at FILE LOAD TIME, not deferred to init() - tooltips (and therefore
+-- this OnHide path) can fire before VT:Initialize() ever runs, e.g. hovering
+-- something during the loading-screen-to-world transition.
+_G.GameTooltip_ClearWidgetSet = SafeGameTooltipClearWidgetSet -- luacheck: ignore 122
 
 ----------------------------------------------------------------
 -- Details!: suppress a stray, permanently-unconditional debug print.
@@ -487,23 +551,54 @@ local function ApplyWindToolsFix()
 	-- configured (PARTY by default in WindTools' own profile defaults) - spamming
 	-- the user's own group on every loot drop, not just cluttering local chat.
 	--
-	-- FIX: dedupe at Announcement:Keystone itself, based on the full item link
-	-- (encodes item ID + keystone level + challenge map ID, so it's stable for the
-	-- same keystone and different for a genuinely new one) - skip re-announcing
-	-- when the link matches the last one actually announced, regardless of what
-	-- caused KeystoneInfo's own internal state to flag a spurious change. Doesn't
-	-- touch KeystoneInfo's detection logic at all - only gates the one method that
-	-- can actually trigger an outgoing chat message.
+	-- FIX v1 (dedupe by repeated link) was CONFIRMED STILL INSUFFICIENT
+	-- (2026-09-01): "I still get this [message]... after looting boss in raid,
+	-- it should not only trigger when I loot the key or my key change." The
+	-- dedupe only suppressed CONSECUTIVE repeats of the SAME false positive -
+	-- lastAnnouncedLink starts nil every login/reload, so the very FIRST
+	-- bag-scan glitch each session (e.g. the first raid-boss loot after zoning
+	-- in) always passed straight through untouched.
+	--
+	-- FIX v2: stop trusting WindTools' own bag-scan comparison
+	-- (KI:CheckPlayerKeystone, Core/KeystoneInfo.lua - re-scans bags on EVERY
+	-- ITEM_PUSH/ITEM_CHANGED, i.e. every single loot, and compares against its
+	-- own cached mapID/level) entirely. Gate the announcement on Blizzard's OWN
+	-- authoritative getter instead - C_MythicPlus.GetOwnedKeystoneChallengeMapID()
+	-- / GetOwnedKeystoneLevel() - the SAME API WindTools' own GetPlayerKeystone()
+	-- already prefers when available (confirmed via its source: it only falls
+	-- back to parsing the item link's own encoded map/level when this API
+	-- returns 0). Tracked independently in our own closure, primed once at
+	-- install time (not left nil) so the FIRST call this session is already
+	-- compared against real ground truth rather than treated as an automatic
+	-- pass-through.
+	--
+	-- Confirmed safe to gate EVERY call, not just dedupe: A:Keystone
+	-- (Modules/Announcement/Keystone.lua) is ONLY ever invoked from
+	-- A:WINDTOOLS_PLAYER_KEYSTONE_CHANGED (Modules/Announcement/Events.lua) - no
+	-- other call site exists. The "!keys" chat-command reply is a SEPARATE
+	-- function, A:KeystoneLink, untouched here - so there's no legitimate manual
+	-- "just remind the group what key I have" use of THIS specific function to
+	-- accidentally suppress.
+	local function GetRealOwnedKeystone()
+		local mapID = C_MythicPlus and C_MythicPlus.GetOwnedKeystoneChallengeMapID and C_MythicPlus.GetOwnedKeystoneChallengeMapID()
+		local level = C_MythicPlus and C_MythicPlus.GetOwnedKeystoneLevel and C_MythicPlus.GetOwnedKeystoneLevel()
+		if mapID and mapID > 0 and level and level > 0 then return mapID, level end
+		return nil, nil
+	end
+
 	local AN = W:GetModule("Announcement", true)
 	if AN then
 		if not AN._vtKeystoneDeduped and type(AN.Keystone) == "function" then
 			AN._vtKeystoneDeduped = true
 			local origKeystone = AN.Keystone
-			local lastAnnouncedLink
+			local lastRealMapID, lastRealLevel = GetRealOwnedKeystone()
 			AN.Keystone = function(self, mapID, level, link)
 				if IsEnabled("windToolsFix") then
-					if link and link == lastAnnouncedLink then return end
-					lastAnnouncedLink = link
+					local realMapID, realLevel = GetRealOwnedKeystone()
+					if realMapID == lastRealMapID and realLevel == lastRealLevel then
+						return -- Blizzard's own getter disagrees with WindTools' bag-scan: false positive
+					end
+					lastRealMapID, lastRealLevel = realMapID, realLevel
 				end
 				return origKeystone(self, mapID, level, link)
 			end
@@ -515,6 +610,25 @@ local function ApplyWindToolsFix()
 	return done
 end
 
+-- Fix 7 (TopCenterWidget stale-__windSkin-flag reset) was SHIPPED THEN REVERTED
+-- the same day (2026-09-01). It hooksecurefunc'd UIWidgetTopCenterContainerFrame's
+-- ProcessWidget and cleared WindTools' own widget.__windSkin field on pool reuse -
+-- deliberately designed to be narrower than the ORIGINAL TopCenterWidget font fix
+-- (which hooked SetFont directly and was pulled for correlating with a GameTooltip/
+-- EmbeddedItemTooltip_Hide taint error). Reverted anyway: shortly after it shipped,
+-- the user reported "no more tooltips" - no BugSack error at all, tooltips just
+-- silently stopped appearing. No error means this ISN'T confirmed as the same
+-- taint-cascade class (that threw); it could easily be unrelated. But this fix
+-- touches the EXACT functional area (UIWidgetTopCenterContainerFrame's pooled,
+-- tooltip-integrated widget objects) already once confirmed to correlate with a
+-- tooltip regression, and it shipped immediately before this new report - per this
+-- file's own established rule ("turn off unproven fixes correlating with new
+-- errors FIRST, don't assume it's automatically safe"), reverted as the prime
+-- suspect rather than investigated further while still active. Do NOT re-add
+-- without independently confirming tooltips are unaffected first - a silent,
+-- error-free "just stops working" failure mode is harder to catch than the
+-- original's loud BugSack throw, which makes this more dangerous to leave in
+-- while unconfirmed, not less.
 local function SetupWindToolsFix()
 	if not IsEnabled("windToolsFix") then return end
 	-- WindTools' modules may not exist at our init; try now, then retry after
@@ -774,7 +888,7 @@ local lastAuraFixError = 0
 local function PrintAuraFixError(err)
 	if GetTime() - lastAuraFixError < 10 then return end
 	lastAuraFixError = GetTime()
-	E:Print("|cffff0000VT AuraRestrictionFix:|r " .. tostring(err))
+	VT:DebugPrint("|cffff0000VT AuraRestrictionFix:|r " .. tostring(err))
 end
 
 -- hooksecurefunc(E, "MethodName", cb) on a colon-method passes `self` (E) as the
@@ -782,6 +896,41 @@ end
 -- E.Auras_UpdateButtons(E, container)) - matching DetachedDebuffs.lua's existing
 -- hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button) ... end)
 -- on this same object. Discard it with `_`, same as that established pattern.
+--
+-- SUSPENDED 2026-09-03 (default flipped to false): this fix's own standing
+-- comment already warned "if this starts causing NEW errors naming
+-- ElvUI_ValuTools elsewhere... turn auraRestrictionFix off FIRST before
+-- investigating further, don't assume it's automatically safe" - that
+-- happened. Live BugSack: 5x
+--   Blizzard_UIWidgets/Blizzard_UIWidgetTemplateBase.lua:1030: attempt to
+--   perform arithmetic on local 'barWidth' (a secret number value, while
+--   execution tainted by 'ElvUI_ValuTools')
+--   ... InitPartitions ... Setup (Blizzard_UIWidgetTemplateStatusBar.lua) ...
+--   ProcessWidget (Blizzard_UIWidgetManager.lua)
+-- A StatusBar-type UIWidget (partition tick-mark rendering, not the aura
+-- container itself) throwing while tainted BY US - not just an addon
+-- incidentally on the stack, the same way GameTooltip taint gets attributed
+-- to whoever's Hide() happened to trigger it (see AddonTweaks' own
+-- GameTooltip_ClearWidgetSet fix) - means OUR code genuinely left the
+-- execution tick tainted earlier, and this widget update inherited it later
+-- in the same tick. Zero other ValuTools code touches UIWidget/ProcessWidget/
+-- InitPartitions at all (grepped - the only other UIWidget-adjacent code,
+-- AddonTweaks' TopCenterWidget Fix 5/7, was removed/reverted weeks ago) - this
+-- function is the one piece of currently-shipped ValuTools code that
+-- deliberately reads restricted/secret aura data mid-encounter from OUTSIDE
+-- ElvUI's own E:IsRestrictedAuras() safety gate, exactly the scenario its own
+-- prior warning anticipated.
+--
+-- Not proven this specific fix is the mechanism (pcall prevents a crash from
+-- propagating, it does NOT undo taint already applied by the operation that
+-- threw - see this file's top-level Secret Value Taint notes) - but it's the
+-- single strongest, most literal match for a pre-written warning in this
+-- exact codebase, so disabling by default rather than guessing further is the
+-- correct next step per that same standing rule. Toggle stays available in
+-- options (Aura Restriction Fix) for anyone who wants party/raid debuff
+-- visibility back during Mythic+/encounters and is fine accepting this risk -
+-- re-enabling does NOT retroactively fix anything, it just goes back to
+-- taking the same risk this suspension is a precaution against.
 local function ForceUpdateButtons(_, container)
 	if not IsEnabled("auraRestrictionFix") then return end
 	if not (E.IsRestrictedAuras and E:IsRestrictedAuras()) then return end
@@ -1036,7 +1185,11 @@ VT:RegisterSubModule({
 						.. "gate skipped one. Best-effort — reuses ElvUI's own update function, doesn't "
 						.. "reimplement it, but hasn't been proven fully safe under every condition. Test "
 						.. "risk-free from anywhere with |cffffd100/console addonChallengeModeRestrictionsForced 1|r "
-						.. "(and |cffffd100...0|r to turn it back off) instead of spending a real key.\n",
+						.. "(and |cffffd100...0|r to turn it back off) instead of spending a real key.\n\n"
+						.. "|cffff0000Off by default as of 2026-09-03|r — this is the prime suspect for a live "
+						.. "encounter-widget taint error (ValuTools attributed) and is disabled pending further "
+						.. "evidence. Turning it on restores party/raid debuff visibility during restricted "
+						.. "content, at that same risk.\n",
 				},
 				auraRestrictionFix = {
 					order = 62,
@@ -1083,6 +1236,26 @@ VT:RegisterSubModule({
 					name = "Suppress Details! Debug Print",
 					get = function() return E.db.ValuTools.addonTweaks.detailsDebugPrintFix end,
 					set = function(_, v) E.db.ValuTools.addonTweaks.detailsDebugPrintFix = v end,
+				},
+
+				-- ── GameTooltip Widget-Set Guard ─────────────────────────
+				gameTooltipWidgetSetHeader = { order = 90, type = "header", name = "GameTooltip Widget-Set Guard" },
+				gameTooltipWidgetSetDesc = {
+					order = 91,
+					type = "description",
+					name = "A Blizzard-side bug (LayoutFrame.lua, WoW 12.x) can throw when a tooltip's widget "
+						.. "data is secret at the moment it hides, aborting the rest of GameTooltip's own "
+						.. "cleanup - repeated enough, this can leave tooltips failing to show later with no "
+						.. "further error. Any addon that shows a tooltip with widget data can trigger it "
+						.. "(confirmed via Immersion's own item-comparison tooltips); this catches it "
+						.. "regardless of source.\n",
+				},
+				gameTooltipWidgetSetFix = {
+					order = 92,
+					type = "toggle",
+					name = "Guard GameTooltip Widget-Set Clearing",
+					get = function() return E.db.ValuTools.addonTweaks.gameTooltipWidgetSetFix end,
+					set = function(_, v) E.db.ValuTools.addonTweaks.gameTooltipWidgetSetFix = v end,
 				},
 			},
 		}
