@@ -52,18 +52,6 @@ local lastLinkClick = 0
 local RECENT_CLICK_WINDOW = 1 -- seconds
 local hooked = false
 
--- Diagnostic prints (no debug command needed - fire on their own). Rate-limited
--- PER KEY, not shared, so one message type can never mask another - the same
--- "shared cooldown hides other data" bug already found and fixed once this
--- session for the Bloodlust secret-aura probe.
-local lastLootDiagPrint = {}
-local function ReportLootDiag(key, msg)
-	local now = GetTime()
-	if lastLootDiagPrint[key] and now - lastLootDiagPrint[key] < 2 then return end
-	lastLootDiagPrint[key] = now
-	E:Print("|cffff0000VT LootRollHistory:|r " .. msg)
-end
-
 local function HookHistoryFrame()
 	if hooked then return end
 	local frame = _G[HISTORY_FRAME]
@@ -74,18 +62,9 @@ local function HookHistoryFrame()
 		if not (db and db.enable) then return end
 		if allowShow then
 			allowShow = false -- consume the one-time allow
-			ReportLootDiag("onshow_allow", HISTORY_FRAME .. " OnShow: allowed via /vtloot's one-shot flag.")
 		elseif GetTime() - lastLinkClick <= RECENT_CLICK_WINDOW then
-			ReportLootDiag("onshow_recent", HISTORY_FRAME .. " OnShow: recognised a recent chat-link click, letting it stay open.")
 			return -- a chat link click just asked for this — let it stay open
 		else
-			ReportLootDiag(
-				"onshow_hide",
-				HISTORY_FRAME
-					.. " OnShow: treated as an auto-open and HID it (no recent click seen - lastLinkClick age = "
-					.. string.format("%.1f", GetTime() - lastLinkClick)
-					.. "s)."
-			)
 			self:Hide()
 		end
 	end)
@@ -116,12 +95,10 @@ local function EnsureToggleWrapped()
 	if toggleWrapped then return end
 	if not _G.ToggleLootHistoryFrame then return end
 	toggleWrapped = true
-	ReportLootDiag("toggle_wrapped", "wrapped _G.ToggleLootHistoryFrame successfully.")
 	local origToggle = _G.ToggleLootHistoryFrame -- luacheck: ignore 113
 	_G.ToggleLootHistoryFrame = function(...) -- luacheck: ignore 111 113 122
 		local db = GetDB()
 		if db and db.enable then lastLinkClick = GetTime() end
-		ReportLootDiag("toggle_called", "ToggleLootHistoryFrame() was called (Block Auto-Open = " .. tostring(db and db.enable) .. ").")
 		return origToggle(...)
 	end
 end
@@ -131,8 +108,8 @@ end
 -- style chat link (a DIFFERENT mechanism from the OPEN_LOOT_HISTORY slash
 -- command above - confirmed live, both are in active use).
 --
--- CONFIRMED live (2026-08-30, via the diagnostic below): "already selected"
--- fires on repeated real-world clicks. Blizzard's own function:
+-- CONFIRMED live (2026-08-30, via temporary diagnostic prints since removed):
+-- "already selected" fires on repeated real-world clicks. Blizzard's own function:
 --   function SetLootHistoryFrameToEncounter(encounterID)
 --       if GroupLootHistoryFrame.selectedEncounterID == encounterID then return end
 --       -- ... only calls Show() if encounterID is found in
@@ -163,27 +140,6 @@ local function EnsureSetEncounterWrapped()
 	_G.SetLootHistoryFrameToEncounter = function(encounterID, ...) -- luacheck: ignore 111 113 122
 		local frame = _G[HISTORY_FRAME]
 		local alreadySelected = frame and frame.selectedEncounterID == encounterID
-		local found = false
-		if not alreadySelected and C_LootHistory and C_LootHistory.GetAllEncounterInfos then
-			local ok, encounters = pcall(C_LootHistory.GetAllEncounterInfos)
-			if ok and encounters then
-				for _, enc in ipairs(encounters) do
-					if enc.encounterID == encounterID then
-						found = true
-						break
-					end
-				end
-			end
-		end
-		ReportLootDiag(
-			"set_encounter_called",
-			"SetLootHistoryFrameToEncounter("
-				.. tostring(encounterID)
-				.. ") called - already selected: "
-				.. tostring(alreadySelected)
-				.. ", found in current history: "
-				.. tostring(found)
-		)
 		local result = origSetEncounter(encounterID, ...)
 		if alreadySelected and frame and not frame:IsShown() then
 			allowShow = true
@@ -225,9 +181,6 @@ VT:RegisterSubModule({
 		_G.SetItemRef = function(link, ...) -- luacheck: ignore 111 113 122
 			local db = GetDB()
 			if db and db.enable then lastLinkClick = GetTime() end
-			if type(link) == "string" and link:lower():find("loot") then
-				ReportLootDiag("setitemref_loot", "SetItemRef() called with a loot-related link: " .. tostring(link))
-			end
 			return origSetItemRef(link, ...)
 		end
 	end,
