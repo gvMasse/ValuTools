@@ -188,6 +188,9 @@ read_globals = {
     -- Super tracking
     "C_SuperTrack",
 
+    -- Mythic+ keystone
+    "C_MythicPlus",
+
     -- Item / spell info
     "C_Item",
     "C_Spell",
