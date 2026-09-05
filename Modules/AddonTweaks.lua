@@ -384,6 +384,30 @@ local function GetWindToolsAddon()
 	return nil
 end
 
+-- Shared by Fix 4 (Loss of Control) and Fix 8 (TopCenterWidget) below - hooks
+-- SetFont on the FontString ITSELF rather than fighting over hook
+-- REGISTRATION ORDER against whichever other addon(s) also hook the object's
+-- owning frame's own display-refresh method. See Fix 4's own comment for the
+-- full "works sometimes, inconsistent other times" story this solves.
+-- Idempotent per FontString (guarded by text._vtFontHooked) - installs at most
+-- one persistent hook per object, ever, regardless of how many times this is
+-- called on the same text.
+local function ForceFont(text, size)
+	if not text or not text.SetFont then return end
+	if text.IsForbidden and text:IsForbidden() then return end
+	if not text._vtFontHooked then
+		text._vtFontHooked = true
+		hooksecurefunc(text, "SetFont", function(self, font, sz, flags)
+			if not IsEnabled("windToolsFix") then return end
+			if self.IsForbidden and self:IsForbidden() then return end
+			local path, wantSz, ourFlags = VT:GetFont(size)
+			if font == path and sz == wantSz and flags == ourFlags then return end -- guard against our own call recursing
+			self:SetFont(path, wantSz, ourFlags)
+		end)
+	end
+	VT:ApplyFontStyle(text, size)
+end
+
 local function ApplyWindToolsFix()
 	if not IsEnabled("windToolsFix") then return true end
 	if not C_AddOns.IsAddOnLoaded("ElvUI_WindTools") then return true end -- nothing to patch
@@ -478,33 +502,18 @@ local function ApplyWindToolsFix()
 	-- itself so any future call... re-snaps to our chosen size"). Whoever calls
 	-- SetFont last no longer matters, because our hook intercepts every call
 	-- (ours included, guarded against recursion) and corrects it in place.
+	-- Uses the shared ForceFont(text, size) helper defined above this function.
 	local LOC = LossOfControlFrame
 	if LOC and LOC.SetUpDisplay then
-		local function ForceFont(text)
-			if not text or not text.SetFont then return end
-			if text.IsForbidden and text:IsForbidden() then return end
-			if not text._vtFontHooked then
-				text._vtFontHooked = true
-				hooksecurefunc(text, "SetFont", function(self, font, size, flags)
-					if not IsEnabled("windToolsFix") then return end
-					if self.IsForbidden and self:IsForbidden() then return end
-					local path, sz, ourFlags = VT:GetFont(20)
-					if font == path and size == sz and flags == ourFlags then return end -- guard against our own call recursing
-					self:SetFont(path, sz, ourFlags)
-				end)
-			end
-			VT:ApplyFontStyle(text, 20)
-		end
-
 		if not LOC._vtFontFixed then
 			LOC._vtFontFixed = true
 			hooksecurefunc(LOC, "SetUpDisplay", function(frame)
 				if not IsEnabled("windToolsFix") then return end
 				if not frame then return end
-				ForceFont(frame.AbilityName)
+				ForceFont(frame.AbilityName, 20)
 				if frame.TimeLeft then
-					ForceFont(frame.TimeLeft.NumberText)
-					ForceFont(frame.TimeLeft.SecondsText)
+					ForceFont(frame.TimeLeft.NumberText, 20)
+					ForceFont(frame.TimeLeft.SecondsText, 20)
 				end
 			end)
 		end
@@ -537,6 +546,62 @@ local function ApplyWindToolsFix()
 	-- consistency cosmetic fix is not worth risking breaking Blizzard's own
 	-- tooltip/gossip system over. Removed rather than narrowed, since any
 	-- narrowing attempt would be an equally unverified guess.
+	--
+	-- Fix 7 (2026-08-31, a different mechanism - clear WindTools' own stale
+	-- __windSkin flag instead of forcing a font ourselves) was shipped, then
+	-- REVERTED the same day after the user reported "no more tooltips" (no
+	-- error this time, just silent failure) - see its own history where
+	-- SetupWindToolsFix is defined, below.
+
+	-- Fix 8 (2026-09-04): re-attempted with real evidence this time, not just
+	-- caution. Read Blizzard's actual source for the crash that got Fix 5
+	-- pulled - UIWidgetTemplateTooltipFrameMixin:OnLeave
+	-- (Blizzard_UIWidgetTemplateBase.lua) calling EmbeddedItemTooltip:Hide() -
+	-- and confirmed it is a mixin shared by nearly every UIWidget type via
+	-- mouse hover, with ZERO code overlap with anything a font fix touches
+	-- (widget.Text/.Label FontStrings). Separately confirmed (2026-09-04, two
+	-- live BugSack captures - one from Blizzard_Journeys.lua's own Renown panel
+	-- calling EmbeddedItemTooltip:SetOwner, one the same OnLeave/Hide chain
+	-- again) that this exact crash still recurs even with ZERO ValuTools code
+	-- anywhere near UIWidgetTopCenterContainerFrame - both Fix 5 and Fix 7 have
+	-- been fully removed/reverted for days. Conclusive: EmbeddedItemTooltip
+	-- going forbidden is an independent, pre-existing Blizzard-side problem
+	-- this addon has never caused and a font fix cannot possibly fix or break
+	-- further - the "guilt by proximity" that got Fix 5 pulled doesn't hold up
+	-- against real source, even though pulling it was the reasonable call with
+	-- what was known at the time.
+	--
+	-- Uses the shared ForceFont(text, size) helper (defined above this
+	-- function, also used by Fix 4 - already shipped, already stable in
+	-- production for Loss of Control) - hooks SetFont on widget.Text itself,
+	-- guarded by OUR OWN text._vtFontHooked field, NEVER WindTools' own
+	-- __windSkin (the field both Fix 5 and Fix 7 revolved around touching).
+	-- Structurally different from Fix 5 in the one way that actually matters:
+	-- Fix 5 re-applied a font UNCONDITIONALLY on every ProcessWidget call for
+	-- every widget in the container, every time - this only ever installs ONE
+	-- hook per FontString object, ever, then lets the hook itself correct any
+	-- future SetFont call regardless of who makes it. Never touches
+	-- .Bar/.Label/.Spell, __windSkin, or any WindTools function - only
+	-- observes ProcessWidget to discover widgets, the same way WindTools' own
+	-- hook does, without interacting with it at all.
+	local topCenter = _G.UIWidgetTopCenterContainerFrame
+	if topCenter and topCenter.widgetFrames then
+		local function ReapplyTopCenterFonts(container)
+			for _, widget in pairs(container.widgetFrames) do
+				if widget.Text then ForceFont(widget.Text, 16) end
+			end
+		end
+		ReapplyTopCenterFonts(topCenter)
+		if not topCenter._vtFontProcessHooked then
+			topCenter._vtFontProcessHooked = true -- luacheck: ignore 122
+			hooksecurefunc(topCenter, "ProcessWidget", function(container)
+				if not IsEnabled("windToolsFix") then return end
+				ReapplyTopCenterFonts(container)
+			end)
+		end
+	else
+		done = false
+	end
 
 	-- Fix 6: KeystoneInfo re-fires WINDTOOLS_PLAYER_KEYSTONE_CHANGED (and therefore
 	-- Announcement:Keystone, which can send a REAL party/raid chat message via
@@ -629,6 +694,18 @@ end
 -- error-free "just stops working" failure mode is harder to catch than the
 -- original's loud BugSack throw, which makes this more dangerous to leave in
 -- while unconfirmed, not less.
+--
+-- Fix 8 (2026-09-04, shipped): re-attempted again after the user re-reported the
+-- font symptom recurring (an expected consequence of Fix 7's revert, not new
+-- breakage - confirmed at the time via grep that nothing had touched this area
+-- since), backed this time by two live BugSack captures showing the crash that
+-- got Fix 5 pulled (EmbeddedItemTooltip going forbidden, via
+-- UIWidgetTemplateTooltipFrameMixin:OnLeave) recurring on its own, from
+-- completely unrelated Blizzard systems (the Renown/Journeys panel), with ZERO
+-- ValuTools code anywhere near UIWidgetTopCenterContainerFrame at the time. That
+-- rules out any font fix as a cause of that specific crash - see Fix 8's own
+-- comment where it's defined in ApplyWindToolsFix, above. Never touches
+-- __windSkin or WindTools' own functions, unlike Fix 7.
 local function SetupWindToolsFix()
 	if not IsEnabled("windToolsFix") then return end
 	-- WindTools' modules may not exist at our init; try now, then retry after
