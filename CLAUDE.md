@@ -1299,6 +1299,44 @@ around it, and is proven live by a real, working reference addon.
 -- pattern.
 ```
 
+#### BUG (fixed): the "used" alert fired after EVERY loading screen where Sated was on cooldown at all, not just a fresh use
+
+```lua
+-- Reported 2026-09-06, precisely enough to point straight at the bug: fires
+-- after every loading screen "since bloodlust is active only 45 sec or so,
+-- should not be triggered... if [the debuff has been up longer than that] or
+-- the 10 min cd is less than 9:15" - i.e. NOT limited to a genuinely fresh
+-- use (within ~45s), any zone transition while Sated happened to be on
+-- cooldown at all misfired, regardless of how long ago it was actually applied.
+--
+-- ROOT CAUSE: bloodlustWasActive (the edge-detection baseline) was captured
+-- SYNCHRONOUSLY, inline, at the exact instant PLAYER_ENTERING_WORLD fires:
+--   bloodlustWasActive = IsSatedActive()
+--   bloodlustZoneGuard = GetTime() + 1.5
+-- The player's own aura payload is not guaranteed fully resynced the instant
+-- a loading screen clears - if that read came back false when Sated was
+-- genuinely still active, the baseline was simply wrong from that point on.
+-- The existing 1.5s zone guard only delayed the NEXT comparison
+-- (UNIT_AURA-triggered) - it never re-armed the baseline itself once the
+-- delay elapsed, so the first post-guard check compared fresh, correct data
+-- against a baseline that was wrong from the start. Matches the reported
+-- shape exactly: misfires on ANY zone-in with Sated up, not just a recent one.
+--
+-- FIX: defer the baseline capture itself by the same 1.5s window, instead of
+-- capturing it inline and only delaying the comparison:
+if event == "PLAYER_ENTERING_WORLD" then
+    bloodlustZoneGuard = GetTime() + 1.5
+    C_Timer.After(1.5, function()
+        local dOk, dErr = pcall(function() bloodlustWasActive = IsSatedActive() end)
+        if not dOk then ReportBloodlustError(dErr) end
+    end)
+    return
+end
+-- Matches this addon's own established "data may not be ready yet right at
+-- zone-in" pattern (BuffReminders' own delayed post-zone refresh). NOT YET
+-- LIVE-CONFIRMED as of this writing.
+```
+
 #### C_Secrets.ShouldSpellAuraBeSecret(spellID)
 
 ```lua
@@ -2387,6 +2425,40 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- this exact symptom is the mistake being avoided here.
 ```
 
+#### RE-ENABLED (2026-09-06): suspicion cleared by a fix landing elsewhere, shipped with SetAlpha(0) instead of Hide()
+
+```lua
+-- User reported the banner still showing at the end of M+ runs (the expected,
+-- known consequence of the suspension above, not a new bug - they'd simply
+-- forgotten it was suspended). Re-enabling was reasonable this time for two
+-- independent reasons that didn't exist back on 2026-09-01:
+--
+-- 1. The real cause of the tooltip regression has since been found and fixed
+--    (AddonTweaks' GameTooltip_ClearWidgetSet guard) - CONFIRMED live, twice,
+--    catching real throws via its own suppressed-error prints. Several M+
+--    completions have happened since with this banner-hide suspended AND that
+--    guard active, tooltips holding up fine throughout - consistent with the
+--    guard being the actual fix all along, not this frame.
+--
+-- 2. Even if this frame WAS somehow also involved, that same guard is now a
+--    live safety net for exactly this taint class - if hiding the banner ever
+--    triggers it again, the guard catches and reports it instead of tooltips
+--    silently breaking. That's a materially different risk position than when
+--    this was first suspended blind.
+--
+-- Shipped with SetAlpha(0) instead of the original Hide() - the one technique
+-- already proven safe elsewhere in this file for "don't enter a Blizzard-
+-- managed frame's Show/Hide lifecycle from outside it" (the WQ Popup ticker's
+-- own fix, immediately below). Not risk-free in isolation (EllesmereUI's own
+-- source documents SetAlpha(0) as also capable of tainting a pooled object in
+-- some cases), but between the technique swap and the safety net now in
+-- place, this is a meaningfully different bet than a blind re-enable would be.
+--
+-- If a "GameTooltip_ClearWidgetSet threw (suppressed)" print ever correlates
+-- with an M+ completion again, suspend this immediately - that's confirmation,
+-- not something to re-investigate from scratch.
+```
+
 #### WQ Popup ticker (fixed): repeated polling caused TWO separate bugs
 
 ```lua
@@ -3403,6 +3475,58 @@ end
 -- specific hook is (or isn't) implicated - a silent, error-free "just stops
 -- working" symptom needs real data, not another guess, per this file's own
 -- repeated lesson about this exact bug class.
+```
+
+#### FIX 8 (2026-09-04, shipped, NOT yet live-confirmed): re-attempted a third time, this time backed by real evidence instead of caution alone
+
+```lua
+-- User re-reported the font symptom persisting across two more M+ runs
+-- ("everything is fine" otherwise - no tooltip regression, no other issue -
+-- just "texts in topcenterwidget are not as they should be"). Expected,
+-- documented consequence of Fix 7's revert (nothing has touched this area
+-- since), not new breakage.
+--
+-- What changed this time: while investigating two unrelated live BugSack
+-- reports (a Blizzard_Journeys.lua Renown-panel crash, and a repeat of the
+-- exact GameTooltip.lua:779/EmbeddedItemTooltip_Hide crash that got Fix 5
+-- pulled back in August), read Blizzard's actual source for the crash site
+-- (UIWidgetTemplateTooltipFrameMixin:OnLeave, Blizzard_UIWidgetTemplateBase.lua)
+-- and found it calls EmbeddedItemTooltip:Hide() - a mixin shared by nearly
+-- every UIWidget type via mouse hover, with ZERO code overlap with anything a
+-- font-consistency fix touches (widget.Text/.Label FontStrings, never
+-- widget.Spell or this mixin). Crucially: BOTH of those live crashes happened
+-- with ZERO ValuTools code anywhere near UIWidgetTopCenterContainerFrame -
+-- Fix 5 and Fix 7 have both been fully removed/reverted for days at that
+-- point (grepped to confirm) - and one of the two came from a completely
+-- unrelated Blizzard panel (Renown/Journeys) that has nothing to do with
+-- encounter widgets at all. Conclusive: EmbeddedItemTooltip going forbidden
+-- is an independent, pre-existing Blizzard-side problem this addon has never
+-- caused, and a font fix cannot possibly fix or break it further. The
+-- "guilt by proximity" that got Fix 5 pulled doesn't hold up against real
+-- source - though pulling it was still the reasonable call with what was
+-- known at the time (no live client access, a suspicious-looking timing
+-- correlation).
+--
+-- FIX (AddonTweaks.lua, windToolsFix toggle, no new toggle added): reuses the
+-- SAME ForceFont(text, size) helper already shipped and stable in production
+-- for the Loss of Control font fix (Fix 4) - hooksecurefunc SetFont on
+-- widget.Text itself, guarded by OUR OWN text._vtFontHooked field, NEVER
+-- WindTools' own __windSkin (the field both Fix 5 and Fix 7 revolved around
+-- touching). Structurally different from Fix 5 in the one way that actually
+-- matters: Fix 5 re-applied a font UNCONDITIONALLY on every ProcessWidget
+-- call for every widget in the container, every single time - this only
+-- ever installs ONE hook per FontString object, ever, then lets the hook
+-- itself correct any future SetFont call regardless of who makes it. Never
+-- touches .Bar/.Label/.Spell, __windSkin, or any WindTools function directly
+-- - only observes ProcessWidget to discover widgets, the same way WindTools'
+-- own hook does, without interacting with it at all.
+--
+-- NOT YET LIVE-CONFIRMED as of this writing. If tooltips break again with
+-- this active, that would be much stronger evidence than either prior
+-- attempt had (given the crash-site analysis above), and this should be
+-- pulled again immediately per this file's own standing rule - but the
+-- static case for this being genuinely safe is the strongest it's been
+-- across all three attempts.
 ```
 
 #### ElvUI's Allowlist/Blocklist "doesn't apply" — ROOT CAUSE CONFIRMED: hard Blizzard restriction, not a bug
