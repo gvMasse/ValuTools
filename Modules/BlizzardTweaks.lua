@@ -54,40 +54,63 @@ end
 -- Frame is loaded by Blizzard_ChallengesUI on CHALLENGE_MODE_COMPLETED.
 -- If the banner still appears, use /fstack to click it and find the frame name.
 ----------------------------------------------------------------
--- SUSPENDED (2026-09-01): user reported a reproducible pattern - tooltips work
--- after /reload, work through an entire M+ run, then stop the moment the run ends
--- and they port back to capital, with NO BugSack error at all. This feature has
--- been default-ON since 2026-08-28 and fires on exactly that trigger
--- (CHALLENGE_MODE_COMPLETED), every single completion - "everytime I quit an
--- instance" matches this far more consistently than the other candidate
--- investigated the same day (AddonTweaks' TopCenterWidget Fix 7, which was only
--- ever live for a few minutes before being reverted).
+local MPLUS_BANNER_FRAMES = {
+	"ChallengeModeDungeonCompleteFrame",
+	"ChallengeModeBannerFrame",
+}
+
+local function IsMPlusBannerEnabled()
+	local db = GetDB()
+	return db and db.mPlusBanner
+end
+
+-- SUSPENDED (2026-09-01), RE-ENABLED (2026-09-06). Was suspended after a
+-- reproducible "tooltips stop working after every M+ completion" report -
+-- the old body called Hide() directly on a Blizzard-managed celebration
+-- frame from outside its own lifecycle, the same shape of risk as the WQ
+-- Popup ticker's own confirmed ObjectiveTrackerTopBannerFrame bug (see that
+-- section below). No error ever confirmed this WAS the cause (unlike that
+-- WQ Popup case, which threw real errors) - it was suspended purely on
+-- correlating timing, per this file's own standing rule for unproven fixes.
 --
--- Calling Hide() directly on a Blizzard-managed celebration/banner frame from
--- OUTSIDE its own animation/container lifecycle is the EXACT bug class this
--- addon already hit once before, confirmed: the WQ Popup ticker's original fix
--- attempt called Hide()/StopBanner() on ObjectiveTrackerTopBannerFrame and
--- desynced its container-framework bookkeeping REGARDLESS of taint (see that
--- section below) - not proven to be the SAME mechanism here (no error this time,
--- unlike that case), but the same shape of risk: reaching into a Blizzard frame's
--- Show/Hide lifecycle from outside the system that manages it.
+-- Re-enabled now because the actual cause of that tooltip regression has
+-- since been found and fixed elsewhere, independently of this frame:
+-- AddonTweaks' GameTooltip_ClearWidgetSet guard (pcall-wraps Blizzard's own
+-- OnHide chain, CONFIRMED live via its own suppressed-error prints catching
+-- real throws from two different sources since it shipped). Several M+
+-- completions have happened with this banner-hide suspended AND that guard
+-- active, tooltips holding up fine throughout - consistent with the guard
+-- being the real fix, not this frame. The user reported the banner itself
+-- still showing (an expected, known consequence of the suspension, not a
+-- new bug) and asked for it back.
 --
--- NOT swapped to SetAlpha(0) (the WQ Popup section's own proven fix for THAT
--- frame) without independent verification first - EllesmereUI's own source
--- (StripTextures, EllesmereUIQuestTracker_Skin.lua) documents SetAlpha(0) as
--- ALSO capable of tainting Blizzard-owned pooled objects, alongside SetTexture
--- (nil); "worked for one frame" doesn't establish it's safe for a different one.
--- Guessing a second unproven fix while the first is still unconfirmed is exactly
--- what NOT to do here.
---
--- Suspended entirely (frame never touched) until this is either cleared (tooltips
--- keep working across several M+ completions with this code still inert - proves
--- it was never the cause) or a genuinely safe suppression technique is found and
--- independently verified. Do not re-enable by just restoring the old body - the
--- prior implementation (HookScript("OnShow", ...Hide()) + an immediate Hide() if
--- already shown) is preserved in git history (git log -p -S"MPLUS_BANNER_FRAMES"),
--- not worth keeping inline as dead code per this addon's own convention.
-local function TryHideMPlusBanner() end
+-- Uses SetAlpha(0) instead of Hide() this time - the WQ Popup section's own
+-- proven-safe technique for exactly this class of frame (Blizzard-managed,
+-- don't enter its Show/Hide lifecycle from outside). Not calling this
+-- risk-free in isolation (EllesmereUI's own source documents SetAlpha(0) as
+-- ALSO capable of tainting a pooled object in some cases), but the
+-- GameTooltip_ClearWidgetSet guard is now live as a genuine safety net: if
+-- this frame ever does trigger the same taint class again, that guard
+-- catches and reports it instead of tooltips silently breaking - a
+-- materially different risk position than when this was first suspended.
+-- If a "GameTooltip_ClearWidgetSet threw (suppressed)" print ever
+-- correlates with an M+ completion again, suspend this immediately and
+-- treat that as confirmation, not something to re-investigate from scratch.
+local function TryHideMPlusBanner()
+	if not IsMPlusBannerEnabled() then return end
+	for _, name in ipairs(MPLUS_BANNER_FRAMES) do
+		local frame = _G[name]
+		if frame then
+			if not frame.vtMPlusBannerHooked then
+				frame:HookScript("OnShow", function(self)
+					if IsMPlusBannerEnabled() then self:SetAlpha(0) end
+				end)
+				frame.vtMPlusBannerHooked = true -- luacheck: ignore 122
+			end
+			if frame:IsShown() then frame:SetAlpha(0) end
+		end
+	end
+end
 
 ----------------------------------------------------------------
 -- World Quest Popup
@@ -858,9 +881,7 @@ VT:RegisterSubModule({
 					order = 13,
 					type = "toggle",
 					name = "Hide M+ End Banner",
-					desc = "Hide the Blizzard portrait/score splash shown at the end of a Mythic+ run.\n"
-						.. "|cffff0000Temporarily inert (2026-09-01) - suspected of causing tooltips to "
-						.. "stop working after a M+ completion. See TryHideMPlusBanner in BlizzardTweaks.lua.|r",
+					desc = "Hide the Blizzard portrait/score splash shown at the end of a Mythic+ run.",
 					get = function() return E.db.ValuTools.blizzardTweaks.mPlusBanner end,
 					set = function(_, v) E.db.ValuTools.blizzardTweaks.mPlusBanner = v end,
 				},
