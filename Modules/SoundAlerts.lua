@@ -477,10 +477,28 @@ do
 		-- Blizzard code for the rest of that tick.
 		local ok, err = pcall(function()
 			if event == "PLAYER_ENTERING_WORLD" then
-				-- Baseline silently - a lockout debuff already active on zone-in must
-				-- not read as a fresh "lust was just cast" edge.
-				bloodlustWasActive = IsSatedActive()
+				-- BUG (fixed 2026-09-06): baselining bloodlustWasActive SYNCHRONOUSLY
+				-- right here, at the exact PLAYER_ENTERING_WORLD instant, could capture
+				-- a false "not active" even when Sated genuinely was - the player's own
+				-- aura payload isn't guaranteed fully resynced the instant a loading
+				-- screen clears. Reported symptom matched exactly: the sound fired
+				-- after EVERY loading screen where Sated happened to still be on
+				-- cooldown at all, regardless of how long ago it was actually applied
+				-- (not just a fresh-within-45s case) - i.e. the baseline itself was
+				-- wrong, not the edge logic. The zone guard below already delayed the
+				-- NEXT comparison, but never re-armed the baseline once that delay
+				-- elapsed, so the first post-guard UNIT_AURA compared against the same
+				-- stale, possibly-wrong value captured here.
+				--
+				-- FIX: defer the baseline capture by the SAME window the guard already
+				-- blocks comparisons for, giving aura data time to settle first -
+				-- matching this addon's own established "data may not be ready yet on
+				-- zone-in" pattern (BuffReminders' own delayed post-zone refresh).
 				bloodlustZoneGuard = GetTime() + 1.5
+				C_Timer.After(1.5, function()
+					local dOk, dErr = pcall(function() bloodlustWasActive = IsSatedActive() end)
+					if not dOk then ReportBloodlustError(dErr) end
+				end)
 				return
 			end
 
