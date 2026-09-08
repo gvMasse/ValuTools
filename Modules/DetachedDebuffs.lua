@@ -336,7 +336,7 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		args.detachedDebuffs = {
-			order = 1,
+			order = 130,
 			type = "group",
 			name = VT:TabIcon("Player Debuffs", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Skins.tga"),
 			args = {

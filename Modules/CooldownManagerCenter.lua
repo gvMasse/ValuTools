@@ -1910,7 +1910,7 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		args.cooldownCenter = {
-			order = 8,
+			order = 70,
 			type = "group",
 			childGroups = "tab",
 			name = VT:TabIcon("Cooldown Manager", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\CooldownManager.png"),

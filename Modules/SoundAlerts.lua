@@ -730,7 +730,7 @@ VT:RegisterSubModule({
 		end
 
 		args.soundAlerts = {
-			order = 11,
+			order = 150,
 			type = "group",
 			childGroups = "tab",
 			name = VT:TabIcon("Sound Alerts", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Announcement.tga"),

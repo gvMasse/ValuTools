@@ -404,7 +404,7 @@ VT:RegisterSubModule({
 		local function isDisabled() return not E.db.ValuTools.vehicleBar.enable end
 
 		args.vehicleBar = {
-			order = 7,
+			order = 160,
 			type = "group",
 			name = VT:TabIcon("Vehicle Bar", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\General.png"),
 			args = {
