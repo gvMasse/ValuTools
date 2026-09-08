@@ -126,6 +126,16 @@ function VT:OptExecute(name, desc, order, func, extra)
 	return t
 end
 
+function VT:OptInput(name, desc, order, getFn, setFn, extra)
+	local t = { order = order, type = "input", name = name, desc = desc, get = getFn, set = setFn }
+	if extra then
+		for k, v in pairs(extra) do
+			t[k] = v
+		end
+	end
+	return t
+end
+
 ----------------------------------------------------------------
 -- Initialization
 ----------------------------------------------------------------
@@ -186,12 +196,6 @@ SlashCmdList["VTLOOT"] = function()
 	if VT.OpenLootHistory then VT.OpenLootHistory() end
 end
 
-SLASH_VTCHARSUMMARY1 = "/vtcharsummary" -- luacheck: ignore 111
-SLASH_VTCHARSUMMARY2 = "/vtchar" -- luacheck: ignore 111
-SlashCmdList["VTCHARSUMMARY"] = function()
-	if VT.ToggleCharacterSummary then VT.ToggleCharacterSummary() end
-end
-
 -- Toggles BuffReminders' Test Mode: force-shows every enabled reminder icon,
 -- a sample Battle Res charge, and a fake Healer Mana Bar, so the whole layout
 -- can be positioned via /moveui without needing real missing buffs or a real
@@ -201,16 +205,6 @@ SlashCmdList["VTBUFFTEST"] = function()
 	if not VT.ToggleBuffRemindersTestMode then return end
 	local on = VT.ToggleBuffRemindersTestMode()
 	print("|cff52dccdValu|r|cffffd100Tools|r Buff Reminders test mode: " .. (on and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
-end
-
--- Toggles MPlusTimer's Test Mode: shows a static preview run so the frame can
--- be positioned/styled via /moveui without a real Mythic+ key active. Real
--- feature (options-panel toggle mirrors this), not debug.
-SLASH_VTMPLUSTEST1 = "/vtmplustest" -- luacheck: ignore 111
-SlashCmdList["VTMPLUSTEST"] = function()
-	if not VT.ToggleMPlusTimerTestMode then return end
-	local on = VT.ToggleMPlusTimerTestMode()
-	print("|cff52dccdValu|r|cffffd100Tools|r M+ Timer test mode: " .. (on and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
 end
 
 -- REOPENED (2026-08-17): re-added after the "vtCooldown fixed" claim was
@@ -554,6 +548,24 @@ end
 ----------------------------------------------------------------
 -- Options (tabbed layout)
 ----------------------------------------------------------------
+-- The left-hand TREE (childGroups="tree" below) is kept sorted A-Z by each
+-- entry's own display NAME (2026-09-09 request), using order values in
+-- multiples of 10 - _logo/_title stay at 0/1 (fixed header, not part of the
+-- sort), then every top-level entry (both the ones pre-created directly
+-- below and every module's own args.<key> written from its own options()
+-- callback elsewhere in this addon) follows in alphabetical order:
+--   10 Ability Timeline   90  Healer Layout
+--   20 Appearance         110 Macro Binds
+--   30 Buff Reminders     120 Misc
+--   40 Cast Colors        130 Player Debuffs
+--   60 Class Resources    150 Sound Alerts
+--   70 Cooldown Manager   160 Vehicle Bar
+--   80 Developer
+-- Adding a NEW top-level entry: pick the gap it alphabetically belongs in
+-- (e.g. a module starting with "B" gets order 25, between Appearance=20 and
+-- Buff Reminders=30) - do NOT just append at the end with the next round
+-- number, that defeats the whole point of this scheme.
+----------------------------------------------------------------
 function VT:InsertOptions()
 	E.Options.args.ValuTools = {
 		order = 1000,
@@ -593,7 +605,7 @@ function VT:InsertOptions()
 			-- to "Misc" per explicit request, to avoid a much larger, purely
 			-- cosmetic rename touching every file that references this group.
 			tweaks = {
-				order = 3,
+				order = 120,
 				type = "group",
 				childGroups = "tab",
 				name = VT:TabIcon("Misc", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Tweaks.png"),
@@ -606,20 +618,22 @@ function VT:InsertOptions()
 						order = 5,
 						type = "group",
 						childGroups = "tab",
-						name = VT:TabIcon("QoL", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\QoL.png"),
+						-- Deliberately plain text, no icon (explicit request) - unlike
+						-- every other tab/sub-tab group in this file.
+						name = "QoL",
 						args = {},
 					},
 				},
 			},
 			appearance = {
-				order = 4,
+				order = 20,
 				type = "group",
 				childGroups = "tab",
 				name = VT:TabIcon("Appearance", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Appearance.png"),
 				args = {},
 			},
 			developer = {
-				order = 5,
+				order = 80,
 				type = "group",
 				childGroups = "tab",
 				name = VT:TabIcon("Developer", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Developer.png"),

@@ -2157,7 +2157,7 @@ VT:RegisterSubModule({
 		end
 
 		args.buffReminders = {
-			order = 12,
+			order = 30,
 			type = "group",
 			childGroups = "tab",
 			name = VT:TabIcon("Buff Reminders", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Item.tga"),

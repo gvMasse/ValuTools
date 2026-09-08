@@ -1846,7 +1846,7 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		args.classResources = {
-			order = 2,
+			order = 60,
 			type = "group",
 			childGroups = "tab",
 			name = VT:TabIcon("Class Resources", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\UnitFrames.tga"),

@@ -136,6 +136,9 @@ read_globals = {
     -- Cooldowns
     "GetSpellCooldown",
 
+    -- Tooltip helper
+    "GameTooltip_Hide",
+
     -- Frames / fonts
     "GameFontHighlight",
     "NumberFontNormal",
@@ -190,28 +193,11 @@ read_globals = {
 
     -- Mythic+ keystone
     "C_MythicPlus",
-    "C_ChallengeMode",
-
-    -- Mythic+ scenario timer/criteria (MPlusTimer)
-    "C_Scenario",
-    "C_ScenarioInfo",
-    "GetWorldElapsedTime",
 
     -- Item / spell info
     "C_Item",
     "C_Spell",
     "C_LootHistory",
-
-    -- CharacterSummary: cross-character snapshot data
-    "GetMoney",
-    "GetAverageItemLevel",
-    "RequestRaidInfo",
-    "GetNumSavedInstances",
-    "GetSavedInstanceInfo",
-    "GetSavedInstanceEncounterInfo",
-    "time",
-    "C_DateAndTime",
-    "C_WeeklyRewards",
 
     -- Merchant
     "C_MerchantFrame",
@@ -257,7 +243,6 @@ read_globals = {
 
     -- Blizzard secure frame templates
     "SecureHandlerStateTemplate",
-    "SecureHandlerClickTemplate",
 
     -- Bag / inventory
     "GetContainerNumSlots",
@@ -328,11 +313,6 @@ globals = {
     "StaticPopupDialogs",
     "StaticPopup_Show",
     "UIWidgetContainerMixin",
-
-    -- Raw SavedVariables table ElvUI writes cross-character data onto (Gold.lua's own
-    -- pattern) - CharacterSummary mirrors this to store snapshots outside the
-    -- profile-scoped E.db.ValuTools
-    "ElvDB",
 
     -- WoW slash command registration (write pattern required by the game)
     "SlashCmdList",
