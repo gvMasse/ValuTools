@@ -1758,7 +1758,16 @@ local function MakeResourceGroup(def, orderIdx)
 		gArgs[k] = v
 	end
 
-	return { order = 10 + orderIdx, type = "group", name = def.label, inline = true, args = gArgs }
+	-- inline=true removed (2026-09-08): was correct for the old flat single-page
+	-- layout (every resource rendered as its own inline box on one continuous
+	-- page), but the outer group now uses childGroups="tab" (this session's
+	-- options revamp) - AceConfig does NOT give inline=true children their own
+	-- tab, it renders them all stacked directly on whatever page is current
+	-- instead. Confirmed live: this produced exactly "no tabs, list overflows
+	-- past the options frame" - every resource's full option set dumped
+	-- one after another with no tab selector at all. Removing inline lets each
+	-- resource become a real, separate tab, matching the parent's own intent.
+	return { order = 10 + orderIdx, type = "group", name = def.label, args = gArgs }
 end
 
 ----------------------------------------------------------------
@@ -1839,49 +1848,62 @@ VT:RegisterSubModule({
 		args.classResources = {
 			order = 2,
 			type = "group",
-			name = "Class Resources",
+			childGroups = "tab",
+			name = VT:TabIcon("Class Resources", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\UnitFrames.tga"),
 			args = {
-				header = { order = 0, type = "header", name = "Class Resources" },
-				desc = {
-					order = 1,
-					type = "description",
-					name = "Standalone class resource display. Each resource type is configured independently.\n"
-						.. "Only the active resource for your current spec is shown at runtime. Position with /moveui.\n"
-						.. "Note: segment spacing=0 gives 2px visual gap (both 1px borders touching).\n",
-				},
-				enable = {
-					order = 2,
-					type = "toggle",
-					name = "Enable",
-					get = function()
-						local gdb = GetGlobalDB()
-						return gdb and gdb.enable
-					end,
-					set = function(_, v)
-						local gdb = GetGlobalDB()
-						if gdb then gdb.enable = v end
-						Update()
-					end,
-				},
-				formRestrict = {
-					order = 3,
-					type = "toggle",
-					name = "Only Show in Relevant Form",
-					desc = "For Druids: only show combo points while in cat form.",
-					hidden = function() return E.myclass ~= "DRUID" end,
-					disabled = function()
-						local gdb = GetGlobalDB()
-						return not (gdb and gdb.enable)
-					end,
-					get = function()
-						local gdb = GetGlobalDB()
-						return gdb and gdb.formRestrict
-					end,
-					set = function(_, v)
-						local gdb = GetGlobalDB()
-						if gdb then gdb.formRestrict = v end
-						Update()
-					end,
+				-- Restructured into tabs (2026-09-08, options revamp): a General
+				-- tab for the shared enable/form-restriction settings, then one
+				-- tab per resource type - each was already its own MakeResourceGroup
+				-- sub-group, so childGroups="tab" on this outer group is enough to
+				-- turn them into real tabs on its own.
+				general = {
+					order = 0,
+					type = "group",
+					name = "General",
+					args = {
+						header = { order = 0, type = "header", name = "Class Resources" },
+						desc = {
+							order = 1,
+							type = "description",
+							name = "Standalone class resource display. Each resource type is configured independently.\n"
+								.. "Only the active resource for your current spec is shown at runtime. Position with /moveui.\n"
+								.. "Note: segment spacing=0 gives 2px visual gap (both 1px borders touching).\n",
+						},
+						enable = {
+							order = 2,
+							type = "toggle",
+							name = "Enable",
+							get = function()
+								local gdb = GetGlobalDB()
+								return gdb and gdb.enable
+							end,
+							set = function(_, v)
+								local gdb = GetGlobalDB()
+								if gdb then gdb.enable = v end
+								Update()
+							end,
+						},
+						formRestrict = {
+							order = 3,
+							type = "toggle",
+							name = "Only Show in Relevant Form",
+							desc = "For Druids: only show combo points while in cat form.",
+							hidden = function() return E.myclass ~= "DRUID" end,
+							disabled = function()
+								local gdb = GetGlobalDB()
+								return not (gdb and gdb.enable)
+							end,
+							get = function()
+								local gdb = GetGlobalDB()
+								return gdb and gdb.formRestrict
+							end,
+							set = function(_, v)
+								local gdb = GetGlobalDB()
+								if gdb then gdb.formRestrict = v end
+								Update()
+							end,
+						},
+					},
 				},
 			},
 		}
@@ -1895,11 +1917,13 @@ VT:RegisterSubModule({
 			local d = msdb()
 			return d and d.enable
 		end
+		-- inline=true removed for the same reason as MakeResourceGroup above -
+		-- this is a sibling under the now-tabbed args.classResources, not a
+		-- section nested inside one page.
 		args.classResources.args.monkStaggerGroup = {
 			order = 200,
 			type = "group",
 			name = "Monk Stagger Info",
-			inline = true,
 			hidden = function() return E.myclass ~= "MONK" end,
 			args = {
 				msDesc = {

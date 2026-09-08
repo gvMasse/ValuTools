@@ -11,7 +11,6 @@ P.ValuTools.addonTweaks = {
 	trueStatValuesFix = true,
 	windToolsFix = true,
 	playerDebuffGroupingFix = true,
-	auraRestrictionFix = false, -- SUSPENDED 2026-09-03: see this file's own bug note near ForceUpdateButtons.
 	auraLineSpacingFix = true,
 	detailsDebugPrintFix = true,
 	gameTooltipWidgetSetFix = true,
@@ -85,6 +84,71 @@ end
 -- this OnHide path) can fire before VT:Initialize() ever runs, e.g. hovering
 -- something during the loading-screen-to-world transition.
 _G.GameTooltip_ClearWidgetSet = SafeGameTooltipClearWidgetSet -- luacheck: ignore 122
+
+----------------------------------------------------------------
+-- GameTooltip_AddWidgetSet: same bug family, opposite end of the lifecycle.
+--
+-- CONFIRMED live via BugSack (2026-09-07): a widget's own Setup() (e.g.
+-- Blizzard_UIWidgetTemplateTextWithState.lua:35, arithmetic on a secret
+-- textHeight) can throw uncaught while REGISTERING a widget set, reached via
+-- GameTooltip_AddWidgetSet -> RegisterForWidgetSet -> ProcessAllWidgets ->
+-- ProcessWidget -> Setup (confirmed via Blizzard's own live source, fetched via
+-- `gh api`, not guessed - GameTooltip_AddWidgetSet is a plain global at
+-- GameTooltip.lua:588, the exact same "addon-extensible bare function, not a
+-- secure method" category as GameTooltip_ClearWidgetSet above). On this session's
+-- error the trigger was hovering an AreaPOI map pin (Blizzard_FrameXMLUtil/
+-- AreaPoiUtil.lua -> AreaPOIDataProvider.lua), tainted by 'ElvUI_ValuTools' -
+-- per the established "taint attributes to whoever's code was on the stack when
+-- a LATER call inherited it, not necessarily who created the secret value"
+-- pattern already documented above, this does not mean our own code triggered
+-- it, just that some earlier secret-value touch by us left this execution
+-- context tainted.
+--
+-- FIX: pcall-wrap it the same way, preserving the original's return value (a
+-- plain number some callers use for tooltip height math) on success, and
+-- falling back to nil (the same no-op return GameTooltip_AddWidgetSet's own
+-- `if not widgetSetID then return end` early-out already uses) on failure.
+local origGameTooltipAddWidgetSet = _G.GameTooltip_AddWidgetSet
+local lastGTAddWidgetSetErrorPrint = 0
+local function SafeGameTooltipAddWidgetSet(...)
+	if not IsEnabled("gameTooltipWidgetSetFix") then return origGameTooltipAddWidgetSet(...) end
+	local ok, ret = pcall(origGameTooltipAddWidgetSet, ...)
+	if ok then return ret end
+	local now = GetTime() -- luacheck: ignore 113
+	if now - lastGTAddWidgetSetErrorPrint > 10 then
+		lastGTAddWidgetSetErrorPrint = now
+		VT:DebugPrint("|cffff0000VT AddonTweaks:|r GameTooltip_AddWidgetSet threw (suppressed): " .. tostring(ret))
+	end
+	return nil
+end
+_G.GameTooltip_AddWidgetSet = SafeGameTooltipAddWidgetSet -- luacheck: ignore 122
+
+----------------------------------------------------------------
+-- UIWidgetContainerMixin:UpdateWidgetLayout — REMOVED (2026-09-07), same day it
+-- shipped.
+--
+-- The bug it targeted was real (an uncaught throw inside UpdateWidgetLayout
+-- leaves self.dirtyLayout permanently true, retrying every frame forever -
+-- confirmed against Blizzard's own live source), and the wrap itself was a
+-- plain Lua function replacement on a non-secure mixin, not a protected
+-- method. But UIWidgetContainerMixin is not GameTooltip-specific - nameplates
+-- build their own WidgetContainer from the exact same mixin (visible directly
+-- in nameplate frame dumps as `WidgetContainer=Frame`), so this wrap's real
+-- blast radius included nameplates, which was not weighed properly before
+-- shipping it alongside the (correctly scoped) GameTooltip_ClearWidgetSet/
+-- GameTooltip_AddWidgetSet fixes below. The user was already fighting a
+-- separate, confirmed nameplate taint bug (BlizzardTweaks' target/focus
+-- nameplate texture touching a Blizzard-forbidden nameplate - see that
+-- module's own fix) at the same time, and correctly pushed back that nothing
+-- nameplate-adjacent should have shipped without being sure. Removed rather
+-- than left in "unproven but plausible" - the GameTooltip-scoped wraps below
+-- are narrow enough (bare global functions, GameTooltip only, no shared-mixin
+-- reach) to keep with actual confidence.
+--
+-- Do not re-add a shared-mixin-wide fix for this class of bug without a way to
+-- verify it's safe for EVERY UIWidgetContainerMixin consumer (nameplates, the
+-- world map, the top-center encounter text, the objective tracker), not just
+-- the one that happened to be reported first.
 
 ----------------------------------------------------------------
 -- Details!: suppress a stray, permanently-unconditional debug print.
@@ -541,8 +605,9 @@ local function ApplyWindToolsFix()
 	-- The exact taint-propagation mechanism wasn't pinned down further (no live
 	-- client access to trace it), but per this file's own established rule for
 	-- unproven fixes correlating with new errors ("turn it off FIRST before
-	-- investigating further, don't assume it's automatically safe" - see the
-	-- auraRestrictionFix comment elsewhere in this file) - a minor font-
+	-- investigating further, don't assume it's automatically safe" - the same
+	-- standing rule that got the now-removed Aura Restriction Fix disabled,
+	-- and eventually deleted, for an identical class of correlation) - a minor font-
 	-- consistency cosmetic fix is not worth risking breaking Blizzard's own
 	-- tooltip/gossip system over. Removed rather than narrowed, since any
 	-- narrowing attempt would be an equally unverified guess.
@@ -910,127 +975,24 @@ local function RevertSingleDebuffGroupFix()
 end
 
 ----------------------------------------------------------------
--- Aura Restriction Fix: ElvUI's own E:IsRestrictedAuras() (Game/Shared/General/
--- API.lua as of v15.24 - was E:Auras_IsInRestriction() in Containers.lua before
--- v15.24's reorg, same 4 checks) makes Auras_UpdateButtons/Auras_UpdateIndicators
--- (Containers.lua) a FULL no-op while Combat/Encounter/ChallengeMode/PvPMatch
--- restriction is active - which per Blizzard's own Patch 12.0 API docs spans the
--- ENTIRE duration of a Mythic+ run or raid encounter, not brief moments. Reported
--- symptom: party/raid debuff icons (and a player.auras "externals/big CDs" tab)
--- show nothing for the whole run - correctly configured filterLists confirmed via
--- live screenshots (all groups green/enabled), so this isn't a filter config gap.
+-- REMOVED (2026-09-08): Aura Restriction Fix, entirely, per explicit user
+-- request ("if the option on the screen is a problem remove it").
 --
--- Initially left unfixed (documented as source-confirmed-but-not-live-tested,
--- with a `/vtaurarestrict` probe added for diagnosis) on the theory that forcing
--- ElvUI's own gated call through ourselves risks reproducing whatever crash/taint
--- it exists to avoid. User pushed back with concrete counter-evidence this isn't
--- a hard Blizzard wall: EllesmereUI (a different unit-frame addon) successfully
--- shows debuffs live during actual raid encounter restriction. This addon's own
--- CooldownManagerCenter investigation ("vtCooldown text missing IN COMBAT") had
--- already reverse-engineered EllesmereUI's technique for this exact class of
--- problem: guard every aura-instance/duration read with issecretvalue() before
--- touching it, AND pcall the call itself - i.e. restricted aura data is reachable
--- with careful guarding. ElvUI's blanket skip is the safe-but-lazy route, not the
--- only possible one.
---
--- FIX (best-effort - genuinely cannot be verified outside a live client, see
--- below for a zero-risk way to test it): hooksecurefunc onto
--- Auras_UpdateButtons/Auras_UpdateIndicators and, whenever E:IsRestrictedAuras()
--- says ElvUI's own call just skipped, retry it ourselves - PER BUTTON, each in
--- its own pcall (one bad button can't stop the rest), with a rate-limited (10s)
--- error print so a real failure surfaces instead of vanishing silently the way
--- the CastColors ticker bug once did. This reuses ElvUI's OWN, already-built
--- Auras_UpdateButton/Auras_UpdateIndicator - no styling logic is reimplemented,
--- we just call the same function ElvUI itself would have called, from outside
--- the gate. Applies everywhere this system is used (unitframes, nameplates, top
--- auras) since Auras_UpdateButtons/Indicators are container-agnostic.
---
--- Toggle exists so this can be turned off in one click if it misbehaves live -
--- do NOT treat "reuses ElvUI's own code" as proof it's risk-free. pcall prevents
--- a CRASH from propagating, it does not undo any taint already applied by the
--- operation that threw (see this file's own top-level Secret Value Taint
--- section) - if this starts causing NEW errors naming ElvUI_ValuTools elsewhere
--- (especially anything resembling the DetachedDebuffs/CastColors taint-cascade
--- history), turn this off first before investigating further.
---
--- Zero-risk way to test without entering a dungeon: Blizzard ships CVars purely
--- for simulating these exact restriction states (confirmed via Warcraft Wiki's
--- Patch 12.0 API notes, and cross-checked against ElvUI's own source, which
--- reads this exact cvar): /console addonChallengeModeRestrictionsForced 1 forces
--- E:IsRestrictedChallengeMode() true from anywhere - capital city, nowhere near a
--- key. /console addonChallengeModeRestrictionsForced 0 turns it back off (none of
--- these cvars persist across a reload/relog if you forget).
+-- This forced ElvUI's own Auras_UpdateButtons/Auras_UpdateIndicators through
+-- from outside ElvUI's own E:IsRestrictedAuras() safety gate, to restore
+-- party/raid debuff visibility during Mythic+/raid encounters (ElvUI skips
+-- those updates entirely for the whole encounter). It shipped OFF by default
+-- from 2026-09-03 onward after a live BugSack correlation (a UIWidget StatusBar
+-- throwing while tainted BY ElvUI_ValuTools specifically, the one piece of code
+-- deliberately reading restricted aura data from outside ElvUI's own gate) -
+-- never proven to be the actual mechanism, but never cleared either, and it sat
+-- disabled and unresolved for days. Rather than keep carrying a known-suspect,
+-- off-by-default feature indefinitely, it's been deleted outright. If party/
+-- raid debuff visibility during M+/raid encounters is wanted again later, it
+-- needs a fresh investigation with live data (the CVar
+-- `/console addonChallengeModeRestrictionsForced 1` still exists for
+-- risk-free testing outside a real key), not a resurrection of this exact code.
 ----------------------------------------------------------------
-local lastAuraFixError = 0
-local function PrintAuraFixError(err)
-	if GetTime() - lastAuraFixError < 10 then return end
-	lastAuraFixError = GetTime()
-	VT:DebugPrint("|cffff0000VT AuraRestrictionFix:|r " .. tostring(err))
-end
-
--- hooksecurefunc(E, "MethodName", cb) on a colon-method passes `self` (E) as the
--- callback's first argument (E:Auras_UpdateButtons(container) desugars to
--- E.Auras_UpdateButtons(E, container)) - matching DetachedDebuffs.lua's existing
--- hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button) ... end)
--- on this same object. Discard it with `_`, same as that established pattern.
---
--- SUSPENDED 2026-09-03 (default flipped to false): this fix's own standing
--- comment already warned "if this starts causing NEW errors naming
--- ElvUI_ValuTools elsewhere... turn auraRestrictionFix off FIRST before
--- investigating further, don't assume it's automatically safe" - that
--- happened. Live BugSack: 5x
---   Blizzard_UIWidgets/Blizzard_UIWidgetTemplateBase.lua:1030: attempt to
---   perform arithmetic on local 'barWidth' (a secret number value, while
---   execution tainted by 'ElvUI_ValuTools')
---   ... InitPartitions ... Setup (Blizzard_UIWidgetTemplateStatusBar.lua) ...
---   ProcessWidget (Blizzard_UIWidgetManager.lua)
--- A StatusBar-type UIWidget (partition tick-mark rendering, not the aura
--- container itself) throwing while tainted BY US - not just an addon
--- incidentally on the stack, the same way GameTooltip taint gets attributed
--- to whoever's Hide() happened to trigger it (see AddonTweaks' own
--- GameTooltip_ClearWidgetSet fix) - means OUR code genuinely left the
--- execution tick tainted earlier, and this widget update inherited it later
--- in the same tick. Zero other ValuTools code touches UIWidget/ProcessWidget/
--- InitPartitions at all (grepped - the only other UIWidget-adjacent code,
--- AddonTweaks' TopCenterWidget Fix 5/7, was removed/reverted weeks ago) - this
--- function is the one piece of currently-shipped ValuTools code that
--- deliberately reads restricted/secret aura data mid-encounter from OUTSIDE
--- ElvUI's own E:IsRestrictedAuras() safety gate, exactly the scenario its own
--- prior warning anticipated.
---
--- Not proven this specific fix is the mechanism (pcall prevents a crash from
--- propagating, it does NOT undo taint already applied by the operation that
--- threw - see this file's top-level Secret Value Taint notes) - but it's the
--- single strongest, most literal match for a pre-written warning in this
--- exact codebase, so disabling by default rather than guessing further is the
--- correct next step per that same standing rule. Toggle stays available in
--- options (Aura Restriction Fix) for anyone who wants party/raid debuff
--- visibility back during Mythic+/encounters and is fine accepting this risk -
--- re-enabling does NOT retroactively fix anything, it just goes back to
--- taking the same risk this suspension is a precaution against.
-local function ForceUpdateButtons(_, container)
-	if not IsEnabled("auraRestrictionFix") then return end
-	if not (E.IsRestrictedAuras and E:IsRestrictedAuras()) then return end
-	for button in next, container.buttons do
-		local ok, err = pcall(E.Auras_UpdateButton, E, container, button)
-		if not ok then PrintAuraFixError(err) end
-	end
-end
-
-local function ForceUpdateIndicators(_, container)
-	if not IsEnabled("auraRestrictionFix") then return end
-	if not (E.IsRestrictedAuras and E:IsRestrictedAuras()) then return end
-	for button in next, container.indicators do
-		local ok, err = pcall(E.Auras_UpdateIndicator, E, container, button)
-		if not ok then PrintAuraFixError(err) end
-	end
-end
-
-local function SetupAuraRestrictionFix()
-	if not (E.Auras_UpdateButtons and E.Auras_UpdateIndicators) then return end
-	hooksecurefunc(E, "Auras_UpdateButtons", ForceUpdateButtons)
-	hooksecurefunc(E, "Auras_UpdateIndicators", ForceUpdateIndicators)
-end
 
 ----------------------------------------------------------------
 -- Aura row (line) spacing: ElvUI's own inconsistency, not a version-specific
@@ -1092,7 +1054,6 @@ VT:RegisterSubModule({
 		SetupTrueStatValuesFix()
 		SetupWindToolsFix()
 		ApplySingleDebuffGroupFix()
-		SetupAuraRestrictionFix()
 		SetupAuraLineSpacingFix()
 		RebuildPlayerAuraLayouts()
 
@@ -1123,10 +1084,11 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		args.addonTweaks = {
-			order = 15,
+		if not (args.tweaks and args.tweaks.args) then return end
+		args.tweaks.args.addonTweaks = {
+			order = 1,
 			type = "group",
-			name = "Addon Tweaks",
+			name = "Addons",
 			args = {
 				header = { order = 0, type = "header", name = "Addon Tweaks" },
 				desc = {
@@ -1251,31 +1213,6 @@ VT:RegisterSubModule({
 					end,
 				},
 
-				-- ── Aura Restriction Fix ─────────────────────────────────
-				auraRestrictionHeader = { order = 60, type = "header", name = "Aura Restriction Fix" },
-				auraRestrictionDesc = {
-					order = 61,
-					type = "description",
-					name = "ElvUI skips ALL aura icon/cooldown updates for the entire duration of a Mythic+ "
-						.. "run or raid encounter (Combat/Encounter/ChallengeMode/PvPMatch restriction). This "
-						.. "retries those updates ourselves, per-icon, pcall-protected, whenever ElvUI's own "
-						.. "gate skipped one. Best-effort — reuses ElvUI's own update function, doesn't "
-						.. "reimplement it, but hasn't been proven fully safe under every condition. Test "
-						.. "risk-free from anywhere with |cffffd100/console addonChallengeModeRestrictionsForced 1|r "
-						.. "(and |cffffd100...0|r to turn it back off) instead of spending a real key.\n\n"
-						.. "|cffff0000Off by default as of 2026-09-03|r — this is the prime suspect for a live "
-						.. "encounter-widget taint error (ValuTools attributed) and is disabled pending further "
-						.. "evidence. Turning it on restores party/raid debuff visibility during restricted "
-						.. "content, at that same risk.\n",
-				},
-				auraRestrictionFix = {
-					order = 62,
-					type = "toggle",
-					name = "Fix Aura Updates During Restriction",
-					get = function() return E.db.ValuTools.addonTweaks.auraRestrictionFix end,
-					set = function(_, v) E.db.ValuTools.addonTweaks.auraRestrictionFix = v end,
-				},
-
 				-- ── Aura Line Spacing Fix ────────────────────────────────
 				auraLineSpacingHeader = { order = 70, type = "header", name = "Aura Row Spacing" },
 				auraLineSpacingDesc = {
@@ -1315,22 +1252,23 @@ VT:RegisterSubModule({
 					set = function(_, v) E.db.ValuTools.addonTweaks.detailsDebugPrintFix = v end,
 				},
 
-				-- ── GameTooltip Widget-Set Guard ─────────────────────────
-				gameTooltipWidgetSetHeader = { order = 90, type = "header", name = "GameTooltip Widget-Set Guard" },
+				-- ── GameTooltip / UIWidget Layout Guard ──────────────────
+				gameTooltipWidgetSetHeader = { order = 90, type = "header", name = "GameTooltip / UIWidget Layout Guard" },
 				gameTooltipWidgetSetDesc = {
 					order = 91,
 					type = "description",
 					name = "A Blizzard-side bug (LayoutFrame.lua, WoW 12.x) can throw when a tooltip's widget "
-						.. "data is secret at the moment it hides, aborting the rest of GameTooltip's own "
-						.. "cleanup - repeated enough, this can leave tooltips failing to show later with no "
-						.. "further error. Any addon that shows a tooltip with widget data can trigger it "
-						.. "(confirmed via Immersion's own item-comparison tooltips); this catches it "
-						.. "regardless of source.\n",
+						.. "data (map pin timers, story-variant text, etc.) is secret at the moment it shows or "
+						.. "hides. Left unguarded, hiding can abort the rest of GameTooltip's own cleanup with no "
+						.. "further error, and showing/laying out can get stuck retrying every single rendered "
+						.. "frame forever. Any addon that shows a tooltip or UIWidget with secret data can "
+						.. "trigger it (confirmed via Immersion's and WindTools' own tooltips, plus map pin "
+						.. "hovers); this catches all three failure points regardless of source.\n",
 				},
 				gameTooltipWidgetSetFix = {
 					order = 92,
 					type = "toggle",
-					name = "Guard GameTooltip Widget-Set Clearing",
+					name = "Guard GameTooltip/UIWidget Layout",
 					get = function() return E.db.ValuTools.addonTweaks.gameTooltipWidgetSetFix end,
 					set = function(_, v) E.db.ValuTools.addonTweaks.gameTooltipWidgetSetFix = v end,
 				},

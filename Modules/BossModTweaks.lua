@@ -248,10 +248,11 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		args.bossModTweaks = {
-			order = 14,
+		if not (args.tweaks and args.tweaks.args) then return end
+		args.tweaks.args.bossModTweaks = {
+			order = 3,
 			type = "group",
-			name = "Boss Mod Tweaks",
+			name = "Boss Mods",
 			args = {
 				header = { order = 0, type = "header", name = "Boss Mod Tweaks" },
 				desc = {

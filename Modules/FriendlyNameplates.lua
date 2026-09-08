@@ -163,6 +163,19 @@ VT:RegisterSubModule({
 		-- Named bodies avoid the closure-per-call allocation that pcall(function()…end) creates.
 		-- UpdateNameClassColor fires on every health bar update for every visible nameplate;
 		-- creating a closure there at 60+ fps causes GC pressure and FPS spikes.
+		--
+		-- REVERTED (2026-09-07): a UnitIsFriend("player", self.unit) guard was added
+		-- here for a few hours to chase a taint-cascade bug (CompactUnitFrame
+		-- forbidden-object/secret-key errors), then reverted the same day - the
+		-- user reported friendly nameplates lost their name-only display and
+		-- nameplates generally misbehaved after it shipped, and correctly pushed
+		-- back that nameplates should not have been touched at all on the strength
+		-- of a static-only diagnosis. Reverting to this exact pre-guard body
+		-- restores the known-working behavior; the underlying CompactUnitFrame
+		-- error investigation needs to restart from scratch, with live data (which
+		-- specific unit/frame is actually forbidden, whether the guard's own
+		-- UnitIsFriend read was excluding units this feature is meant to cover)
+		-- before touching this again - not another guess.
 		local function OnUnitSetBody(self)
 			if self:IsPlayer() then return end
 			TableUtil.TrySet(self, "showOnlyName")
@@ -210,8 +223,13 @@ VT:RegisterSubModule({
 			dungeon_raids = "Dungeons & Raids",
 		}
 
-		args.friendlyNameplates = {
-			order = 12,
+		-- Moved under Misc > QoL (2026-09-08, options revamp) alongside
+		-- ReleaseGuard and BonusRollConfirm.
+		local qol = args.tweaks and args.tweaks.args and args.tweaks.args.qol
+		if not (qol and qol.args) then return end
+
+		qol.args.friendlyNameplates = {
+			order = 3,
 			type = "group",
 			name = "Friendly Nameplates",
 			args = {

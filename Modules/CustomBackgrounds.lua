@@ -449,8 +449,9 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		args.customBG = {
-			order = 4,
+		if not (args.appearance and args.appearance.args) then return end
+		args.appearance.args.customBG = {
+			order = 2,
 			type = "group",
 			name = "Custom Backgrounds",
 			args = {
@@ -572,7 +573,7 @@ VT:RegisterSubModule({
 				},
 			},
 		}
-		optionsRef = args.customBG.args
+		optionsRef = args.appearance.args.customBG.args
 		BuildPanelArgs()
 	end,
 })

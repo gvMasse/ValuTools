@@ -536,7 +536,8 @@ VT:RegisterSubModule({
 	update = UpdateAll,
 
 	options = function(args)
-		args.detachedPortraits = {
+		if not (args.appearance and args.appearance.args) then return end
+		args.appearance.args.detachedPortraits = {
 			order = 3,
 			type = "group",
 			name = "Detached Portraits",
@@ -799,7 +800,7 @@ VT:RegisterSubModule({
 				}
 			end
 
-			args.detachedPortraits.args[u] = grp
+			args.appearance.args.detachedPortraits.args[u] = grp
 			order = order + 1
 		end
 	end,

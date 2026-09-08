@@ -406,7 +406,7 @@ VT:RegisterSubModule({
 		args.vehicleBar = {
 			order = 7,
 			type = "group",
-			name = "Vehicle Bar",
+			name = VT:TabIcon("Vehicle Bar", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\General.png"),
 			args = {
 				header = { order = 0, type = "header", name = "Vehicle / Skyriding Bar" },
 				desc = {

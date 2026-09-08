@@ -70,6 +70,36 @@ local function HookHistoryFrame()
 	end)
 end
 
+-- Supplementary hardening (2026-09-06), added alongside the OnShow-block above, not
+-- replacing it. Confirmed via Blizzard's real source
+-- (Blizzard_FrameXML/Mainline/LootHistory.lua, fetched via `gh api`, not guessed):
+--   local LootHistoryFrameAlwaysListenEvents = {
+--       "LOOT_HISTORY_GO_TO_ENCOUNTER", "LOOT_HISTORY_CLEAR_HISTORY",
+--   };
+--   -- registered once in OnLoad, independent of Show/Hide
+--   function LootHistoryFrameMixin:OnEvent(event, ...)
+--       if event == "LOOT_HISTORY_GO_TO_ENCOUNTER" then
+--           local encounterID = ...;
+--           self:Show();
+--           self:OpenToEncounter(encounterID);
+-- This is THE dedicated "auto-show and jump to this encounter" trigger - structurally
+-- separate from both manual paths already handled above (ToggleLootHistoryFrame, only
+-- ever called by a real [View Loot Rolls] click; SetLootHistoryFrameToEncounter, only
+-- ever called by a lootHistory:<id> link) - unregistering it can't affect either.
+-- Idea surfaced by comparing against LuckyoneUI (a separate addon the user downloaded
+-- to cross-reference), which uses the identical technique on this same event -
+-- verified independently against Blizzard's own source before adopting, not copied
+-- blind. LOOT_HISTORY_CLEAR_HISTORY is left untouched (unrelated to auto-open).
+local function SetGoToEncounterEventRegistered(registered)
+	local frame = _G[HISTORY_FRAME]
+	if not frame then return end
+	if registered then
+		frame:RegisterEvent("LOOT_HISTORY_GO_TO_ENCOUNTER")
+	else
+		frame:UnregisterEvent("LOOT_HISTORY_GO_TO_ENCOUNTER")
+	end
+end
+
 ----------------------------------------------------------------
 -- Public: open the loot roll window, bypassing the auto-open block.
 -- Works whether or not the block is enabled. Called by /vtloot and the
@@ -157,6 +187,7 @@ VT:RegisterSubModule({
 		HookHistoryFrame()
 		EnsureToggleWrapped()
 		EnsureSetEncounterWrapped()
+		SetGoToEncounterEventRegistered(not (GetDB() and GetDB().enable))
 
 		-- GroupLootHistoryFrame is base FrameXML (always loaded), but retry once
 		-- on PLAYER_ENTERING_WORLD anyway as cheap insurance against any load-
@@ -168,6 +199,7 @@ VT:RegisterSubModule({
 			pcall(HookHistoryFrame)
 			pcall(EnsureToggleWrapped)
 			pcall(EnsureSetEncounterWrapped)
+			pcall(SetGoToEncounterEventRegistered, not (GetDB() and GetDB().enable))
 		end)
 
 		-- Record chat hyperlink clicks so the OnShow hook above can recognise a
@@ -185,10 +217,11 @@ VT:RegisterSubModule({
 		end
 	end,
 
-	-- Options live under the Blizzard UI Tweaks tab (blizzardTweaks loads first in
-	-- the TOC, so its group already exists when this runs).
+	-- Options live under Tweaks > Blizzard (blizzardTweaks loads first in the TOC,
+	-- so its group already exists when this runs - moved one level deeper in the
+	-- 2026-09-07 options revamp, args.blizzardTweaks -> args.tweaks.args.blizzardTweaks).
 	options = function(args)
-		local bt = args.blizzardTweaks
+		local bt = args.tweaks and args.tweaks.args and args.tweaks.args.blizzardTweaks
 		if not (bt and bt.args) then return end
 
 		bt.args.lootHeader = { order = 40, type = "header", name = "Loot Roll Window" }
@@ -206,7 +239,10 @@ VT:RegisterSubModule({
 			name = "Block Auto-Open",
 			desc = "Prevent the loot roll window from opening on its own. Manual opening still works.",
 			get = function() return E.db.ValuTools.lootRollHistory.enable end,
-			set = function(_, v) E.db.ValuTools.lootRollHistory.enable = v end,
+			set = function(_, v)
+				E.db.ValuTools.lootRollHistory.enable = v
+				SetGoToEncounterEventRegistered(not v)
+			end,
 		}
 	end,
 })
