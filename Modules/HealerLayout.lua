@@ -308,7 +308,7 @@ VT:RegisterSubModule({
 		args.healerLayout = {
 			order = 5,
 			type = "group",
-			name = "Healer Layout",
+			name = VT:TabIcon("Healer Layout", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Layouts.png"),
 			args = {
 				header = { order = 0, type = "header", name = "Healer Layout" },
 				desc = {

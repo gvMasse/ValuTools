@@ -181,7 +181,7 @@ VT:RegisterSubModule({
 		args.macroBinds = {
 			order = 20,
 			type = "group",
-			name = "Macro Binds",
+			name = VT:TabIcon("Macro Binds", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Misc.tga"),
 			args = {
 				header = { order = 0, type = "header", name = "Macro Binds" },
 				desc = {

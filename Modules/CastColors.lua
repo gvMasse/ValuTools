@@ -1023,7 +1023,7 @@ VT:RegisterSubModule({
 		args.castColors = {
 			order = 13,
 			type = "group",
-			name = "Cast Colors",
+			name = VT:TabIcon("Cast Colors", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Advanced.tga"),
 			args = {
 				header = { order = 0, type = "header", name = "Cast Colors" },
 				desc = {

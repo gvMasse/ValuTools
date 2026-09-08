@@ -1143,8 +1143,31 @@ local function CountMissingBuff(def, playerOnly)
 			end
 			if not specExcluded then
 				-- Exclude dead units. For live non-player units, check connected status
-				-- (UnitIsConnected is nil-safe: if the API doesn't exist, skip the check).
-				local isCheckable = not UnitIsDeadOrGhost(data.unit) and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
+				-- (UnitIsConnected is nil-safe: if the API doesn't exist, skip the check)
+				-- AND range (UnitIsVisible - the established safe proxy for spell range
+				-- in this codebase, see the top-level Secret Value Taint "Key patterns"
+				-- section: UnitInRange returns a secret bool, UnitIsVisible doesn't).
+				--
+				-- BUG (fixed 2026-09-06), regression from the 2026-08-31 Earth Shield
+				-- fix: removing UnitIsVisible from BuildValidUnitCache's own membership
+				-- gate (correct - that gate feeds checkAny buffs like Earth Shield,
+				-- which must NOT be range-gated per that fix's own reasoning) also
+				-- removed the ONLY range check anywhere in this file - it turns out
+				-- CountMissingBuff (THIS raid-buff "someone needs a rebuff" scan) had
+				-- been implicitly range-filtered by the very same cache the whole time.
+				-- Reported: "I should not be asked to apply buffs with no one in range" -
+				-- confirmed, since currentValidUnits now includes far-away group members
+				-- unconditionally, CountMissingBuff started counting them as legitimately
+				-- "missing" a buff there's no way to actually cast on them right now.
+				--
+				-- FIX: add the range check back, but scoped to exactly this function -
+				-- not the shared cache - so it can never again silently affect checkAny
+				-- defs that must stay range-agnostic (Earth Shield, Soulstone, etc.).
+				-- This is the OTHER, legitimate UnitIsVisible use case the top-level
+				-- pattern note already distinguishes from group-roster membership.
+				local isCheckable = not UnitIsDeadOrGhost(data.unit)
+					and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
+					and (data.unit == "player" or UnitIsVisible(data.unit))
 				if isCheckable and not HasBuff(data.unit, def) then missing = missing + 1 end
 			end
 		end
@@ -2136,565 +2159,631 @@ VT:RegisterSubModule({
 		args.buffReminders = {
 			order = 12,
 			type = "group",
-			name = "Buff Reminders",
+			childGroups = "tab",
+			name = VT:TabIcon("Buff Reminders", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Item.tga"),
 			args = {
-				header = { order = 0, type = "header", name = "Buff Reminders" },
-				desc = {
+				-- Restructured into tabs (2026-09-08, options revamp): General
+				-- (shared display/stack settings), Battle Resurrection,
+				-- Bloodlust, one tab per buff category (Raid/Group/Personal/Pet/
+				-- Consumable), and Healer Mana Bar - every entry's content is
+				-- unchanged, just regrouped from one flat page into tabs.
+				general = {
 					order = 1,
-					type = "description",
-					name = "Show reminder icons for missing buffs and consumables.\n" .. "Position the anchor with /moveui → ValuTools: Buff Reminders.\n",
-				},
-				enable = {
-					order = 2,
-					type = "toggle",
-					name = "Enable",
-					get = function()
-						local d = GetDB()
-						return d and d.enable
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if d then d.enable = v end
-						RefreshAll()
-					end,
-				},
-				testMode = {
-					order = 2.5,
-					type = "toggle",
-					name = "Test Mode",
-					desc = "Force-shows every enabled reminder icon (with its real icon), a sample "
-						.. "Battle Res charge, and a fake Healer Mana Bar — regardless of whether "
-						.. "anything is actually missing or you're in a real dungeon with a healer. "
-						.. "Use this to position everything with /moveui, then turn it back off. "
-						.. "Same toggle as /vtbufftest.",
-					disabled = isOff,
-					get = function()
-						local d = GetDB()
-						return d and d.testMode
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if d then d.testMode = v end
-						RefreshAll()
-					end,
-				},
-				iconSize = {
-					order = 3,
-					type = "range",
-					name = "Icon Size",
-					min = 12,
-					max = 64,
-					step = 0.1,
-					disabled = isOff,
-					get = function()
-						local d = GetDB()
-						return d and d.iconSize or 36
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if d then d.iconSize = v end
-						RefreshAll()
-					end,
-				},
-				iconSpacing = {
-					order = 4,
-					type = "range",
-					name = "Icon Spacing",
-					min = 0,
-					max = 20,
-					step = 0.1,
-					disabled = isOff,
-					get = function()
-						local d = GetDB()
-						return d and d.iconSpacing or 4
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if d then d.iconSpacing = v end
-						RefreshAll()
-					end,
-				},
-				growDirection = {
-					order = 5,
-					type = "select",
-					name = "Grow Direction",
-					values = { UP = "Up", DOWN = "Down", LEFT = "Left", RIGHT = "Right" },
-					disabled = isOff,
-					get = function()
-						local d = GetDB()
-						return d and d.growDirection or "RIGHT"
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if d then d.growDirection = v end
-						RefreshAll()
-					end,
-				},
-				stackHeader = { order = 9, type = "header", name = "Stack Count Text" },
-				stackAnchor = {
-					order = 10,
-					type = "select",
-					name = "Stack Text Anchor",
-					values = ANCHORS9,
-					disabled = isOff,
-					get = function()
-						local d = GetDB()
-						return d and d.stackAnchor or "BOTTOMRIGHT"
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if d then d.stackAnchor = v end
-						RefreshAll()
-					end,
-				},
-				stackOffsetX = {
-					order = 11,
-					type = "range",
-					name = "Stack Text X Offset",
-					min = -20,
-					max = 20,
-					step = 0.1,
-					disabled = isOff,
-					get = function()
-						local d = GetDB()
-						return d and d.stackOffsetX or -1
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if d then d.stackOffsetX = v end
-						RefreshAll()
-					end,
-				},
-				stackOffsetY = {
-					order = 12,
-					type = "range",
-					name = "Stack Text Y Offset",
-					min = -20,
-					max = 20,
-					step = 0.1,
-					disabled = isOff,
-					get = function()
-						local d = GetDB()
-						return d and d.stackOffsetY or 1
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if d then d.stackOffsetY = v end
-						RefreshAll()
-					end,
-				},
-				-- ── Battle Resurrection ─────────────────────────────────
-				brHeader = { order = 20, type = "header", name = "Battle Resurrection" },
-				brDesc = {
-					order = 21,
-					type = "description",
-					name = "Tracks raid battle resurrection charges. Stack count = charges remaining this encounter.\n"
-						.. "Cooldown overlay = your personal BR spell cooldown.\n",
-				},
-				brEnable = {
-					order = 22,
-					type = "toggle",
-					name = "Enable",
-					disabled = isOff,
-					get = function()
-						local d = GetBRDB()
-						return d and d.enable
-					end,
-					set = function(_, v)
-						local d = GetBRDB()
-						if d then d.enable = v end
-						RefreshAll()
-					end,
-				},
-				brShowTimer = {
-					order = 23,
-					type = "toggle",
-					name = "Show Cooldown Overlay",
-					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
-					get = function()
-						local d = GetBRDB()
-						return d and d.showTimer
-					end,
-					set = function(_, v)
-						local d = GetBRDB()
-						if d then d.showTimer = v end
-						UpdateAllIcons()
-					end,
-				},
-				brShowStacks = {
-					order = 24,
-					type = "toggle",
-					name = "Show Charge Count",
-					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
-					get = function()
-						local d = GetBRDB()
-						return d and d.showStacks
-					end,
-					set = function(_, v)
-						local d = GetBRDB()
-						if d then d.showStacks = v end
-						UpdateAllIcons()
-					end,
-				},
-				brStackAnchor = {
-					order = 25,
-					type = "select",
-					name = "Charge Count Position",
-					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
-					values = {
-						TOPLEFT = "Top Left",
-						TOP = "Top",
-						TOPRIGHT = "Top Right",
-						LEFT = "Left",
-						RIGHT = "Right",
-						BOTTOMLEFT = "Bottom Left",
-						BOTTOM = "Bottom",
-						BOTTOMRIGHT = "Bottom Right",
+					type = "group",
+					name = "General",
+					args = {
+						header = { order = 0, type = "header", name = "Buff Reminders" },
+						desc = {
+							order = 1,
+							type = "description",
+							name = "Show reminder icons for missing buffs and consumables.\n"
+								.. "Position the anchor with /moveui → ValuTools: Buff Reminders.\n",
+						},
+						enable = {
+							order = 2,
+							type = "toggle",
+							name = "Enable",
+							get = function()
+								local d = GetDB()
+								return d and d.enable
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.enable = v end
+								RefreshAll()
+							end,
+						},
+						testMode = {
+							order = 2.5,
+							type = "toggle",
+							name = "Test Mode",
+							desc = "Force-shows every enabled reminder icon (with its real icon), a sample "
+								.. "Battle Res charge, and a fake Healer Mana Bar — regardless of whether "
+								.. "anything is actually missing or you're in a real dungeon with a healer. "
+								.. "Use this to position everything with /moveui, then turn it back off. "
+								.. "Same toggle as /vtbufftest.",
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.testMode
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.testMode = v end
+								RefreshAll()
+							end,
+						},
+						iconSize = {
+							order = 3,
+							type = "range",
+							name = "Icon Size",
+							min = 12,
+							max = 64,
+							step = 0.1,
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.iconSize or 36
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.iconSize = v end
+								RefreshAll()
+							end,
+						},
+						iconSpacing = {
+							order = 4,
+							type = "range",
+							name = "Icon Spacing",
+							min = 0,
+							max = 20,
+							step = 0.1,
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.iconSpacing or 4
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.iconSpacing = v end
+								RefreshAll()
+							end,
+						},
+						growDirection = {
+							order = 5,
+							type = "select",
+							name = "Grow Direction",
+							values = { UP = "Up", DOWN = "Down", LEFT = "Left", RIGHT = "Right" },
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.growDirection or "RIGHT"
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.growDirection = v end
+								RefreshAll()
+							end,
+						},
+						stackHeader = { order = 9, type = "header", name = "Stack Count Text" },
+						stackAnchor = {
+							order = 10,
+							type = "select",
+							name = "Stack Text Anchor",
+							values = ANCHORS9,
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.stackAnchor or "BOTTOMRIGHT"
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.stackAnchor = v end
+								RefreshAll()
+							end,
+						},
+						stackOffsetX = {
+							order = 11,
+							type = "range",
+							name = "Stack Text X Offset",
+							min = -20,
+							max = 20,
+							step = 0.1,
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.stackOffsetX or -1
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.stackOffsetX = v end
+								RefreshAll()
+							end,
+						},
+						stackOffsetY = {
+							order = 12,
+							type = "range",
+							name = "Stack Text Y Offset",
+							min = -20,
+							max = 20,
+							step = 0.1,
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.stackOffsetY or 1
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.stackOffsetY = v end
+								RefreshAll()
+							end,
+						},
 					},
-					get = function()
-						local d = GetBRDB()
-						return (d and d.brStackAnchor) or "BOTTOMRIGHT"
-					end,
-					set = function(_, v)
-						local d = GetBRDB()
-						if d then d.brStackAnchor = v end
-						UpdateAllIcons()
-					end,
 				},
-				brStackOffsetX = {
-					order = 26,
-					type = "range",
-					name = "Charge Count X",
-					min = -30,
-					max = 30,
-					step = 0.1,
-					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
-					get = function()
-						local d = GetBRDB()
-						return (d and d.brStackOffsetX ~= nil) and d.brStackOffsetX or -1
-					end,
-					set = function(_, v)
-						local d = GetBRDB()
-						if d then d.brStackOffsetX = v end
-						UpdateAllIcons()
-					end,
+				battleRes = {
+					order = 2,
+					type = "group",
+					name = "Battle Resurrection",
+					args = {
+						brHeader = { order = 20, type = "header", name = "Battle Resurrection" },
+						brDesc = {
+							order = 21,
+							type = "description",
+							name = "Tracks raid battle resurrection charges. Stack count = charges remaining this encounter.\n"
+								.. "Cooldown overlay = your personal BR spell cooldown.\n",
+						},
+						brEnable = {
+							order = 22,
+							type = "toggle",
+							name = "Enable",
+							disabled = isOff,
+							get = function()
+								local d = GetBRDB()
+								return d and d.enable
+							end,
+							set = function(_, v)
+								local d = GetBRDB()
+								if d then d.enable = v end
+								RefreshAll()
+							end,
+						},
+						brShowTimer = {
+							order = 23,
+							type = "toggle",
+							name = "Show Cooldown Overlay",
+							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
+							get = function()
+								local d = GetBRDB()
+								return d and d.showTimer
+							end,
+							set = function(_, v)
+								local d = GetBRDB()
+								if d then d.showTimer = v end
+								UpdateAllIcons()
+							end,
+						},
+						brShowStacks = {
+							order = 24,
+							type = "toggle",
+							name = "Show Charge Count",
+							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
+							get = function()
+								local d = GetBRDB()
+								return d and d.showStacks
+							end,
+							set = function(_, v)
+								local d = GetBRDB()
+								if d then d.showStacks = v end
+								UpdateAllIcons()
+							end,
+						},
+						brStackAnchor = {
+							order = 25,
+							type = "select",
+							name = "Charge Count Position",
+							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+							values = {
+								TOPLEFT = "Top Left",
+								TOP = "Top",
+								TOPRIGHT = "Top Right",
+								LEFT = "Left",
+								RIGHT = "Right",
+								BOTTOMLEFT = "Bottom Left",
+								BOTTOM = "Bottom",
+								BOTTOMRIGHT = "Bottom Right",
+							},
+							get = function()
+								local d = GetBRDB()
+								return (d and d.brStackAnchor) or "BOTTOMRIGHT"
+							end,
+							set = function(_, v)
+								local d = GetBRDB()
+								if d then d.brStackAnchor = v end
+								UpdateAllIcons()
+							end,
+						},
+						brStackOffsetX = {
+							order = 26,
+							type = "range",
+							name = "Charge Count X",
+							min = -30,
+							max = 30,
+							step = 0.1,
+							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+							get = function()
+								local d = GetBRDB()
+								return (d and d.brStackOffsetX ~= nil) and d.brStackOffsetX or -1
+							end,
+							set = function(_, v)
+								local d = GetBRDB()
+								if d then d.brStackOffsetX = v end
+								UpdateAllIcons()
+							end,
+						},
+						brStackOffsetY = {
+							order = 27,
+							type = "range",
+							name = "Charge Count Y",
+							min = -30,
+							max = 30,
+							step = 0.1,
+							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+							get = function()
+								local d = GetBRDB()
+								return (d and d.brStackOffsetY ~= nil) and d.brStackOffsetY or 1
+							end,
+							set = function(_, v)
+								local d = GetBRDB()
+								if d then d.brStackOffsetY = v end
+								UpdateAllIcons()
+							end,
+						},
+					},
 				},
-				brStackOffsetY = {
-					order = 27,
-					type = "range",
-					name = "Charge Count Y",
-					min = -30,
-					max = 30,
-					step = 0.1,
-					disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
-					get = function()
-						local d = GetBRDB()
-						return (d and d.brStackOffsetY ~= nil) and d.brStackOffsetY or 1
-					end,
-					set = function(_, v)
-						local d = GetBRDB()
-						if d then d.brStackOffsetY = v end
-						UpdateAllIcons()
-					end,
+				bloodlust = {
+					order = 3,
+					type = "group",
+					name = "Bloodlust / Heroism",
+					args = {
+						lustHeader = { order = 28, type = "header", name = "Bloodlust / Heroism" },
+						lustDesc = {
+							order = 28.5,
+							type = "description",
+							name = "Shows an icon while in a group and lust is available to call - hidden once "
+								.. "someone's used it this pull (detected the same way as the Bloodlust sound "
+								.. "alert: the lockout debuff, since the buff itself is unreadable mid-fight).\n",
+						},
+						lustEnable = {
+							order = 29,
+							type = "toggle",
+							name = "Enable",
+							disabled = function() return isOff() end,
+							get = function()
+								local d = GetLustDB()
+								return d and d.enable
+							end,
+							set = function(_, v)
+								local d = GetLustDB()
+								if d then d.enable = v end
+								RefreshAll()
+							end,
+						},
+					},
 				},
-				-- ── Bloodlust ─────────────────────────────────────────────
-				lustHeader = { order = 28, type = "header", name = "Bloodlust / Heroism" },
-				lustDesc = {
-					order = 28.5,
-					type = "description",
-					name = "Shows an icon while in a group and lust is available to call - hidden once "
-						.. "someone's used it this pull (detected the same way as the Bloodlust sound "
-						.. "alert: the lockout debuff, since the buff itself is unreadable mid-fight).\n",
+				raid = {
+					order = 4,
+					type = "group",
+					name = "Raid Buffs",
+					args = {
+						raidHeader = { order = 30, type = "header", name = "Raid Buffs" },
+						raidDesc = {
+							order = 31,
+							type = "description",
+							name = "Show when the provider class is in your group and the buff is missing.\n",
+						},
+					},
 				},
-				lustEnable = {
-					order = 29,
-					type = "toggle",
-					name = "Enable",
-					disabled = function() return isOff() end,
-					get = function()
-						local d = GetLustDB()
-						return d and d.enable
-					end,
-					set = function(_, v)
-						local d = GetLustDB()
-						if d then d.enable = v end
-						RefreshAll()
-					end,
+				group = {
+					order = 5,
+					type = "group",
+					name = "Group / Targeted Buffs",
+					args = {
+						groupHeader = { order = 50, type = "header", name = "Group / Targeted Buffs" },
+						groupDesc = {
+							order = 51,
+							type = "description",
+							name = "Show when the provider is in your group but nobody in the group has the buff.\n"
+								.. "Soulstone and Healthstone only appear during a ready check.\n",
+						},
+					},
 				},
-				-- ── Raid Buffs ──────────────────────────────────────────
-				raidHeader = { order = 30, type = "header", name = "Raid Buffs" },
-				raidDesc = {
-					order = 31,
-					type = "description",
-					name = "Show when the provider class is in your group and the buff is missing.\n",
+				personal = {
+					order = 6,
+					type = "group",
+					name = "Personal Buffs",
+					args = {
+						personalHeader = { order = 70, type = "header", name = "Personal Buffs" },
+						personalDesc = {
+							order = 71,
+							type = "description",
+							name = "Show when YOU are the provider class (and spec) and are missing your own buff.\n",
+						},
+					},
 				},
-				-- ── Group / Targeted Buffs ──────────────────────────────
-				groupHeader = { order = 50, type = "header", name = "Group / Targeted Buffs" },
-				groupDesc = {
-					order = 51,
-					type = "description",
-					name = "Show when the provider is in your group but nobody in the group has the buff.\n"
-						.. "Soulstone and Healthstone only appear during a ready check.\n",
+				pet = {
+					order = 7,
+					type = "group",
+					name = "Pet Reminders",
+					args = {
+						petHeader = { order = 90, type = "header", name = "Pet Reminders" },
+						petDesc = {
+							order = 91,
+							type = "description",
+							name = "Show when your pet is missing, dead, or wrong type.\n" .. "Pet Passive shows for any class with a pet on passive stance.\n",
+						},
+					},
 				},
-				-- ── Personal Buffs ──────────────────────────────────────
-				personalHeader = { order = 70, type = "header", name = "Personal Buffs" },
-				personalDesc = {
-					order = 71,
-					type = "description",
-					name = "Show when YOU are the provider class (and spec) and are missing your own buff.\n",
+				consumable = {
+					order = 8,
+					type = "group",
+					name = "Consumables",
+					args = {
+						consumableHeader = { order = 110, type = "header", name = "Consumables" },
+						consumableDesc = {
+							order = 111,
+							type = "description",
+							name = "Show when you are missing flasks, food, runes, or weapon buffs.\n"
+								.. "Weapon Buff hides for classes with their own imbues/rites.\n"
+								.. "Healthstone only appears during a ready check when a Warlock is in group.\n",
+						},
+					},
 				},
-				-- ── Pet Reminders ───────────────────────────────────────
-				petHeader = { order = 90, type = "header", name = "Pet Reminders" },
-				petDesc = {
-					order = 91,
-					type = "description",
-					name = "Show when your pet is missing, dead, or wrong type.\n" .. "Pet Passive shows for any class with a pet on passive stance.\n",
-				},
-				-- ── Consumables ─────────────────────────────────────────
-				consumableHeader = { order = 110, type = "header", name = "Consumables" },
-				consumableDesc = {
-					order = 111,
-					type = "description",
-					name = "Show when you are missing flasks, food, runes, or weapon buffs.\n"
-						.. "Weapon Buff hides for classes with their own imbues/rites.\n"
-						.. "Healthstone only appears during a ready check when a Warlock is in group.\n",
-				},
-				-- ── Healer Mana Bar ─────────────────────────────────────
-				healerManaHeader = { order = 130, type = "header", name = "Healer Mana Bar" },
-				healerManaDesc = {
-					order = 131,
-					type = "description",
-					name = "Shows the healer's mana % in your dungeon group.\n"
-						.. "Only visible inside party instances when a healer is present.\n"
-						.. "Position aligns with the buff icons grow direction.\n",
-				},
-				healerManaEnable = {
-					order = 132,
-					type = "toggle",
-					name = "Enable",
-					disabled = isOff,
-					get = function()
-						local d = GetHealerManaDB()
-						return d and d.enable
-					end,
-					set = function(_, v)
-						local d = GetHealerManaDB()
-						if d then d.enable = v end
-						UpdateManaBar()
-					end,
-				},
-				healerManaPosition = {
-					order = 133,
-					type = "select",
-					name = "Position",
-					values = { ABOVE = "Above Buffs", BELOW = "Below Buffs" },
-					disabled = isHealerManaOff,
-					get = function()
-						local d = GetHealerManaDB()
-						return (d and d.position) or "ABOVE"
-					end,
-					set = function(_, v)
-						local d = GetHealerManaDB()
-						if d then d.position = v end
-						UpdateManaBar()
-					end,
-				},
-				healerManaBarWidth = {
-					order = 134,
-					type = "range",
-					name = "Bar Width",
-					min = 30,
-					max = 400,
-					step = 0.1,
-					disabled = isHealerManaOff,
-					get = function()
-						local d = GetHealerManaDB()
-						return (d and d.barWidth) or 150
-					end,
-					set = function(_, v)
-						local d = GetHealerManaDB()
-						if d then d.barWidth = v end
-						UpdateManaBar()
-					end,
-				},
-				healerManaBarHeight = {
-					order = 135,
-					type = "range",
-					name = "Bar Height",
-					min = 4,
-					max = 40,
-					step = 0.1,
-					disabled = isHealerManaOff,
-					get = function()
-						local d = GetHealerManaDB()
-						return (d and d.barHeight) or 8
-					end,
-					set = function(_, v)
-						local d = GetHealerManaDB()
-						if d then d.barHeight = v end
-						UpdateManaBar()
-					end,
-				},
-				healerManaBarGap = {
-					order = 136,
-					type = "range",
-					name = "Gap",
-					min = 0,
-					max = 30,
-					step = 0.1,
-					disabled = isHealerManaOff,
-					get = function()
-						local d = GetHealerManaDB()
-						return (d and d.barGap) or 4
-					end,
-					set = function(_, v)
-						local d = GetHealerManaDB()
-						if d then d.barGap = v end
-						UpdateManaBar()
-					end,
-				},
-				healerManaBarColor = {
-					order = 137,
-					type = "color",
-					name = "Bar Color",
-					hasAlpha = true,
-					disabled = isHealerManaOff,
-					get = function()
-						local d = GetHealerManaDB()
-						local c = d and d.barColor
-						if c then return c.r, c.g, c.b, c.a end
-						return 0.0, 0.44, 0.87, 1.0
-					end,
-					set = function(_, r, g, b, a)
-						local d = GetHealerManaDB()
-						if d then
-							if not d.barColor then d.barColor = {} end
-							d.barColor.r, d.barColor.g, d.barColor.b, d.barColor.a = r, g, b, a
-						end
-						UpdateManaBar()
-					end,
-				},
-				healerManaBgAlpha = {
-					order = 138,
-					type = "range",
-					name = "Background Alpha",
-					min = 0.0,
-					max = 1.0,
-					step = 0.01,
-					disabled = isHealerManaOff,
-					get = function()
-						local d = GetHealerManaDB()
-						return (d and d.bgAlpha) or 0.5
-					end,
-					set = function(_, v)
-						local d = GetHealerManaDB()
-						if d then d.bgAlpha = v end
-						UpdateManaBar()
-					end,
-				},
-				healerManaShowText = {
-					order = 139,
-					type = "toggle",
-					name = "Show Text",
-					disabled = isHealerManaOff,
-					get = function()
-						local d = GetHealerManaDB()
-						return d == nil or d.showText ~= false
-					end,
-					set = function(_, v)
-						local d = GetHealerManaDB()
-						if d then d.showText = v end
-						UpdateManaBar()
-					end,
-				},
-				healerManaTextSize = {
-					order = 140,
-					type = "range",
-					name = "Text Size",
-					min = 8,
-					max = 24,
-					step = 0.1,
-					disabled = function()
-						local d = GetHealerManaDB()
-						return isHealerManaOff() or not d or d.showText == false
-					end,
-					get = function()
-						local d = GetHealerManaDB()
-						return (d and d.textSize) or 11
-					end,
-					set = function(_, v)
-						local d = GetHealerManaDB()
-						if d then d.textSize = v end
-						UpdateManaBar()
-					end,
-				},
-				healerManaTextColor = {
-					order = 141,
-					type = "color",
-					name = "Text Color",
-					hasAlpha = true,
-					disabled = function()
-						local d = GetHealerManaDB()
-						return isHealerManaOff() or not d or d.showText == false
-					end,
-					get = function()
-						local d = GetHealerManaDB()
-						local c = d and d.textColor
-						if c then return c.r, c.g, c.b, c.a end
-						return 1.0, 1.0, 1.0, 1.0
-					end,
-					set = function(_, r, g, b, a)
-						local d = GetHealerManaDB()
-						if d then
-							if not d.textColor then d.textColor = {} end
-							d.textColor.r, d.textColor.g, d.textColor.b, d.textColor.a = r, g, b, a
-						end
-						UpdateManaBar()
-					end,
+				healerMana = {
+					order = 9,
+					type = "group",
+					name = "Healer Mana Bar",
+					args = {
+						healerManaHeader = { order = 130, type = "header", name = "Healer Mana Bar" },
+						healerManaDesc = {
+							order = 131,
+							type = "description",
+							name = "Shows the healer's mana % in your dungeon group.\n"
+								.. "Only visible inside party instances when a healer is present.\n"
+								.. "Position aligns with the buff icons grow direction.\n",
+						},
+						healerManaEnable = {
+							order = 132,
+							type = "toggle",
+							name = "Enable",
+							disabled = isOff,
+							get = function()
+								local d = GetHealerManaDB()
+								return d and d.enable
+							end,
+							set = function(_, v)
+								local d = GetHealerManaDB()
+								if d then d.enable = v end
+								UpdateManaBar()
+							end,
+						},
+						healerManaPosition = {
+							order = 133,
+							type = "select",
+							name = "Position",
+							values = { ABOVE = "Above Buffs", BELOW = "Below Buffs" },
+							disabled = isHealerManaOff,
+							get = function()
+								local d = GetHealerManaDB()
+								return (d and d.position) or "ABOVE"
+							end,
+							set = function(_, v)
+								local d = GetHealerManaDB()
+								if d then d.position = v end
+								UpdateManaBar()
+							end,
+						},
+						healerManaBarWidth = {
+							order = 134,
+							type = "range",
+							name = "Bar Width",
+							min = 30,
+							max = 400,
+							step = 0.1,
+							disabled = isHealerManaOff,
+							get = function()
+								local d = GetHealerManaDB()
+								return (d and d.barWidth) or 150
+							end,
+							set = function(_, v)
+								local d = GetHealerManaDB()
+								if d then d.barWidth = v end
+								UpdateManaBar()
+							end,
+						},
+						healerManaBarHeight = {
+							order = 135,
+							type = "range",
+							name = "Bar Height",
+							min = 4,
+							max = 40,
+							step = 0.1,
+							disabled = isHealerManaOff,
+							get = function()
+								local d = GetHealerManaDB()
+								return (d and d.barHeight) or 8
+							end,
+							set = function(_, v)
+								local d = GetHealerManaDB()
+								if d then d.barHeight = v end
+								UpdateManaBar()
+							end,
+						},
+						healerManaBarGap = {
+							order = 136,
+							type = "range",
+							name = "Gap",
+							min = 0,
+							max = 30,
+							step = 0.1,
+							disabled = isHealerManaOff,
+							get = function()
+								local d = GetHealerManaDB()
+								return (d and d.barGap) or 4
+							end,
+							set = function(_, v)
+								local d = GetHealerManaDB()
+								if d then d.barGap = v end
+								UpdateManaBar()
+							end,
+						},
+						healerManaBarColor = {
+							order = 137,
+							type = "color",
+							name = "Bar Color",
+							hasAlpha = true,
+							disabled = isHealerManaOff,
+							get = function()
+								local d = GetHealerManaDB()
+								local c = d and d.barColor
+								if c then return c.r, c.g, c.b, c.a end
+								return 0.0, 0.44, 0.87, 1.0
+							end,
+							set = function(_, r, g, b, a)
+								local d = GetHealerManaDB()
+								if d then
+									if not d.barColor then d.barColor = {} end
+									d.barColor.r, d.barColor.g, d.barColor.b, d.barColor.a = r, g, b, a
+								end
+								UpdateManaBar()
+							end,
+						},
+						healerManaBgAlpha = {
+							order = 138,
+							type = "range",
+							name = "Background Alpha",
+							min = 0.0,
+							max = 1.0,
+							step = 0.01,
+							disabled = isHealerManaOff,
+							get = function()
+								local d = GetHealerManaDB()
+								return (d and d.bgAlpha) or 0.5
+							end,
+							set = function(_, v)
+								local d = GetHealerManaDB()
+								if d then d.bgAlpha = v end
+								UpdateManaBar()
+							end,
+						},
+						healerManaShowText = {
+							order = 139,
+							type = "toggle",
+							name = "Show Text",
+							disabled = isHealerManaOff,
+							get = function()
+								local d = GetHealerManaDB()
+								return d == nil or d.showText ~= false
+							end,
+							set = function(_, v)
+								local d = GetHealerManaDB()
+								if d then d.showText = v end
+								UpdateManaBar()
+							end,
+						},
+						healerManaTextSize = {
+							order = 140,
+							type = "range",
+							name = "Text Size",
+							min = 8,
+							max = 24,
+							step = 0.1,
+							disabled = function()
+								local d = GetHealerManaDB()
+								return isHealerManaOff() or not d or d.showText == false
+							end,
+							get = function()
+								local d = GetHealerManaDB()
+								return (d and d.textSize) or 11
+							end,
+							set = function(_, v)
+								local d = GetHealerManaDB()
+								if d then d.textSize = v end
+								UpdateManaBar()
+							end,
+						},
+						healerManaTextColor = {
+							order = 141,
+							type = "color",
+							name = "Text Color",
+							hasAlpha = true,
+							disabled = function()
+								local d = GetHealerManaDB()
+								return isHealerManaOff() or not d or d.showText == false
+							end,
+							get = function()
+								local d = GetHealerManaDB()
+								local c = d and d.textColor
+								if c then return c.r, c.g, c.b, c.a end
+								return 1.0, 1.0, 1.0, 1.0
+							end,
+							set = function(_, r, g, b, a)
+								local d = GetHealerManaDB()
+								if d then
+									if not d.textColor then d.textColor = {} end
+									d.textColor.r, d.textColor.g, d.textColor.b, d.textColor.a = r, g, b, a
+								end
+								UpdateManaBar()
+							end,
+						},
+					},
 				},
 			},
 		}
 
-		-- Build per-section toggle args (and optional label inputs for defs with labelDefault)
+		-- Build per-section toggle args (and optional label inputs for defs with labelDefault).
+		-- Each def's own tab is its `section` field - matches the tab keys
+		-- created above one-to-one (raid/group/personal/pet/consumable).
 		local orders = { raid = 32, group = 52, personal = 72, pet = 92, consumable = 112 }
 		for _, def in ipairs(BUFF_DEFS) do
 			local k = def.key
 			local sect = def.section or "raid"
 			local ord = orders[sect] or 200
 			orders[sect] = ord + 2 -- reserve 2 slots (toggle + optional label)
-
-			args.buffReminders.args[k] = {
-				order = ord,
-				type = "toggle",
-				name = function() return MakeToggleLabel(def) end,
-				disabled = isOff,
-				get = buffGet(k),
-				set = buffSet(k),
-			}
-
-			if def.labelDefault ~= nil then
-				local lk = k -- capture
-				local ld = def.labelDefault -- capture default
-				args.buffReminders.args[k .. "_label"] = {
-					order = ord + 1,
-					type = "input",
-					name = def.name .. " Label",
-					desc = "Short text shown on the icon. Leave blank to hide.",
+			local tab = args.buffReminders.args[sect]
+			if tab and tab.args then
+				tab.args[k] = {
+					order = ord,
+					type = "toggle",
+					name = function() return MakeToggleLabel(def) end,
 					disabled = isOff,
-					get = function()
-						local d = GetDB()
-						if not d then return ld or "" end
-						local v = d.buffLabels and d.buffLabels[lk]
-						return v ~= nil and v or (ld or "")
-					end,
-					set = function(_, v)
-						local d = GetDB()
-						if not d then return end
-						if not d.buffLabels then d.buffLabels = {} end
-						d.buffLabels[lk] = v or ""
-						RefreshAll()
-					end,
+					get = buffGet(k),
+					set = buffSet(k),
 				}
+
+				if def.labelDefault ~= nil then
+					local lk = k -- capture
+					local ld = def.labelDefault -- capture default
+					tab.args[k .. "_label"] = {
+						order = ord + 1,
+						type = "input",
+						name = def.name .. " Label",
+						desc = "Short text shown on the icon. Leave blank to hide.",
+						disabled = isOff,
+						get = function()
+							local d = GetDB()
+							if not d then return ld or "" end
+							local v = d.buffLabels and d.buffLabels[lk]
+							return v ~= nil and v or (ld or "")
+						end,
+						set = function(_, v)
+							local d = GetDB()
+							if not d then return end
+							if not d.buffLabels then d.buffLabels = {} end
+							d.buffLabels[lk] = v or ""
+							RefreshAll()
+						end,
+					}
+				end
 			end
 		end
 	end,

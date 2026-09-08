@@ -36,6 +36,97 @@ function VT:DebugPrint(msg)
 end
 
 ----------------------------------------------------------------
+-- Options helpers
+----------------------------------------------------------------
+-- Every module's options() function has always hand-written full AceConfig
+-- table literals for each entry - 6-8 lines apiece, repeated hundreds of
+-- times across 20+ modules (see CLAUDE.md's own canonical Sub-Module
+-- Pattern). These collapse the common shapes (header/description/toggle/
+-- slider/execute) into one-line constructors. Adopted INCREMENTALLY -
+-- existing modules keep working completely unchanged; new or touched
+-- options can switch to these, and the rest migrate over time rather than
+-- in one risky pass across every module at once.
+--
+-- Modeled after LuckyoneUI's own internal options-helper library (a
+-- separate ElvUI-plugin addon compared against this one for UI/options
+-- conventions), but reimplemented against how THIS codebase actually
+-- writes get/set - plain functions reading E.db.ValuTools.<module>.<key>
+-- directly, matching every existing module - not LuckyoneUI's own
+-- info[#info]-path-walking approach, which would require every option's
+-- widget key to exactly match its DB key and isn't a safe blanket
+-- assumption across this addon's existing, inconsistently-named options.
+--
+-- `extra`, where present, is a plain table of additional AceConfig fields
+-- merged in as-is (width, disabled, dialogControl, values, hidden, etc.) -
+-- covers the common exceptions without turning this into its own DSL.
+function VT:OptHeader(name, order) return { order = order, type = "header", name = name } end
+
+function VT:OptDesc(text, order) return { order = order, type = "description", name = text } end
+
+function VT:OptToggle(name, desc, order, getFn, setFn, extra)
+	local t = { order = order, type = "toggle", name = name, desc = desc, get = getFn, set = setFn }
+	if extra then
+		for k, v in pairs(extra) do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+function VT:OptSlider(name, desc, order, minV, maxV, step, getFn, setFn, extra)
+	local t = { order = order, type = "range", name = name, desc = desc, min = minV, max = maxV, step = step, get = getFn, set = setFn }
+	if extra then
+		for k, v in pairs(extra) do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+-- Prefixes a module's top-level tab name with a small inline icon, so the
+-- ValuTools tree reads as a designed panel (like ElvUI's own tree, or
+-- LuckyoneUI's icon-prefixed groups - a separate ElvUI-plugin addon compared
+-- against this one) instead of a flat list of plain-text module names. Uses
+-- real, well-known Blizzard icon paths (no custom art shipped by this addon -
+-- ValuTools' own Media folder only has its logo) - a wrong/missing path just
+-- renders a blank/question-mark glyph, never a functional break, so this is
+-- low-risk to apply broadly.
+function VT:TabIcon(name, iconPath, size)
+	size = size or 16
+	return string.format("|T%s:%d:%d:0:0|t %s", iconPath, size, size, name)
+end
+
+function VT:OptSelect(name, desc, order, valuesFn, getFn, setFn, extra)
+	local t = { order = order, type = "select", name = name, desc = desc, values = valuesFn, get = getFn, set = setFn }
+	if extra then
+		for k, v in pairs(extra) do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+function VT:OptColor(name, desc, order, getFn, setFn, extra)
+	local t = { order = order, type = "color", name = name, desc = desc, get = getFn, set = setFn }
+	if extra then
+		for k, v in pairs(extra) do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+function VT:OptExecute(name, desc, order, func, extra)
+	local t = { order = order, type = "execute", name = name, desc = desc, func = func }
+	if extra then
+		for k, v in pairs(extra) do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+----------------------------------------------------------------
 -- Initialization
 ----------------------------------------------------------------
 function VT:Initialize()
@@ -95,6 +186,12 @@ SlashCmdList["VTLOOT"] = function()
 	if VT.OpenLootHistory then VT.OpenLootHistory() end
 end
 
+SLASH_VTCHARSUMMARY1 = "/vtcharsummary" -- luacheck: ignore 111
+SLASH_VTCHARSUMMARY2 = "/vtchar" -- luacheck: ignore 111
+SlashCmdList["VTCHARSUMMARY"] = function()
+	if VT.ToggleCharacterSummary then VT.ToggleCharacterSummary() end
+end
+
 -- Toggles BuffReminders' Test Mode: force-shows every enabled reminder icon,
 -- a sample Battle Res charge, and a fake Healer Mana Bar, so the whole layout
 -- can be positioned via /moveui without needing real missing buffs or a real
@@ -104,6 +201,16 @@ SlashCmdList["VTBUFFTEST"] = function()
 	if not VT.ToggleBuffRemindersTestMode then return end
 	local on = VT.ToggleBuffRemindersTestMode()
 	print("|cff52dccdValu|r|cffffd100Tools|r Buff Reminders test mode: " .. (on and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
+end
+
+-- Toggles MPlusTimer's Test Mode: shows a static preview run so the frame can
+-- be positioned/styled via /moveui without a real Mythic+ key active. Real
+-- feature (options-panel toggle mirrors this), not debug.
+SLASH_VTMPLUSTEST1 = "/vtmplustest" -- luacheck: ignore 111
+SlashCmdList["VTMPLUSTEST"] = function()
+	if not VT.ToggleMPlusTimerTestMode then return end
+	local on = VT.ToggleMPlusTimerTestMode()
+	print("|cff52dccdValu|r|cffffd100Tools|r M+ Timer test mode: " .. (on and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
 end
 
 -- REOPENED (2026-08-17): re-added after the "vtCooldown fixed" claim was
@@ -469,17 +576,67 @@ function VT:InsertOptions()
 				type = "header",
 				name = "|cff52dccdValu|r|cffffd100Tools|r",
 			},
-			debugMode = {
-				order = 2,
-				type = "toggle",
-				name = "Debug Mode",
-				desc = "Shows diagnostic messages from caught, self-recovering errors throughout ValuTools "
-					.. "(rare edge cases, already-mitigated Blizzard-side quirks, etc). Leave this off for "
-					.. "normal play - a feature that's actually broken still prints regardless of this "
-					.. "setting. Quick toggle: /vtdebug",
-				get = function() return E.db.ValuTools.debugMode end,
-				set = function(_, v) E.db.ValuTools.debugMode = v end,
-				width = "full",
+			-- Grouping containers (2026-09-07 revamp) - each module that fits one of
+			-- these THEMES nests itself under here (args.tweaks.args.<key> etc.)
+			-- instead of the addon's top-level args, the same way LootRollHistory.lua
+			-- has always nested into BlizzardTweaks' own args (bt.args.lootRollBlock)
+			-- - not a new pattern, just applied one level higher. Frequently-tuned
+			-- gameplay modules (BuffReminders, CastColors, GroupInterrupts, etc.) stay
+			-- at the top level, unchanged - this only consolidates the peripheral,
+			-- set-and-forget categories (fixes for other addons/Blizzard UI, pure
+			-- visual skinning, debug/utility tools), matching a real ElvUI-plugin
+			-- addon's own sidebar (LuckyoneUI, compared against this one) grouping
+			-- "Addon Profiles"/"Skins"/"Developer" the same way rather than listing
+			-- every single sub-feature flat.
+			-- Internal key stays "tweaks" (every sub-module already writes into
+			-- args.tweaks.args.* by that key) - only the user-facing label changed
+			-- to "Misc" per explicit request, to avoid a much larger, purely
+			-- cosmetic rename touching every file that references this group.
+			tweaks = {
+				order = 3,
+				type = "group",
+				childGroups = "tab",
+				name = VT:TabIcon("Misc", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Tweaks.png"),
+				args = {
+					-- Quality-of-life sub-tab: small, "set and forget" gameplay safety
+					-- nets that don't warrant their own top-level tab. Created here so
+					-- it exists before ReleaseGuard/BonusRollConfirm/FriendlyNameplates'
+					-- own options() functions run and write into it.
+					qol = {
+						order = 5,
+						type = "group",
+						childGroups = "tab",
+						name = VT:TabIcon("QoL", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\QoL.png"),
+						args = {},
+					},
+				},
+			},
+			appearance = {
+				order = 4,
+				type = "group",
+				childGroups = "tab",
+				name = VT:TabIcon("Appearance", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Appearance.png"),
+				args = {},
+			},
+			developer = {
+				order = 5,
+				type = "group",
+				childGroups = "tab",
+				name = VT:TabIcon("Developer", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Developer.png"),
+				args = {
+					debugMode = {
+						order = 1,
+						type = "toggle",
+						name = "Debug Mode",
+						desc = "Shows diagnostic messages from caught, self-recovering errors throughout ValuTools "
+							.. "(rare edge cases, already-mitigated Blizzard-side quirks, etc). Leave this off for "
+							.. "normal play - a feature that's actually broken still prints regardless of this "
+							.. "setting. Quick toggle: /vtdebug",
+						get = function() return E.db.ValuTools.debugMode end,
+						set = function(_, v) E.db.ValuTools.debugMode = v end,
+						width = "full",
+					},
+				},
 			},
 		},
 	}

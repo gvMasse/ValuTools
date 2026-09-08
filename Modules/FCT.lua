@@ -36,84 +36,86 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
+		-- Merged into Misc > Blizzard (2026-09-08, options revamp) rather than
+		-- its own top-level tab - a 2-slider CVar override doesn't warrant a
+		-- dedicated tab, and it's a fix for BLIZZARD's own floating combat text
+		-- CVars, the same category everything else in this tab already is.
+		-- Matches LootRollHistory.lua's own established precedent for nesting
+		-- into blizzardTweaks' args table.
+		local bt = args.tweaks and args.tweaks.args and args.tweaks.args.blizzardTweaks
+		if not (bt and bt.args) then return end
+
 		local function isDisabled()
 			local db = GetDB()
 			return not (db and db.enable)
 		end
 
-		args.fct = {
-			order = 14,
-			type = "group",
-			name = "Floating Combat Text",
-			args = {
-				header = { order = 0, type = "header", name = "Floating Combat Text" },
-				desc = {
-					order = 1,
-					type = "description",
-					name = "Override WorldTextScale_v2 and WorldTextScreenY_v2 on every login.\n"
-						.. "Useful for Brewmaster Monk to keep Stagger numbers large and visible.\n",
-				},
-				enable = {
-					order = 2,
-					type = "toggle",
-					name = "Enable",
-					get = function()
-						local db = GetDB()
-						return db and db.enable
-					end,
-					set = function(_, v)
-						local db = GetDB()
-						if db then db.enable = v end
-						if v then ApplyCVars() end
-					end,
-				},
-				scale = {
-					order = 10,
-					type = "range",
-					name = "Text Scale (WorldTextScale_v2)",
-					desc = "Macro default: 100000",
-					min = 100,
-					max = 500000,
-					step = 1000,
-					disabled = isDisabled,
-					get = function()
-						local db = GetDB()
-						return (db and db.scale) or 100000
-					end,
-					set = function(_, v)
-						local db = GetDB()
-						if db then db.scale = v end
-						ApplyCVars()
-					end,
-				},
-				screenY = {
-					order = 11,
-					type = "range",
-					name = "Screen Y (WorldTextScreenY_v2)",
-					desc = "Macro default: 0",
-					min = -200,
-					max = 200,
-					step = 1,
-					disabled = isDisabled,
-					get = function()
-						local db = GetDB()
-						return (db and db.screenY) or 0
-					end,
-					set = function(_, v)
-						local db = GetDB()
-						if db then db.screenY = v end
-						ApplyCVars()
-					end,
-				},
-				apply = {
-					order = 12,
-					type = "execute",
-					name = "Apply Now",
-					desc = "Re-apply the CVar values immediately without a reload.",
-					disabled = isDisabled,
-					func = function() ApplyCVars() end,
-				},
-			},
+		bt.args.fctHeader = { order = 80, type = "header", name = "Floating Combat Text" }
+		bt.args.fctDesc = {
+			order = 81,
+			type = "description",
+			name = "Override WorldTextScale_v2 and WorldTextScreenY_v2 on every login.\n"
+				.. "Useful for Brewmaster Monk to keep Stagger numbers large and visible.\n",
+		}
+		bt.args.fctEnable = {
+			order = 82,
+			type = "toggle",
+			name = "Enable",
+			get = function()
+				local db = GetDB()
+				return db and db.enable
+			end,
+			set = function(_, v)
+				local db = GetDB()
+				if db then db.enable = v end
+				if v then ApplyCVars() end
+			end,
+		}
+		bt.args.fctScale = {
+			order = 83,
+			type = "range",
+			name = "Text Scale (WorldTextScale_v2)",
+			desc = "Macro default: 100000",
+			min = 100,
+			max = 500000,
+			step = 1000,
+			disabled = isDisabled,
+			get = function()
+				local db = GetDB()
+				return (db and db.scale) or 100000
+			end,
+			set = function(_, v)
+				local db = GetDB()
+				if db then db.scale = v end
+				ApplyCVars()
+			end,
+		}
+		bt.args.fctScreenY = {
+			order = 84,
+			type = "range",
+			name = "Screen Y (WorldTextScreenY_v2)",
+			desc = "Macro default: 0",
+			min = -200,
+			max = 200,
+			step = 1,
+			disabled = isDisabled,
+			get = function()
+				local db = GetDB()
+				return (db and db.screenY) or 0
+			end,
+			set = function(_, v)
+				local db = GetDB()
+				if db then db.screenY = v end
+				ApplyCVars()
+			end,
+		}
+		bt.args.fctApply = {
+			order = 85,
+			type = "execute",
+			name = "Apply Now",
+			desc = "Re-apply the CVar values immediately without a reload.",
+			disabled = isDisabled,
+			func = function() ApplyCVars() end,
 		}
 	end,
 })

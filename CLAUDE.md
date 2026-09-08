@@ -85,6 +85,33 @@ VT:ApplySegmentStyle(frame)        -- applies VT_BACKDROP (border+bg) to a frame
 -- VT_BACKDROP = nil               -- invalidate backdrop cache before RefreshAllStyles()
 ```
 
+#### Options helpers (added 2026-09-07 - use these for new/touched options() entries)
+
+```lua
+-- Every module's options() function used to hand-write full AceConfig table
+-- literals per entry (6-8 lines apiece, repeated hundreds of times across
+-- 20+ modules). These collapse the common shapes into one-line constructors.
+-- Modeled after LuckyoneUI's own internal options-helper library (a separate
+-- ElvUI-plugin addon compared against this one) but reimplemented against
+-- how this codebase actually writes get/set - plain functions reading
+-- E.db.ValuTools.<module>.<key> directly, matching every existing module,
+-- NOT LuckyoneUI's own info[#info]-path-walking approach (would require
+-- every option's widget key to exactly match its DB key, not a safe
+-- assumption across this addon's existing, inconsistently-named options).
+--
+-- Adopted INCREMENTALLY, not as a mass rewrite - existing hand-written
+-- options are untouched and keep working exactly as before. Only
+-- ReleaseGuard.lua has been retrofitted so far, as the proof-of-concept.
+VT:OptHeader(name, order)
+VT:OptDesc(text, order)
+VT:OptToggle(name, desc, order, getFn, setFn, extra)   -- extra: merged AceConfig fields (width, disabled, etc.)
+VT:OptSlider(name, desc, order, min, max, step, getFn, setFn, extra)
+VT:OptSelect(name, desc, order, valuesFnOrTable, getFn, setFn, extra)
+VT:OptColor(name, desc, order, getFn, setFn, extra)    -- getFn returns r,g,b; setFn receives (_, r, g, b)
+VT:OptExecute(name, desc, order, func, extra)
+-- `desc` may be nil (omit the tooltip line entirely) - not every entry needs one.
+```
+
 ### ElvUI Movers
 
 ```lua
@@ -1458,6 +1485,31 @@ end
 -- EvaluateColorValueFromBoolean bug.
 ```
 
+#### BUG (fixed, regression from the fix above): raid-buff reminder started nagging about out-of-range members
+
+```lua
+-- Reported 2026-09-06: "BuffReminders does not detect range anymore, I should
+-- not be asked to apply buffs with no one in range." This fix's own comment
+-- above had already flagged the exact tradeoff at the time ("skipping
+-- out-of-range members entirely in the raid-buff missing-count") as an
+-- ACCEPTED side effect of removing UnitIsVisible from BuildValidUnitCache -
+-- it turned out not to be acceptable, just unnoticed until now: the shared
+-- cache had been doing double duty as BOTH group-roster membership (for
+-- checkAny) AND the only range filter CountMissingBuff (the ordinary "someone
+-- is missing Fortitude/MotW, go rebuff" reminder) ever had. Removing it fixed
+-- checkAny correctly but silently deleted range-awareness from the OTHER
+-- feature too, since both draw from the same currentValidUnits list.
+--
+-- FIX: add UnitIsVisible back, but scoped to ONLY CountMissingBuff's own
+-- per-unit isCheckable check (not BuildValidUnitCache's shared cache) - the
+-- exact "OTHER, legitimate usage" this file's own top-level pattern note and
+-- the comment above already distinguished, just not yet actually
+-- implemented anywhere after the cache-level check was removed. checkAny
+-- defs (Earth Shield, Soulstone, etc.) are untouched - they still correctly
+-- ignore range, unaffected by this change since it lives in a different
+-- function now instead of the shared cache.
+```
+
 #### Test Mode — preview/position the whole layout without real missing buffs or a real healer
 
 ```lua
@@ -2352,9 +2404,14 @@ release - guards against a misclick forfeiting a pending battle rez.
 ### BlizzardTweaks
 
 ```lua
--- Boss Banner: hook BossBanner / EncounterBannerFrame / BossDefeatedBannerFrame
---   + HookScript OnShow → Hide (default OFF; CinematicFrame is NOT touched -
---   this line previously said otherwise, stale doc, fixed 2026-09-01)
+-- Boss Banner: "BossBanner" (confirmed real, default OFF) unregisters ALL its
+--   events when the toggle is on, per BossBannerToast.lua's own real source -
+--   see its own section below for why this is safe. "EncounterBannerFrame" /
+--   "BossDefeatedBannerFrame" (confirmed NOT real frame names in the current
+--   client - kept as harmless no-op legacy entries) still use the older
+--   HookScript OnShow → Hide approach, since their safety was never verified.
+--   CinematicFrame is NOT touched by any of this - a prior version of this
+--   line said otherwise, stale doc, fixed 2026-09-01.
 -- M+ End Banner: TryHideMPlusBanner() — SUSPENDED 2026-09-01 (emptied to a no-op,
 --   see BlizzardTweaks.lua's own comment there) after a live tooltip regression;
 --   see its own section below. Default was flipped false -> true 2026-08-28 (user
@@ -2366,6 +2423,89 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- Event Toasts: EventToastManagerFrame hooks
 -- Info Panel reanchor: SetPoint above health bar
 -- Non-target nameplate alpha: UNIT_NAMEPLATE_SHOW + hooksecurefunc(UpdateAlpha)
+-- Target/Focus nameplate texture: hooksecurefunc on ElvUI's own NamePlates
+--   update functions (Update_StatusBars/PostUpdateAllElements/
+--   NAME_PLATE_UNIT_REMOVED), not independent event listeners - see its own
+--   section below for why.
+```
+
+#### FIX (2026-09-06): Boss Banner switched to UnregisterAllEvents() — a strictly safer technique than Hide()
+
+```lua
+-- User downloaded a separate ElvUI-plugin addon (LuckyoneUI) to compare feature
+-- implementations against this one. Its Blizzard.lua hides BossBanner with one
+-- line - frame:UnregisterAllEvents() - instead of hooking Show/Hide. Verified
+-- independently against Blizzard's own real source
+-- (Blizzard_FrameXML/BossBannerToast.lua, fetched via `gh api`, not copied
+-- blind) before adopting: BossBanner registers exactly two events (BOSS_KILL,
+-- ENCOUNTER_LOOT_RECEIVED) in its own OnLoad, and nothing else in the game
+-- depends on it ever receiving them - no loot mechanics live in that file, it
+-- only decides what to animate/display (the actual loot is already granted
+-- elsewhere regardless of whether this toast ever shows).
+--
+-- If it never hears BOSS_KILL, it never calls TopBannerManager_Show for
+-- itself, so it never queues an appearance at all - nothing left to fight.
+-- This is strictly safer than the old HookScript("OnShow") -> Hide()
+-- approach, which lets the whole animation/queue machinery actually start
+-- before reacting - exactly the "reach into a frame's own lifecycle from
+-- outside it" risk class this file has hit before (the WQ Popup ticker's
+-- ObjectiveTrackerTopBannerFrame bug, the M+ End Banner's own history below).
+--
+-- Toggles both ways so turning the option off live restores native behavior:
+-- RegisterEvent("BOSS_KILL")/RegisterEvent("ENCOUNTER_LOOT_RECEIVED") again is
+-- a complete restore, since OnLoad's other one-time setup (self.pendingLoot,
+-- self.baseHeight) already ran once and persists on the frame regardless of
+-- event registration state.
+--
+-- Only applied to "BossBanner" specifically - "EncounterBannerFrame" and
+-- "BossDefeatedBannerFrame" were confirmed (via the same source search) to
+-- not exist as real frame names in the current client at all, so their
+-- existing Hide()-based fallback (which already just no-ops on a nil frame)
+-- was left untouched rather than given a technique swap nobody could verify.
+```
+
+#### FEATURE EXTENDED (2026-09-06): Target/Focus Nameplate Texture — added target support, switched to hooking ElvUI's own update functions
+
+```lua
+-- Previously focus-only. Added target support (target wins over focus when
+-- both point at the same plate) after comparing against LuckyoneUI's own
+-- equivalent feature (NamePlates.lua), a separate ElvUI-plugin addon the user
+-- downloaded to cross-reference implementations.
+--
+-- More important than the feature gap: the OLD design registered its OWN
+-- independent listeners on the SAME triggering events ElvUI itself reacts to
+-- (PLAYER_FOCUS_CHANGED, NAME_PLATE_UNIT_ADDED/REMOVED) and relied on running
+-- AFTER ElvUI's own native texture-set call within that event's dispatch
+-- order - the exact "hook the event, hope for favorable ordering" mistake
+-- already fixed elsewhere in this codebase for a real, confirmed bug
+-- (LossOfControl's font race - two addons hooking the same SetUpDisplay call,
+-- whichever registered last wins; CastColors' color caching) by hooking the
+-- SETTER itself instead of the triggering event.
+--
+-- FIX: hooksecurefunc on ElvUI's OWN NamePlates update functions, confirmed to
+-- exist with this signature/behavior in our own actually-installed ElvUI
+-- (Game/Shared/Modules/Nameplates/Nameplates.lua), not assumed from
+-- LuckyoneUI's version alone:
+--   NP:Update_StatusBars()                  -- whole-module texture refresh
+--   NP:PostUpdateAllElements(event)          -- per-plate, on NAME_PLATE_UNIT_ADDED
+--   NP:NAME_PLATE_UNIT_REMOVED(event, unit)  -- per-plate cleanup
+-- Our write now always happens strictly after whatever ElvUI itself just did
+-- for that update, regardless of registration order. NOT confirmed this was
+-- ever actually glitching in practice (no live report before this pass) - the
+-- same latent risk class already proven to matter elsewhere, closed the same
+-- proven way rather than left alone because nothing had complained yet.
+--
+-- PLAYER_TARGET_CHANGED/PLAYER_FOCUS_CHANGED still get their own direct
+-- listener calling our update function ourselves - PostUpdateAllElements only
+-- fires for NAME_PLATE_UNIT_ADDED, not when an EXISTING plate becomes/stops
+-- being your target/focus without being re-added. Not a race here: ElvUI
+-- never resets the statusbar texture just because selection changed, only on
+-- an actual new plate or a full refresh - so a plain independent listener
+-- calling our own write is safe, unlike the NAME_PLATE_UNIT_ADDED case above.
+--
+-- Rewritten to a proper diff-based reconciliation (desired-this-pass vs.
+-- already-applied, keyed by unitFrame) instead of a single "last styled
+-- plate" upvalue, so it scales cleanly to N special units instead of just one.
 ```
 
 #### BUG (SUSPENDED, not yet confirmed): M+ End Banner hide correlates with tooltips silently breaking
@@ -3880,6 +4020,37 @@ return result
 -- is untouched - only the chat-print layer is gone.
 ```
 
+#### HARDENING (2026-09-06): unregister LOOT_HISTORY_GO_TO_ENCOUNTER outright, on top of the OnShow gate above
+
+```lua
+-- Found by comparing against LuckyoneUI (a separate ElvUI-plugin addon the
+-- user downloaded to cross-reference feature implementations), which does
+-- exactly this for the same problem. Verified independently against
+-- Blizzard's own real source (Blizzard_FrameXML/Mainline/LootHistory.lua,
+-- fetched via `gh api`, not copied blind):
+--   local LootHistoryFrameAlwaysListenEvents = {
+--       "LOOT_HISTORY_GO_TO_ENCOUNTER", "LOOT_HISTORY_CLEAR_HISTORY",
+--   };  -- registered once in OnLoad, independent of Show/Hide state
+--   function LootHistoryFrameMixin:OnEvent(event, ...)
+--       if event == "LOOT_HISTORY_GO_TO_ENCOUNTER" then
+--           local encounterID = ...;
+--           self:Show();
+--           self:OpenToEncounter(encounterID);
+-- This is THE dedicated "auto-show and jump to this encounter" trigger -
+-- structurally separate from both manual paths this file already handles
+-- (ToggleLootHistoryFrame, only ever called by a real [View Loot Rolls]
+-- click; SetLootHistoryFrameToEncounter, only ever called by a
+-- lootHistory:<id> link) - unregistering it can't affect either.
+--
+-- Added as a SUPPLEMENT to the OnShow-block mechanism above, not a
+-- replacement - that system is confirmed live and working (real boss kill,
+-- 2026-08-31). SetGoToEncounterEventRegistered(registered) toggles the one
+-- event both ways, wired into init, the existing PLAYER_ENTERING_WORLD retry,
+-- and the options toggle's own set() - so turning "Block Auto-Open" off live
+-- correctly re-registers the event rather than leaving it silently disabled.
+-- LOOT_HISTORY_CLEAR_HISTORY is left untouched (unrelated to auto-open).
+```
+
 ---
 
 ## WoW 12.x — Secret Value Taint (CRITICAL)
@@ -4076,11 +4247,105 @@ UnitChannelInfo(unit)   -- 8 values: NO protected field
 -- identically before this was root-caused. GroupInterrupts.lua already knew this
 -- and works around it via UNIT_SPELLCAST_SUCCEEDED instead (see its own comment:
 -- "COMBAT_LOG_EVENT_UNFILTERED is blocked via Frame:RegisterEvent() in WoW 12.x") -
--- that fact just hadn't made it into this file until now. NEVER register this
--- event again anywhere in this addon; use UNIT_AURA/UNIT_SPELLCAST_SUCCEEDED/other
--- unit events and re-query ground truth instead of reading the combat log.
+-- that fact just hadn't made it into this file until now.
+--
+-- CORRECTED (2026-09-07, via a live in-game test, not a guess): the restriction is
+-- NARROWER than "unconditionally, for every addon" - it's specifically about
+-- registering from INSIDE a function call chain. A pcall'd
+-- Frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") at pure FILE-LOAD SCOPE (plain
+-- top-level code, before any function ever runs - the exact technique
+-- GroupInterrupts.lua's own event frames already use for a DIFFERENT
+-- ADDON_ACTION_FORBIDDEN case) registered successfully, live, on this client. All
+-- three of the original failed attempts registered from inside a function (init(),
+-- a deferred C_Timer.After(0), and update()) - none tried file-load scope, so the
+-- "hard client restriction, not a taint/timing issue" conclusion above was itself
+-- an overgeneralization from incomplete evidence. Do NOT re-open the original
+-- SoundAlerts.lua Bloodlust chase based on this alone - that detection already
+-- works via the UNIT_SPELLCAST_SUCCEEDED design and there's no reason to touch a
+-- working feature - but for a NEW feature needing raw combat log access, file-load
+-- scope is worth trying before assuming it's blocked.
+--
+-- That said: for a live DPS/HPS-style meter specifically, prefer Blizzard's own
+-- native C_DamageMeter API (see its own section below) over parsing
+-- COMBAT_LOG_EVENT_UNFILTERED directly - it's sanctioned, pre-aggregated, and
+-- confirmed via LuckyoneUI's own installed source to be what modern meter addons
+-- actually build on in this expansion rather than raw combat-log parsing.
 
 -- Interface version: 120100 (WoW 12.1)
+```
+
+---
+
+## WoW 12.x — Native C_DamageMeter API (found 2026-09-07, foundation for a future ValuTools meter)
+
+```lua
+-- Blizzard ships a NATIVE damage/healing meter in this expansion
+-- (Blizzard_DamageMeter, _G.DamageMeter) - found while investigating whether a
+-- custom ValuTools meter (to replace Details!) was even possible. LuckyoneUI's
+-- own "DamageMeter" module (a separate ElvUI-plugin addon compared against this
+-- one) turned out to NOT parse the combat log at all - it skins/re-lays-out
+-- Blizzard's own native frame and reads C_DamageMeter directly. Confirmed
+-- against Blizzard's real generated API docs (Blizzard_APIDocumentationGenerated/
+-- DamageMeterDocumentation.lua, fetched via `gh api`, not guessed).
+--
+-- This sidesteps the whole COMBAT_LOG_EVENT_UNFILTERED question above entirely
+-- for a DPS/HPS-style display - no raw combat-log parsing needed, Blizzard
+-- already aggregates it.
+
+-- Availability / enable:
+C_DamageMeter.IsDamageMeterAvailable()  -- (isAvailable, failureReason)
+SetCVar("damageMeterEnabled", 1)        -- CVar that turns the native system on/off entirely
+
+-- Reading data:
+C_DamageMeter.GetAvailableCombatSessions()               -- list of {sessionID, name, durationSeconds}
+C_DamageMeter.GetCombatSessionFromType(sessionType, type) -- the live/current session, aggregated
+C_DamageMeter.GetCombatSessionFromID(sessionID, type)     -- a specific past session
+C_DamageMeter.GetCombatSessionSourceFromType(sessionType, type, sourceGUID, sourceCreatureID) -- one unit's breakdown
+C_DamageMeter.GetSessionDurationSeconds(sessionType)
+C_DamageMeter.ResetAllCombatSessions()
+
+-- Events (all UniqueEvent, i.e. coalesced - fine to just re-pull on any of them):
+DAMAGE_METER_COMBAT_SESSION_UPDATED(type, sessionID)
+DAMAGE_METER_CURRENT_SESSION_UPDATED()
+DAMAGE_METER_RESET()
+
+-- DamageMeterCombatSession = { combatSources = {DamageMeterCombatSource, ...},
+--                               maxAmount, totalAmount, durationSeconds }
+-- DamageMeterCombatSource = { sourceGUID, sourceCreatureID, name, classFilename,
+--                              specIconID, totalAmount, amountPerSecond,
+--                              isLocalPlayer, deathRecapID, deathTimeSeconds,
+--                              classification, sourceDisplayType, factionGroup }
+--   ^ deathTimeSeconds/deathRecapID mean "deaths" for a simple meter can come
+--     from THIS SAME structure - no separate UNIT_DIED tracking needed.
+--   ^ CORRECTED (2026-09-07): interrupts and deaths ARE first-class native
+--     meter types, not absent from this API as an earlier pass of this file
+--     claimed. Enum.DamageMeterType has 11 values, not just damage/healing:
+--       DamageDone=0, Dps=1, HealingDone=2, Hps=3, Absorbs=4, Interrupts=5,
+--       Dispels=6, DamageTaken=7, AvoidableDamageTaken=8, Deaths=9,
+--       EnemyDamageTaken=10
+--     A simple meter's "kicks" column can query
+--     GetCombatSessionFromType(sessionType, Enum.DamageMeterType.Interrupts)
+--     directly - the SAME struct/API as damage/healing, just a different
+--     DamageMeterType - rather than needing a separate tracking path.
+--     GroupInterrupts.lua's own UNIT_SPELLCAST_SUCCEEDED-based tracking is
+--     still a fine, already-proven alternative if the native Interrupts type
+--     turns out to be secret/restricted in some context this hasn't been
+--     tested against yet - not required as a fallback by default.
+-- Enum.DamageMeterSessionType: Overall=0, Current=1, Expired=2.
+
+-- CRITICAL - secret-value regime applies here too, same as everywhere else in
+-- this file: GetCombatSessionFromID/FromType and
+-- GetCombatSessionSourceFromID/FromType are ALL flagged SecretWhenInCombat=true
+-- in Blizzard's own docs. Within DamageMeterCombatSource, `name` is
+-- ConditionalSecret (may be secret sometimes); classFilename/specIconID/
+-- isLocalPlayer/deathRecapID/classification are explicitly NeverSecret.
+-- totalAmount/amountPerSecond (the actual DPS/HPS numbers) carry NO
+-- NeverSecret/ConditionalSecret annotation in the docs - treat them as
+-- POTENTIALLY secret while in combat until proven otherwise live, and guard
+-- every read with issecretvalue() + pcall per this file's own established
+-- pattern, exactly like every other combat-adjacent read in this codebase.
+-- NOT yet live-tested - this is API-surface research from Blizzard's own docs,
+-- not a confirmed-safe implementation.
 ```
 
 ---

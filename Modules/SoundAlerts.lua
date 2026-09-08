@@ -732,411 +732,423 @@ VT:RegisterSubModule({
 		args.soundAlerts = {
 			order = 11,
 			type = "group",
-			name = "Sound Alerts",
+			childGroups = "tab",
+			name = VT:TabIcon("Sound Alerts", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Announcement.tga"),
 			args = {
-				header = { order = 0, type = "header", name = "Sound Alerts" },
-				desc = {
+				-- Restructured into tabs (2026-09-08, options revamp): General
+				-- (raid-warning suppression + the shared Accept Timer Bar), then
+				-- one tab per alert type. Ready Check/Queue Pop/Bloodlust were
+				-- already their own MakeAlertGroup() sub-groups - childGroups="tab"
+				-- on this outer group is enough to turn them into real tabs.
+				general = {
 					order = 1,
-					type = "description",
-					name = "Play custom sounds on ready checks and group queue pops.\n" .. "Choose from preset sound kit IDs or enter any custom ID.\n",
+					type = "group",
+					name = "General",
+					args = {
+						header = { order = 0, type = "header", name = "Sound Alerts" },
+						desc = {
+							order = 1,
+							type = "description",
+							name = "Custom sounds for ready checks, queue pops, and raid-warning suppression.\n"
+								.. "The Accept Timer Bar below is shared by the Ready Check and Queue Pop tabs.\n",
+						},
+
+						-- ── Raid Warnings ──────────────────────────────────────────
+						raidWarningHeader = { order = 5, type = "header", name = "Raid Warnings" },
+						suppressRaidWarningSound = {
+							order = 6,
+							type = "toggle",
+							name = "Suppress Raid Warning Sound",
+							desc = "Mute the default Blizzard raid warning beep while still showing the text on screen.\n"
+								.. "Useful to reduce noise from raid leader announcements.",
+							get = function()
+								local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+								return db and db.suppressRaidWarningSound
+							end,
+							set = function(_, v)
+								local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+								if db then db.suppressRaidWarningSound = v end
+								ApplyRaidWarningSoundMute(v)
+							end,
+						},
+						timerBarHeader = { order = 10, type = "header", name = "Accept Timer Bar" },
+						timerBarDesc = {
+							order = 11,
+							type = "description",
+							name = "Show a countdown bar on screen during ready checks and queue pops.\n"
+								.. "Counts down the acceptance window and hides when expired or accepted.\n"
+								.. "Position with /moveui → ValuTools: Alert Timer Bar.\n",
+						},
+						timerBarEnable = {
+							order = 12,
+							type = "toggle",
+							name = "Enable Timer Bar",
+							get = function()
+								local tdb = GetTimerDB()
+								return tdb and tdb.enable
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.enable = v end
+							end,
+						},
+						timerBarOnReadyCheck = {
+							order = 12.2,
+							type = "toggle",
+							name = "Show on Ready Check",
+							desc = "Show the timer bar when a ready check is initiated.",
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return not tdb or tdb.showOnReadyCheck ~= false
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.showOnReadyCheck = v end
+							end,
+						},
+						timerBarOnQueuePop = {
+							order = 12.4,
+							type = "toggle",
+							name = "Show on Queue Pop",
+							desc = "Show the timer bar when a dungeon, raid, or PvP queue pops.",
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return not tdb or tdb.showOnQueuePop ~= false
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.showOnQueuePop = v end
+							end,
+						},
+						timerBarWidth = {
+							order = 13,
+							type = "range",
+							name = "Width",
+							desc = "Manual bar width. Ignored when 'Attach to Frame' is on (width auto-matches the target frame).",
+							min = 50,
+							max = 600,
+							step = 0.1,
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable) or (tdb.anchorToFrame == true)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return tdb and tdb.width or 200
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.width = v end
+							end,
+						},
+						timerBarHeight = {
+							order = 14,
+							type = "range",
+							name = "Height",
+							min = 4,
+							max = 40,
+							step = 0.1,
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return tdb and tdb.height or 14
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.height = v end
+							end,
+						},
+						timerBarColor = {
+							order = 15,
+							type = "color",
+							name = "Fill Color",
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								if not tdb then return 0.2, 0.9, 0.2, 1 end
+								return tdb.colorR or 0.2, tdb.colorG or 0.9, tdb.colorB or 0.2, 1
+							end,
+							set = function(_, r, g, b)
+								local tdb = GetTimerDB()
+								if tdb then
+									tdb.colorR = r
+									tdb.colorG = g
+									tdb.colorB = b
+								end
+							end,
+						},
+						timerBarTestShow = {
+							order = 16,
+							type = "execute",
+							name = "Preview (5 s)",
+							desc = "Show the timer bar for 5 seconds as a preview.",
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable)
+							end,
+							func = function() ShowTimerBar(5) end,
+						},
+
+						-- ── Timer text ──────────────────────────────────────────────
+						timerTextHeader = { order = 17, type = "header", name = "Timer Text" },
+						timerTextEnable = {
+							order = 18,
+							type = "toggle",
+							name = "Show Timer Text",
+							desc = "Show the remaining seconds as text on the timer bar.",
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return tdb and tdb.textEnable ~= false
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.textEnable = v end
+							end,
+						},
+						timerTextSize = {
+							order = 19,
+							type = "range",
+							name = "Text Size",
+							min = 6,
+							max = 24,
+							step = 0.1,
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable and tdb.textEnable ~= false)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return tdb and tdb.textSize or 11
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.textSize = v end
+							end,
+						},
+						timerTextAnchor = {
+							order = 20,
+							type = "select",
+							name = "Text Anchor",
+							desc = "Which point of the bar to anchor the text to.",
+							values = {
+								CENTER = "Center",
+								LEFT = "Left",
+								RIGHT = "Right",
+								TOP = "Top",
+								BOTTOM = "Bottom",
+								TOPLEFT = "Top Left",
+								TOPRIGHT = "Top Right",
+								BOTTOMLEFT = "Bottom Left",
+								BOTTOMRIGHT = "Bottom Right",
+							},
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable and tdb.textEnable ~= false)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return (tdb and tdb.textAnchor) or "CENTER"
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.textAnchor = v end
+							end,
+						},
+						timerTextOffsetX = {
+							order = 21,
+							type = "range",
+							name = "Text X Offset",
+							min = -200,
+							max = 200,
+							step = 0.1,
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable and tdb.textEnable ~= false)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return (tdb and tdb.textOffsetX) or 0
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.textOffsetX = v end
+							end,
+						},
+						timerTextOffsetY = {
+							order = 22,
+							type = "range",
+							name = "Text Y Offset",
+							min = -200,
+							max = 200,
+							step = 0.1,
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable and tdb.textEnable ~= false)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return (tdb and tdb.textOffsetY) or 0
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.textOffsetY = v end
+							end,
+						},
+
+						-- ── Anchor to frame ─────────────────────────────────────
+						timerAnchorHeader = { order = 30, type = "header", name = "Frame Anchor" },
+						timerAnchorDesc = {
+							order = 31,
+							type = "description",
+							name = "When enabled, the timer bar automatically attaches to the relevant game frame:\n"
+								.. "Ready Check â Ready Check dialog | Dungeon Pop â LFG Accept dialog | PvP Pop â PvP Accept dialog.\n"
+								.. "Bar width auto-matches the target frame. Height and offset are user-defined.\n"
+								.. "Width slider above is disabled while this is active.\n",
+						},
+						timerAnchorEnable = {
+							order = 32,
+							type = "toggle",
+							name = "Attach to Frame",
+							desc = "Auto-attach to the relevant accept dialog and match its width.",
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return tdb and tdb.anchorToFrame
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.anchorToFrame = v end
+							end,
+						},
+						timerAnchorPoint = {
+							order = 34,
+							type = "select",
+							name = "Bar Point",
+							desc = "Which edge of the timer bar connects to the target frame.",
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable and tdb.anchorToFrame)
+							end,
+							values = {
+								TOP = "Top",
+								BOTTOM = "Bottom",
+								LEFT = "Left",
+								RIGHT = "Right",
+								CENTER = "Center",
+								TOPLEFT = "Top Left",
+								TOPRIGHT = "Top Right",
+								BOTTOMLEFT = "Bot Left",
+								BOTTOMRIGHT = "Bot Right",
+							},
+							get = function()
+								local tdb = GetTimerDB()
+								return (tdb and tdb.anchorPoint) or "TOP"
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.anchorPoint = v end
+							end,
+						},
+						timerAnchorRelPoint = {
+							order = 35,
+							type = "select",
+							name = "Frame Point",
+							desc = "Which point on the target frame the bar anchors to.",
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable and tdb.anchorToFrame)
+							end,
+							values = {
+								TOP = "Top",
+								BOTTOM = "Bottom",
+								LEFT = "Left",
+								RIGHT = "Right",
+								CENTER = "Center",
+								TOPLEFT = "Top Left",
+								TOPRIGHT = "Top Right",
+								BOTTOMLEFT = "Bot Left",
+								BOTTOMRIGHT = "Bot Right",
+							},
+							get = function()
+								local tdb = GetTimerDB()
+								return (tdb and tdb.anchorRelPoint) or "BOTTOM"
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.anchorRelPoint = v end
+							end,
+						},
+						timerAnchorOffsetX = {
+							order = 36,
+							type = "range",
+							name = "X Offset",
+							min = -400,
+							max = 400,
+							step = 0.1,
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable and tdb.anchorToFrame)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return (tdb and tdb.anchorOffsetX) or 0
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.anchorOffsetX = v end
+							end,
+						},
+						timerAnchorOffsetY = {
+							order = 37,
+							type = "range",
+							name = "Y Offset",
+							min = -400,
+							max = 400,
+							step = 0.1,
+							disabled = function()
+								local tdb = GetTimerDB()
+								return not (tdb and tdb.enable and tdb.anchorToFrame)
+							end,
+							get = function()
+								local tdb = GetTimerDB()
+								return (tdb and tdb.anchorOffsetY) or -1
+							end,
+							set = function(_, v)
+								local tdb = GetTimerDB()
+								if tdb then tdb.anchorOffsetY = v end
+							end,
+						},
+					},
 				},
 				readyCheck = MakeAlertGroup("readyCheck", 2, "Ready Check", "ready checks"),
 				queuePop = MakeAlertGroup("queuePop", 3, "Queue Pop", "dungeon, raid, and PvP queue pops"),
-
-				-- ── Raid Warnings ──────────────────────────────────────────
-				raidWarningHeader = { order = 5, type = "header", name = "Raid Warnings" },
-				suppressRaidWarningSound = {
-					order = 6,
-					type = "toggle",
-					name = "Suppress Raid Warning Sound",
-					desc = "Mute the default Blizzard raid warning beep while still showing the text on screen.\n"
-						.. "Useful to reduce noise from raid leader announcements.",
-					get = function()
-						local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-						return db and db.suppressRaidWarningSound
-					end,
-					set = function(_, v)
-						local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
-						if db then db.suppressRaidWarningSound = v end
-						ApplyRaidWarningSoundMute(v)
-					end,
-				},
-				bloodlustHeader = { order = 7, type = "header", name = "Bloodlust / Heroism" },
 				bloodlust = MakeAlertGroup(
 					"bloodlust",
-					8,
+					4,
 					"Bloodlust / Heroism",
 					"Bloodlust, Heroism, Time Warp, Ancient Hysteria, Primal Rage, Drums of Fury, or Fury of the Aspects"
 				),
-
-				timerBarHeader = { order = 10, type = "header", name = "Accept Timer Bar" },
-				timerBarDesc = {
-					order = 11,
-					type = "description",
-					name = "Show a countdown bar on screen during ready checks and queue pops.\n"
-						.. "Counts down the acceptance window and hides when expired or accepted.\n"
-						.. "Position with /moveui → ValuTools: Alert Timer Bar.\n",
-				},
-				timerBarEnable = {
-					order = 12,
-					type = "toggle",
-					name = "Enable Timer Bar",
-					get = function()
-						local tdb = GetTimerDB()
-						return tdb and tdb.enable
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.enable = v end
-					end,
-				},
-				timerBarOnReadyCheck = {
-					order = 12.2,
-					type = "toggle",
-					name = "Show on Ready Check",
-					desc = "Show the timer bar when a ready check is initiated.",
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return not tdb or tdb.showOnReadyCheck ~= false
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.showOnReadyCheck = v end
-					end,
-				},
-				timerBarOnQueuePop = {
-					order = 12.4,
-					type = "toggle",
-					name = "Show on Queue Pop",
-					desc = "Show the timer bar when a dungeon, raid, or PvP queue pops.",
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return not tdb or tdb.showOnQueuePop ~= false
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.showOnQueuePop = v end
-					end,
-				},
-				timerBarWidth = {
-					order = 13,
-					type = "range",
-					name = "Width",
-					desc = "Manual bar width. Ignored when 'Attach to Frame' is on (width auto-matches the target frame).",
-					min = 50,
-					max = 600,
-					step = 0.1,
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable) or (tdb.anchorToFrame == true)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return tdb and tdb.width or 200
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.width = v end
-					end,
-				},
-				timerBarHeight = {
-					order = 14,
-					type = "range",
-					name = "Height",
-					min = 4,
-					max = 40,
-					step = 0.1,
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return tdb and tdb.height or 14
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.height = v end
-					end,
-				},
-				timerBarColor = {
-					order = 15,
-					type = "color",
-					name = "Fill Color",
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						if not tdb then return 0.2, 0.9, 0.2, 1 end
-						return tdb.colorR or 0.2, tdb.colorG or 0.9, tdb.colorB or 0.2, 1
-					end,
-					set = function(_, r, g, b)
-						local tdb = GetTimerDB()
-						if tdb then
-							tdb.colorR = r
-							tdb.colorG = g
-							tdb.colorB = b
-						end
-					end,
-				},
-				timerBarTestShow = {
-					order = 16,
-					type = "execute",
-					name = "Preview (5 s)",
-					desc = "Show the timer bar for 5 seconds as a preview.",
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable)
-					end,
-					func = function() ShowTimerBar(5) end,
-				},
-
-				-- ── Timer text ──────────────────────────────────────────────
-				timerTextHeader = { order = 17, type = "header", name = "Timer Text" },
-				timerTextEnable = {
-					order = 18,
-					type = "toggle",
-					name = "Show Timer Text",
-					desc = "Show the remaining seconds as text on the timer bar.",
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return tdb and tdb.textEnable ~= false
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.textEnable = v end
-					end,
-				},
-				timerTextSize = {
-					order = 19,
-					type = "range",
-					name = "Text Size",
-					min = 6,
-					max = 24,
-					step = 0.1,
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable and tdb.textEnable ~= false)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return tdb and tdb.textSize or 11
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.textSize = v end
-					end,
-				},
-				timerTextAnchor = {
-					order = 20,
-					type = "select",
-					name = "Text Anchor",
-					desc = "Which point of the bar to anchor the text to.",
-					values = {
-						CENTER = "Center",
-						LEFT = "Left",
-						RIGHT = "Right",
-						TOP = "Top",
-						BOTTOM = "Bottom",
-						TOPLEFT = "Top Left",
-						TOPRIGHT = "Top Right",
-						BOTTOMLEFT = "Bottom Left",
-						BOTTOMRIGHT = "Bottom Right",
-					},
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable and tdb.textEnable ~= false)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return (tdb and tdb.textAnchor) or "CENTER"
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.textAnchor = v end
-					end,
-				},
-				timerTextOffsetX = {
-					order = 21,
-					type = "range",
-					name = "Text X Offset",
-					min = -200,
-					max = 200,
-					step = 0.1,
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable and tdb.textEnable ~= false)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return (tdb and tdb.textOffsetX) or 0
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.textOffsetX = v end
-					end,
-				},
-				timerTextOffsetY = {
-					order = 22,
-					type = "range",
-					name = "Text Y Offset",
-					min = -200,
-					max = 200,
-					step = 0.1,
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable and tdb.textEnable ~= false)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return (tdb and tdb.textOffsetY) or 0
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.textOffsetY = v end
-					end,
-				},
-
-				-- ── Anchor to frame ─────────────────────────────────────
-				timerAnchorHeader = { order = 30, type = "header", name = "Frame Anchor" },
-				timerAnchorDesc = {
-					order = 31,
-					type = "description",
-					name = "When enabled, the timer bar automatically attaches to the relevant game frame:\n"
-						.. "Ready Check â Ready Check dialog | Dungeon Pop â LFG Accept dialog | PvP Pop â PvP Accept dialog.\n"
-						.. "Bar width auto-matches the target frame. Height and offset are user-defined.\n"
-						.. "Width slider above is disabled while this is active.\n",
-				},
-				timerAnchorEnable = {
-					order = 32,
-					type = "toggle",
-					name = "Attach to Frame",
-					desc = "Auto-attach to the relevant accept dialog and match its width.",
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return tdb and tdb.anchorToFrame
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.anchorToFrame = v end
-					end,
-				},
-				timerAnchorPoint = {
-					order = 34,
-					type = "select",
-					name = "Bar Point",
-					desc = "Which edge of the timer bar connects to the target frame.",
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable and tdb.anchorToFrame)
-					end,
-					values = {
-						TOP = "Top",
-						BOTTOM = "Bottom",
-						LEFT = "Left",
-						RIGHT = "Right",
-						CENTER = "Center",
-						TOPLEFT = "Top Left",
-						TOPRIGHT = "Top Right",
-						BOTTOMLEFT = "Bot Left",
-						BOTTOMRIGHT = "Bot Right",
-					},
-					get = function()
-						local tdb = GetTimerDB()
-						return (tdb and tdb.anchorPoint) or "TOP"
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.anchorPoint = v end
-					end,
-				},
-				timerAnchorRelPoint = {
-					order = 35,
-					type = "select",
-					name = "Frame Point",
-					desc = "Which point on the target frame the bar anchors to.",
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable and tdb.anchorToFrame)
-					end,
-					values = {
-						TOP = "Top",
-						BOTTOM = "Bottom",
-						LEFT = "Left",
-						RIGHT = "Right",
-						CENTER = "Center",
-						TOPLEFT = "Top Left",
-						TOPRIGHT = "Top Right",
-						BOTTOMLEFT = "Bot Left",
-						BOTTOMRIGHT = "Bot Right",
-					},
-					get = function()
-						local tdb = GetTimerDB()
-						return (tdb and tdb.anchorRelPoint) or "BOTTOM"
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.anchorRelPoint = v end
-					end,
-				},
-				timerAnchorOffsetX = {
-					order = 36,
-					type = "range",
-					name = "X Offset",
-					min = -400,
-					max = 400,
-					step = 0.1,
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable and tdb.anchorToFrame)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return (tdb and tdb.anchorOffsetX) or 0
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.anchorOffsetX = v end
-					end,
-				},
-				timerAnchorOffsetY = {
-					order = 37,
-					type = "range",
-					name = "Y Offset",
-					min = -400,
-					max = 400,
-					step = 0.1,
-					disabled = function()
-						local tdb = GetTimerDB()
-						return not (tdb and tdb.enable and tdb.anchorToFrame)
-					end,
-					get = function()
-						local tdb = GetTimerDB()
-						return (tdb and tdb.anchorOffsetY) or -1
-					end,
-					set = function(_, v)
-						local tdb = GetTimerDB()
-						if tdb then tdb.anchorOffsetY = v end
-					end,
-				},
 			},
 		}
 	end,

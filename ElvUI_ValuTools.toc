@@ -8,6 +8,7 @@
 
 Core.lua
 Modules/GlobalStyle.lua
+Modules/CharacterSummary.lua
 Modules/DetachedDebuffs.lua
 Modules/BlizzardTweaks.lua
 Modules/CustomBackgrounds.lua
@@ -15,9 +16,11 @@ Modules/DetachedPortraits.lua
 Modules/HealerLayout.lua
 Modules/ClassResources.lua
 Modules/VehicleBar.lua
+Modules/CombatDataText.lua
 
 Modules/CooldownManagerCenter.lua
 Modules/AbilityTimeline.lua
+Modules/MPlusTimer.lua
 Modules/SoundAlerts.lua
 Modules/BossModTweaks.lua
 Modules/AutoLogger.lua

@@ -398,8 +398,9 @@ VT:RegisterSubModule({
 	options = function(args)
 		local lsm = LSM()
 
-		args.globalStyle = {
-			order = 0,
+		if not (args.appearance and args.appearance.args) then return end
+		args.appearance.args.globalStyle = {
+			order = 1,
 			type = "group",
 			name = "Global Style",
 			args = {

@@ -1913,7 +1913,7 @@ VT:RegisterSubModule({
 			order = 8,
 			type = "group",
 			childGroups = "tab",
-			name = "Cooldown Manager",
+			name = VT:TabIcon("Cooldown Manager", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\CooldownManager.png"),
 			args = {
 				tabGeneral = {
 					order = 1,

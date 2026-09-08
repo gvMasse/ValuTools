@@ -398,124 +398,84 @@ VT:RegisterSubModule({
 	options = function(args)
 		local function isDisabled() return not IsEnabled() end
 
-		args.releaseGuard = {
-			order = 17,
+		-- Moved under Misc > QoL (2026-09-08, options revamp) alongside
+		-- BonusRollConfirm and FriendlyNameplates - "set and forget" gameplay
+		-- safety nets that don't warrant their own top-level tab. Core.lua
+		-- creates args.tweaks.args.qol before any sub-module's options() runs.
+		local qol = args.tweaks and args.tweaks.args and args.tweaks.args.qol
+		if not (qol and qol.args) then return end
+
+		-- Retrofitted (2026-09-07) onto VT's shared options-helper constructors
+		-- (Core.lua) as the proof-of-concept for the addon-wide options-UI
+		-- revamp - same functional behavior as before (identical order/get/set/
+		-- disabled per entry), just without the 6-8-line-per-entry boilerplate.
+		qol.args.releaseGuard = {
+			order = 1,
 			type = "group",
 			name = "Release Guard",
 			args = {
-				header = { order = 0, type = "header", name = "Release Guard" },
-				desc = {
-					order = 1,
-					type = "description",
-					name = "While dead near a boss (during the encounter, or up to a minute after it ends) "
+				header = VT:OptHeader("Release Guard", 0),
+				desc = VT:OptDesc(
+					"While dead near a boss (during the encounter, or up to a minute after it ends) "
 						.. "disables the Release Spirit button and requires holding a modifier key for a moment "
 						.. "to actually release, with a countdown shown right on the button. Doesn't trigger for "
 						.. "ordinary trash deaths, and never puts anything in the middle of your screen.\n",
-				},
-				enable = {
-					order = 2,
-					type = "toggle",
-					name = "Enable",
-					get = function() return IsEnabled() and true or false end,
-					set = function(_, v)
-						E.db.ValuTools.releaseGuard.enable = v
-						UpdateVisibility()
-					end,
-				},
-				holdSeconds = {
-					order = 3,
-					type = "range",
-					name = "Hold Duration (seconds)",
-					min = 0.5,
-					max = 5,
-					step = 0.5,
-					disabled = isDisabled,
-					get = function()
-						local db = GetDB()
-						return (db and db.holdSeconds) or 2
-					end,
-					set = function(_, v) E.db.ValuTools.releaseGuard.holdSeconds = v end,
-				},
-				modifier = {
-					order = 4,
-					type = "select",
-					name = "Hold Modifier",
-					disabled = isDisabled,
-					values = { CTRL = "Ctrl", SHIFT = "Shift", ALT = "Alt" },
-					get = function() return GetModifier() end,
-					set = function(_, v)
+					1
+				),
+				enable = VT:OptToggle("Enable", nil, 2, function() return IsEnabled() and true or false end, function(_, v)
+					E.db.ValuTools.releaseGuard.enable = v
+					UpdateVisibility()
+				end),
+				holdSeconds = VT:OptSlider("Hold Duration (seconds)", nil, 3, 0.5, 5, 0.5, function()
+					local db = GetDB()
+					return (db and db.holdSeconds) or 2
+				end, function(_, v) E.db.ValuTools.releaseGuard.holdSeconds = v end, { disabled = isDisabled }),
+				modifier = VT:OptSelect(
+					"Hold Modifier",
+					nil,
+					4,
+					{ CTRL = "Ctrl", SHIFT = "Shift", ALT = "Alt" },
+					function() return GetModifier() end,
+					function(_, v)
 						E.db.ValuTools.releaseGuard.modifier = v
 						CancelHold() -- a hold in progress against the OLD modifier shouldn't carry over
 					end,
-				},
+					{ disabled = isDisabled }
+				),
 
-				textSection = { order = 10, type = "header", name = "Countdown Text" },
-				font = {
-					order = 11,
-					type = "select",
-					dialogControl = "LSM30_Font",
-					name = "Font",
-					disabled = isDisabled,
-					values = function()
-						local lsm = E.Libs and E.Libs.LSM
-						return lsm and lsm:HashTable("font") or {}
-					end,
-					get = function()
-						local db = GetDB()
-						return (db and db.font) or ""
-					end,
-					set = function(_, v)
-						E.db.ValuTools.releaseGuard.font = v
-						ApplyHoldTextFont()
-					end,
-				},
-				fontSize = {
-					order = 12,
-					type = "range",
-					name = "Font Size",
-					min = 10,
-					max = 64,
-					step = 1,
-					disabled = isDisabled,
-					get = function()
-						local db = GetDB()
-						return (db and db.fontSize) or 20
-					end,
-					set = function(_, v)
-						E.db.ValuTools.releaseGuard.fontSize = v
-						ApplyHoldTextFont()
-					end,
-				},
-				fontOutline = {
-					order = 13,
-					type = "select",
-					name = "Font Outline",
-					disabled = isDisabled,
-					values = { [""] = "None", OUTLINE = "Outline", THICKOUTLINE = "Thick Outline" },
-					get = function()
-						local db = GetDB()
-						return (db and db.fontOutline) or "OUTLINE"
-					end,
-					set = function(_, v)
-						E.db.ValuTools.releaseGuard.fontOutline = v
-						ApplyHoldTextFont()
-					end,
-				},
-				fontColor = {
-					order = 14,
-					type = "color",
-					name = "Font Color",
-					disabled = isDisabled,
-					get = function()
-						local db = GetDB()
-						local c = db and db.fontColor
-						return (c and c.r) or 1, (c and c.g) or 1, (c and c.b) or 1
-					end,
-					set = function(_, r, g, b)
-						E.db.ValuTools.releaseGuard.fontColor = { r = r, g = g, b = b }
-						ApplyHoldTextFont()
-					end,
-				},
+				textSection = VT:OptHeader("Countdown Text", 10),
+				font = VT:OptSelect("Font", nil, 11, function()
+					local lsm = E.Libs and E.Libs.LSM
+					return lsm and lsm:HashTable("font") or {}
+				end, function()
+					local db = GetDB()
+					return (db and db.font) or ""
+				end, function(_, v)
+					E.db.ValuTools.releaseGuard.font = v
+					ApplyHoldTextFont()
+				end, { disabled = isDisabled, dialogControl = "LSM30_Font" }),
+				fontSize = VT:OptSlider("Font Size", nil, 12, 10, 64, 1, function()
+					local db = GetDB()
+					return (db and db.fontSize) or 20
+				end, function(_, v)
+					E.db.ValuTools.releaseGuard.fontSize = v
+					ApplyHoldTextFont()
+				end, { disabled = isDisabled }),
+				fontOutline = VT:OptSelect("Font Outline", nil, 13, { [""] = "None", OUTLINE = "Outline", THICKOUTLINE = "Thick Outline" }, function()
+					local db = GetDB()
+					return (db and db.fontOutline) or "OUTLINE"
+				end, function(_, v)
+					E.db.ValuTools.releaseGuard.fontOutline = v
+					ApplyHoldTextFont()
+				end, { disabled = isDisabled }),
+				fontColor = VT:OptColor("Font Color", nil, 14, function()
+					local db = GetDB()
+					local c = db and db.fontColor
+					return (c and c.r) or 1, (c and c.g) or 1, (c and c.b) or 1
+				end, function(_, r, g, b)
+					E.db.ValuTools.releaseGuard.fontColor = { r = r, g = g, b = b }
+					ApplyHoldTextFont()
+				end, { disabled = isDisabled }),
 			},
 		}
 	end,

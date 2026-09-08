@@ -145,8 +145,9 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		args.autoLogger = {
-			order = 15,
+		if not (args.developer and args.developer.args) then return end
+		args.developer.args.autoLogger = {
+			order = 2,
 			type = "group",
 			name = "Auto Logger",
 			args = {

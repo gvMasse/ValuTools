@@ -14,6 +14,8 @@ P.ValuTools.blizzardTweaks = {
 	nameplateNTAlpha = 0.6,
 	focusTexEnable = false,
 	focusTexture = "", -- LSM statusbar key; empty = default to the texture named "Focus"
+	targetTexEnable = false,
+	targetTexture = "", -- LSM statusbar key; empty = default to the texture named "Target"
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
@@ -40,9 +42,49 @@ local BOSS_BANNER_FRAMES = {
 	"BossDefeatedBannerFrame",
 }
 
+-- "BossBanner" confirmed (2026-09-06) via Blizzard's real source
+-- (Blizzard_FrameXML/BossBannerToast.lua, fetched via `gh api`, not guessed): it's a
+-- purely cosmetic celebration toast that registers exactly two events (BOSS_KILL,
+-- ENCOUNTER_LOOT_RECEIVED) in its own OnLoad, and nothing else in the game depends on
+-- it ever receiving them - no loot mechanics live in this file, it only decides what
+-- to animate/display (the actual loot is already handled elsewhere in Blizzard's own
+-- systems regardless of whether this toast ever shows). If it never hears BOSS_KILL,
+-- it never calls TopBannerManager_Show for itself, so it never queues an appearance
+-- at all - nothing left to fight, unlike HookScript("OnShow") -> Hide() below, which
+-- lets the whole animation/queue machinery start before reacting. Strictly safer for
+-- THIS ONE frame specifically. Idea and technique confirmed by cross-referencing
+-- LuckyoneUI (a separate ElvUI-plugin addon the user downloaded to compare against),
+-- which does exactly this for the same frame - verified independently against
+-- Blizzard's own source before adopting, not copied blind.
+--
+-- RegisterEvent/UnregisterAllEvents toggle both ways so turning the option off live
+-- restores native behavior - OnLoad's other setup (self.pendingLoot, self.baseHeight)
+-- already ran once and persists on the frame regardless of event registration state,
+-- so re-registering the two events alone is a complete, correct restore.
+--
+-- "EncounterBannerFrame" and "BossDefeatedBannerFrame" do NOT exist in the current
+-- client at all (grepped Blizzard's real source mirror - zero hits for either name) -
+-- kept as harmless legacy entries (HookBossBannerFrame already no-ops on a nil frame)
+-- rather than removed, but NOT given the same treatment since their safety profile
+-- was never verified and they may not even be real frame names.
+local function SetBossBannerEventsRegistered(registered)
+	local frame = _G.BossBanner
+	if not frame then return end
+	if registered then
+		frame:RegisterEvent("BOSS_KILL")
+		frame:RegisterEvent("ENCOUNTER_LOOT_RECEIVED")
+	else
+		frame:UnregisterAllEvents()
+	end
+end
+
 local function HookBossBannerFrame(frameName)
 	local frame = _G[frameName]
 	if not frame then return end
+	if frameName == "BossBanner" then
+		SetBossBannerEventsRegistered(not IsBossBannerEnabled())
+		return
+	end
 	frame:HookScript("OnShow", function(self)
 		if IsBossBannerEnabled() then self:Hide() end
 	end)
@@ -54,9 +96,27 @@ end
 -- Frame is loaded by Blizzard_ChallengesUI on CHALLENGE_MODE_COMPLETED.
 -- If the banner still appears, use /fstack to click it and find the frame name.
 ----------------------------------------------------------------
+-- BUG (fixed 2026-09-08): CONFIRMED via Blizzard's real live source
+-- (Blizzard_ChallengesUI/Mainline/Blizzard_ChallengesUI.xml, fetched via
+-- `gh api`, not guessed) that neither of the two frame names below has ever
+-- existed in the current client - a `gh api search/code` for
+-- "ChallengeModeDungeonCompleteFrame" across the whole wow-ui-source mirror
+-- returns zero hits. Since `_G[name]` was always nil for both, this entire
+-- feature has been a silent no-op since it shipped - the user reported "end
+-- of M+ panel still showing," which is simply what "never actually hooked
+-- anything" looks like. The real frame, confirmed directly from the XML
+-- (`<Frame name="ChallengeModeCompleteBanner" parent="UIParent" hidden="true"
+-- alpha="1" mixin="ChallengeModeCompleteBannerMixin">`), is shown via
+-- TopBannerManager_Show(self, info) -> self:PlayBanner(info) -> self:Show()
+-- (ChallengeModeCompleteBannerMixin:OnEvent/:PlayBanner) - the SAME
+-- TopBannerManager queue system already documented elsewhere in this file
+-- (the WQ Popup section's own ObjectiveTrackerTopBannerFrame bug) as unsafe
+-- to Hide()/StopBanner() from outside its own lifecycle. This module's
+-- existing SetAlpha(0)-in-an-OnShow-hook technique (below) is already the
+-- correct, proven-safe approach for that risk - only the frame NAME was
+-- wrong, so no other changes were needed here.
 local MPLUS_BANNER_FRAMES = {
-	"ChallengeModeDungeonCompleteFrame",
-	"ChallengeModeBannerFrame",
+	"ChallengeModeCompleteBanner",
 }
 
 local function IsMPlusBannerEnabled()
@@ -667,15 +727,38 @@ VT:RegisterSubModule({
 			end
 		end
 
-		-- ── Focus Nameplate Custom Texture ───────────────────────────
-		-- Give the focus unit's nameplate health bar a chosen LSM statusbar
-		-- texture so it stands out. Cosmetic only — a status-bar texture never
-		-- reads the (secret) health value, so no taint. Re-applied on focus/plate
-		-- changes; the previously styled plate is restored so a recycled plate
-		-- never keeps the texture on a later unit.
+		-- ── Target/Focus Nameplate Custom Texture ─────────────────────
+		-- Give the target and/or focus unit's nameplate health bar a chosen LSM
+		-- statusbar texture so it stands out. Cosmetic only — a status-bar
+		-- texture never reads the (secret) health value, so no taint.
+		--
+		-- REWRITTEN (2026-09-06) to add target support (previously focus-only)
+		-- and to stop hooking the same TRIGGERING events ElvUI itself reacts to
+		-- (PLAYER_FOCUS_CHANGED, NAME_PLATE_UNIT_ADDED/REMOVED) in favor of
+		-- hooking ElvUI's OWN update functions directly. The old design relied
+		-- on our independent listener running AFTER ElvUI's own native
+		-- texture-set call within the same event's dispatch order - the exact
+		-- "hook the event, hope for favorable ordering" mistake already fixed
+		-- elsewhere in this codebase for a real, confirmed bug (LossOfControl's
+		-- font race, CastColors' color caching) by hooking the SETTER instead.
+		-- hooksecurefunc on ElvUI's own NamePlates functions means our write
+		-- always happens strictly after whatever ElvUI itself just did,
+		-- regardless of registration order - not confirmed this was ever
+		-- actually glitching in practice (no live report), but the same latent
+		-- risk class, closed the same already-proven way. Confirmed the three
+		-- hooked functions exist with this signature/behavior in our own
+		-- actually-installed ElvUI (Game/Shared/Modules/Nameplates/
+		-- Nameplates.lua), not assumed:
+		--   NP:Update_StatusBars()                  -- whole-module texture refresh
+		--   NP:PostUpdateAllElements(event)          -- per-plate, on NAME_PLATE_UNIT_ADDED
+		--   NP:NAME_PLATE_UNIT_REMOVED(event, unit)  -- per-plate cleanup
+		-- Design (including the target-priority rule) cross-referenced against
+		-- LuckyoneUI, a separate ElvUI-plugin addon the user downloaded to
+		-- compare implementations - verified against our own ElvUI source
+		-- before adopting, not copied blind.
 		do
 			local LSM = E.Libs and E.Libs.LSM
-			local styledUF -- the unitFrame we last applied the focus texture to
+			local styledPlates = {} -- unitFrame -> texture path we last applied, for diffing
 
 			-- ElvUI's normal nameplate statusbar texture (restored on unstyle).
 			local function GetElvNPTexture()
@@ -687,65 +770,138 @@ VT:RegisterSubModule({
 				return E.media.normTex
 			end
 
-			-- The "Focus" texture is registered with color codes in its LSM key,
-			-- so match on the plain (stripped) name to find the default key.
-			local function ResolveDefaultFocusTexKey()
+			-- LSM keys for these defaults are registered with color codes, so
+			-- match on the plain (stripped) name to find the default key.
+			local function ResolveDefaultTexKey(name)
 				if not LSM then return "" end
 				for key in pairs(LSM:HashTable("statusbar")) do
 					local plain = key:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-					if plain == "Focus" then return key end
+					if plain == name then return key end
 				end
 				return ""
 			end
-			VT._ResolveDefaultFocusTexKey = ResolveDefaultFocusTexKey
+			VT._ResolveDefaultFocusTexKey = function() return ResolveDefaultTexKey("Focus") end
+			VT._ResolveDefaultTargetTexKey = function() return ResolveDefaultTexKey("Target") end
 
-			local function GetFocusTexturePath()
+			-- Target listed first so it wins over focus when both point at the
+			-- same plate (you're focused on your own current target).
+			local UNITS = {
+				{ unit = "target", enableKey = "targetTexEnable", textureKey = "targetTexture", defaultName = "Target" },
+				{ unit = "focus", enableKey = "focusTexEnable", textureKey = "focusTexture", defaultName = "Focus" },
+			}
+
+			local function GetTexturePathFor(entry)
 				if not LSM then return nil end
 				local db = GetDB()
-				local key = db and db.focusTexture
-				if not key or key == "" then key = ResolveDefaultFocusTexKey() end
+				local key = db and db[entry.textureKey]
+				if not key or key == "" then key = ResolveDefaultTexKey(entry.defaultName) end
 				if not key or key == "" then return nil end
 				return LSM:Fetch("statusbar", key)
 			end
 
 			local function SetUFTexture(uf, path)
-				if uf and uf.Health and path then pcall(uf.Health.SetStatusBarTexture, uf.Health, path) end
+				if not (uf and uf.Health and path) then return end
+				if uf.IsForbidden and uf:IsForbidden() then return end
+				if uf.Health.IsForbidden and uf.Health:IsForbidden() then return end
+				pcall(uf.Health.SetStatusBarTexture, uf.Health, path)
 			end
 
-			local function GetFocusUF()
-				if not UnitExists("focus") then return nil end
-				local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, "focus") -- luacheck: ignore 113
-				if ok and plate and plate.unitFrame and plate.unitFrame.Health then return plate.unitFrame end
-				return nil
+			-- BUG (fixed 2026-09-07): CONFIRMED via live BugSack - repeated
+			-- CompactUnitFrame errors ("forbidden object", "cannot be indexed with
+			-- secret keys", bad UnitShouldDisplayName args) all traced back to the
+			-- SAME nameplate object every time (namePlateFrame=ForbiddenNamePlate1).
+			-- "Forbidden" nameplates are a REAL Blizzard mechanic (certain units in
+			-- M+/raid content get a genuinely addon-inaccessible nameplate, by
+			-- design) - this function never checked for that before handing the
+			-- unitFrame to SetUFTexture, which then called a method on it. Even
+			-- inside pcall, an addon touching a forbidden object's method taints the
+			-- execution (this file's own top-level "FORBIDDEN objects are a
+			-- stricter, separate protection from secret VALUES" section already
+			-- documents this) - and since target/focus texture re-applies on EVERY
+			-- nameplate refresh, this fired constantly for as long as that unit
+			-- stayed targeted/focused, matching the reported growing error counts
+			-- exactly. Root cause was a missing IsForbidden() guard, not a taint
+			-- mechanism needing a broader fix.
+			local function GetUFForUnit(unit)
+				if not UnitExists(unit) then return nil end
+				local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
+				if not (ok and plate and plate.unitFrame and plate.unitFrame.Health) then return nil end
+				local uf = plate.unitFrame
+				if uf.IsForbidden and uf:IsForbidden() then return nil end
+				if uf.Health.IsForbidden and uf.Health:IsForbidden() then return nil end
+				return uf
 			end
 
-			local function ApplyFocusTexture()
+			local function ApplyAllTextures()
 				local db = GetDB()
-				local newUF
-				if db and db.focusTexEnable then newUF = GetFocusUF() end
-				-- Restore the previously styled plate when it is no longer the focus.
-				if styledUF and styledUF ~= newUF then
-					SetUFTexture(styledUF, GetElvNPTexture())
-					styledUF = nil
+
+				local desired = {} -- unitFrame -> texture path this pass wants
+				for _, entry in ipairs(UNITS) do
+					if db and db[entry.enableKey] then
+						local uf = GetUFForUnit(entry.unit)
+						if uf and not desired[uf] then desired[uf] = GetTexturePathFor(entry) end
+					end
 				end
-				if newUF then
-					SetUFTexture(newUF, GetFocusTexturePath())
-					styledUF = newUF
+
+				-- Restore plates that are no longer special.
+				for uf in pairs(styledPlates) do
+					if not desired[uf] then
+						SetUFTexture(uf, GetElvNPTexture())
+						styledPlates[uf] = nil
+					end
+				end
+
+				-- Apply new or changed textures.
+				for uf, path in pairs(desired) do
+					if styledPlates[uf] ~= path then
+						SetUFTexture(uf, path)
+						styledPlates[uf] = path
+					end
 				end
 			end
-			VT._ApplyFocusTexture = ApplyFocusTexture
+			VT._ApplyNameplateTextures = ApplyAllTextures
 
-			local focusEv = CreateFrame("Frame")
-			focusEv:RegisterEvent("PLAYER_FOCUS_CHANGED")
-			focusEv:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-			focusEv:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
-			focusEv:RegisterEvent("PLAYER_ENTERING_WORLD")
-			focusEv:SetScript("OnEvent", function()
-				-- All cases funnel through ApplyFocusTexture: it finds the current
-				-- focus plate, styles it, and restores any stale one. On UNIT_REMOVED
-				-- it fires before the plate is recycled, so the restore is timely.
-				ApplyFocusTexture()
+			local function InstallNameplateTextureHooks()
+				local ok, NP = pcall(E.GetModule, E, "NamePlates", true)
+				if not ok or not NP then return false end
+				if NP._vtTextureHooked then return true end
+				NP._vtTextureHooked = true -- luacheck: ignore 122
+
+				hooksecurefunc(NP, "Update_StatusBars", function()
+					wipe(styledPlates)
+					ApplyAllTextures()
+				end)
+				hooksecurefunc(NP, "PostUpdateAllElements", function(_, event)
+					if event ~= "NAME_PLATE_UNIT_ADDED" then return end
+					ApplyAllTextures()
+				end)
+				hooksecurefunc(NP, "NAME_PLATE_UNIT_REMOVED", function(nameplate)
+					if styledPlates[nameplate] then
+						SetUFTexture(nameplate, GetElvNPTexture())
+						styledPlates[nameplate] = nil
+					end
+				end)
+				return true
+			end
+
+			-- PostUpdateAllElements only fires for NAME_PLATE_UNIT_ADDED - it does
+			-- NOT fire when an EXISTING plate becomes/stops being your target/focus
+			-- without being re-added, so target/focus selection changes still need
+			-- their own direct listeners calling ApplyAllTextures ourselves (not a
+			-- race with ElvUI here - it never resets the statusbar texture just
+			-- because selection changed, only on an actual new plate/refresh).
+			local ev = CreateFrame("Frame")
+			ev:RegisterEvent("PLAYER_TARGET_CHANGED")
+			ev:RegisterEvent("PLAYER_FOCUS_CHANGED")
+			ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+			ev:SetScript("OnEvent", function(_, event)
+				-- NamePlates module may not exist yet at our init(); retry the hook
+				-- install on PLAYER_ENTERING_WORLD too, matching this addon's
+				-- established pattern for "global not there yet" races.
+				if event == "PLAYER_ENTERING_WORLD" then InstallNameplateTextureHooks() end
+				ApplyAllTextures()
 			end)
+			InstallNameplateTextureHooks()
 		end
 
 		-- ── M+ End-of-Run Banner ────────────────────────────────────
@@ -851,10 +1007,11 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		args.blizzardTweaks = {
-			order = 6,
+		if not (args.tweaks and args.tweaks.args) then return end
+		args.tweaks.args.blizzardTweaks = {
+			order = 2,
 			type = "group",
-			name = "Blizzard UI Tweaks",
+			name = "Blizzard",
 			args = {
 				header = { order = 0, type = "header", name = "Blizzard UI Tweaks" },
 				desc = {
@@ -875,7 +1032,10 @@ VT:RegisterSubModule({
 					type = "toggle",
 					name = "Hide Boss Banner",
 					get = function() return E.db.ValuTools.blizzardTweaks.bossBanner end,
-					set = function(_, v) E.db.ValuTools.blizzardTweaks.bossBanner = v end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.bossBanner = v
+						SetBossBannerEventsRegistered(not v)
+					end,
 				},
 				mPlusBanner = {
 					order = 13,
@@ -945,26 +1105,64 @@ VT:RegisterSubModule({
 				},
 
 				-- ── Nameplate Non-Target Alpha ───────────────────────────
-				-- ── Focus Nameplate Texture (rendered after Enemy Nameplates via order) ──
-				focusTexHeader = { order = 70, type = "header", name = "Focus Nameplate" },
-				focusTexDesc = {
+				-- ── Target/Focus Nameplate Texture (rendered after Enemy Nameplates via order) ──
+				targetTexHeader = { order = 70, type = "header", name = "Target Nameplate" },
+				targetTexDesc = {
 					order = 71,
+					type = "description",
+					name = "Give your current target's nameplate health bar a custom texture so it stands out.\n",
+				},
+				targetTexEnable = {
+					order = 72,
+					type = "toggle",
+					name = "Custom Target Texture",
+					desc = "Apply a chosen status bar texture to the target unit's nameplate health bar.",
+					get = function() return E.db.ValuTools.blizzardTweaks.targetTexEnable end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.targetTexEnable = v
+						pcall(VT._ApplyNameplateTextures)
+					end,
+				},
+				targetTexture = {
+					order = 73,
+					type = "select",
+					name = "Target Texture",
+					desc = 'Status bar texture for the target nameplate. Defaults to the texture named "Target".',
+					dialogControl = "LSM30_Statusbar",
+					disabled = function() return not E.db.ValuTools.blizzardTweaks.targetTexEnable end,
+					values = function()
+						local LSM = E.Libs and E.Libs.LSM
+						return LSM and LSM:HashTable("statusbar") or {}
+					end,
+					get = function()
+						local v = E.db.ValuTools.blizzardTweaks.targetTexture
+						if v and v ~= "" then return v end
+						return (VT._ResolveDefaultTargetTexKey and VT._ResolveDefaultTargetTexKey()) or ""
+					end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.targetTexture = v
+						pcall(VT._ApplyNameplateTextures)
+					end,
+				},
+				focusTexHeader = { order = 74, type = "header", name = "Focus Nameplate" },
+				focusTexDesc = {
+					order = 75,
 					type = "description",
 					name = "Give the focus target's nameplate health bar a custom texture so it stands out.\n",
 				},
 				focusTexEnable = {
-					order = 72,
+					order = 76,
 					type = "toggle",
 					name = "Custom Focus Texture",
 					desc = "Apply a chosen status bar texture to the focus unit's nameplate health bar.",
 					get = function() return E.db.ValuTools.blizzardTweaks.focusTexEnable end,
 					set = function(_, v)
 						E.db.ValuTools.blizzardTweaks.focusTexEnable = v
-						pcall(VT._ApplyFocusTexture)
+						pcall(VT._ApplyNameplateTextures)
 					end,
 				},
 				focusTexture = {
-					order = 73,
+					order = 77,
 					type = "select",
 					name = "Focus Texture",
 					desc = 'Status bar texture for the focus nameplate. Defaults to the texture named "Focus".',
@@ -981,7 +1179,7 @@ VT:RegisterSubModule({
 					end,
 					set = function(_, v)
 						E.db.ValuTools.blizzardTweaks.focusTexture = v
-						pcall(VT._ApplyFocusTexture)
+						pcall(VT._ApplyNameplateTextures)
 					end,
 				},
 				npHeader = { order = 60, type = "header", name = "Enemy Nameplates" },
