@@ -15,7 +15,6 @@ Modules/DetachedPortraits.lua
 Modules/HealerLayout.lua
 Modules/ClassResources.lua
 Modules/VehicleBar.lua
-Modules/CombatDataText.lua
 
 Modules/CooldownManagerCenter.lua
 Modules/AbilityTimeline.lua
