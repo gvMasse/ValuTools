@@ -790,26 +790,34 @@ end
 ----------------------------------------------------------------
 -- Power update — separated mode
 ----------------------------------------------------------------
+-- PERF (2026-09-10): runeData used to be a fresh table PLUS a fresh
+-- {pct=,ready=} sub-table for each of the 6 runes, reallocated on every call -
+-- with the OnUpdate throttle above this still runs 20x/sec for the whole time
+-- a DK is showing Runes. Hoisted to a module-level scratch table (6 reused
+-- sub-tables, fields overwritten in place) so a steady-state update allocates
+-- nothing.
+local runeDataScratch = { {}, {}, {}, {}, {}, {} }
+
 local function UpdateSepPower(def, rdb)
 	if not activeSegs then return end
 	local fillHoriz = (rdb.fillDirection or "HORIZONTAL") == "HORIZONTAL"
 
 	if def.isRunes then
-		local runeData = {}
 		for i = 1, 6 do
+			local rd = runeDataScratch[i]
 			local start, duration, runeReady = GetRuneCooldown(i)
 			if runeReady then
-				runeData[i] = { pct = 1, ready = true }
+				rd.pct, rd.ready = 1, true
 			elseif start and duration and duration > 0 then
-				runeData[i] = { pct = (GetTime() - start) / duration }
+				rd.pct, rd.ready = (GetTime() - start) / duration, false
 			else
-				runeData[i] = { pct = 0 }
+				rd.pct, rd.ready = 0, false
 			end
 		end
 		for i = 1, 6 do
 			local seg = activeSegs[i]
 			if seg then
-				local rd = runeData[i]
+				local rd = runeDataScratch[i]
 				local r, g, b = GetBinaryColor(rd.ready, rdb)
 				UpdateSegmentFill(seg, rd.pct, r, g, b, fillHoriz)
 			end
@@ -859,7 +867,8 @@ local function UpdateSepPower(def, rdb)
 				end
 			end
 		end
-		ApplyVisibleLayout(rdb)
+		-- PERF (2026-09-10): removed - the unconditional ApplyVisibleLayout(rdb) at
+		-- the end of this function already covers this branch too.
 	elseif def.colorStyle == "binary" then
 		-- Discrete, binary colour (non-Essence binary resources)
 		local pt = GetCurrentPowerType()
@@ -879,7 +888,8 @@ local function UpdateSepPower(def, rdb)
 				end
 			end
 		end
-		ApplyVisibleLayout(rdb)
+		-- PERF (2026-09-10): removed - the unconditional ApplyVisibleLayout(rdb) at
+		-- the end of this function already covers this branch too.
 	else
 		-- Standard 3-colour discrete
 		local pt = GetCurrentPowerType()
@@ -1175,6 +1185,16 @@ local function RegisterEvents()
 	end
 end
 
+-- PERF (2026-09-10): raw per-frame OnUpdate ran UpdatePower() at uncapped
+-- framerate (up to 144+/sec) for the entire time a Rune/Stagger/Essence bar is
+-- shown - effectively all playtime on those specs. Throttled to 20Hz via an
+-- elapsed-time accumulator: visually indistinguishable (stagger ticks and rune
+-- cooldown sweeps don't need sub-50ms precision) while cutting the call rate,
+-- and everything it triggers (table allocation, SetPoint/SetSize reflow,
+-- string formatting), by 3-7x depending on framerate. UpdatePower() itself is
+-- untouched - this only changes how OFTEN it's invoked, not what it does.
+local RESOURCE_POLL_INTERVAL = 0.05
+
 local function Update()
 	if not container then return end
 	RegisterEvents()
@@ -1185,7 +1205,11 @@ local function Update()
 	-- secret values when called from a UNIT_AURA event fired in tainted combat context.
 	-- Essence polls too so its recharging pip animates smoothly between power events.
 	if def and (def.isRunes or def.isStagger or def.isEssence) then
-		container:SetScript("OnUpdate", function()
+		local elapsed = 0
+		container:SetScript("OnUpdate", function(_, delta)
+			elapsed = elapsed + delta
+			if elapsed < RESOURCE_POLL_INTERVAL then return end
+			elapsed = 0
 			if ShouldShow() then UpdatePower() end
 		end)
 	else

@@ -419,6 +419,21 @@ end
 -- Re-position all icons that are parked beyond the threshold, spreading them
 -- out in a queue that extends past the entry edge of the bar.
 -- Sorted so the icon soonest to enter (lowest remaining) is closest to the bar.
+-- PERF (2026-09-10): `parked` and every {f=,rem=} entry inside it were fresh
+-- tables allocated on EVERY call - this runs at 20Hz (the OnUpdate throttle
+-- above) for as long as any icon sits queued past the threshold, i.e.
+-- continuously through busy boss/M+ pulls. `parked` is now a persistent,
+-- reused array (truncated to the current count via trailing nils instead of
+-- reallocated), backed by a small pool of reused {f=,rem=} sub-tables that
+-- grows lazily up to the icon pool's own 30-slot cap and is never freed after
+-- that - a steady-state call allocates nothing. The sort comparator is also
+-- hoisted to a named, stateless module-level function instead of a fresh
+-- closure per call.
+local parkedQueue = {}
+local parkedPool = {}
+
+local function SortByRemainingAscending(a, b) return a.rem < b.rem end
+
 local function UpdateQueuedIconPositions()
 	if not trackFrame then return end
 	local db = GetDB()
@@ -430,18 +445,33 @@ local function UpdateQueuedIconPositions()
 	local spacing = db.queueSpacing or 4
 	local horiz = (db.orientation or "VERTICAL") == "HORIZONTAL"
 	local inverse = db.inverseDir
-	-- Gather parked icons
-	local parked = {}
+
+	-- Gather parked icons into the reused pool/queue
+	local parkedCount = 0
 	for eventID, f in pairs(activeIcons) do
 		local ok, rem = pcall(C_EncounterTimeline.GetEventTimeRemaining, eventID)
-		if ok and rem and rem > threshold then parked[#parked + 1] = { f = f, rem = rem } end
+		if ok and rem and rem > threshold then
+			parkedCount = parkedCount + 1
+			local entry = parkedPool[parkedCount]
+			if not entry then
+				entry = {}
+				parkedPool[parkedCount] = entry
+			end
+			entry.f, entry.rem = f, rem
+			parkedQueue[parkedCount] = entry
+		end
 	end
-	if #parked == 0 then return end
+	-- Truncate to this call's actual count so table.sort's #parkedQueue matches
+	-- (any leftover references from a call with more parked icons than this one).
+	for i = #parkedQueue, parkedCount + 1, -1 do
+		parkedQueue[i] = nil
+	end
+	if parkedCount == 0 then return end
 
 	-- Sort ascending: lowest remaining = closest to entering = nearest bar edge
-	table.sort(parked, function(a, b) return a.rem < b.rem end)
+	table.sort(parkedQueue, SortByRemainingAscending)
 
-	for i, entry in ipairs(parked) do
+	for i, entry in ipairs(parkedQueue) do
 		local offset = barGap + (i - 1) * (iconSz + spacing)
 		local f = entry.f
 		f:ClearAllPoints()

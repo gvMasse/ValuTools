@@ -218,7 +218,17 @@ local function ShowTimerBar(totalDuration, targetFrameName)
 		end
 		local pct = remaining / totalDuration
 		self.fill:SetWidth(math.max(0.1, innerW * pct))
-		if self.timerText and self.timerText:IsShown() then self.timerText:SetText(format("%.0f", math.ceil(remaining))) end
+		if self.timerText and self.timerText:IsShown() then
+			-- PERF (2026-09-10): this used to re-format and SetText every
+			-- rendered frame while the bar is shown, even though the displayed
+			-- integer only actually changes once a second. Cache the last
+			-- shown value and skip the format/SetText call when it's unchanged.
+			local shownSeconds = math.ceil(remaining)
+			if self._vtLastShownSeconds ~= shownSeconds then
+				self._vtLastShownSeconds = shownSeconds
+				self.timerText:SetText(format("%.0f", shownSeconds))
+			end
+		end
 	end)
 end
 
