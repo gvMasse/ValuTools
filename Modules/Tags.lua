@@ -90,20 +90,53 @@ end)
 
 ----------------------------------------------------------------
 -- [vt:curhp]
--- Current health in short form (e.g. "81k"), but shows the localized "Dead"
--- label instead of 0, or "Offline" (PLAYER_OFFLINE, the same Blizzard global
--- raid/guild frames use) when the unit has disconnected - checked BEFORE dead/
--- ghost so a disconnected unit always reads "Offline" rather than whatever
--- dead/alive state it was frozen in at the moment it dropped. Mirrors
--- [health:current:short] formatting. UnitIsConnected/UnitIsDeadOrGhost are both
--- plain boolean APIs (safe to test); the health value is abbreviated via
--- AbbreviateNumbers (a safe C fn that accepts tainted/secret input) rather than
--- E:ShortValue, which does arithmetic that throws on secret enemy health in 12.x.
+-- Current health in short form (e.g. "81k"), but shows a status word instead
+-- of 0/a stale value when the unit isn't in a normal alive-and-connected
+-- state. Offline is checked FIRST, same reasoning as [vt:status] below: a
+-- disconnected unit's dead/alive state is whatever it was frozen at when it
+-- dropped, not meaningful. Mirrors [health:current:short] formatting.
+-- UnitIsConnected/UnitIsDead/UnitIsGhost are all plain, safe boolean APIs; the
+-- health value itself is abbreviated via AbbreviateNumbers (a safe C fn that
+-- accepts tainted/secret input) rather than E:ShortValue, which does
+-- arithmetic that throws on secret enemy health in 12.x.
+--
+-- BUG (fixed): used to check UnitIsDeadOrGhost and return the single Blizzard
+-- DEAD global for BOTH dead and ghost, never showing "Ghost" distinctly - user
+-- confirmed this reads wrong live (Ghost should show as "Ghost", not "Dead").
+-- Dead/Offline still use Blizzard's own DEAD/PLAYER_OFFLINE globals (unchanged);
+-- Ghost uses ElvUI's own locale entry L["Ghost"] instead, since Blizzard has no
+-- equivalent global for it - confirmed via ElvUI's OWN Tags.lua, which uses this
+-- exact `UnitIsDead(unit) and L["Dead"] or UnitIsGhost(unit) and L["Ghost"] or
+-- not UnitIsConnected(unit) and L["Offline"]` pattern in multiple places
+-- already, on the same plain booleans - proof this and/or chaining is safe here
+-- (unlike this file's own top-level warning against and/or on SECRET booleans,
+-- which doesn't apply to these plain unit-state queries).
 ----------------------------------------------------------------
 E:AddTag("vt:curhp", VT_HP_EVENTS, function(unit)
 	if not UnitIsConnected(unit) then return PLAYER_OFFLINE end
-	if UnitIsDeadOrGhost(unit) then return DEAD end
+	if UnitIsDead(unit) then return DEAD end
+	if UnitIsGhost(unit) then return L["Ghost"] end
 	return ShortValue(UnitHealth(unit))
+end)
+
+----------------------------------------------------------------
+-- [vt:status]
+-- Blank when alive and connected; otherwise exactly one of "Dead", "Ghost",
+-- "Offline" - via ElvUI's own locale table (L["Dead"]/L["Ghost"]/L["Offline"]),
+-- matching ElvUI's own native Tags.lua convention for this exact three-way
+-- check (confirmed via its own source, used in multiple of its own tags) rather
+-- than hardcoding English - localizes automatically on a non-English client
+-- while resolving to exactly "Dead"/"Ghost"/"Offline" on an English one.
+-- UnitIsDead/UnitIsGhost are distinct, non-overlapping states (a player is
+-- UnitIsDead until they release spirit, then UnitIsGhost until they
+-- resurrect) - both plain, safe booleans like UnitIsConnected elsewhere in
+-- this file. Offline is checked FIRST, same reasoning as [vt:curhp] above.
+----------------------------------------------------------------
+E:AddTag("vt:status", VT_HP_EVENTS, function(unit)
+	if not UnitIsConnected(unit) then return L["Offline"] end
+	if UnitIsDead(unit) then return L["Dead"] end
+	if UnitIsGhost(unit) then return L["Ghost"] end
+	return nil
 end)
 
 ----------------------------------------------------------------
@@ -201,7 +234,8 @@ end)
 if E.AddTagInfo then
 	E:AddTagInfo("vt:smart-power-nosign", "ValuTools", "Power value without sign (hidden when 0); mana as %, others as raw value.")
 	E:AddTagInfo("vt:perhp", "ValuTools", "Health percent (hidden when 0, dead, or offline).")
-	E:AddTagInfo("vt:curhp", "ValuTools", "Current health, short form e.g. 81k ('Dead' instead of 0, 'Offline' when disconnected).")
+	E:AddTagInfo("vt:curhp", "ValuTools", "Current health, short form e.g. 81k ('Dead'/'Ghost' instead of 0, 'Offline' when disconnected).")
+	E:AddTagInfo("vt:status", "ValuTools", "Blank when alive/connected; otherwise exactly one of 'Dead', 'Ghost', 'Offline'.")
 	E:AddTagInfo("vt:name", "ValuTools", "Abbreviated name (like name:abbrev) but instance-safe: shows the full name when abbreviation isn't possible.")
 	E:AddTagInfo("vt:name:veryshort", "ValuTools", "vt:name truncated to ~5 chars with '...' (instance-safe).")
 	E:AddTagInfo("vt:name:short", "ValuTools", "vt:name truncated to ~10 chars with '...' (instance-safe).")
@@ -214,7 +248,14 @@ elseif E.TagInfo then
 		description = "Power value without sign (hidden when 0); mana as %, others as raw value.",
 	}
 	E.TagInfo["vt:perhp"] = { category = "ValuTools", description = "Health percent (hidden when 0, dead, or offline)." }
-	E.TagInfo["vt:curhp"] = { category = "ValuTools", description = "Current health, short form e.g. 81k ('Dead' instead of 0, 'Offline' when disconnected)." }
+	E.TagInfo["vt:curhp"] = {
+		category = "ValuTools",
+		description = "Current health, short form e.g. 81k ('Dead'/'Ghost' instead of 0, 'Offline' when disconnected).",
+	}
+	E.TagInfo["vt:status"] = {
+		category = "ValuTools",
+		description = "Blank when alive/connected; otherwise exactly one of 'Dead', 'Ghost', 'Offline'.",
+	}
 	E.TagInfo["vt:name"] = {
 		category = "ValuTools",
 		description = "Abbreviated name (like name:abbrev) but instance-safe: shows the full name when abbreviation isn't possible.",
