@@ -169,6 +169,63 @@ end
 
 local function ApplyMPlusBannerEventState() return SetMPlusBannerEventsRegistered(not IsMPlusBannerEnabled()) end
 
+-- BUG (fixed, same day as the rewrite above): "showing completely again, not
+-- flashing" - the event-unregister fix above only ever protects the 2nd+
+-- completion in a session. CONFIRMED via Blizzard's real live source
+-- (Blizzard_Game/Mainline/EventImplementation.lua and
+-- Blizzard_ChallengesUI/Blizzard_ChallengesUI_Bootstrap.lua, fetched via
+-- `gh api`, not guessed): the VERY FIRST CHALLENGE_MODE_COMPLETED of a
+-- session is handled by a SEPARATE, always-loaded dispatcher
+-- (GameEvent.HandleChallengeModeCompleted), which:
+--   function GameEvent.HandleChallengeModeCompleted(dispatcher, event, ...)
+--       ChallengeModeCompleteBanner_OnChallengeModeCompleted(event, ...);
+--       dispatcher:UnregisterEvent("CHALLENGE_MODE_COMPLETED");
+--   end
+--   function ChallengeModeCompleteBanner_OnChallengeModeCompleted(event, ...)
+--       if ChallengeMode_LoadUI() then
+--           ChallengeModeCompleteBanner:OnEvent(event, ...);
+--       end
+--   end
+-- ChallengeMode_LoadUI() lazy-loads Blizzard_ChallengesUI (which is what
+-- creates the frame and runs its OnLoad -> RegisterEvent in the first
+-- place), then :OnEvent(...) is called as a PLAIN METHOD CALL - completely
+-- bypassing whether the frame is registered for the event at all. Our
+-- earlier UnregisterEvent call, even if it happens to run first (it does -
+-- ADDON_LOADED fires synchronously inside LoadAddOnWithErrorHandling, before
+-- ChallengeMode_LoadUI() returns to the caller above), is irrelevant to this
+-- specific invocation, since it isn't reached through event dispatch at all.
+-- The dispatcher then self-unregisters, so this bootstrap path fires exactly
+-- ONCE per session - every later completion genuinely does go through the
+-- frame's own (by then correctly unregistered) event registration, which is
+-- why the existing fix looked like it worked in some earlier testing and not
+-- others: right for the 2nd+ completion, guaranteed wrong for the 1st.
+--
+-- FIX: wrap the bootstrap global itself - a plain, addon-extensible
+-- function (same safe category as the SetItemRef/ToggleLootHistoryFrame
+-- wraps in LootRollHistory.lua - not a secure/protected method), not
+-- ChallengeModeCompleteBanner:OnEvent itself (which only exists once the
+-- lazy addon has already loaded, too late to intercept THIS call). When the
+-- banner is disabled, still call ChallengeMode_LoadUI() (so
+-- Blizzard_ChallengesUI still loads normally - nothing else that depends on
+-- it silently breaks, and our own event-unregister above still gets its
+-- chance to run for every later completion) but never let this occurrence
+-- reach :OnEvent(), so the banner never shows even the first time.
+local challengeBannerBootstrapWrapped = false
+local function WrapChallengeBannerBootstrap()
+	if challengeBannerBootstrapWrapped then return true end
+	local orig = _G.ChallengeModeCompleteBanner_OnChallengeModeCompleted
+	if not orig then return false end
+	challengeBannerBootstrapWrapped = true
+	_G.ChallengeModeCompleteBanner_OnChallengeModeCompleted = function(event, ...) -- luacheck: ignore 111 113 122
+		if IsMPlusBannerEnabled() then
+			if _G.ChallengeMode_LoadUI then pcall(_G.ChallengeMode_LoadUI) end
+			return
+		end
+		return orig(event, ...)
+	end
+	return true
+end
+
 ----------------------------------------------------------------
 -- World Quest Popup
 -- Suppresses auto-tracking banners and super-track when entering a WQ area.
@@ -907,15 +964,28 @@ VT:RegisterSubModule({
 		-- it happens before CHALLENGE_MODE_COMPLETED actually fires. Retry
 		-- until ChallengeModeCompleteBanner (part of the lazily-loaded
 		-- Blizzard_ChallengesUI) actually exists.
-		if not ApplyMPlusBannerEventState() then
-			C_Timer.After(0, ApplyMPlusBannerEventState) -- luacheck: ignore 113
-			C_Timer.After(2, ApplyMPlusBannerEventState) -- luacheck: ignore 113
+		--
+		-- WrapChallengeBannerBootstrap() targets a DIFFERENT, eagerly-loaded
+		-- global (Blizzard_ChallengesUI_Bootstrap.lua's own bootstrap stub) -
+		-- it should already exist well before ApplyMPlusBannerEventState()'s
+		-- own target does, but both are retried from the same guard for
+		-- simplicity; neither retry point costs anything once the other has
+		-- already succeeded (each checks its own idempotent guard first).
+		local mplusBannerReady = ApplyMPlusBannerEventState()
+		local mplusBootstrapReady = WrapChallengeBannerBootstrap()
+		if not (mplusBannerReady and mplusBootstrapReady) then
+			local function RetryMPlusBannerSetup()
+				ApplyMPlusBannerEventState()
+				WrapChallengeBannerBootstrap()
+			end
+			C_Timer.After(0, RetryMPlusBannerSetup) -- luacheck: ignore 113
+			C_Timer.After(2, RetryMPlusBannerSetup) -- luacheck: ignore 113
 			local mplusGuardFrame = CreateFrame("Frame")
 			mplusGuardFrame:RegisterEvent("ADDON_LOADED")
 			mplusGuardFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 			mplusGuardFrame:SetScript("OnEvent", function(gf, event, addonName)
 				if event == "ADDON_LOADED" and addonName ~= "Blizzard_ChallengesUI" then return end
-				if ApplyMPlusBannerEventState() then
+				if ApplyMPlusBannerEventState() and WrapChallengeBannerBootstrap() then
 					gf:UnregisterEvent("ADDON_LOADED")
 					gf:UnregisterEvent("PLAYER_ENTERING_WORLD")
 				end
