@@ -158,8 +158,31 @@ local path = lsm:Fetch("font", name)
 **Purpose:** shared font, border, background for all VT frames.
 
 - `VT_BACKDROP` is a cached backdrop table. Set `VT_BACKDROP = nil` before calling `RefreshAllStyles()` when the texture changes — otherwise the old texture stays cached.
-- ElvUI UF backdrop conflict: ElvUI registers `callbackBackdropColor` on power-bar backdrops. It resets color to opaque black on every `UpdateBackdropColors`. Our workaround: replace `callbackBackdropColor` with our own function instead of calling `SetBackdropColor` after.
 - `IsOwnedByUnitFrame(frame)`: checks `frame.__elements` two levels up. **Never** use `.unit` to detect oUF frames — `GameTooltip.unit` is set by Blizzard tooltips and causes false positives that spread taint into the tooltip layout system.
+- **UF backdrop override (rewritten 2026-09-09, current design):** stale doc note removed — the old design patched `frame.callbackBackdropColor` per-frame and hooked only `E.UpdateBackdropColors`/`UF.HandleStatusBarTemplate`. That failed for ElvUI's "Transparent" bar style (`callbackBackdropColor` deliberately left `nil` there — confirmed via `UF:HandleStatusBarTemplate`) and any other ElvUI code path calling `SetBackdropColor`/`SetVertexColor` directly. Current design hooks the actual setter methods (`frame:SetBackdropColor`, `bar.bg:SetVertexColor`) via `hooksecurefunc`, so any caller's color-setting attempt gets corrected right after — see `GlobalStyle.lua`'s own header comment for the full history (two confirmed live crashes fixed along the way: a stale-global nil-index throw, and `hooksecurefunc` on a `bar.bg` that's actually a Frame, not a Texture, for `PVPSpecIcon`-type elements).
+
+#### BUG (fixed 2026-09-09): unit frame background rendered way darker than the configured opacity
+
+```lua
+-- Reported: background alpha slider set to 0.5, rendered background looked far
+-- more opaque than that. Root-caused via ElvUI's own source (Elements/Health.lua,
+-- Elements/Power.lua), not guessed: health.bg/power.bg is a texture created ON
+-- THE BAR ITSELF and SetAllPoints() to it - it fully covers the bar's own
+-- footprint, edge to edge. The backdrop frame sits ONE FRAME LEVEL BELOW the bar
+-- (Power.lua: `power.backdrop:OffsetFrameLevel(-1, power)`) - i.e. directly
+-- underneath bg, same area. The UF backdrop override was tinting BOTH layers
+-- with the identical translucent color (frame:SetBackdropColor AND
+-- bar.bg:SetVertexColor, same r/g/b/a) - two stacked alpha layers over the same
+-- pixels composite to roughly 1-(1-a)^2, so two 0.5-alpha layers render at
+-- ~0.75, visibly much darker than configured.
+--
+-- FIX: bg is the layer actually seen (it's on top, full coverage); the backdrop
+-- underneath it is only ever visible in its own border inset (a ~1px sliver).
+-- Whenever a colorable bg exists on the bar, the backdrop now gets alpha 0
+-- instead of a second copy of the real color - bg alone carries the configured
+-- opacity, so what's on screen matches the slider exactly. See BackdropAlpha()
+-- in GlobalStyle.lua.
+```
 
 ### AbilityTimeline
 
@@ -499,6 +522,86 @@ power:Point("BOTTOMRIGHT", health, "BOTTOMRIGHT", 0, -drop)
 -- Originals of overwritten ElvUI settings are saved in the PROFILE (healerLayout.saved
 -- + .applied), NOT a Lua upvalue: a /reload while applied would otherwise re-capture our
 -- own overrides as the "originals" and they could never be restored.
+```
+
+### ClassResources: Power Auto-Hide — REMOVED (2026-09-09, same day it shipped)
+
+**Would have been:** hide a unit frame's power bar when its CURRENT power is 0
+(per frame type: player/target/focus/pet/party/partypet/raid/raidpet/boss/arena),
+as an option group on Class Resources' own General tab. Genuinely different from
+ElvUI's own "Auto Hide" (Unitframes > <unit> > Power) - confirmed via ElvUI's
+source (Elements/Power.lua, UF:PostUpdatePower) that toggle hides MANA/FOCUS/
+ENERGY-type bars only when FULL and RAGE/RUNIC POWER-type bars only when EMPTY,
+so a creature that never uses a mana/focus/energy-type resource (sits at 0 all
+fight) is never hidden by it - the exact gap this would have closed.
+
+**REMOVED per direct user report:** caused a real, visible UI bug - other
+elements visually shifting position - with **no BugSack error at all**. Pulled
+immediately rather than chased further; root cause of the visual shift was
+never identified (the debugging session was still working through a SEPARATE,
+already-diagnosed "player not hiding" issue when the shift was reported, and
+the feature was removed before that could be investigated too). If revisited,
+do not assume the closing bugs below were the only problems - the actual
+shipping blocker was never found.
+
+Do not re-add this feature via hooksecurefunc on a unit frame's Power bar
+PostUpdate without first confirming, live, that Hide()/Show() on that specific
+StatusBar has no effect on sibling layout (health bar reflow, custom text
+anchors, etc.) - a plain Hide() looked safe by analogy to HealerLayout's own
+player-power-bar handling, but evidently was not, for reasons never pinned
+down here.
+
+Three real, confirmed bugs were found and fixed along the way before the
+final pull - kept as lessons in case this is ever attempted again, from a
+DIFFERENT angle:
+
+```lua
+-- 1. Purely event-reactive, no immediate check. hooksecurefunc on a bar's
+--    PostUpdate only fires on a power VALUE CHANGE - a Demon Hunter's
+--    Fury/Pain (or a boss's spawn power) can already be static at 0 at the
+--    moment a checkbox is enabled or the game reloads, with no future event
+--    ever coming to trigger the hook. FIX: also actively re-read
+--    UnitPower(unit) on every discovery pass and on a periodic ticker,
+--    instead of purely waiting on a callback.
+
+-- 2. TWO wrong assumptions about oUF/ElvUI internals, neither verified
+--    against real source before shipping, both silent (no error - just a
+--    permanent no-op):
+--      a. `_G.ElvUF` does not exist. ElvUI's own UnitFrames.lua declares its
+--         oUF instance as `local ElvUF = E.oUF` - a file-local alias, never
+--         a global. "ElvUF_Player" etc. are just frame NAME strings, unrelated
+--         to the variable holding the oUF instance itself. Use E.oUF directly.
+--      b. `frame.unit` does not exist either - oUF stores it as
+--         `frame.__unit` (double underscore; confirmed via oUF's own
+--         events.lua, Private.UpdateUnits, and read back the same way in
+--         oUF's castbar/grouproleindicator/tags elements). This is a
+--         DIFFERENT field from the single-underscore `.unit` this file's own
+--         top-level "never use .unit to detect an oUF frame" warning is
+--         about (that one concerns Blizzard/GameTooltip's own convention) -
+--         the two are unrelated despite the similar name.
+--    LESSON: plausible-looking Lua that references a name from a DIFFERENT,
+--    half-remembered convention (a naming string, an unrelated warning) is
+--    not the same as verifying against the actual, currently-installed
+--    source - both bugs would have been caught immediately by a single grep.
+
+-- 3. matching purely on frame.__unit pulled in frames that are NOT the real
+--    gameplay unit frame at all - a "player" match included ElvNP_Player
+--    (the player's own NAMEPLATE - oUF spawns nameplates through the same
+--    factory, landing in the same discovery registry, oUF.objects) and
+--    ElvVUF_TestFrame (ElvUI's own config-preview frame). Both are real,
+--    confirmed fields to gate on: frame.isNameplate (set by oUF itself) and
+--    frame.isForced (ElvUI's own preview-mode marker, read by
+--    UF:PostUpdatePower itself for the identical reason).
+
+-- 4. hooksecurefunc on a PLAIN TABLE FIELD (PostUpdate is not a shared
+--    metatable method) replaces that field with its OWN wrapper as a side
+--    effect. An "already hooked" cache keyed by capturing bar.PostUpdate
+--    BEFORE calling hooksecurefunc could never match again afterward (the
+--    field is now the wrapper) - every periodic rescan re-ran hooksecurefunc
+--    on the SAME bar, stacking an unbounded number of wrapper layers per bar
+--    forever. Confirmed live via a purpose-built /vtpowerhide debug command
+--    (hooked=0 forever despite the feature partly working). FIX: capture the
+--    key AFTER hooksecurefunc has already replaced the field.
 ```
 
 ### VehicleBar
@@ -2599,6 +2702,67 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- not something to re-investigate from scratch.
 ```
 
+#### REWRITTEN (2026-09-11): "doesn't show, then flashes before disappearing" — SetAlpha(0) lost a write race against Blizzard's own reveal animation
+
+```lua
+-- User report matched a very specific shape: the banner briefly doesn't show,
+-- then flashes into view, then disappears again a few seconds later - not a
+-- clean "still fully visible" regression, and not "works correctly" either.
+--
+-- ROOT CAUSE (confirmed via Blizzard's real source,
+-- Blizzard_ChallengesUI/Mainline/Blizzard_ChallengesUI.lua, fetched via
+-- `gh api`, not guessed): ChallengeModeCompleteBannerMixin:PlayBanner() calls
+--   self:Show();
+--   self.AnimIn:Play();
+--   ...
+--   self.AnimOutTimer = C_Timer.NewTimer(self.timeToHold, GenerateClosure(self.PerformAnimOut, self));
+-- self.timeToHold is 8 seconds. Our HookScript("OnShow", ...) -> SetAlpha(0)
+-- correctly fires the INSTANT Show() runs (matching the symptom's first half -
+-- "doesn't show"), but AnimIn (a native AnimationGroup) starts playing
+-- immediately after and animates alpha through its own reveal sequence -
+-- overwriting our one-time SetAlpha(0) call the moment it starts (the
+-- "flashes" half). Blizzard's own AnimOutTimer then naturally dismisses it via
+-- PerformAnimOut ~8s later regardless of anything we did (the "before
+-- disappearing" half) - our fix was never actually suppressing anything past
+-- that first instant, it just delayed the reveal by one frame.
+--
+-- This is the EXACT same failure class already confirmed elsewhere in this
+-- file for a DIFFERENT banner: the WQ Popup section's own "banner's own
+-- fly-to-tracker animation still visible after the popup itself was hidden"
+-- saga (below) - a native AnimationGroup wins the per-frame write race against
+-- a Lua-side SetAlpha(0) asserted only once. That saga's own conclusion (racing
+-- alpha via OnUpdate and hooking SetAlpha directly were BOTH tried and
+-- confirmed ineffective there) is why this fix does not attempt either of
+-- those techniques again here.
+--
+-- FIX: same technique already proven for Boss Banner earlier in this file -
+-- prevent the SHOW from ever being triggered at all, by unregistering the ONE
+-- event ChallengeModeCompleteBannerMixin:OnLoad() registers on itself
+-- (CHALLENGE_MODE_COMPLETED), rather than reacting to Show() after the fact.
+-- If it never hears the event, it never calls TopBannerManager_Show/
+-- PlayBanner/Show()/AnimIn:Play() at all - nothing left to fight, and (unlike
+-- a raw Hide()) no risk of desyncing its own container/animation bookkeeping,
+-- the same class of risk already documented for the WQ Popup's
+-- ObjectiveTrackerTopBannerFrame.
+--
+-- ChallengeModeCompleteBanner belongs to the lazily-loaded Blizzard_ChallengesUI
+-- addon (unlike BossBanner, always-loaded base FrameXML), so the event
+-- unregistration has to survive it not existing yet at this addon's own
+-- init() - retried the same way this file's own InstallNameplateTokenGuard
+-- handles its own lazy dependency (immediate attempt, staggered C_Timer
+-- retries, PLAYER_ENTERING_WORLD), plus an ADDON_LOADED catch specifically for
+-- Blizzard_ChallengesUI - the single most reliable trigger, since completing
+-- a key requires having already opened the M+ keystone UI that pulls this
+-- addon in. Toggles both ways (RegisterEvent/UnregisterEvent) so turning "Hide
+-- M+ End Banner" off live restores native behavior immediately.
+--
+-- The GameTooltip_ClearWidgetSet safety net from the entry above is untouched
+-- and still live - this fix doesn't touch tooltip/widget code at all, it just
+-- stops the banner from ever entering its show/animate pipeline in the first
+-- place, which is strictly less invasive than either the old SetAlpha(0)-on-
+-- OnShow technique or a raw Hide() would have been.
+```
+
 #### WQ Popup ticker (fixed): repeated polling caused TWO separate bugs
 
 ```lua
@@ -2966,6 +3130,71 @@ end
 -- unlucky trigger, ValuTools tripping it via a completely ordinary
 -- SetOwner/Hide pair (moving the mouse off the release button) is expected, not
 -- concerning - and it's direct proof the guard is doing exactly its job.
+```
+
+#### FIX (2026-09-09): the wrap above only ever suppressed the throw — it never undid the state corruption behind "still bugging, needs multiple reloads"
+
+```lua
+-- Reported 2026-09-09: tooltips still bugging, need multiple reload/relaunch to
+-- fix, NO error this time (unlike the 2026-09-01/09-03 reports above, which both
+-- had a live "threw (suppressed)" print to point at). That absence is itself a
+-- clue, not proof of a new cause: VT:DebugPrint (which the suppressed-throw
+-- message above goes through) is gated on E.db.ValuTools.debugMode, OFF by
+-- default - a persistent, non-debug-mode user would never see this print even
+-- if the exact same known bug were still firing every single time.
+--
+-- Re-read Blizzard's own UnregisterForWidgetSet (Blizzard_UIWidgetManager.lua,
+-- fetched via `gh api`, not guessed) end to end - it runs in this order:
+--   self:RemoveAllWidgets(); self:UpdateWidgetLayout();  -- <- can throw here
+--   self.widgetSetID = nil; self.layoutFunc = nil; self.initFunc = nil
+--   self.dirtyLayout = nil
+--   self:UnregisterEvent("UPDATE_ALL_UI_WIDGETS"); ...UPDATE_UI_WIDGET...
+--   UIWidgetManager:OnWidgetContainerUnregistered(self)
+-- The GameTooltip_ClearWidgetSet wrap above stops the throw from propagating
+-- into GameTooltip_OnHide (so the REST of OnHide still runs), but it does NOT
+-- undo the fact that UnregisterForWidgetSet itself died BEFORE reaching its own
+-- cleanup tail - self.widgetSetID is left pointing at the OLD, already-hidden
+-- widget set FOREVER, for the rest of the session.
+--
+-- That stale ID is load-bearing: RegisterForWidgetSet (called the next time ANY
+-- tooltip needs a DIFFERENT widget set) checks `if self.widgetSetID then ...
+-- self:UnregisterForWidgetSet() end` before it will ever set the new ID or call
+-- ProcessAllWidgets - and THAT internal call is a raw, unwrapped
+-- `self:UnregisterForWidgetSet()`, completely unprotected by the
+-- GameTooltip_ClearWidgetSet wrap (which only ever sees the call made from
+-- GameTooltip_OnHide, not this reentrant one). If the underlying secret-value
+-- condition is still present, this second call throws too, this time aborting
+-- RegisterForWidgetSet before it ever sets the new widgetSetID or populates the
+-- container - the tooltip's widget data silently never shows. No NEW error is
+-- needed to explain that, and (per the debugMode gate above) nothing prints by
+-- default either. Matches "no errors, tooltip just doesn't show right, needs a
+-- reload" better than the suppression-only fix: a reload is the only thing that
+-- recreates GameTooltip.widgetContainer with a fresh, non-stale widgetSetID.
+--
+-- FIX: wrap UnregisterForWidgetSet directly on GameTooltip's OWN
+-- widgetContainer INSTANCE, from inside SafeGameTooltipAddWidgetSet (the field
+-- is created unconditionally near the top of the original GameTooltip_
+-- AddWidgetSet, before RegisterForWidgetSet is ever called, so it exists
+-- whether or not that call just succeeded). Deliberately NOT the shared
+-- UIWidgetContainerMixin table - see the "UIWidgetContainerMixin:
+-- UpdateWidgetLayout — REMOVED" entry in AddonTweaks.lua for why a shared-mixin
+-- wrap was reverted before (nameplates build their own WidgetContainer off the
+-- SAME mixin). Mixin() copies each method BY VALUE onto the object it's mixed
+-- into, so patching one instance's own field cannot reach any other UIWidget
+-- container's separate copy - no shared-mixin blast radius this time, only the
+-- one specific object already implicated by the live BugSack traces above. On a
+-- throw, manually completes the exact cleanup tail Blizzard's own function
+-- never reached, so a stale widgetSetID can never survive a failed unregister -
+-- this covers BOTH the GameTooltip_OnHide call path AND RegisterForWidgetSet's
+-- own internal reentrant call, since both resolve `self:UnregisterForWidgetSet()`
+-- to this same wrapped instance field automatically.
+--
+-- NOT YET LIVE-CONFIRMED. If tooltips still need a reload after this, that
+-- clears this specific mechanism (widgetSetID staleness) as the cause - the
+-- next lever is turning on Debug Mode (E.db.ValuTools.debugMode, /vtdebug) so
+-- any future "threw (recovered)"/"threw (suppressed)" print actually reaches
+-- chat instead of being silently gated off, since that print is currently the
+-- only way to tell "this known bug fired again" from "something new is wrong."
 ```
 
 #### WindTools (ElvUI_WindTools) Fix 5: keystone announcement re-fires on every loot, sends a REAL party/raid chat message
@@ -3806,6 +4035,76 @@ end
 -- options, or ElvUI's "Reset Filter" button - group split silently returns until
 -- this fix's init/toggle logic runs again. Toggle: playerDebuffGroupingFix
 -- (default true).
+```
+
+#### FIX: Power Prediction custom color's alpha silently discarded (ElvUI bug)
+
+```lua
+-- User report 2026-09-10: "using ElvUI power prediction custom color, set it
+-- to white but with a lot of opacity [transparency] but I get a full white
+-- opaque [result]." Confirmed via ElvUI's own source (UnitFrames.lua,
+-- UF:SetStatusBarColor): the VISIBLE fill texture's alpha (mainA) is computed
+-- purely from `bar.isTransparent`/`UF.multiplier` - the custom color's own
+-- `.a` field is only ever written into `backA`, which feeds the BACKGROUND
+-- texture (`bar.bg`), never the actual bar fill you look at. ElvUI's own
+-- "Custom Color" toggle for Power Prediction lets you pick an alpha in the
+-- color swatch, but that alpha is never applied to what you actually see -
+-- confirmed a genuine upstream ElvUI bug, not anything ValuTools was doing.
+--
+-- FIX (AddonTweaks.lua, powerPredictionAlphaFix toggle, default true):
+-- hooksecurefunc on each Power Prediction bar's OWN status bar texture
+-- SetVertexColor, discovered per-instance via E.oUF.objects (the same
+-- proven-reliable registry from ClassResources' removed Power Auto-Hide
+-- history above). Deliberately NOT hooking the shared UF.PostUpdatePowerColor
+-- table method - that's a plain field copy taken once at element-construction
+-- time, so hooking the table method would be a permanent no-op for every bar
+-- that already exists by the time this addon's init() runs (the exact mistake
+-- already made and fixed once for a different feature, same section above).
+-- The "already hooked" guard is keyed by the TEXTURE OBJECT itself, set
+-- BEFORE calling hooksecurefunc - not by reading back the texture's own
+-- SetVertexColor field afterward (the OTHER mistake from that same history) -
+-- SetVertexColor is a shared, metatable-backed native method here, not a
+-- plain per-instance field, so keying by object is correct and matches
+-- GlobalStyle.lua's own proven-safe per-instance backdrop/bg color hooks.
+-- Corrects ONLY the alpha component, only while Power Prediction's own Custom
+-- Color toggle is enabled - R/G/B and ElvUI's own default alpha behavior are
+-- untouched.
+```
+
+#### BUG (fixed, CONFIRMED live via BugSack, 1516x): comparing GetVertexColor's own return value directly threw on a secret number
+
+```lua
+-- Shipped same day as the fix above. Live error:
+--   AddonTweaks.lua:1186: attempt to compare local 'a' (a secret number
+--   value, while execution tainted by 'ElvUI_ValuTools')
+--   ... in function <PostUpdateColor> ... oUF power.lua ... UpdateAllElements
+--   ... SecureStateDriver.lua
+-- Locals dump showed r/g/b/a ALL secret at the moment of the throw
+-- (c={a=0.358072,r=1,g=1,b=1} - the user's own chosen color, perfectly plain -
+-- but GetVertexColor()'s CURRENT return, reflecting whatever ElvUI/oUF's own
+-- power-color update had JUST fed the texture, was tainted).
+--
+-- ROOT CAUSE: the original code did
+--   local ok, r, g, b, a = pcall(tex.GetVertexColor, tex)
+--   if not ok or a == c.a then return end -- <- throws: comparing a secret directly
+-- - the exact "never compare a secret value directly" mistake this file's own
+-- top-level Secret Value Taint section has warned about since this addon's
+-- earliest history, just not applied to this brand-new fix when it was
+-- written. Firing from deep inside oUF's UpdateAllElements/SecureStateDriver
+-- chain (per the live stack trace) at 1516x in one session - this update path
+-- runs very frequently during real play.
+--
+-- FIX: guard the comparison with issecretvalue() (same pattern as the
+-- Details! print() wrapper and every other secret-value guard in this file);
+-- when the current alpha can't be safely compared, just re-set it
+-- unconditionally instead of trying to skip a redundant write - feeding
+-- secret r/g/b values INTO SetVertexColor (a Blizzard C function) is safe,
+-- only comparing them in Lua is not. Also wrapped the WHOLE function body in
+-- one pcall with a rate-limited (10s) error print, matching this file's
+-- "Common Patterns" guidance for any hooksecurefunc callback running inside a
+-- Blizzard update chain - the previous version only individually pcall'd the
+-- GetVertexColor/SetVertexColor calls, leaving the `a == c.a` comparison
+-- itself completely unguarded in between them.
 ```
 
 ### LootRollHistory
@@ -4764,9 +5063,12 @@ local myVar = 42                       -- captured too late!
 
 Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
 /vtcooldown, /vttimeline, /vtwq, /vtcdm2, /vtbuff, /vtcastbar — one-off research
-commands for investigations that are resolved or superseded. Write a fresh debug
-command for a new investigation rather than assuming an old one still applies;
-addons referenced by removed commands may have changed since removal.
+commands for investigations that are resolved or superseded.
+Removed 2026-09-09: /vtpowerhide — its whole feature (Class Resources' Power
+Auto-Hide) was removed the same day it shipped, see that section above.
+Write a fresh debug command for a new investigation rather than assuming an
+old one still applies; addons referenced by removed commands may have changed
+since removal.
 
 ---
 
