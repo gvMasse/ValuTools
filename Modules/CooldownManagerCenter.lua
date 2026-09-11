@@ -596,7 +596,17 @@ local function SkinExternalDef()
 							self.vtLastIidSecret = iidSecret
 							self.vtLastDurPresent = dur ~= nil
 							self.vtLastDurErr = durErr
-							if buttonInfo then
+							-- PERF (2026-09-10): this per-field dump (two pcalls + a table
+							-- allocation + table.concat, per field) used to run unconditionally
+							-- on EVERY External Defensive button update - i.e. live during real
+							-- external-defensive casts (Ironbark, PW:Barrier, etc.), purely to
+							-- serve the /vtcdmextdef debug command that's read on-demand. Gated
+							-- behind Debug Mode (the same E.db.ValuTools.debugMode toggle
+							-- VT:DebugPrint already uses) so it only does this work while someone
+							-- is actually mid-investigation; the cheaper single-value diagnostics
+							-- above (vtLastInCombat, vtLastIidSecret, etc.) are untouched since
+							-- they were never the expensive part.
+							if buttonInfo and E.db.ValuTools.debugMode then
 								local parts = {}
 								for k, v in pairs(buttonInfo) do
 									local secretOk, isSecret = pcall(issecretvalue, v)
@@ -610,6 +620,8 @@ local function SkinExternalDef()
 									parts[#parts + 1] = tostring(k) .. "=" .. valStr
 								end
 								self.vtLastButtonInfoDump = table.concat(parts, ",")
+							elseif buttonInfo then
+								self.vtLastButtonInfoDump = "(enable Debug Mode / vtdebug for a full dump)"
 							else
 								self.vtLastButtonInfoDump = "buttonInfo=nil"
 							end
@@ -772,6 +784,12 @@ local BUFF_THROTTLE = 0.033
 local buffNextUpdate = 0
 local vtVisibleIcons = {}
 
+-- PERF (2026-09-10): both LayoutIconViewer (throttled to 30Hz, effectively
+-- continuous for as long as the buff-icon viewer is shown) and LayoutBars
+-- built an identical anonymous comparator closure on every call. Hoisted to
+-- one shared, stateless, module-level function - reused by both.
+local function SortByLayoutIndex(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end
+
 local function LayoutIconViewer(def)
 	if not IsEnabled() then return end
 
@@ -794,7 +812,7 @@ local function LayoutIconViewer(def)
 	for _, child in ipairs({ viewer:GetChildren() }) do
 		if child and child:IsShown() and (child.Icon or child.layoutIndex) then vtVisibleIcons[#vtVisibleIcons + 1] = child end
 	end
-	table.sort(vtVisibleIcons, function(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end)
+	table.sort(vtVisibleIcons, SortByLayoutIndex)
 
 	local count = #vtVisibleIcons
 	if count == 0 then return end
@@ -893,6 +911,9 @@ end
 -- Bars are compacted: no gaps for inactive/missing spells.
 ----------------------------------------------------------------
 local vtActiveBars = {}
+-- PERF (2026-09-10): was `local seen = {}` reallocated on every call below -
+-- hoisted and wipe()-reused, same pattern already used for vtActiveBars itself.
+local vtActiveBarsSeen = {}
 
 local function LayoutBars()
 	if not IsEnabled() then return end
@@ -909,19 +930,19 @@ local function LayoutBars()
 
 	-- Collect only active (shown) bar frames; pool is the primary source.
 	wipe(vtActiveBars)
-	local seen = {}
+	wipe(vtActiveBarsSeen)
 	if viewer.itemFramePool then
 		for frame in viewer.itemFramePool:EnumerateActive() do
-			if frame and frame:IsShown() and not seen[frame] then
-				seen[frame] = true
+			if frame and frame:IsShown() and not vtActiveBarsSeen[frame] then
+				vtActiveBarsSeen[frame] = true
 				vtActiveBars[#vtActiveBars + 1] = frame
 			end
 		end
 	end
 	-- Fallback: scan direct children for frames not in the pool.
 	for _, child in ipairs({ viewer:GetChildren() }) do
-		if child and child.Bar and child:IsShown() and not seen[child] then
-			seen[child] = true
+		if child and child.Bar and child:IsShown() and not vtActiveBarsSeen[child] then
+			vtActiveBarsSeen[child] = true
 			vtActiveBars[#vtActiveBars + 1] = child
 		end
 	end
@@ -929,7 +950,7 @@ local function LayoutBars()
 	if #vtActiveBars == 0 then return end
 
 	-- Sort ascending by layoutIndex so the "first" spell is always at the anchor edge.
-	table.sort(vtActiveBars, function(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end)
+	table.sort(vtActiveBars, SortByLayoutIndex)
 
 	-- Anchor width: use the custom setting if set; otherwise read the actual bar width so
 	-- the mover auto-sizes to match Blizzard's bar without needing a manual override.

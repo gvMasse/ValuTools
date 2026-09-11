@@ -409,6 +409,19 @@ local function DisableSnap(tex)
 	end
 end
 
+-- PERF (2026-09-10): used to be declared as `local function RefreshSilentBar`
+-- INSIDE UpdateTickPosition, allocating a new closure every time any unit is
+-- actively casting (called from the 0.2s TickBody ticker below, for every
+-- active castbar). It captures nothing from that scope besides DisableSnap
+-- (already a module-level upvalue either way), so hoisting it here makes it a
+-- one-time allocation instead of a per-call one.
+-- SetFillStyle remints the texture, resetting snap and alpha. Re-apply both.
+local function RefreshSilentBar(bar)
+	local tex = bar:GetStatusBarTexture()
+	DisableSnap(tex)
+	tex:SetAlpha(0)
+end
+
 local function EnsureTickFrames(castbar)
 	if castbar.vtKickTick then return end
 
@@ -512,13 +525,6 @@ local function UpdateTickPosition(castbar, unit, castDur, icd, ni)
 	local totalDur = castDur:GetTotalDuration()
 	local elapsed = castDur:GetElapsedDuration()
 	local kickRem = icd:GetRemainingDuration()
-
-	-- SetFillStyle remints the texture, resetting snap and alpha. Re-apply both.
-	local function RefreshSilentBar(bar)
-		local tex = bar:GetStatusBarTexture()
-		DisableSnap(tex)
-		tex:SetAlpha(0)
-	end
 
 	positioner:SetWidth(barW)
 	marker:SetWidth(barW)
@@ -736,23 +742,28 @@ local function StopTicker()
 	end
 end
 
+-- PERF (2026-09-10): TickBody used to build a fresh closure (capturing `unit`)
+-- for EVERY unit on EVERY 0.2s tick - during a busy pull with 5-10 active
+-- castbars that's 25-50 closure allocations/sec. Hoisted to a named function
+-- taking `unit` as a plain argument, called via pcall(TickUnit, unit) instead
+-- of pcall(function() ... end) - identical behavior (pcall accepts a function
+-- plus its arguments directly), zero per-call allocation.
+local function TickUnit(unit)
+	local cb = GetCastbarForUnit(unit)
+	if cb then UpdateCastbar(cb, unit) end
+end
+
 local function TickBody()
 	if not IsEnabled() then
 		StopTicker()
 		return
 	end
 	for unit in pairs(activePlateUnits) do
-		local ok, err = pcall(function()
-			local cb = GetCastbarForUnit(unit)
-			if cb then UpdateCastbar(cb, unit) end
-		end)
+		local ok, err = pcall(TickUnit, unit)
 		if not ok then ReportCastColorsError(err) end
 	end
 	for _, unit in ipairs(UF_UNITS) do
-		local ok, err = pcall(function()
-			local cb = GetCastbarForUnit(unit)
-			if cb then UpdateCastbar(cb, unit) end
-		end)
+		local ok, err = pcall(TickUnit, unit)
 		if not ok then ReportCastColorsError(err) end
 	end
 end

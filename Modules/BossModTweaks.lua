@@ -237,7 +237,23 @@ VT:RegisterSubModule({
 		-- Start the popup scanner immediately so it catches the BigWigs
 		-- out-of-date popup that fires at ADDON_LOADED time (before PEW).
 		ScanBWPopups()
-		C_Timer.NewTicker(0.5, ScanBWPopupsIfNew)
+		-- PERF (2026-09-10): this ticker used to run forever, for the entire
+		-- session - UIParent's child count changes constantly from unrelated
+		-- tooltips/loot windows/other addons, each change triggering a full
+		-- GetChildren() scan, purely to catch a BigWigs popup that in
+		-- practice only ever appears once, right after login (SetupBWPopups()
+		-- below already does a dedicated one-shot rescan ~2s after
+		-- PLAYER_ENTERING_WORLD specifically for "BigWigs finished loading
+		-- its plugins late"). Bounded to a 90s post-login window instead -
+		-- comfortably covers real login/loading-screen timing without
+		-- scanning for the rest of every raid/M+ session.
+		local bwPopupTicker = C_Timer.NewTicker(0.5, ScanBWPopupsIfNew)
+		C_Timer.After(90, function()
+			if bwPopupTicker then
+				bwPopupTicker:Cancel()
+				bwPopupTicker = nil
+			end
+		end)
 
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")

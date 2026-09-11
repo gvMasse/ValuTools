@@ -157,24 +157,45 @@ end
 -- so we only ever touch the detached player Debuffs container. Hooked once on the
 -- shared engine function rather than per-frame, since the container instance can be
 -- rebuilt (e.g. on profile change) while E persists for the addon's lifetime.
+--
+-- PERF (2026-09-10): this used to be TWO separate hooksecurefunc registrations
+-- (this one, plus HookClickThrough's own below) on the exact same function -
+-- E:Auras_UpdateButton fires for every aura icon on every unit frame,
+-- nameplate, and top-aura container in the whole UI, so during a busy pull
+-- that's hundreds of calls/sec each redundantly re-doing its own `container ~=
+-- GetPlayerDebuffs()` check and function-call overhead. Merged into ONE
+-- hooksecurefunc that does the container check once, then runs both pieces of
+-- logic - each still in its own pcall so a throw in one can't skip the other,
+-- matching the original two-independent-hooks isolation exactly.
 local auraUpdateHooked = false
 
--- All three Auras_UpdateButton hooks below pcall-wrap their body: this function runs
--- inside Blizzard's own update cycle (Configure_Auras -> Auras_UpdateButtons), and an
--- uncaught error here doesn't just fail quietly - it was confirmed in-game to poison
--- the REST of that update cycle with ElvUI_ValuTools taint, breaking unrelated
--- Blizzard code (Blizzard_MawBuffs, ObjectiveTracker) later in the same tick.
-local function HookPostUpdate()
+-- pcall-wraps each piece of its body: this function runs inside Blizzard's own
+-- update cycle (Configure_Auras -> Auras_UpdateButtons), and an uncaught error
+-- here doesn't just fail quietly - it was confirmed in-game to poison the REST
+-- of that update cycle with ElvUI_ValuTools taint, breaking unrelated Blizzard
+-- code (Blizzard_MawBuffs, ObjectiveTracker) later in the same tick.
+local function HookAurasUpdateButton()
 	if auraUpdateHooked then return end
 	auraUpdateHooked = true
 
 	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
 		if container ~= GetPlayerDebuffs() then return end
+
 		local ok, err = pcall(function()
 			local db = GetDB()
 			if db and db.enable then OverrideDurationFont(button) end
 		end)
 		if not ok then VT:DebugPrint("|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)) end
+
+		local ok2, err2 = pcall(function()
+			if not button or not button.SetMouseMotionEnabled then return end
+			if button.IsForbidden and button:IsForbidden() then return end
+
+			local settings = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player
+			local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough
+			button:SetMouseMotionEnabled(not clickThrough)
+		end)
+		if not ok2 then VT:DebugPrint("|cffff0000VT DetachedDebuffs (click-through):|r " .. tostring(err2)) end
 	end)
 end
 
@@ -231,31 +252,12 @@ local function ApplyIconSpacing()
 	debuffs.groupSpacing = (h and h > 0) and 0 or nil
 end
 
-----------------------------------------------------------------
--- Click-through (ElvUI's own regression: UF:Configure_Auras only maps
+-- Click-through note (ElvUI's own regression: UF:Configure_Auras only maps
 -- settings.clickThrough -> auras.noMouse on the non-Retail branch; the Retail
 -- AuraContainer branch never sets it, so ElvUI's "Click Through" toggle under
--- Unitframes > Player > Debuffs silently does nothing on Retail. Enforce it here.)
-----------------------------------------------------------------
-local clickThroughHooked = false
-
-local function HookClickThrough()
-	if clickThroughHooked then return end
-	clickThroughHooked = true
-
-	hooksecurefunc(E, "Auras_UpdateButton", function(_, container, button)
-		if container ~= GetPlayerDebuffs() then return end
-		local ok, err = pcall(function()
-			if not button or not button.SetMouseMotionEnabled then return end
-			if button.IsForbidden and button:IsForbidden() then return end
-
-			local settings = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player
-			local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough
-			button:SetMouseMotionEnabled(not clickThrough)
-		end)
-		if not ok then VT:DebugPrint("|cffff0000VT DetachedDebuffs (click-through):|r " .. tostring(err)) end
-	end)
-end
+-- Unitframes > Player > Debuffs silently does nothing on Retail). Enforced as
+-- part of the merged HookAurasUpdateButton() above (see its own PERF comment
+-- for why this was folded in rather than kept as its own hooksecurefunc).
 
 ----------------------------------------------------------------
 -- Update (called on PLAYER_ENTERING_WORLD and option changes)
@@ -270,7 +272,7 @@ local function Update()
 	-- CLAUDE.md section) - this module was never the cause, so both run
 	-- unconditionally again, matching their original intent (independent of
 	-- whether debuffs are actually detached).
-	HookClickThrough()
+	HookAurasUpdateButton()
 	-- Just sets container.elementSpacing/lineSpacing/groupSpacing - by itself this does
 	-- NOT reach the native AuraContainer widget. ElvUI only pushes these fields to it
 	-- via container:SetAuraGroupLayout()/AddAuraGroup(), called from E:Auras_SetContainer,
@@ -308,7 +310,10 @@ local function Update()
 	local db = GetDB()
 	if db and db.enable then
 		HookDebuffs()
-		HookPostUpdate()
+		-- HookAurasUpdateButton() already called unconditionally above (was
+		-- HookClickThrough() before the PERF merge) - the font-override half of
+		-- that merged hook still internally gates on db.enable itself, so
+		-- calling it again here would be a no-op guarded by auraUpdateHooked.
 		SyncAnchorSize()
 		ApplyDetach()
 		ApplyDurationFontToAll()
