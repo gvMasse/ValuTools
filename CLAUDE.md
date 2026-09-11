@@ -2763,6 +2763,101 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- OnShow technique or a raw Hide() would have been.
 ```
 
+#### BUG (fixed, same day): the rewrite above only ever protected the 2nd+ completion in a session — the first one always showed in full
+
+```lua
+-- User re-reported almost immediately: "end of M+ panel showing completely
+-- again... not flashing... almost like disabled" - a materially different
+-- symptom from the flash bug the rewrite above fixed (that one showed
+-- briefly-then-flashed-then-vanished; this one showed the full native
+-- banner for its whole natural 8s hold, as if the addon weren't touching it
+-- at all).
+--
+-- Checked the SavedVariables backup (gvMasse/wow-wtf, synced the same day)
+-- before assuming anything about the DB: E.db.ValuTools.blizzardTweaks.
+-- mPlusBanner is absent from the account's ElvUI.lua entirely, which per
+-- this file's own established "verify config" lesson means it's inheriting
+-- the default (true = hide it), not disabled - ruled out a config gap
+-- before looking at the code.
+--
+-- ROOT CAUSE (confirmed via Blizzard's real live source,
+-- Blizzard_Game/Mainline/EventImplementation.lua and
+-- Blizzard_ChallengesUI/Blizzard_ChallengesUI_Bootstrap.lua, fetched via
+-- `gh api`, not guessed): the frame's OWN CHALLENGE_MODE_COMPLETED
+-- registration - the ONE thing the rewrite above unregisters - only governs
+-- dispatch AFTER Blizzard_ChallengesUI has already loaded once. The actual
+-- trigger for the FIRST completion of any session is a completely separate,
+-- always-loaded dispatcher:
+--   function GameEvent.HandleChallengeModeCompleted(dispatcher, event, ...)
+--       ChallengeModeCompleteBanner_OnChallengeModeCompleted(event, ...);
+--       dispatcher:UnregisterEvent("CHALLENGE_MODE_COMPLETED");  -- one-shot
+--   end
+--   function ChallengeModeCompleteBanner_OnChallengeModeCompleted(event, ...)
+--       if ChallengeMode_LoadUI() then
+--           ChallengeModeCompleteBanner:OnEvent(event, ...);  -- PLAIN CALL
+--       end
+--   end
+-- ChallengeMode_LoadUI() lazy-loads Blizzard_ChallengesUI - which is what
+-- creates ChallengeModeCompleteBanner and runs its OnLoad -> RegisterEvent
+-- in the first place - and then :OnEvent(...) is invoked as an ordinary
+-- method call, completely bypassing whatever the frame's own event
+-- registration state is. Our own UnregisterEvent call DOES run first
+-- (ADDON_LOADED fires synchronously inside LoadAddOnWithErrorHandling,
+-- before ChallengeMode_LoadUI() returns to its caller) and DOES take real
+-- effect - it's just irrelevant to this one call, since it was never
+-- reached through event dispatch to begin with. The dispatcher's own
+-- self-unregister means this bootstrap path fires exactly once per
+-- session - every later completion genuinely does route through the
+-- frame's (by then correctly unregistered) own registration, which is
+-- exactly why the rewrite above looked complete: it IS complete, for every
+-- completion except the very first one in a fresh session.
+--
+-- FIX: wrap the bootstrap global itself -
+-- ChallengeModeCompleteBanner_OnChallengeModeCompleted, defined in the
+-- eagerly-loaded Bootstrap.lua stub (not the lazy Mainline addon, so it
+-- exists far earlier and more reliably than ChallengeModeCompleteBanner
+-- itself does) - the same safe "plain, addon-extensible global function"
+-- category as the SetItemRef/ToggleLootHistoryFrame wraps in
+-- LootRollHistory.lua, not a secure/protected method:
+local challengeBannerBootstrapWrapped = false
+local function WrapChallengeBannerBootstrap()
+    if challengeBannerBootstrapWrapped then return true end
+    local orig = _G.ChallengeModeCompleteBanner_OnChallengeModeCompleted
+    if not orig then return false end
+    challengeBannerBootstrapWrapped = true
+    _G.ChallengeModeCompleteBanner_OnChallengeModeCompleted = function(event, ...)
+        if IsMPlusBannerEnabled() then
+            if _G.ChallengeMode_LoadUI then pcall(_G.ChallengeMode_LoadUI) end
+            return
+        end
+        return orig(event, ...)
+    end
+    return true
+end
+-- When the banner is disabled, still calls ChallengeMode_LoadUI() itself -
+-- so Blizzard_ChallengesUI still loads normally (nothing else that depends
+-- on it silently breaks) and our existing event-unregister still gets
+-- installed for every later completion in the session - but never lets
+-- THIS occurrence reach :OnEvent(), so the banner never shows even the
+-- first time either. Retried from the exact same init()-time guard
+-- (immediate attempt, After(0)/After(2), ADDON_LOADED("Blizzard_ChallengesUI")
+-- + PLAYER_ENTERING_WORLD) already in place for the event-unregister fix -
+-- both checks are idempotent and cheap, so driving them from one shared
+-- retry site is safe even though the bootstrap global should in practice
+-- already exist well before the frame does.
+--
+-- Known, accepted side effect (pre-existing, not introduced by this fix):
+-- PlayBanner() is also where Blizzard prints the "timer beaten"/dungeon-
+-- score chat messages - suppressing the whole OnEvent call suppresses those
+-- too, for every completion including the first, not just the visual
+-- banner. This was already true for the 2nd+ completion under the original
+-- rewrite; this fix just makes it universal. Not something the user asked
+-- to change and not flagged as a problem - documented here in case it's
+-- ever reported as "no more keystone-upgraded chat message" down the line.
+--
+-- NOT YET LIVE-CONFIRMED as of this writing.
+```
+
 #### WQ Popup ticker (fixed): repeated polling caused TWO separate bugs
 
 ```lua
