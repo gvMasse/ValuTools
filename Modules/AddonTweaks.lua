@@ -14,6 +14,7 @@ P.ValuTools.addonTweaks = {
 	auraLineSpacingFix = true,
 	detailsDebugPrintFix = true,
 	gameTooltipWidgetSetFix = true,
+	powerPredictionAlphaFix = true,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.addonTweaks end
@@ -86,6 +87,77 @@ end
 _G.GameTooltip_ClearWidgetSet = SafeGameTooltipClearWidgetSet -- luacheck: ignore 122
 
 ----------------------------------------------------------------
+-- GameTooltip.widgetContainer:UnregisterForWidgetSet — repair the state
+-- corruption a throw leaves behind, not just suppress the throw itself.
+--
+-- Blizzard's own UnregisterForWidgetSet (Blizzard_UIWidgetManager.lua,
+-- fetched via `gh api`, not guessed) runs in this order:
+--   self:RemoveAllWidgets(); self:UpdateWidgetLayout();  -- <- can throw here
+--   self.widgetSetID = nil; self.layoutFunc = nil; self.initFunc = nil
+--   self.dirtyLayout = nil
+--   self:UnregisterEvent("UPDATE_ALL_UI_WIDGETS"); ...UPDATE_UI_WIDGET...
+--   UIWidgetManager:OnWidgetContainerUnregistered(self)
+-- SafeGameTooltipClearWidgetSet below stops an UpdateWidgetLayout throw from
+-- propagating into GameTooltip_OnHide (so the rest of OnHide - comparison
+-- manager clear, embedded item tooltip, padding - still runs), but it does
+-- NOT undo the fact that UnregisterForWidgetSet itself died BEFORE reaching
+-- its own cleanup tail: self.widgetSetID is left pointing at the OLD,
+-- already-hidden widget set forever.
+--
+-- That stale ID is load-bearing: RegisterForWidgetSet (called the next time
+-- ANY tooltip needs a DIFFERENT widget set) checks `if self.widgetSetID then
+-- ... self:UnregisterForWidgetSet() end` BEFORE it will ever set the new ID
+-- or call ProcessAllWidgets - and THAT internal call is a raw, unwrapped
+-- `self:UnregisterForWidgetSet()`, completely unprotected by the
+-- GameTooltip_ClearWidgetSet wrap (which only ever sees the call made from
+-- GameTooltip_OnHide, not this reentrant one from inside RegisterForWidgetSet).
+-- If the underlying secret-value condition is still present, this second call
+-- throws too, this time aborting RegisterForWidgetSet before it ever sets the
+-- new widgetSetID or populates the container - the tooltip's widget data
+-- silently never shows. No NEW error is needed to explain that, and nothing
+-- prints unless Debug Mode is on (VT:DebugPrint's default), which plausibly
+-- explains "no errors, tooltip just doesn't show right, needs a reload" better
+-- than the existing suppression-only fix: a reload is the only thing that
+-- recreates GameTooltip.widgetContainer with a fresh, non-stale widgetSetID.
+--
+-- FIX: wrap UnregisterForWidgetSet directly on GameTooltip's OWN
+-- widgetContainer INSTANCE - never the shared UIWidgetContainerMixin table.
+-- This is deliberately narrower than the UIWidgetContainerMixin:
+-- UpdateWidgetLayout fix removed above: Mixin() copies each method BY VALUE
+-- onto the object it's mixed into, so patching one instance's own field
+-- cannot reach nameplates' or any other UIWidget container's separate copy -
+-- there is no shared-mixin blast radius here, only this one specific object
+-- already implicated by the live BugSack trace. On a throw, manually complete
+-- the exact cleanup tail Blizzard's own function never reached, so a stale
+-- widgetSetID can never survive a failed unregister - this covers BOTH the
+-- GameTooltip_OnHide call path AND RegisterForWidgetSet's own internal
+-- reentrant call, since both resolve `self:UnregisterForWidgetSet()` to this
+-- same wrapped instance field automatically - no separate hook needed there.
+local lastUnregisterWidgetSetErrorPrint = 0
+local function WrapWidgetContainerUnregister(container)
+	if not container or container._vtUnregisterWrapped then return end
+	if type(container.UnregisterForWidgetSet) ~= "function" then return end
+	container._vtUnregisterWrapped = true
+	local origUnregister = container.UnregisterForWidgetSet
+	container.UnregisterForWidgetSet = function(self, ...)
+		if not IsEnabled("gameTooltipWidgetSetFix") then return origUnregister(self, ...) end
+		local ok, err = pcall(origUnregister, self, ...)
+		if ok then return end
+		local now = GetTime() -- luacheck: ignore 113
+		if now - lastUnregisterWidgetSetErrorPrint > 10 then
+			lastUnregisterWidgetSetErrorPrint = now
+			VT:DebugPrint("|cffff0000VT AddonTweaks:|r UnregisterForWidgetSet threw (recovered): " .. tostring(err))
+		end
+		self.widgetSetID = nil
+		self.layoutFunc = nil
+		self.initFunc = nil
+		self.dirtyLayout = nil
+		pcall(self.UnregisterEvent, self, "UPDATE_ALL_UI_WIDGETS")
+		pcall(self.UnregisterEvent, self, "UPDATE_UI_WIDGET")
+	end
+end
+
+----------------------------------------------------------------
 -- GameTooltip_AddWidgetSet: same bug family, opposite end of the lifecycle.
 --
 -- CONFIRMED live via BugSack (2026-09-07): a widget's own Setup() (e.g.
@@ -110,9 +182,13 @@ _G.GameTooltip_ClearWidgetSet = SafeGameTooltipClearWidgetSet -- luacheck: ignor
 -- `if not widgetSetID then return end` early-out already uses) on failure.
 local origGameTooltipAddWidgetSet = _G.GameTooltip_AddWidgetSet
 local lastGTAddWidgetSetErrorPrint = 0
-local function SafeGameTooltipAddWidgetSet(...)
-	if not IsEnabled("gameTooltipWidgetSetFix") then return origGameTooltipAddWidgetSet(...) end
-	local ok, ret = pcall(origGameTooltipAddWidgetSet, ...)
+local function SafeGameTooltipAddWidgetSet(self, ...)
+	if not IsEnabled("gameTooltipWidgetSetFix") then return origGameTooltipAddWidgetSet(self, ...) end
+	local ok, ret = pcall(origGameTooltipAddWidgetSet, self, ...)
+	-- self.widgetContainer is created unconditionally near the top of the
+	-- original function, before RegisterForWidgetSet is ever called - so it
+	-- exists here regardless of whether that call just succeeded or threw.
+	if self and self.widgetContainer then WrapWidgetContainerUnregister(self.widgetContainer) end
 	if ok then return ret end
 	local now = GetTime() -- luacheck: ignore 113
 	if now - lastGTAddWidgetSetErrorPrint > 10 then
@@ -1045,6 +1121,154 @@ local function RebuildPlayerAuraLayouts()
 end
 
 ----------------------------------------------------------------
+-- Power Prediction custom color: alpha silently discarded (ElvUI bug)
+--
+-- Confirmed via ElvUI's own source (Game/Shared/Modules/UnitFrames/
+-- UnitFrames.lua, UF:SetStatusBarColor): the VISIBLE fill texture's alpha
+-- (mainA) is computed purely from `bar.isTransparent`/`UF.multiplier` -
+-- the custom color's own `.a` field is only ever written into `backA`,
+-- which feeds the BACKGROUND texture (`bar.bg`), never the actual bar fill
+-- you look at. So ElvUI's own "Custom Color" toggle for Power Prediction
+-- (Unitframes > <unit> > Power Prediction) lets you pick an alpha in the
+-- color swatch, but that alpha is never applied to what you actually see -
+-- the overlay renders fully opaque (`bar.isTransparent` is false for a
+-- normal, non-Transparent-style power bar) regardless of what's chosen.
+-- User-reported 2026-09-10: "set it to white with a lot of opacity
+-- [transparency] but get full white opaque."
+--
+-- FIX: hooksecurefunc on each Power Prediction bar's OWN status bar texture
+-- SetVertexColor, discovered per-instance via E.oUF.objects (oUF's own
+-- standard registry of every unit frame it has spawned - confirmed
+-- reliable earlier this session for a different feature). Deliberately NOT
+-- hooking the shared UF.PostUpdatePowerColor table method - that's a plain
+-- field copy taken once at element-construction time
+-- (`power.PostUpdateColor = UF.PostUpdatePowerColor`), so hooking the
+-- table method would be a permanent no-op for every bar that already
+-- exists by the time this addon's init() runs - the exact mistake already
+-- made and fixed once this session for a different feature (see
+-- ClassResources' removed Power Auto-Hide history in CLAUDE.md).
+--
+-- The "already hooked" guard is keyed by the TEXTURE OBJECT itself, set
+-- BEFORE calling hooksecurefunc - NOT by reading back the texture's own
+-- SetVertexColor field afterward, which is the other mistake from that same
+-- Power Auto-Hide history (hooksecurefunc replaces a plain field with its
+-- own wrapper as a side effect, so a guard keyed on the field's own value
+-- can never match again). SetVertexColor is a shared, metatable-backed
+-- native method here (not a plain per-instance field the way PostUpdate
+-- was), so keying by object matches the same, already-proven-safe pattern
+-- GlobalStyle.lua uses for its own per-instance backdrop/bg color hooks.
+--
+-- Corrects ONLY the alpha component, and ONLY while Power Prediction's own
+-- Custom Color toggle is actually enabled - R/G/B (already correct) and
+-- ElvUI's own default, non-custom-color alpha behavior are left completely
+-- untouched.
+--
+-- Scope note: unlike the removed Power Auto-Hide feature (which called
+-- Hide()/Show() - a structural visibility change later linked to an
+-- unexplained UI shift, see CLAUDE.md), this only ever corrects an alpha
+-- value via SetVertexColor on a texture ElvUI's own code is already
+-- coloring - the same category of operation GlobalStyle.lua's own UF
+-- backdrop-color correction already does continuously without incident.
+-- Still worth watching for after shipping, given the recent history in this
+-- exact area of the codebase.
+local vtHookedPredictionTex = {}
+local vtApplyingPredictionAlpha = {}
+
+-- BUG (fixed, CONFIRMED live via BugSack, 1516x): "attempt to compare local
+-- 'a' (a secret number value...)" - GetVertexColor()'s own return values
+-- (r/g/b/a) reflect whatever ElvUI/oUF's own power-color update JUST fed this
+-- texture, which can be SECRET while execution is tainted by a combat/
+-- encounter restriction (confirmed live: the locals dump showed r/g/b/a all
+-- secret at the moment of the throw). The original code compared `a == c.a`
+-- directly to skip a redundant re-set - the exact "never compare a secret
+-- value directly" mistake this file's own top-level Secret Value Taint
+-- section warns about, just not applied to this new fix when it was written.
+--
+-- FIX: guard the comparison with issecretvalue() (same pattern as this file's
+-- Details! print() wrapper and every other secret-value guard in this addon);
+-- when the current alpha can't be safely compared, just re-set it
+-- unconditionally instead of trying to skip a redundant write - feeding
+-- secret r/g/b values INTO SetVertexColor (a Blizzard C function) is safe,
+-- only comparing them in Lua is not. Also wrapped the WHOLE body in one pcall
+-- (matching this file's "Common Patterns" guidance for any hooksecurefunc
+-- callback running inside a Blizzard update chain - this one is called from
+-- deep inside oUF's UpdateAllElements/SecureStateDriver chain per the live
+-- stack trace) with a rate-limited error print, instead of the previous
+-- individual pcalls around GetVertexColor/SetVertexColor alone, which left
+-- the `a == c.a` comparison itself completely unguarded.
+local lastPredictionAlphaErrorPrint = 0
+local function CorrectPredictionAlpha(tex)
+	if not IsEnabled("powerPredictionAlphaFix") then return end
+	if vtApplyingPredictionAlpha[tex] then return end
+
+	local ok, err = pcall(function()
+		local predictionDB = UF and UF.db and UF.db.colors and UF.db.colors.powerPrediction
+		local c = predictionDB and predictionDB.enable and predictionDB.color
+		if not c or c.a == nil then return end
+
+		local r, g, b, a = tex:GetVertexColor()
+		if not issecretvalue(a) and a == c.a then return end -- already correct - safe to skip
+
+		vtApplyingPredictionAlpha[tex] = true
+		tex:SetVertexColor(r, g, b, c.a)
+		vtApplyingPredictionAlpha[tex] = false
+	end)
+	if not ok then
+		vtApplyingPredictionAlpha[tex] = false -- guard against a throw leaving this stuck true
+		local now = GetTime() -- luacheck: ignore 113
+		if now - lastPredictionAlphaErrorPrint > 10 then
+			lastPredictionAlphaErrorPrint = now
+			VT:DebugPrint("|cffff0000VT AddonTweaks (power prediction alpha):|r " .. tostring(err))
+		end
+	end
+end
+
+local function HookPredictionBar(frame)
+	if not frame or (frame.IsForbidden and frame:IsForbidden()) then return end
+	if frame.isNameplate or frame.isForced then return end
+	local predictionBar = frame.PowerPrediction and frame.PowerPrediction.mainBar
+	if not predictionBar or not predictionBar.GetStatusBarTexture then return end
+
+	local tex = predictionBar:GetStatusBarTexture()
+	if not tex or type(tex.SetVertexColor) ~= "function" then return end
+	if vtHookedPredictionTex[tex] then return end
+	vtHookedPredictionTex[tex] = true
+
+	hooksecurefunc(tex, "SetVertexColor", CorrectPredictionAlpha)
+	CorrectPredictionAlpha(tex) -- apply immediately in case it's already colored
+end
+
+-- Deliberately no periodic ticker here (unlike some other discovery scans in
+-- this addon) - a fresh Power Prediction bar only ever needs discovering once
+-- (at login, or when a new group member's frame is built), and the correction
+-- itself is fully reactive once hooked. Given this exact area of the codebase
+-- just had an unexplained bug traced to an ongoing ticker, kept this as narrow
+-- as the fix actually requires: a one-time staggered login scan, plus a
+-- roster-change rescan for new party/raid frames.
+local function ScanPredictionBars()
+	local ElvUF = E.oUF
+	if not ElvUF or not ElvUF.objects then return end
+	for _, frame in ipairs(ElvUF.objects) do
+		HookPredictionBar(frame)
+	end
+end
+
+local function SetupPowerPredictionAlphaFix()
+	local scanFrame = CreateFrame("Frame")
+	scanFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+	scanFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+	scanFrame:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_ENTERING_WORLD" then
+			for _, delay in ipairs({ 1, 3, 8 }) do
+				C_Timer.After(delay, ScanPredictionBars)
+			end
+		else
+			ScanPredictionBars()
+		end
+	end)
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -1056,6 +1280,7 @@ VT:RegisterSubModule({
 		ApplySingleDebuffGroupFix()
 		SetupAuraLineSpacingFix()
 		RebuildPlayerAuraLayouts()
+		SetupPowerPredictionAlphaFix()
 
 		-- Retry the two addon-loaded-gated setups above (both now idempotent) in
 		-- case Immersion/WaypointUI hadn't finished loading at this exact moment -
@@ -1271,6 +1496,24 @@ VT:RegisterSubModule({
 					name = "Guard GameTooltip/UIWidget Layout",
 					get = function() return E.db.ValuTools.addonTweaks.gameTooltipWidgetSetFix end,
 					set = function(_, v) E.db.ValuTools.addonTweaks.gameTooltipWidgetSetFix = v end,
+				},
+
+				-- ── Power Prediction ────────────────────────────────────
+				powerPredictionHeader = { order = 100, type = "header", name = "Power Prediction" },
+				powerPredictionDesc = {
+					order = 101,
+					type = "description",
+					name = "ElvUI's own 'Custom Color' option for Power Prediction "
+						.. "(Unitframes > <unit> > Power Prediction) never actually applies the alpha you pick - "
+						.. "the overlay always renders fully opaque regardless of the color swatch's transparency. "
+						.. "This corrects the alpha to match your chosen custom color whenever it's enabled.\n",
+				},
+				powerPredictionAlphaFix = {
+					order = 102,
+					type = "toggle",
+					name = "Fix Power Prediction Custom Color Alpha",
+					get = function() return E.db.ValuTools.addonTweaks.powerPredictionAlphaFix end,
+					set = function(_, v) E.db.ValuTools.addonTweaks.powerPredictionAlphaFix = v end,
 				},
 			},
 		}
