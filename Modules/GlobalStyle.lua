@@ -28,22 +28,45 @@ VT._styledFrames = VT._styledFrames or {}
 VT.styleRefreshCallbacks = VT.styleRefreshCallbacks or {}
 
 -- ── UF backdrop override ─────────────────────────────────────────────────────
--- ElvUI registers a per-frame callbackBackdropColor = UF.StatusBarBlackBackdrop
--- on power-bar backdrop child frames.  Every time UpdateBackdropColors or
--- SetTemplate (UpdateFrameTemplates) runs it calls frame:callbackBackdropColor()
--- which resets the color to opaque black, discarding any SetBackdropColor call
--- made afterwards.
+-- FIRST DESIGN (fixed 2026-09-10 - see BUG below): patched each frame's own
+-- callbackBackdropColor field (ElvUI's own SetTemplate calls it when set,
+-- confirmed via ElvUI/Game/Shared/General/Toolkit.lua) plus hooked exactly
+-- two ElvUI functions (UpdateBackdropColors, UpdateFrameTemplates) as a
+-- fallback for frames with no callback at all.
 --
--- Strategy: replace callbackBackdropColor with our own function so ElvUI's
--- own machinery paints our color instead of black.  For frames that have no
--- callback (health-bar backdrops), we re-apply after UpdateBackdropColors via
--- a post-hook as a fallback.
+-- BUG (fixed): "transparent background for unit frames" silently stopped
+-- applying, no error. Root-caused by reading ElvUI's own real source, not
+-- guessed:
+--   1. Toolkit.lua's SetTemplate does `if frame.callbackBackdropColor then
+--      frame:callbackBackdropColor() else frame:SetBackdropColor(ElvUI's
+--      OWN configured color) end` - a frame with NO callback gets ElvUI's
+--      own default color painted DIRECTLY by SetTemplate itself, not just
+--      left alone for our fallback to catch afterward.
+--   2. UnitFrames.lua's HandleStatusBarTemplate explicitly sets
+--      `frame.callbackBackdropColor = nil` for any bar using ElvUI's own
+--      "Transparent" bar style - our patch requires a truthy callback to
+--      already exist before replacing it (`if not frame.callbackBackdropColor
+--      then return end`), so a Transparent-style bar could never be patched
+--      in the first place, only ever caught by hoping one of our two
+--      specifically-hooked functions happened to be the thing that last
+--      touched it.
+--   3. More generally: patching one callback field and hooking two named
+--      entry points only covers call paths THROUGH those two functions -
+--      any other ElvUI code path (a spec change, a profile refresh, a
+--      future ElvUI update adding a new call site) that calls
+--      SetBackdropColor/SetVertexColor directly bypasses all of it, silently.
 --
--- vtUFOverrideFrames  – ALL UF element frames we track (with or without callback)
--- vtUFCallbackPatched – subset whose callbackBackdropColor we replaced
-local vtUFOverrideFrames = {}
-local vtUFCallbackPatched = {}
-local vtUF_REF = nil -- UnitFrames module ref, set in init
+-- FIX: stop trying to anticipate every ElvUI call path. Hook the actual
+-- SETTER methods themselves - frame:SetBackdropColor and bar.bg:SetVertexColor
+-- - so ANY caller's color-setting attempt gets corrected right after, the
+-- same "hook the setter, not the many possible callers" pattern already
+-- proven in this addon for CastColors' color rewrite and DetachedDebuffs'
+-- duration-font hook. A reentrancy guard (vtApplyingColor) stops our own
+-- corrective call from re-triggering itself through the same hook.
+local vtUFOverrideFrames = {} -- backdrop frames we track (parent of a real oUF statusbar)
+local vtHookedBackdrop = {} -- backdrop frames whose SetBackdropColor is already hooked
+local vtHookedBg = {} -- bar.bg textures whose SetVertexColor is already hooked
+local vtApplyingColor = {} -- reentrancy guard, keyed by the object being corrected
 
 -- Returns true only when 'frame' belongs to an actual oUF unit frame.
 -- oUF sets .__elements (a table of registered elements) on every unit frame it
@@ -180,17 +203,43 @@ function VT:ApplySegmentStyle(frame)
 	VT._styledFrames[frame] = true
 end
 
--- Applied by our custom callback AND by the post-hook fallback.
--- Targets both the backdrop FRAME (SetBackdropColor) and the bar's background
--- TEXTURE (bar.bg:SetVertexColor) — the latter renders on top of the backdrop
--- frame and is the main visible "dark background" the user sees.
-local function ApplyUFBackdropColors()
+local function GetUFBackdropColor()
 	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
-	if not d or not d.applyBgToUnitFrames then return end
-	local r, g, b, a = d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5
+	if not d or not d.applyBgToUnitFrames then return nil end
+	return d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5
+end
+
+-- BUG (fixed): "background way too dark, nowhere near the alpha I set".
+-- Confirmed via ElvUI's own source (Elements/Health.lua, Elements/Power.lua):
+-- health.bg/power.bg is a texture created on the BAR itself and SetAllPoints()
+-- to it - it fully covers the bar's own footprint. The backdrop frame sits
+-- ONE FRAME LEVEL BELOW the bar (Power.lua: `power.backdrop:OffsetFrameLevel
+-- (-1, power)`), i.e. directly underneath bg, same area. Tinting BOTH layers
+-- with the identical translucent color stacks two alpha layers over the same
+-- pixels - composited opacity is ~1-(1-a)^2, so two 0.5-alpha layers render
+-- at ~0.75, visibly much darker than configured. bg is the layer actually
+-- seen (it's on top and covers the bar edge-to-edge); the backdrop underneath
+-- it is only ever visible in its own border inset (a 1px sliver). Whenever a
+-- colorable bg exists on the bar, the backdrop now gets alpha 0 instead of a
+-- second full copy of the same color - bg alone carries the configured
+-- opacity, so what's on screen matches the slider exactly.
+local function BackdropAlpha(frame, r, g, b, a)
+	local bar = frame:GetParent()
+	if bar and bar.bg and type(bar.bg.SetVertexColor) == "function" then return r, g, b, 0 end
+	return r, g, b, a
+end
+
+-- Direct bulk-paint pass, called right after ElvUI's own bulk refresh
+-- functions (see the two hooksecurefunc calls in init() below) so a whole
+-- batch of frames gets corrected in one go rather than waiting for each
+-- one's own setter hook to fire individually.
+local function ApplyUFBackdropColors()
+	local r, g, b, a = GetUFBackdropColor()
+	if not r then return end
 	for frame in pairs(vtUFOverrideFrames) do
 		if frame and not frame:IsForbidden() then
-			pcall(frame.SetBackdropColor, frame, r, g, b, a)
+			local dr, dg, db, da = BackdropAlpha(frame, r, g, b, a)
+			pcall(frame.SetBackdropColor, frame, dr, dg, db, da)
 			-- bar.bg renders above the backdrop frame and must also be tinted.
 			-- Guard: only touch bars owned by a real unit frame; tooltip/quest-progress
 			-- StatusBars are also in E.unitFrameElements and must NOT be touched here
@@ -204,27 +253,67 @@ local function ApplyUFBackdropColors()
 	end
 end
 
--- Replaces UF.StatusBarBlackBackdrop on patched power-bar backdrop frames.
--- Called by ElvUI's own UpdateBackdropColors/SetTemplate machinery.
-local function VTUFBackdropCallback(self)
-	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
-	if d and d.applyBgToUnitFrames then
-		self:SetBackdropColor(d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
-	else
-		self:SetBackdropColor(0, 0, 0, 1) -- feature disabled: fall back to black
-	end
+-- Hooked onto frame:SetBackdropColor (see HookUFFrame) - runs after ANY
+-- caller's attempt to set this frame's backdrop color, ElvUI's own included.
+-- Guarded against re-entering itself via vtApplyingColor.
+local function CorrectBackdropColor(frame)
+	if vtApplyingColor[frame] or frame:IsForbidden() then return end
+	local r, g, b, a = GetUFBackdropColor()
+	if not r then return end
+	r, g, b, a = BackdropAlpha(frame, r, g, b, a)
+	vtApplyingColor[frame] = true
+	pcall(frame.SetBackdropColor, frame, r, g, b, a)
+	vtApplyingColor[frame] = false
 end
 
--- Patch a single UF element frame: replace its callbackBackdropColor so ElvUI's
--- own update cycle applies our colour instead of black.
-local function PatchUFFrame(frame)
+-- Hooked onto bar.bg:SetVertexColor (see HookUFFrame) - same reasoning as
+-- CorrectBackdropColor above, for the bar's own background texture.
+local function CorrectBgColor(bg)
+	if vtApplyingColor[bg] or (bg.IsForbidden and bg:IsForbidden()) then return end
+	local r, g, b, a = GetUFBackdropColor()
+	if not r then return end
+	vtApplyingColor[bg] = true
+	pcall(bg.SetVertexColor, bg, r, g, b, a)
+	vtApplyingColor[bg] = false
+end
+
+-- Installs the setter hooks on one UF element frame (and its bar's own .bg
+-- texture) exactly once - safe to call on every scan, hooked() tables guard
+-- against hooking the same object twice. hooksecurefunc itself can't be
+-- undone, but that's fine: CorrectBackdropColor/CorrectBgColor are no-ops
+-- whenever the toggle is off (GetUFBackdropColor returns nil), so a hooked
+-- frame is harmless while the feature is disabled.
+--
+-- BUG (fixed, CONFIRMED live via BugSack): "hooksecurefunc(): SetVertexColor
+-- is not a function" - bar.bg is USUALLY the StatusBar's own background
+-- TEXTURE, but not always: ElvUF_Arena3_PVPSpecIcon.bg (and likely other
+-- icon-type unit-frame elements that reuse the same ".bg" field name for a
+-- plain backdrop-styled FRAME instead) has no SetVertexColor at all.
+-- hooksecurefunc requires the named method to actually exist on the target -
+-- calling it on a Frame lacking that method throws immediately, and since
+-- this ran INSIDE the ApplyUFBackdrop scan loop below, the uncaught throw
+-- aborted that entire `for frame in pairs(E.unitFrameElements)` pass
+-- part-way through EVERY time it fired - whichever frames Lua's pairs()
+-- hadn't reached yet that pass (health/power bars included, depending on
+-- iteration order) never got hooked or corrected that time, which is very
+-- likely why power bars specifically looked inconsistent (sometimes opaque
+-- black - ElvUI's own SetTemplate default for a non-Transparent bar with no
+-- corrective callback - sometimes fine). Guarded with a type() check instead
+-- of assuming every bar.bg is a Texture.
+local function HookUFFrame(frame)
 	if not frame or frame:IsForbidden() then return end
-	if not frame.callbackBackdropColor then return end
-	if vtUFCallbackPatched[frame] then return end
 	if not IsOwnedByUnitFrame(frame) then return end
-	frame.callbackBackdropColor = VTUFBackdropCallback
-	vtUFCallbackPatched[frame] = true
 	vtUFOverrideFrames[frame] = true
+	if not vtHookedBackdrop[frame] then
+		vtHookedBackdrop[frame] = true
+		hooksecurefunc(frame, "SetBackdropColor", CorrectBackdropColor)
+	end
+	local bar = frame:GetParent()
+	local bg = bar and bar.bg
+	if bg and type(bg.SetVertexColor) == "function" and not vtHookedBg[bg] then
+		vtHookedBg[bg] = true
+		hooksecurefunc(bg, "SetVertexColor", CorrectBgColor)
+	end
 end
 
 local function ApplyUFBackdrop()
@@ -232,82 +321,19 @@ local function ApplyUFBackdrop()
 	local enabled = db and db.applyBgToUnitFrames
 
 	if not enabled then
-		-- Restore original callback on patched frames, reset to black, let ElvUI resync.
-		for frame in pairs(vtUFCallbackPatched) do
-			if frame and not frame:IsForbidden() then frame.callbackBackdropColor = vtUF_REF and vtUF_REF.StatusBarBlackBackdrop or nil end
-		end
-		wipe(vtUFCallbackPatched)
-		wipe(vtUFOverrideFrames)
+		-- Nothing to unhook (hooksecurefunc can't be undone, and doesn't need
+		-- to be - the setter hooks are no-ops while disabled). Force one real
+		-- repaint now so ElvUI's own default color shows immediately instead
+		-- of waiting for the next unrelated ElvUI refresh.
 		pcall(E.UpdateBackdropColors, E)
 		return
 	end
 
 	if not E.unitFrameElements then return end
 	for frame in pairs(E.unitFrameElements) do
-		if frame and not frame:IsForbidden() and frame.template and IsOwnedByUnitFrame(frame) then
-			vtUFOverrideFrames[frame] = true -- track for fallback post-hook
-			PatchUFFrame(frame) -- replace callback if present
-		end
+		if frame and not frame:IsForbidden() and frame.template then HookUFFrame(frame) end
 	end
 	ApplyUFBackdropColors()
-end
-
--- Debug helper: prints UF backdrop state for known unit frames.
--- Called via /vtdebuguf slash command from Core.lua.
-function VT:DebugUFBackdrops()
-	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
-	print("|cffffd100=== VT UF Backdrop Debug ===|r")
-	print("applyBgToUnitFrames:", d and d.applyBgToUnitFrames)
-	print("bgColor r/g/b/a:", d and d.bgR, d and d.bgG, d and d.bgB, d and d.bgA)
-
-	local ufCount = 0
-	if E.unitFrameElements then
-		for _ in pairs(E.unitFrameElements) do
-			ufCount = ufCount + 1
-		end
-	end
-	print("E.unitFrameElements count:", ufCount)
-
-	local overrideCount, patchedCount = 0, 0
-	for _ in pairs(vtUFOverrideFrames) do
-		overrideCount = overrideCount + 1
-	end
-	for _ in pairs(vtUFCallbackPatched) do
-		patchedCount = patchedCount + 1
-	end
-	print("vtUFOverrideFrames:", overrideCount, "  vtUFCallbackPatched:", patchedCount)
-
-	-- Inspect known ElvUI unit frame power bars directly
-	local known = { "ElvUF_Player", "ElvUF_Target", "ElvUF_Pet", "ElvUF_Focus" }
-	for _, name in ipairs(known) do
-		local uf = _G[name]
-		if uf and uf.Power then
-			local bd = uf.Power.backdrop
-			if bd then
-				local r, g, b, a = bd:GetBackdropColor()
-				local cb = tostring(bd.callbackBackdropColor)
-				print(name .. ".Power.backdrop color:", r, g, b, a)
-				print(name .. ".Power.backdrop callback:", cb)
-				print(name .. ".Power.backdrop inOverride:", vtUFOverrideFrames[bd] == true)
-				print(name .. ".Power.backdrop inUFElements:", E.unitFrameElements and E.unitFrameElements[bd] == true)
-			else
-				print(name .. ".Power.backdrop: NIL")
-			end
-		else
-			print(name .. ": no Power")
-		end
-	end
-
-	-- Force a full re-apply and show result
-	print("--- Forcing ApplyUFBackdrop ---")
-	ApplyUFBackdrop()
-	for _, name in ipairs(known) do
-		local uf = _G[name]
-		if uf and uf.Power and uf.Power.backdrop then
-			local r, g, b, a = uf.Power.backdrop:GetBackdropColor()
-			print(name .. ".Power.backdrop AFTER force:", r, g, b, a)
-		end
-	end
 end
 
 function VT:RefreshAllStyles()
@@ -331,67 +357,52 @@ end
 ----------------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
-		vtUF_REF = E:GetModule("UnitFrames")
-
 		-- Safety net: re-apply our colours if ElvUI does a media refresh.
 		if E.UpdateMedia then hooksecurefunc(E, "UpdateMedia", function() VT:RefreshAllStyles() end) end
 
-		-- Fallback post-hook: for UF elements without callbackBackdropColor (health-bar
-		-- backdrops) that UpdateBackdropColors resets to ElvUI's backdrop colour.
-		-- Callback-patched power-bar frames are already handled by VTUFBackdropCallback,
-		-- but calling ApplyUFBackdropColors again on them is harmless.
-		hooksecurefunc(E, "UpdateBackdropColors", ApplyUFBackdropColors)
+		-- Bulk-refresh safety nets: call the FULL scan+paint (ApplyUFBackdrop),
+		-- not just the paint-only pass - target/focus/arena frame elements can
+		-- be constructed by ElvUI slightly later than player's (or recreated
+		-- later, e.g. on a power-type change), and only a fresh scan of
+		-- E.unitFrameElements discovers and hooks anything new. The per-frame
+		-- setter hooks (installed in HookUFFrame) are what make correction
+		-- robust against call paths OTHER than these two once a frame IS
+		-- discovered - this pair is what keeps discovery itself from going
+		-- stale after the very first scan.
+		hooksecurefunc(E, "UpdateBackdropColors", ApplyUFBackdrop)
+		if E.UpdateFrameTemplates then hooksecurefunc(E, "UpdateFrameTemplates", ApplyUFBackdrop) end
 
-		-- UpdateFrameTemplates (called by UpdateMediaItems) fires SetTemplate on all
-		-- UF elements, which invokes callbackBackdropColor.  Patched frames get our
-		-- colour via VTUFBackdropCallback; non-callback frames need the post-hook.
-		if E.UpdateFrameTemplates then hooksecurefunc(E, "UpdateFrameTemplates", ApplyUFBackdropColors) end
-
-		-- HandleStatusBarTemplate resets callbackBackdropColor back to
-		-- StatusBarBlackBackdrop (and calls SetBackdropColor(0,0,0,1)) on power-type
-		-- change or vehicle enter.  Re-patch the frame immediately after.
-		local UF = vtUF_REF
-		if UF and UF.HandleStatusBarTemplate then
-			hooksecurefunc(UF, "HandleStatusBarTemplate", function(_, statusBar)
-				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
-				if not d or not d.applyBgToUnitFrames then return end
-				-- Mirror HandleStatusBarTemplate's internal frame resolution.
-				local frame = statusBar and statusBar.backdrop
-				if not frame then
-					local parent = statusBar and statusBar:GetParent()
-					frame = parent and parent.template and parent
-				end
-				if not frame then return end
-				-- Remove stale patch flag so PatchUFFrame re-applies the callback.
-				vtUFCallbackPatched[frame] = nil
-				PatchUFFrame(frame)
-				if vtUFOverrideFrames[frame] then
-					local r, g, b, a = d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5
-					pcall(frame.SetBackdropColor, frame, r, g, b, a)
-				end
-			end)
-		end
-
-		-- SetStatusBarColor fires on every power update and resets bar.bg:SetVertexColor
-		-- to ElvUI's computed opacity.  Re-apply our alpha immediately after.
-		-- Guard with IsOwnedByUnitFrame: E.unitFrameElements includes GameTooltipStatusBar
-		-- and tooltip progress-bar pools; tainting their bg causes GameTooltip layout errors.
+		-- Independent discovery path for bar.bg specifically: UF:SetStatusBarColor
+		-- fires on every health/power color refresh (value change, power TYPE
+		-- change, vehicle enter/exit - confirmed via ElvUI's own source,
+		-- UnitFrames.lua) and re-tints bar.bg itself. This was part of the
+		-- original design and was NEVER implicated in the crash that got fixed
+		-- above (only the separate HandleStatusBarTemplate hook was) - restored
+		-- as an extra, independent way to discover and correct a bar's bg
+		-- without waiting on the next E.unitFrameElements rescan to have
+		-- already found its backdrop first.
+		local UF = E:GetModule("UnitFrames")
 		if UF and UF.SetStatusBarColor then
 			hooksecurefunc(UF, "SetStatusBarColor", function(_, bar)
-				local d = E.db.ValuTools and E.db.ValuTools.globalStyle
-				if not d or not d.applyBgToUnitFrames then return end
-				local bd = bar and bar.backdrop
-				if bd and vtUFOverrideFrames[bd] and bar.bg and IsOwnedByUnitFrame(bd) then
-					pcall(bar.bg.SetVertexColor, bar.bg, d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
+				if not (bar and bar.bg and type(bar.bg.SetVertexColor) == "function") then return end
+				local bd = bar.backdrop
+				if bd and IsOwnedByUnitFrame(bd) then
+					HookUFFrame(bd) -- opportunistic: also covers future SetBackdropColor calls on it
+					CorrectBgColor(bar.bg)
 				end
 			end)
 		end
 
-		-- Initial scan: 1 s after PLAYER_ENTERING_WORLD so all UF elements exist.
+		-- Initial scan, staggered rather than a single attempt - ElvUI doesn't
+		-- necessarily finish constructing every unit frame's elements (target,
+		-- focus, arena, etc.) within the same window as the player's own,
+		-- especially on a slower login.
 		local pewFrame = CreateFrame("Frame")
 		pewFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		pewFrame:SetScript("OnEvent", function()
-			C_Timer.After(1, function() ApplyUFBackdrop() end)
+			for _, delay in ipairs({ 1, 3, 8 }) do
+				C_Timer.After(delay, ApplyUFBackdrop)
+			end
 		end)
 	end,
 
