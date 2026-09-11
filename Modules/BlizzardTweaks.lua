@@ -115,62 +115,59 @@ end
 -- existing SetAlpha(0)-in-an-OnShow-hook technique (below) is already the
 -- correct, proven-safe approach for that risk - only the frame NAME was
 -- wrong, so no other changes were needed here.
-local MPLUS_BANNER_FRAMES = {
-	"ChallengeModeCompleteBanner",
-}
-
 local function IsMPlusBannerEnabled()
 	local db = GetDB()
 	return db and db.mPlusBanner
 end
 
--- SUSPENDED (2026-09-01), RE-ENABLED (2026-09-06). Was suspended after a
--- reproducible "tooltips stop working after every M+ completion" report -
--- the old body called Hide() directly on a Blizzard-managed celebration
--- frame from outside its own lifecycle, the same shape of risk as the WQ
--- Popup ticker's own confirmed ObjectiveTrackerTopBannerFrame bug (see that
--- section below). No error ever confirmed this WAS the cause (unlike that
--- WQ Popup case, which threw real errors) - it was suspended purely on
--- correlating timing, per this file's own standing rule for unproven fixes.
+-- REWRITTEN (2026-09-11): the SetAlpha(0)-in-an-OnShow-hook technique (kept
+-- below in history for context) reliably fired the INSTANT Show() ran, but
+-- user-reported "doesn't show, then flashes before disappearing" pointed at
+-- something re-asserting visibility right after. Confirmed via Blizzard's
+-- real source (Blizzard_ChallengesUI/Mainline/Blizzard_ChallengesUI.lua,
+-- fetched via `gh api`, not guessed): ChallengeModeCompleteBannerMixin:
+-- PlayBanner() calls `self:Show(); self.AnimIn:Play();` back to back - AnimIn
+-- is a native AnimationGroup that starts playing immediately after Show()
+-- and animates alpha through its own reveal sequence, overwriting our
+-- one-time SetAlpha(0) call the instant it starts. This is the EXACT same
+-- "native AnimationGroup wins the write race against a one-time Lua
+-- SetAlpha(0)" failure mode already confirmed elsewhere in this file (the WQ
+-- Popup banner's own SlideAnim bug) - matches the reported symptom exactly:
+-- our hook briefly wins (doesn't show), AnimIn overrides it (flashes), then
+-- Blizzard's own self.AnimOutTimer -> PerformAnimOut naturally dismisses it
+-- ~8s later (before disappearing).
 --
--- Re-enabled now because the actual cause of that tooltip regression has
--- since been found and fixed elsewhere, independently of this frame:
--- AddonTweaks' GameTooltip_ClearWidgetSet guard (pcall-wraps Blizzard's own
--- OnHide chain, CONFIRMED live via its own suppressed-error prints catching
--- real throws from two different sources since it shipped). Several M+
--- completions have happened with this banner-hide suspended AND that guard
--- active, tooltips holding up fine throughout - consistent with the guard
--- being the real fix, not this frame. The user reported the banner itself
--- still showing (an expected, known consequence of the suspension, not a
--- new bug) and asked for it back.
+-- FIX: same technique already proven for Boss Banner above - prevent the
+-- SHOW from ever being triggered at all, by unregistering the ONE event
+-- ChallengeModeCompleteBannerMixin:OnLoad() registers on itself
+-- (CHALLENGE_MODE_COMPLETED), instead of reacting to Show() after the fact.
+-- If it never hears the event, it never calls TopBannerManager_Show /
+-- PlayBanner / Show() / AnimIn:Play() at all - nothing left to fight, and no
+-- risk of desyncing its own container/animation bookkeeping the way a raw
+-- Hide() would (the same class of risk already documented for the WQ Popup's
+-- ObjectiveTrackerTopBannerFrame - reaching into a Blizzard frame's
+-- Show/Hide/animation lifecycle from outside desyncs its own bookkeeping
+-- regardless of taint).
 --
--- Uses SetAlpha(0) instead of Hide() this time - the WQ Popup section's own
--- proven-safe technique for exactly this class of frame (Blizzard-managed,
--- don't enter its Show/Hide lifecycle from outside). Not calling this
--- risk-free in isolation (EllesmereUI's own source documents SetAlpha(0) as
--- ALSO capable of tainting a pooled object in some cases), but the
--- GameTooltip_ClearWidgetSet guard is now live as a genuine safety net: if
--- this frame ever does trigger the same taint class again, that guard
--- catches and reports it instead of tooltips silently breaking - a
--- materially different risk position than when this was first suspended.
--- If a "GameTooltip_ClearWidgetSet threw (suppressed)" print ever
--- correlates with an M+ completion again, suspend this immediately and
--- treat that as confirmation, not something to re-investigate from scratch.
-local function TryHideMPlusBanner()
-	if not IsMPlusBannerEnabled() then return end
-	for _, name in ipairs(MPLUS_BANNER_FRAMES) do
-		local frame = _G[name]
-		if frame then
-			if not frame.vtMPlusBannerHooked then
-				frame:HookScript("OnShow", function(self)
-					if IsMPlusBannerEnabled() then self:SetAlpha(0) end
-				end)
-				frame.vtMPlusBannerHooked = true -- luacheck: ignore 122
-			end
-			if frame:IsShown() then frame:SetAlpha(0) end
-		end
+-- ChallengeModeCompleteBanner belongs to the lazily-loaded Blizzard_ChallengesUI
+-- addon (unlike BossBanner, always-loaded base FrameXML) - it may not exist
+-- yet at this addon's own init() time, so setup is retried the same way this
+-- file's own InstallNameplateTokenGuard above handles its own lazy dependency,
+-- plus an ADDON_LOADED catch for the moment Blizzard_ChallengesUI actually
+-- loads (the single most reliable trigger, since completing a key requires
+-- having already opened the M+ keystone UI that pulls this addon in).
+local function SetMPlusBannerEventsRegistered(registered)
+	local frame = _G.ChallengeModeCompleteBanner
+	if not frame then return false end
+	if registered then
+		frame:RegisterEvent("CHALLENGE_MODE_COMPLETED")
+	else
+		frame:UnregisterEvent("CHALLENGE_MODE_COMPLETED")
 	end
+	return true
 end
+
+local function ApplyMPlusBannerEventState() return SetMPlusBannerEventsRegistered(not IsMPlusBannerEnabled()) end
 
 ----------------------------------------------------------------
 -- World Quest Popup
@@ -905,18 +902,24 @@ VT:RegisterSubModule({
 		end
 
 		-- ── M+ End-of-Run Banner ────────────────────────────────────
-		-- Frame appears asynchronously after CHALLENGE_MODE_COMPLETED, so retry
-		-- at 0.5 s and 1.0 s in case it shows slightly after the event fires.
-		do
-			local mplusEv = CreateFrame("Frame")
-			mplusEv:RegisterEvent("CHALLENGE_MODE_COMPLETED")
-			mplusEv:SetScript("OnEvent", function()
-				TryHideMPlusBanner()
-				C_Timer.After(0.5, TryHideMPlusBanner)
-				C_Timer.After(1.0, TryHideMPlusBanner)
+		-- Must be set up BEFORE a key ever completes - unlike the old reactive
+		-- SetAlpha(0) approach, unregistering the trigger event only works if
+		-- it happens before CHALLENGE_MODE_COMPLETED actually fires. Retry
+		-- until ChallengeModeCompleteBanner (part of the lazily-loaded
+		-- Blizzard_ChallengesUI) actually exists.
+		if not ApplyMPlusBannerEventState() then
+			C_Timer.After(0, ApplyMPlusBannerEventState) -- luacheck: ignore 113
+			C_Timer.After(2, ApplyMPlusBannerEventState) -- luacheck: ignore 113
+			local mplusGuardFrame = CreateFrame("Frame")
+			mplusGuardFrame:RegisterEvent("ADDON_LOADED")
+			mplusGuardFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+			mplusGuardFrame:SetScript("OnEvent", function(gf, event, addonName)
+				if event == "ADDON_LOADED" and addonName ~= "Blizzard_ChallengesUI" then return end
+				if ApplyMPlusBannerEventState() then
+					gf:UnregisterEvent("ADDON_LOADED")
+					gf:UnregisterEvent("PLAYER_ENTERING_WORLD")
+				end
 			end)
-			-- Pre-hook in case the frame already exists (e.g. after /reload mid-run).
-			TryHideMPlusBanner()
 		end
 
 		-- ── Late-bind: run an initial purge after world enters ───────
@@ -1043,7 +1046,10 @@ VT:RegisterSubModule({
 					name = "Hide M+ End Banner",
 					desc = "Hide the Blizzard portrait/score splash shown at the end of a Mythic+ run.",
 					get = function() return E.db.ValuTools.blizzardTweaks.mPlusBanner end,
-					set = function(_, v) E.db.ValuTools.blizzardTweaks.mPlusBanner = v end,
+					set = function(_, v)
+						E.db.ValuTools.blizzardTweaks.mPlusBanner = v
+						SetMPlusBannerEventsRegistered(not v)
+					end,
 				},
 
 				-- ── WQ Popup ─────────────────────────────────────────
