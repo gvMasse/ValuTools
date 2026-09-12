@@ -604,6 +604,40 @@ DIFFERENT angle:
 --    key AFTER hooksecurefunc has already replaced the field.
 ```
 
+### ClassResources: Stagger color tiers go past ElvUI's own Light/Moderate/Heavy — deliberately, and past 150% too
+
+```lua
+-- Blizzard's own Stagger tiers are Light (<30% max HP), Moderate (30-59%), Heavy
+-- (>=60%) - see GetStaggerColor()'s colorLow/colorMedium/colorHigh options. The
+-- user's own stated reason for not just using those three: Heavy starts at 60%,
+-- which is too early to be the signal for "purify now" at their skill/content
+-- level - they need finer granularity further up the pool than Blizzard's own
+-- three tiers give.
+--
+-- This module already had two extra tiers above Heavy - colorOver100 (stagger
+-- pool >= 100% max HP) and colorOver150 (>= 150%) - checked in GetStaggerColor
+-- BEFORE the 60%/30% checks so the highest matching tier always wins. Confirmed
+-- via live web research (2026-09-12, not guessed - see the top-level Stagger
+-- research below) that Stagger has NO hard cap in the current patch (an old
+-- Legion-era 1000%-max-HP cap from 7.2.5 is long gone) - it can keep climbing
+-- indefinitely past 150% on a sustained heavy-hit pull, so a third tier was
+-- added the same day for the same reason as the first two: more resolution
+-- further up the pool.
+--
+-- Added colorOver200 (>= 200% max HP, defaults to white - the only tier so far
+-- that isn't a saturated red/orange/purple, deliberately so it reads as
+-- distinct from every tier below it at a glance). Same structure as
+-- colorOver100/colorOver150 in all three places those live:
+--   1. GetResourceDB()'s lazy-migration block (STAGGER-only, adds the field to
+--      old saved configs that predate this tier)
+--   2. GetStaggerColor() itself - checked FIRST (highest threshold), same
+--      "or <default>" fallback pattern as every other stagger color read
+--   3. MakeColorArgs()'s "stagger" branch - a plain color-picker option,
+--      identical shape to colorOver100/colorOver150's entries
+-- No new toggle needed - it's just another rung on the same ladder, live-
+-- reachable at maxHP*2.0 the same way the existing two are at *1.0/*1.5.
+```
+
 ### VehicleBar
 
 **Purpose:** custom action bar for vehicle/override bar states.
@@ -4759,6 +4793,44 @@ STOP_TIMER()                                   -- fires (may not exist on all bu
 -- M+ initial countdown: NOT a WoW event. Comes via BigWigs message bus only.
 -- IsEncounterInProgress() guard: only use for START_PLAYER_COUNTDOWN.
 -- Arenas fire START_TIMER BEFORE combat begins — do NOT skip with that guard.
+```
+
+---
+
+## Stagger (Brewmaster Monk) — NO hard cap in the current patch
+
+```lua
+-- Checked live via web research 2026-09-12 (WebSearch/WebFetch against
+-- warcraft.wiki.gg, Method's own Midnight 12.1 Brewmaster guide, Wowhead's
+-- Stagger spell page, MMO-Champion) rather than assumed from training
+-- knowledge - this addon's own session predates the Midnight expansion's
+-- release, so pre-Midnight assumptions about Stagger balance are not
+-- trustworthy without a fresh check.
+--
+-- Blizzard's own tiers (unrelated to any cap - these just drive the
+-- Light/Moderate/Heavy bar color Blizzard shows natively):
+--   Light    < 30% max HP
+--   Moderate 30-59% max HP
+--   Heavy    >= 60% max HP (the ceiling of this tier is NOT the pool's ceiling)
+--
+-- There is NO current hard cap on how high the Stagger pool itself can climb -
+-- confirmed across all four sources above. A HARD cap did exist once (Legion
+-- patch 7.2.5: staggered damage could not exceed 1000% of max health, with
+-- excess bypassing Stagger and applying directly) but that cap is gone from
+-- current patch notes and current wiki documentation. The pool can keep
+-- accumulating past 100%, 150%, 200%+ indefinitely on sustained heavy hits as
+-- long as the Monk survives to keep taking more - real M+/raid reports of
+-- exceeding 200% before purifying are documented on the community forums.
+--
+-- The only UI-visible "cap" anyone sees is a display quirk: some frames/addons
+-- visually top out their percentage readout around 99-100%, which is NOT the
+-- same as the underlying pool being capped there.
+--
+-- Practical consequence for this addon: ClassResources.lua's Stagger color
+-- tiers (colorOver100/colorOver150/colorOver200, see that module's own
+-- section) are NOT chasing a fixed ceiling - they're just checkpoints on an
+-- open-ended climb, and a future tier above 200% would be equally legitimate
+-- to add if ever requested again.
 ```
 
 ---
