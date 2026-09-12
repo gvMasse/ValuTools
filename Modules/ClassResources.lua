@@ -289,6 +289,11 @@ local function GetResourceDB(key)
 		entry.colorOver150G = 0.1
 		entry.colorOver150B = 0.8
 	end
+	if key == "STAGGER" and entry.colorOver200R == nil then
+		entry.colorOver200R = 1.0
+		entry.colorOver200G = 1.0
+		entry.colorOver200B = 1.0
+	end
 	return entry
 end
 
@@ -364,6 +369,7 @@ end
 local function GetStaggerColor(stagger, maxHP, rdb)
 	if not rdb then return 0.5, 0.5, 0.5 end
 	if stagger <= 0 or maxHP <= 0 then return rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5 end
+	if stagger >= maxHP * 2.0 then return rdb.colorOver200R or 1.0, rdb.colorOver200G or 1.0, rdb.colorOver200B or 1.0 end
 	if stagger >= maxHP * 1.5 then return rdb.colorOver150R or 0.8, rdb.colorOver150G or 0.1, rdb.colorOver150B or 0.8 end
 	if stagger >= maxHP then return rdb.colorOver100R or 1.0, rdb.colorOver100G or 0.2, rdb.colorOver100B or 0.2 end
 	if stagger / maxHP >= 0.6 then return rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB end
@@ -1350,6 +1356,26 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder, isActive)
 				local d = rdb_fn()
 				if d then
 					d.colorOver150R, d.colorOver150G, d.colorOver150B = r, g, b
+				end
+				if isActive() then UpdatePower() end
+			end,
+		}
+		o = o + 1
+		args.colorOver200 = {
+			order = o,
+			type = "color",
+			name = "Over 200%",
+			desc = "Stagger pool exceeds 2× max HP. Stagger has no hard cap, so this can keep happening on sustained heavy hits.",
+			disabled = isDisabled,
+			get = function()
+				local d = rdb_fn()
+				if not d then return 1.0, 1.0, 1.0 end
+				return d.colorOver200R or 1.0, d.colorOver200G or 1.0, d.colorOver200B or 1.0
+			end,
+			set = function(_, r, g, b)
+				local d = rdb_fn()
+				if d then
+					d.colorOver200R, d.colorOver200G, d.colorOver200B = r, g, b
 				end
 				if isActive() then UpdatePower() end
 			end,
