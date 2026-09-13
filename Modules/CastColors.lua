@@ -81,12 +81,22 @@ end
 -- can't spam chat. Declared early (moved up from near the ticker) so ClearCastbarColor
 -- can use it too - it's the very call that most needs this after almost repeating the
 -- same silent-pcall mistake during the 2026-08-24 color-caching rewrite.
+-- BUG (2026-09-13): this used to go through VT:DebugPrint, which is gated
+-- behind E.db.ValuTools.debugMode (OFF by default) - the exact same class of
+-- "the diagnostic exists but nobody not already in Debug Mode would ever see
+-- it" gap already found and fixed once in AddonTweaks.lua's
+-- GameTooltip_ClearWidgetSet history. This file's own CLAUDE.md history flags
+-- "if a VT CastColors: error appears in chat... read it before guessing
+-- further" as the standing next step for the STILL-OPEN stuck-pink bug below -
+-- that instruction was never actually actionable for a user who never turned
+-- Debug Mode on. Switched to E:Print (unconditional, still rate-limited),
+-- matching the AddonTweaks precedent exactly.
 local lastCastColorsErrorPrint = 0
 local function ReportCastColorsError(err)
 	local now = GetTime() -- luacheck: ignore 113
 	if now - lastCastColorsErrorPrint < 10 then return end
 	lastCastColorsErrorPrint = now
-	VT:DebugPrint("|cffff0000VT CastColors:|r " .. tostring(err))
+	E:Print("|cffff0000VT CastColors:|r " .. tostring(err))
 end
 
 ----------------------------------------------------------------
@@ -97,6 +107,17 @@ local castStartSec = {} -- [unit] = GetTime() when cast started
 local castEndSec = {} -- [unit] = estimated end time, or nil when castTime was secret
 local castIsChannel = {} -- [unit] = true if channeling
 local castInterruptible = {} -- [unit] = true only when cast CAN be interrupted
+
+-- Diagnostic only - NOT read by any color-decision code. Records the last
+-- wantOverride this file itself computed for a unit, so /vtcastcolors can
+-- show it next to the castbar's actual rendered color. A live mismatch
+-- (lastWantOverride correctly false, but actual color still reads as the
+-- configured Kick Down color) bisects the two remaining hypotheses from this
+-- file's own history: false+stuck-pink points at ClearCastbarColor's repaint
+-- call not actually taking effect; true+stuck-pink points back at the
+-- ReadRealKickRemaining/GetKickState decision itself reading wrong. Plain
+-- string keys only (unit tokens), never a Blizzard/oUF frame field.
+local lastWantOverride = {}
 
 local function GetSpellBaseDuration(spellID)
 	if not spellID then return nil end
@@ -694,6 +715,7 @@ local function UpdateCastbar(castbar, unit)
 		-- known-or-assumed interruptible here - no secret ni compare needed for the
 		-- branch decision (ni is still fetched below for UpdateTickPosition's geometry).
 		local wantOverride = not kickReadyPlain
+		lastWantOverride[unit] = wantOverride
 		if wantOverride then
 			SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
 		else
@@ -891,13 +913,15 @@ end
 -- color-application rewrite - nothing is ever cached on the castbar anymore,
 -- so "actual" IS the whole story now (compare it against the configured Kick
 -- Down color and ElvUI's own castColor/castNoInterruptColor, printed below).
-local function DumpCastbarColorState(label, castbar)
+local function DumpCastbarColorState(label, castbar, unit)
 	if not castbar then
 		E:Print("  " .. label .. ": no castbar")
 		return
 	end
 	local actR, actG, actB, actA = castbar:GetStatusBarColor()
-	E:Print(string.format("  %s: actual=%.2f,%.2f,%.2f,%.2f", label, actR or -1, actG or -1, actB or -1, actA or -1))
+	local lwo = unit and lastWantOverride[unit]
+	local lwoStr = lwo == nil and "n/a" or tostring(lwo)
+	E:Print(string.format("  %s: actual=%.2f,%.2f,%.2f,%.2f lastWantOverride=%s", label, actR or -1, actG or -1, actB or -1, actA or -1, lwoStr))
 end
 
 -- Shared by the options panel's "Print State" button and /vtcastcolors, so both
@@ -924,10 +948,10 @@ local function PrintDebugState()
 		or "none"
 	E:Print("CastColors: kick=" .. kick .. " cd=" .. cd .. " ticker=" .. ticker .. " targetCB=" .. tostring(cb ~= nil) .. " targetCast=" .. tCast)
 
-	DumpCastbarColorState("target UF", GetCastbarForUnit("target"))
-	DumpCastbarColorState("focus UF", GetCastbarForUnit("focus"))
+	DumpCastbarColorState("target UF", GetCastbarForUnit("target"), "target")
+	DumpCastbarColorState("focus UF", GetCastbarForUnit("focus"), "focus")
 	for u in pairs(activePlateUnits) do
-		DumpCastbarColorState("plate:" .. tostring(u), GetCastbarForUnit(u))
+		DumpCastbarColorState("plate:" .. tostring(u), GetCastbarForUnit(u), u)
 	end
 	local NP_mod = E:GetModule("NamePlates", true)
 	if NP_mod and NP_mod.db and NP_mod.db.colors then
