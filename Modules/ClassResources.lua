@@ -294,6 +294,7 @@ local function GetResourceDB(key)
 		entry.colorOver200G = 1.0
 		entry.colorOver200B = 1.0
 	end
+	if key == "STAGGER" and entry.smoothBar == nil then entry.smoothBar = true end
 	return entry
 end
 
@@ -953,7 +954,20 @@ local function UpdateBarPower(def, rdb)
 			else
 				bf.staggerSB:SetMinMaxValues(0, cachedMaxHP)
 			end
-			bf.staggerSB:SetValue(stagger)
+			-- Native StatusBar interpolation (SetValue's 2nd arg, confirmed via
+			-- Blizzard's own SimpleStatusBarAPIDocumentation.lua, not guessed) -
+			-- glides toward the new value instead of snapping every 0.05s poll
+			-- tick, which is what read as "clanky" - the poll rate itself was
+			-- already fine (20Hz), the bar just never had anything smoothing
+			-- between ticks. ExponentialEaseOut is a real Blizzard C-side
+			-- animation, not a hand-rolled per-frame lerp - nothing here can
+			-- drift or fight the next SetValue call the way a manual smoothing
+			-- accumulator could.
+			if Enum and Enum.StatusBarInterpolation and rdb.smoothBar then
+				bf.staggerSB:SetValue(stagger, Enum.StatusBarInterpolation.ExponentialEaseOut)
+			else
+				bf.staggerSB:SetValue(stagger)
+			end
 			local r2, g2, b2
 			if staggerOk then
 				r2, g2, b2 = GetStaggerColor(stagger, maxHP, rdb)
@@ -1579,6 +1593,22 @@ local function MakeResourceGroup(def, orderIdx)
 				local d = rdb()
 				if d then d.showTicks = v end
 				if isActive() then UpdatePower() end
+			end,
+		},
+		smoothBar = {
+			order = 3.5,
+			type = "toggle",
+			name = "Smooth Bar",
+			desc = "Glide toward each new value instead of snapping instantly. Stagger-only.",
+			hidden = function() return not def.isStagger end,
+			disabled = isDisabled,
+			get = function()
+				local d = rdb()
+				return d and (d.smoothBar ~= false)
+			end,
+			set = function(_, v)
+				local d = rdb()
+				if d then d.smoothBar = v end
 			end,
 		},
 		widthOpt = {
