@@ -638,6 +638,40 @@ DIFFERENT angle:
 -- reachable at maxHP*2.0 the same way the existing two are at *1.0/*1.5.
 ```
 
+#### Smooth Bar (2026-09-13): native StatusBar interpolation, not a hand-rolled lerp
+
+```lua
+-- Reported: the Stagger bar's own 20Hz poll (RESOURCE_POLL_INTERVAL, see this
+-- module's own perf-fix history) calls SetValue(stagger) every tick, which
+-- SNAPS instantly to each new value - felt "clanky" even though the poll rate
+-- itself was already fine.
+--
+-- Checked Blizzard's own live API docs before reaching for a manual lerp
+-- (fetched via `gh api` against Blizzard_APIDocumentationGenerated/
+-- SimpleStatusBarAPIDocumentation.lua, not guessed): StatusBar:SetValue takes
+-- a SECOND, optional argument -
+--   SetValue(value, interpolation)  -- interpolation: StatusBarInterpolation,
+--                                    -- default Immediate (0, snap - the
+--                                    -- existing behavior)
+-- Enum.StatusBarInterpolation.ExponentialEaseOut (1) is a genuine Blizzard
+-- C-side animation - the bar glides toward the new value on its own, no
+-- per-frame Lua bookkeeping, nothing that can drift or fight a later
+-- SetValue call the way a hand-rolled smoothing accumulator could. Also
+-- confirmed via the same doc: SetMinMaxValues takes the identical optional
+-- 3rd argument (left untouched here - the max only changes when max HP
+-- itself changes, which isn't the "clanky" thing that was reported).
+--
+-- Added smoothBar (STAGGER-only lazy-migration default true, same pattern as
+-- colorPausedR/colorOver100R/etc in GetResourceDB) and a "Smooth Bar" toggle
+-- in MakeResourceGroup's general args (hidden for every non-Stagger resource -
+-- this is meaningless for runes/combo points/etc, which already update in
+-- discrete integer steps rather than a continuously-varying pool). Guarded on
+-- `Enum and Enum.StatusBarInterpolation` existing before use, matching this
+-- file's own established fallback-guard convention for newer enums
+-- (Enum.StatusBarFillStyle elsewhere in this codebase) - falls back to the
+-- old plain SetValue(stagger) if the enum isn't present on some build.
+```
+
 ### VehicleBar
 
 **Purpose:** custom action bar for vehicle/override bar states.
@@ -2099,6 +2133,56 @@ castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB = curR or 1, curG or 1, cur
 -- E.db.nameplates.colors / E.db.unitframe colors in the account SavedVariables
 -- (WTF/Account/<ACCT>/SavedVariables/ElvUI.lua) to find where a suspicious color
 -- actually lives.
+```
+
+#### STILL OPEN (2026-09-13): user re-reported the stuck-pink bug, unchanged - re-verified the whole mechanism against ElvUI's ACTUAL current source, found nothing wrong statically, fixed the real gap that was blocking further diagnosis instead
+
+```lua
+-- Re-read the entire color-decision/application chain (UpdateCastbar,
+-- ClearCastbarColor, ReadRealKickRemaining/GetKickState) against this
+-- addon's OWN currently-installed ElvUI - not memory, not the mirror -
+-- specifically NP:Castbar_CheckInterrupt (Nameplates/Elements/Castbar.lua),
+-- NP:SetStatusBarColor (Nameplates.lua), and UF:GetInterruptColor
+-- (UnitFrames/Elements/CastBar.lua), since ElvUI ships near-daily and any of
+-- these could have silently drifted since the 2026-08-24 rewrite. All three
+-- matched this file's own assumptions exactly - same signatures, same
+-- self-binding via the castbar.CheckInterrupt = NP.Castbar_CheckInterrupt
+-- field-copy pattern, same E:NotSecretValue-guarded secret-boolean handling on
+-- ElvUI's own side. No divergence found - the mechanism this file already
+-- built is still structurally sound against the real, current client.
+--
+-- What WAS found, and is fixed: ReportCastColorsError - the ONE place that
+-- would ever surface a throw inside ClearCastbarColor's own pcall (the exact
+-- "next lead" this file's history already pointed at) - printed via
+-- VT:DebugPrint, gated behind E.db.ValuTools.debugMode (OFF by default). A
+-- persistent, non-debug-mode user - which is the default state, not an edge
+-- case - would see NOTHING even if this exact bug were throwing every single
+-- 0.2s tick, forever. This is the identical class of gap already found and
+-- fixed once before in AddonTweaks.lua's GameTooltip_ClearWidgetSet history
+-- ("a persistent, non-debug-mode user would never see this print even if the
+-- exact same known bug were still firing every single time") - just never
+-- cross-referenced into this file until now. Switched to E:Print
+-- (unconditional, still rate-limited 10s) - the same fix, the same reasoning,
+-- applied here.
+--
+-- ALSO ADDED: lastWantOverride[unit], a plain diagnostic table (never read by
+-- any color-decision code, string-unit-keyed only) recording the actual
+-- wantOverride this file computed on its last pass for that unit.
+-- /vtcastcolors now prints it next to each castbar's real rendered color.
+-- This bisects the two remaining hypotheses live, the next time the bug
+-- happens: lastWantOverride=false but the bar still reads as the configured
+-- Kick Down color -> ClearCastbarColor's own repaint call isn't taking effect
+-- (points at ElvUI's side, or a throw the E:Print fix above should now
+-- surface); lastWantOverride=true and stuck -> the decision itself
+-- (ReadRealKickRemaining/GetKickState) is reading wrong for this unit's kick,
+-- not the application layer.
+--
+-- NEITHER of these is a claimed fix for the underlying bug - per this file's
+-- own repeatedly-learned lesson, do not guess a fifth round blind. They
+-- remove the specific obstacle that made every prior "read the error, don't
+-- guess further" instruction unactionable. The next real lead is whatever
+-- /vtcastcolors or an unprompted E:Print actually shows live, during a real
+-- recurrence - read that before touching this file again.
 ```
 
 ### BossModTweaks
