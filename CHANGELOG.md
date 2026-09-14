@@ -375,12 +375,6 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org/).
 * merge hider modules into BossModTweaks and BlizzardTweaks ([f8ac6c6](https://github.com/gvMasse/ValuTools/commit/f8ac6c6a23bd76fa9315ccc1abb5f4862d8ad850))
 * **private-auras:** delegate display entirely to Blizzard native system ([35dace6](https://github.com/gvMasse/ValuTools/commit/35dace67e921c2f39e5c9b8c2424b7faf70705ba))
 
-# Changelog
-
-All notable changes to ElvUI_ValuTools are documented here.
-Generated from [Conventional Commits](https://www.conventionalcommits.org/).
-
-
 ## [0.4.0](https://github.com/gvMasse/ValuTools/compare/v0.1.0...v0.4.0) (2026-03-15)
 
 
