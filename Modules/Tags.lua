@@ -230,6 +230,75 @@ E:AddTag("vt:name:fit", "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT", funct
 	return E:ShortenString(name, budget, true)
 end)
 
+----------------------------------------------------------------
+-- [vt:marker-name] and [vt:marker-name:veryshort|short|medium|long|fit]
+-- Same as the matching vt:name tag above, but prepends the unit's raid target
+-- marker icon (star/circle/diamond/triangle/moon/square/cross/skull) when one
+-- is set - e.g. "{skull} Grellkin" for a marked add, plain "Grellkin"
+-- otherwise. Every vt:name rule still applies (abbreviation, truncation,
+-- secret-name fallback) - only the marker prefix is new.
+--
+-- GetRaidTargetIndex is a plain, never-secret Blizzard global - confirmed via
+-- ElvUI's own nameplate RaidTargetIndicator element
+-- (Nameplates/Elements/RaidTargetIndicator.lua), which reads it with no
+-- issecretvalue() guard at all even in this exact nameplate/instance context.
+-- The icon string is Blizzard's own standard inline-icon escape sequence,
+-- confirmed via ElvUI's own Chat.lua (which pattern-matches this exact format
+-- back into a {star}/{skull}/etc. chat token):
+--   |TInterface\TargetingFrame\UI-RaidTargetingIcon_<1-8>:0|t
+----------------------------------------------------------------
+local format = format
+local GetRaidTargetIndex = GetRaidTargetIndex
+local RAID_TARGET_ICON_FMT = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_%d:0|t "
+
+local function MarkerPrefix(unit)
+	local index = GetRaidTargetIndex(unit)
+	return index and format(RAID_TARGET_ICON_FMT, index) or ""
+end
+
+local VT_MARKER_NAME_EVENTS = "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT RAID_TARGET_UPDATE"
+
+E:AddTag("vt:marker-name", VT_MARKER_NAME_EVENTS, function(unit)
+	local name = UnitName(unit)
+	if Abbrev and E:NotSecretValue(name) and name and strfind(name, "%s") then name = Abbrev(name) end
+	if not name then return name end
+	return MarkerPrefix(unit) .. name
+end)
+
+for suffix, length in pairs(VT_NAME_LENGTHS) do
+	local len = length
+	E:AddTag("vt:marker-name:" .. suffix, VT_MARKER_NAME_EVENTS, function(unit)
+		local name = UnitName(unit)
+		if E:NotSecretValue(name) and name then
+			if Abbrev and strfind(name, "%s") then name = Abbrev(name) end
+			return MarkerPrefix(unit) .. E:ShortenString(name, len, true)
+		end
+		return name
+	end)
+end
+
+E:AddTag("vt:marker-name:fit", VT_MARKER_NAME_EVENTS, function(unit)
+	local name = UnitName(unit)
+	if not (E:NotSecretValue(name) and name) then return name end
+	if Abbrev and strfind(name, "%s") then name = Abbrev(name) end
+
+	local frame = _FRAME -- luacheck: ignore 113 (oUF sets this in the tag env)
+	if not frame then return MarkerPrefix(unit) .. name end
+	local okW, width = pcall(frame.GetWidth, frame)
+	if not okW or not width or width <= 0 then return MarkerPrefix(unit) .. name end
+
+	local pxPerChar = NAME_FIT_FALLBACK_SIZE * NAME_FIT_PX_RATIO
+	local nameFS = frame.Name
+	if nameFS and nameFS.GetFont then
+		local okF, _, size = pcall(nameFS.GetFont, nameFS)
+		if okF and size and size > 0 then pxPerChar = size * NAME_FIT_PX_RATIO end
+	end
+
+	local budget = floor((width - NAME_FIT_PAD) / pxPerChar)
+	if budget < 1 then budget = 1 end
+	return MarkerPrefix(unit) .. E:ShortenString(name, budget, true)
+end)
+
 -- Register tag metadata so the tags appear in ElvUI's tag selector UI.
 if E.AddTagInfo then
 	E:AddTagInfo("vt:smart-power-nosign", "ValuTools", "Power value without sign (hidden when 0); mana as %, others as raw value.")
@@ -242,6 +311,12 @@ if E.AddTagInfo then
 	E:AddTagInfo("vt:name:medium", "ValuTools", "vt:name truncated to ~15 chars with '...' (instance-safe).")
 	E:AddTagInfo("vt:name:long", "ValuTools", "vt:name truncated to ~20 chars with '...' (instance-safe).")
 	E:AddTagInfo("vt:name:fit", "ValuTools", "vt:name auto-truncated to ~the frame width with '...' (instance-safe).")
+	E:AddTagInfo("vt:marker-name", "ValuTools", "vt:name with the unit's raid target marker icon prepended when one is set.")
+	E:AddTagInfo("vt:marker-name:veryshort", "ValuTools", "vt:name:veryshort with the unit's raid target marker icon prepended when one is set.")
+	E:AddTagInfo("vt:marker-name:short", "ValuTools", "vt:name:short with the unit's raid target marker icon prepended when one is set.")
+	E:AddTagInfo("vt:marker-name:medium", "ValuTools", "vt:name:medium with the unit's raid target marker icon prepended when one is set.")
+	E:AddTagInfo("vt:marker-name:long", "ValuTools", "vt:name:long with the unit's raid target marker icon prepended when one is set.")
+	E:AddTagInfo("vt:marker-name:fit", "ValuTools", "vt:name:fit with the unit's raid target marker icon prepended when one is set.")
 elseif E.TagInfo then
 	E.TagInfo["vt:smart-power-nosign"] = {
 		category = "ValuTools",
@@ -269,5 +344,19 @@ elseif E.TagInfo then
 	E.TagInfo["vt:name:fit"] = {
 		category = "ValuTools",
 		description = "vt:name auto-truncated to ~the frame width with '...' (instance-safe).",
+	}
+	E.TagInfo["vt:marker-name"] = {
+		category = "ValuTools",
+		description = "vt:name with the unit's raid target marker icon prepended when one is set.",
+	}
+	for suffix, chars in pairs({ veryshort = 5, short = 10, medium = 15, long = 20 }) do
+		E.TagInfo["vt:marker-name:" .. suffix] = {
+			category = "ValuTools",
+			description = "vt:name:" .. suffix .. " with the unit's raid target marker icon prepended when one is set.",
+		}
+	end
+	E.TagInfo["vt:marker-name:fit"] = {
+		category = "ValuTools",
+		description = "vt:name:fit with the unit's raid target marker icon prepended when one is set.",
 	}
 end
