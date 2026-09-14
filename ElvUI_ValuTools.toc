@@ -2,7 +2,7 @@
 ## Title: |cff1784d1ElvUI|r |cff52dccdValu|r|cffffd100Tools|r
 ## Notes: Quality of life tools for ElvUI by Valu.
 ## Author: Valu
-## Version: 0.4.0
+## Version: 0.5.0
 ## RequiredDeps: ElvUI
 ## DefaultState: enabled
 
