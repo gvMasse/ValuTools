@@ -88,3 +88,8 @@ npm run release:major   # 0.2.0 → 1.0.0
 ```
 
 This bumps `package.json`, updates `CHANGELOG.md`, updates the TOC version, commits, and tags.
+
+After releasing, copy the newest version section from `CHANGELOG.md` into `CURRENT.md`
+(replacing whatever was there) — `CURRENT.md` always describes exactly the one version
+you have installed; `CHANGELOG.md` keeps the full history. This isn't automated yet, so
+don't forget it as part of a release.

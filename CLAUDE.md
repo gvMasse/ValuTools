@@ -1,13 +1,18 @@
 # ElvUI_ValuTools — Developer Reference
 
-> **⚠️ Document last updated: 2026-08-22 (WoW 12.1 / Interface 120100, ElvUI v15.25)**
+> **⚠️ Document last updated: 2026-09-14 (WoW 12.1 / Interface 120100, ElvUI v15.26)**
 > This file captures findings from reading installed addon source code and in-game testing.
 > Other addons (BigWigs, ElvUI, etc.) may have changed since this snapshot. Treat anything
 > addon-specific as a strong hint, not a guarantee — re-read the source if behaviour diverges.
-> ElvUI has been shipping near-daily updates to its aura/filter system this week (v15.19
-> through v15.25 in about a week) — if you're reading this later, re-verify the filterLists
+> ElvUI has been shipping near-daily updates to its aura/filter system for weeks (v15.19
+> through v15.26 and counting) — if you're reading this later, re-verify the filterLists
 > schema and Containers.lua mechanics described below before trusting them; they have not
-> been stable version-to-version.
+> been stable version-to-version. Concretely bit this session (2026-09-14): AddonTweaks'
+> playerDebuffGroupingFix had been a silent no-op for months because ElvUI removed the
+> exact DB flags/mechanism ("frame.noFilter") it depended on, with zero error or visible
+> signal - a fix that reads ElvUI's own config needs periodic re-verification against real
+> current source, not just a working confirmation at ship time. See that section's own
+> 2026-09-14 entry for the full story.
 
 ---
 
@@ -2560,6 +2565,9 @@ release - guards against a misclick forfeiting a pending battle rez.
 --                             frozen in when it dropped
 -- [vt:name] / :veryshort / :short / :medium / :long / :fit
 --                          -- instance-safe [name:abbrev] equivalent (see below)
+-- [vt:marker-name] / :veryshort / :short / :medium / :long / :fit
+--                          -- same as the matching vt:name tag, with the unit's raid
+--                             target marker icon prepended when one is set (see below)
 --
 -- NO numeric absorb/heal-absorb tags (deliberately not built, not just missing):
 -- in 12.x absorb values are secret even for the player, so a Lua tag can't both
@@ -2587,6 +2595,33 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- to showing the FULL name when abbreviation isn't safely possible, rather than
 -- throwing or blanking. :veryshort/:short/:medium/:long truncate to a fixed
 -- character count; :fit auto-truncates to the frame's actual pixel width.
+```
+
+#### [vt:marker-name] and friends (2026-09-14) — vt:name with a raid target marker prefix
+
+```lua
+-- Added per user request: show the unit's raid target marker (star/circle/
+-- diamond/triangle/moon/square/cross/skull) inline before the name, e.g.
+-- "{skull} Grellkin" for a marked add, plain "Grellkin" otherwise - a parallel
+-- tag family (vt:marker-name, vt:marker-name:veryshort/short/medium/long/fit)
+-- rather than a modifier on vt:name itself, since AceGUI/oUF tags are matched
+-- by exact registered name - "vt:name:marker:short" would need its own
+-- separate E:AddTag call anyway, so a clean parallel family reads better than
+-- a combinatorial suffix scheme.
+--
+-- GetRaidTargetIndex(unit) is a plain, never-secret Blizzard global - confirmed
+-- via ElvUI's own nameplate RaidTargetIndicator element
+-- (Nameplates/Elements/RaidTargetIndicator.lua), which reads it with NO
+-- issecretvalue() guard at all even in this exact nameplate/instance context.
+-- No new secret-value handling was needed for the marker half of this feature -
+-- only the existing vt:name secret-name-fallback rules still apply to the name
+-- half, unchanged.
+--
+-- The icon is Blizzard's own standard inline-icon escape sequence -
+-- |TInterface\TargetingFrame\UI-RaidTargetingIcon_<1-8>:0|t - confirmed via
+-- ElvUI's own Chat.lua, which pattern-matches this exact format back into a
+-- {star}/{skull}/etc. chat token, rather than guessed from memory of the
+-- Blizzard icon-string convention.
 ```
 
 #### BUG (fixed, 2026-08-25): [vt:curhp]/[vt:perhp] showed a stale HP for disconnected group members
@@ -4250,6 +4285,64 @@ end
 -- (default true).
 ```
 
+#### REWRITTEN (2026-09-14): the fix above had been a silent no-op for months — ElvUI removed the mechanism it targeted
+
+```lua
+-- User re-reported the debuff gap as "less inconsistent than before but still"
+-- happening. Re-verified this fix against the actual, currently-installed
+-- ElvUI source (not memory) rather than assuming the FIX (shipped) block above
+-- still applies - it doesn't: `frame.noFilter` and every one of the ~20 legacy
+-- flag names (isAuraPlayer, isAuraDispellable, etc.) are GONE from ElvUI
+-- entirely, confirmed via grep across the whole addon (zero matches). ElvUI
+-- replaced the old flag-driven single-group formula with a fixed
+-- `filterLists.group1`..`.group5` scheme months ago (see the "ElvUI v15.25"
+-- entry elsewhere in this section) - player Debuffs now ships with all 5
+-- enabled by default, each its own real aura group, each boundary between them
+-- using the same inconsistent-gap-prone container.groupSpacing as the old
+-- 2-group design. Since `settings[key]` was always nil for every legacy key,
+-- `changed` never became true and this fix never even reached
+-- RebuildPlayerDebuffs() - it had been doing precisely nothing since whichever
+-- ElvUI update made that rewrite, and nobody (including this file) checked back
+-- on it until this report.
+--
+-- FIX: merge every currently-ENABLED filterLists group into group1, disable
+-- the rest. Checked Blizzard's own real source first this time
+-- (Blizzard_FrameXMLUtil/AuraUtil.lua's IsValidFilterString/AuraFilters, via
+-- `gh api`) before assuming a filter string could just be OR'd together like a
+-- boolean expression - it can't: `string.split("| ", filterString)` tokenizes
+-- into a FLAT list of named flags (each optionally `!`-negated) that must ALL
+-- match, a pure AND with no OR/parentheses support at all. Since every group is
+-- a pure AND of flags and the 5-group scheme's own RAID/!RAID split is a
+-- complete partition of every debuff into exactly one side, the real
+-- union-preserving merge is: keep only the flag tokens IDENTICAL across every
+-- active group (e.g. "HARMFUL", present in all 5 stock groups) and drop every
+-- token that varies between them (RAID vs !RAID, DISPELLABLE vs
+-- !DISPELLABLE) - dropping a distinguishing AND-condition only WIDENS the
+-- match set, so the result is guaranteed to show at least as much as the
+-- original 5 groups combined, by construction. `candidates` (each group's
+-- priority-bucket exclusions) are emptied on the merged group for the same
+-- reason - kept as an empty table rather than nil, since ElvUI's own Filters
+-- options UI (Core.lua's candidateGet/candidateSet) indexes
+-- group.candidates[key] with no nil guard and would throw the moment that
+-- group's panel is opened otherwise.
+--
+-- Reads the LIVE filterLists (not a hardcoded copy of the stock defaults), so
+-- a customized profile merges correctly too, and bails out (leaves groups
+-- untouched) if the active groups share no common flag at all, rather than
+-- guessing a filter string with no confirmed-safe fallback.
+--
+-- LESSON for next time this area is touched: this fix's own "shipped" state
+-- gave zero indication it had stopped doing anything - no error, no changed
+-- behavior report for months, since a no-op single-group-forcing fix just
+-- looks identical to "the user hasn't touched Filters." A fix that reads
+-- config keys should be re-verified against the actual installed ElvUI source
+-- whenever the SYMPTOM IT WAS BUILT FOR reappears, not assumed still-wired
+-- just because it shipped once and nothing complained. See CLAUDE.md's own
+-- "ElvUI ships near-daily" banner at the top of this file.
+--
+-- NOT YET LIVE-CONFIRMED as of this writing.
+```
+
 #### FIX: Power Prediction custom color's alpha silently discarded (ElvUI bug)
 
 ```lua
@@ -5327,8 +5420,12 @@ since removal.
 
 > Addons live in the WoW `Interface/AddOns/` folder (wherever the user installed WoW).
 > A separate dev-reference folder contains source snapshots of third-party addons
-> used for reverse-engineering (AyijeCDM, EllesmereUI, ExwindTools, MiniCC).
-> Ask the user for the current path if you need to read those files.
+> used for reverse-engineering. Current path (re-added 2026-09-14, was previously
+> removed): `D:\WoW_addons_dev_references\` - confirmed present, currently holding
+> BonusRollConfirm-v1.1.2, DoNotRelease_1.6.1, EllesmereUI-v9.1.6, KiraUI-Plugin 1.15,
+> LuckyoneUI. This folder's contents can change session to session (added/removed by
+> the user as needed) - verify with `ls` before trusting this list, don't assume it's
+> still accurate; ask the user for the current path only if it's missing entirely.
 
 | Addon | Relevant to |
 |---|---|
