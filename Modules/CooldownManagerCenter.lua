@@ -783,12 +783,29 @@ end
 local BUFF_THROTTLE = 0.033
 local buffNextUpdate = 0
 local vtVisibleIcons = {}
+local vtChildScratch = {}
 
 -- PERF (2026-09-10): both LayoutIconViewer (throttled to 30Hz, effectively
 -- continuous for as long as the buff-icon viewer is shown) and LayoutBars
 -- built an identical anonymous comparator closure on every call. Hoisted to
 -- one shared, stateless, module-level function - reused by both.
 local function SortByLayoutIndex(a, b) return (a.layoutIndex or 0) < (b.layoutIndex or 0) end
+
+-- PERF (2026-09-15): `{ viewer:GetChildren() }` allocated a fresh temp table
+-- every call in a function already careful enough to reuse vtVisibleIcons for
+-- its own filtered result one line below - GetChildren()'s raw output was
+-- still being repacked fresh each time regardless. A frame's multi-value
+-- return is passed on the stack, not boxed into a table, so handing it
+-- straight through as this function's OWN varargs costs nothing extra -
+-- GetChildren() is still called exactly once; only the copy into `scratch`
+-- (a table reused across calls, never allocated here) touches memory.
+local function CopyChildrenInto(scratch, ...)
+	local n = select("#", ...)
+	for i = 1, n do
+		scratch[i] = select(i, ...)
+	end
+	return n
+end
 
 local function LayoutIconViewer(def)
 	if not IsEnabled() then return end
@@ -809,7 +826,9 @@ local function LayoutIconViewer(def)
 	local ref = anchor or viewer
 
 	wipe(vtVisibleIcons)
-	for _, child in ipairs({ viewer:GetChildren() }) do
+	local childCount = CopyChildrenInto(vtChildScratch, viewer:GetChildren())
+	for i = 1, childCount do
+		local child = vtChildScratch[i]
 		if child and child:IsShown() and (child.Icon or child.layoutIndex) then vtVisibleIcons[#vtVisibleIcons + 1] = child end
 	end
 	table.sort(vtVisibleIcons, SortByLayoutIndex)
