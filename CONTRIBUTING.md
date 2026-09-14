@@ -93,3 +93,15 @@ After releasing, copy the newest version section from `CHANGELOG.md` into `CURRE
 (replacing whatever was there) — `CURRENT.md` always describes exactly the one version
 you have installed; `CHANGELOG.md` keeps the full history. This isn't automated yet, so
 don't forget it as part of a release.
+
+### Windows quirk: check `CHANGELOG.md` for a duplicated header after releasing
+
+`@release-it/conventional-changelog` strips the old header from the existing file
+before prepending the new entry by doing a plain string match against `os.EOL` from
+the machine actually running the release. On Windows (`os.EOL` is `\r\n`) that match
+can silently fail against this repo's LF-only `CHANGELOG.md`, leaving the entire old
+`# Changelog\n\n...` header block duplicated partway down the file instead of stripped.
+Confirmed live on the v0.5.0 release (run from Windows) - check for a second `# Changelog`
+line (`grep -n "^# Changelog" CHANGELOG.md` should only ever print one match) after any
+release and delete the duplicate block if you find one, regardless of which machine ran
+the release.
