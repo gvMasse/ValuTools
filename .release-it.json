@@ -23,7 +23,7 @@
     "commitArgs": ["--no-verify"]
   },
   "hooks": {
-    "after:bump": "perl -i -pe 's/^## Version:.*$/## Version: ${version}/' ElvUI_ValuTools.toc"
+    "after:bump": "node scripts/sync-toc-version.mjs ${version}"
   },
   "github": {
     "release": true,
