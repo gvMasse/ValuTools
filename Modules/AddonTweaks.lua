@@ -904,107 +904,115 @@ end
 ----------------------------------------------------------------
 
 ----------------------------------------------------------------
--- Player Debuffs: force a single aura group (no player/others split).
--- UF:GroupFilters (Elements/Auras.lua) splits a Debuffs container into TWO
--- groups - group.player (debuffs the PLAYER applied) and group.others (everyone
--- else's, only built when filters.allowOthers is on) - whenever ANY priority
--- filter (Dispellable / Important / Big Defensive / Crowd Control / Raid In
--- Combat / External Defensive / Cancelable / Raid) is enabled for either list.
--- User confirmed this on their own profile: "others" has nothing checked, but
--- "player" has some (desaturated) priority filters checked - enough to prevent
--- ElvUI's own frame.noFilter auto-collapse (Elements/Auras.lua ~418:
--- `frame.noFilter = db and not (shared or isRaidPlayerDispellable or ...)`).
+-- Player Debuffs: force a single aura group (no priority-group split).
 --
--- The boundary BETWEEN group.player and group.others uses container.groupSpacing,
--- which does NOT produce a consistent gap at that boundary regardless of value -
--- tried matching it to elementSpacing, then 0, neither fixed a reported "gap
--- appears once there are 3+ debuffs, and its position shifts between icons
--- depending on which debuffs are active" symptom (exactly the signature of a
--- group-boundary landing at different visual positions depending on how many
--- debuffs fall in each group). Whatever Blizzard's native flow-layout does at a
--- group transition isn't controlled by groupSpacing alone, so tuning that value
--- further is a dead end - the only reliable fix is to not have two groups.
+-- ORIGINAL DESIGN (2026-08, targeted an ElvUI mechanism that no longer exists):
+-- this used to force-disable ~20 legacy DB flags (isAuraPlayer, isAuraDispellable,
+-- etc.) that used to drive ElvUI's own `frame.noFilter` auto-collapse formula in
+-- Elements/Auras.lua. RE-VERIFIED against the actual, currently-installed ElvUI
+-- source (2026-09-14, not memory - ElvUI ships near-daily and this exact area was
+-- already restructured once before, see the "ElvUI v15.25" AddonTweaks entry
+-- below): `frame.noFilter` and every one of those ~20 flag names are GONE from
+-- ElvUI entirely (confirmed via grep across the whole addon - zero matches). This
+-- fix has been a silent, complete no-op for months: `settings[key]` was always
+-- nil for every legacy key, so `changed` never became true and the fix never even
+-- reached RebuildPlayerDebuffs(). The user re-reported the debuff gap as "less
+-- inconsistent than before but still" happening - "less" is consistent with an
+-- unrelated ElvUI-side cleanup (groupSpacing lost its old E:Scale wrapping in the
+-- same v15.25 pass, see below), "still" is consistent with this fix doing nothing
+-- at all since the DB keys it targets were removed.
 --
--- ElvUI already has single-group mode (frame.noFilter = true collapses to
--- `group.player = filter..(filters.allowOthers and '' or '|PLAYER')`), but
--- noFilter is recomputed from the live toggle states on every Configure_Auras
--- call, so we can't just set it once and have it stick.
+-- CURRENT MECHANISM (confirmed via ElvUI's real, installed source -
+-- Elements/Auras.lua's UF:GroupFilters, Containers.lua's E:Auras_UpdateLayout,
+-- and Defaults/Profile.lua's own P.unitframe.units.player.debuffs.filterLists):
+-- ElvUI replaced the old flag-driven single-group formula with a fixed
+-- `filterLists.group1` .. `.group5` scheme (E.filterMax groups). player Debuffs
+-- ships with ALL FIVE enabled by default, each a distinct priority bucket
+-- (`group2` requires isBossOrRoleAura, `group3` adds isPriorityAura,
+-- `group4` adds DISPELLABLE, `group5` is the catch-all remainder, each excluding
+-- what the earlier groups already claimed via `!` filter tokens and `candidates`
+-- exclusions) so that no debuff is shown twice. UF:GroupFilters builds ONE real
+-- aura group PER enabled filterLists entry, and the boundary between any two
+-- groups uses container.groupSpacing - same inconsistent-gap symptom as the old
+-- 2-group design, just from up to 5 groups instead of 2.
 --
--- REVERTED (2026-08-15, same day it landed): hooked AFTER GroupFilters ran and
--- forcibly collapsed container.filters back to one entry (`wipe(frame.filters);
--- frame.filters.player = filter`). This shipped, then the user hit a confirmed,
--- explicit taint cascade shortly after: "128x GetAuraDuration(): Auras cannot be
--- accessed when secret while tainted by 'ElvUI_ValuTools'" (BugSack, naming this
--- addon directly), alongside an unrelated-looking WQ popup blocker regression in
--- the same session - consistent with this addon's own documented pattern of a
--- taint cascade spreading to UNRELATED Blizzard code later in the same tick, not
--- just the code that introduced it. `filter` in that hook is a value received
--- FROM a hooksecurefunc callback (itself addon-code execution) and then WRITTEN
--- into a Blizzard-native AuraContainer's own bookkeeping table, which subsequently
--- feeds container:SetAuraGroupCandidateFilters/SetAuraGroupFilterString (opaque
--- native widget methods that drive the container's own aura-duration evaluation)
--- - the leading theory is that this write carried ElvUI_ValuTools taint into
--- Blizzard's own per-aura duration reads. NOT fully root-caused at the time (WoW's
--- exact taint-propagation rules for a plain table write like this aren't otherwise
--- documented in this file), reverted on the strength of the timing match and the
--- severity (128x errors, a second broken feature in the same window) rather than
--- risk shipping a confirmed-active cascade while investigating further.
+-- FIX: merge every currently-ENABLED group into group1, then disable every
+-- other group - collapsing however many real groups ElvUI would have built
+-- down to exactly one, so there is no boundary left to have an inconsistent
+-- gap. Reads the LIVE filterLists (not a hardcoded copy of the stock
+-- defaults), so a customized profile (extra/fewer/reordered enabled groups)
+-- merges correctly too.
 --
--- UPDATE: the taint cascade was later confirmed to have a completely unrelated true
--- source (a dropped pcall guard in CooldownManagerCenter, see that module's own
--- section) - the timing match here was coincidental, not causal. A dedicated
--- follow-up investigation then checked whether the ORIGINAL container.filters write
--- was ever actually taint-risky in isolation: ElvUI's OWN UF:GroupFilters does the
--- exact same operation (wipe a filters table, write plain addon-computed strings
--- into it) on the exact same table, for every Retail user, every single
--- Configure_Auras call - if this write pattern were inherently cascade-risky,
--- ElvUI's own native code would already be causing it constantly. No credible
--- taint mechanism was found for the write itself.
+-- CRITICAL, checked against Blizzard's own real source before writing this
+-- (Blizzard_FrameXMLUtil/AuraUtil.lua's IsValidFilterString/AuraFilters, not
+-- guessed): a filter string is NOT a boolean expression with OR/parentheses -
+-- `string.split("| ", filterString)` tokenizes on single "|" AND space
+-- characters (so the "||" in "HARMFUL||RAID" is just two delimiters back to
+-- back, producing one skipped empty token) into a FLAT list of named flags,
+-- each optionally negated with a leading "!", and EVERY surviving token must
+-- match (a pure AND of flags) - there is no way to OR two flags, let alone two
+-- whole groups, inside one filter string, and joining "(group1)||(group2)"
+-- would just produce invalid tokens like "(HARMFUL" that IsValidFilterString
+-- rejects outright.
 --
--- FIX (safer approach, not a re-add of the original): rather than write to
--- Blizzard-native container.filters ourselves at all, drive ElvUI's OWN
--- frame.noFilter auto-collapse (see the formula above) by directly setting the
--- ~20 ElvUI DB flags that formula depends on to false via
--- E.db.unitframe.units.player.debuffs - the SAME settings ElvUI's own options UI
--- writes when you uncheck those boxes yourself, just written by us instead. This
--- goes through ElvUI's own UF:UpdateFilters/UF:GroupFilters code path entirely and
--- never touches container.filters or any Blizzard-native AuraContainer bookkeeping
--- from an addon closure. Verified directly against ElvUI's current source
--- (Elements/Auras.lua's UF:UpdateFilters) for the exact flag list, not paraphrased.
+-- Since every existing group is a pure AND of flags, and the 5-group scheme's
+-- own base split (RAID vs !RAID) is a complete partition of every debuff into
+-- exactly one side, the actual UNION-preserving merge is: keep only the flag
+-- tokens that are IDENTICAL across every active group's filter string (e.g.
+-- "HARMFUL", present in all 5 stock groups) and drop every token that varies
+-- between them (RAID/!RAID, DISPELLABLE/!DISPELLABLE) - dropping a
+-- distinguishing AND-condition only WIDENS the match set, so this is
+-- guaranteed to show at least as much as the original 5 groups combined, by
+-- construction, not by re-deriving Blizzard's own partition logic ourselves.
 --
--- Originals are saved to the PROFILE (this addon's own DB), not a Lua upvalue -
--- same lesson as HealerLayout's saved/applied pattern elsewhere in this addon: a
--- /reload while the fix is active would otherwise re-capture our own zeroed values
--- as "the originals" and they could never be restored if the toggle is turned off.
+-- Deliberately DROPS each group's own `candidates` restrictions on the merged
+-- group1 instead of trying to combine them: candidateFilters implement mutual
+-- EXCLUSION between groups (e.g. group2's isFromPlayerOrPlayerPet=excluded exists
+-- only so group2 doesn't show what group1/group3 already cover) - a single merged
+-- group can only express one AND-combination of candidate rules, not an OR of
+-- five different AND-combinations, so keeping any one group's restrictions would
+-- silently HIDE debuffs the widened filter string now also matches. Dropping them
+-- is the safe direction: the merged group shows the UNION of everything every
+-- active group showed (a strict superset), never less - for a Mythic+ player, an
+-- extra debuff icon showing is a far smaller cost than a real one going missing.
+-- useBlocklist/useAllowlist and their target list are left exactly as group1
+-- already had them - every stock default group already agrees on
+-- `useBlocklist = true` against the same list, so group1's own value already
+-- represents what every group was using.
+--
+-- Originals are saved to the PROFILE (a deep copy of each group's live config
+-- before the first merge), not a Lua upvalue - same lesson as HealerLayout's
+-- saved/applied pattern elsewhere in this addon: a /reload while the fix is
+-- active would otherwise re-capture our own merged group1 as "the original" and
+-- the other groups could never be restored.
 --
 -- Known limitation (disclosed, not hidden): NOT self-enforcing against a LATER
--- re-toggle of any of these flags in ElvUI's own options UI, or ElvUI's own "Reset
--- Filter" button - if the user (or a profile change) re-enables any of them, the
--- group split silently returns until this fix's init/toggle logic runs again.
+-- change to filterLists from ElvUI's own Filters options UI (enabling a group
+-- again, editing group1's filter string directly, "Reset Filter") - if that
+-- happens, the merge silently goes stale until this fix's toggle/init logic runs
+-- again. Also not proactively defended against a FUTURE ElvUI rewrite of this
+-- area a second time - if the gap symptom ever reappears, verify filterLists
+-- against ElvUI's actual current source again before assuming this merge is
+-- still wired to anything real, exactly as this entry's own history should have
+-- been checked months sooner than it was.
+--
+-- REVERTED-THEN-REPLACED HISTORY (2026-08-15, kept for context - describes the
+-- OLD 2-group design this section no longer targets): an earlier version hooked
+-- AFTER GroupFilters ran and forcibly collapsed container.filters back to one
+-- entry directly on the Blizzard-native AuraContainer. That shipped, then the
+-- user hit a confirmed taint cascade shortly after ("128x GetAuraDuration()...
+-- tainted by 'ElvUI_ValuTools'") alongside an unrelated-looking WQ popup
+-- regression in the same session, and was reverted on the strength of the timing
+-- match. The cascade was LATER confirmed to have a completely unrelated true
+-- source (a dropped pcall guard in CooldownManagerCenter) - the timing match was
+-- coincidental, not causal, and no credible taint mechanism was ever found for a
+-- plain container.filters write (ElvUI's own GroupFilters does the identical
+-- wipe+reassign natively, for every Retail user, every Configure_Auras call).
+-- The CURRENT fix still avoids touching container.filters directly regardless -
+-- it drives ElvUI's own settings (filterLists) and lets UF:GroupFilters build
+-- the Blizzard-native table itself, same non-taint-risk posture as before, now
+-- just aimed at a mechanism that actually exists.
 ----------------------------------------------------------------
-local NOFILTER_KEYS = {
-	"isAuraPlayer",
-	"isAuraCancelable",
-	"isAuraCancelablePlayer",
-	"notAuraCancelable",
-	"notAuraCancelablePlayer",
-	"isAuraRaid",
-	"isAuraRaidPlayer",
-	"isAuraRaidPlayerDispellable",
-	"isAuraDispellable",
-	"isAuraDispellablePlayer",
-	"isAuraImportant",
-	"isAuraImportantPlayer",
-	"isAuraCrowdControl",
-	"isAuraCrowdControlPlayer",
-	"isAuraBigDefensive",
-	"isAuraBigDefensivePlayer",
-	"isAuraRaidInCombat",
-	"isAuraRaidInCombatPlayer",
-	"isAuraExternalDefensive",
-	"isAuraExternalDefensivePlayer",
-}
-
 local function GetPlayerDebuffSettings()
 	local uf = E.db.unitframe
 	local units = uf and uf.units
@@ -1017,34 +1025,93 @@ local function RebuildPlayerDebuffs()
 	if player and UF.Configure_Auras then UF:Configure_Auras(player, "Debuffs") end
 end
 
+-- Splits a filter string into its flag tokens exactly like Blizzard's own
+-- AuraUtil.IsValidFilterString does (string.split("| ", filterString)) - runs
+-- of "|" and/or space are all delimiters, empty components are skipped. A
+-- Lua pattern is used instead of string.split purely for convenience; the
+-- resulting token set is identical.
+local function TokenizeFilter(filterString)
+	local tokens = {}
+	if filterString then
+		for token in filterString:gmatch("[^|%s]+") do
+			tokens[token] = true
+		end
+	end
+	return tokens
+end
+
 local function ApplySingleDebuffGroupFix()
 	if not IsEnabled("playerDebuffGroupingFix") then return end
 	local settings = GetPlayerDebuffSettings()
-	if not settings then return end
+	local lists = settings and settings.filterLists
+	if not lists then return end
 
 	local db = GetDB()
-	if not db.playerDebuffGroupingSaved then db.playerDebuffGroupingSaved = {} end
-	local saved = db.playerDebuffGroupingSaved
+	if not db.playerDebuffGroupingSaved then
+		local saved = {}
+		for index = 1, E.filterMax do
+			local key = "group" .. index
+			local group = lists[key]
+			if group then saved[key] = E:CopyTable({}, group) end
+		end
+		db.playerDebuffGroupingSaved = saved
+	end
 
-	local changed = false
-	for _, key in ipairs(NOFILTER_KEYS) do
-		if settings[key] then
-			if saved[key] == nil then saved[key] = settings[key] end
-			settings[key] = false
-			changed = true
+	local activeKeys, commonTokens = {}, nil
+	for index = 1, E.filterMax do
+		local key = "group" .. index
+		local group = lists[key]
+		if group and group.enable and group.filter and group.filter ~= "" then
+			activeKeys[#activeKeys + 1] = key
+
+			local tokens = TokenizeFilter(group.filter)
+			if not commonTokens then
+				commonTokens = tokens
+			else
+				for token in pairs(commonTokens) do
+					if not tokens[token] then commonTokens[token] = nil end
+				end
+			end
 		end
 	end
-	if changed then RebuildPlayerDebuffs() end
+	if #activeKeys <= 1 then return end -- already a single group, nothing to merge
+
+	local mergedTokens = {}
+	for token in pairs(commonTokens) do
+		mergedTokens[#mergedTokens + 1] = token
+	end
+	if #mergedTokens == 0 then return end -- no flag common to every active group - unsafe to guess, leave groups alone
+	table.sort(mergedTokens) -- deterministic order only; the underlying flags are a pure AND, order is irrelevant to Blizzard's parser
+
+	local merged = lists[activeKeys[1]]
+	merged.filter = table.concat(mergedTokens, "|")
+	-- Emptied, not nil'd: ElvUI's own Filters options UI (Core.lua's
+	-- GetOptionsTable_AuraGroup candidateGet/candidateSet) indexes
+	-- group.candidates[key] directly with no nil guard - a nil field here would
+	-- throw the moment the user opens this group's Filters panel. An empty
+	-- table reads as "no candidate restrictions" (see header comment: dropping
+	-- is the safe direction) while staying safe for that UI to index.
+	if merged.candidates then
+		wipe(merged.candidates)
+	else
+		merged.candidates = {}
+	end
+
+	for i = 2, #activeKeys do
+		lists[activeKeys[i]].enable = false
+	end
+
+	RebuildPlayerDebuffs()
 end
 
 local function RevertSingleDebuffGroupFix()
 	local settings = GetPlayerDebuffSettings()
+	local lists = settings and settings.filterLists
 	local db = GetDB()
-	if not (settings and db and db.playerDebuffGroupingSaved) then return end
-	local saved = db.playerDebuffGroupingSaved
+	if not (lists and db and db.playerDebuffGroupingSaved) then return end
 
-	for key, origVal in pairs(saved) do
-		settings[key] = origVal
+	for key, savedGroup in pairs(db.playerDebuffGroupingSaved) do
+		lists[key] = E:CopyTable({}, savedGroup)
 	end
 	db.playerDebuffGroupingSaved = nil
 	RebuildPlayerDebuffs()
@@ -1415,13 +1482,12 @@ VT:RegisterSubModule({
 				playerDebuffGroupingDesc = {
 					order = 51,
 					type = "description",
-					name = 'A visible "player debuffs" vs "other sources\'" split (whenever any priority filter is '
-						.. "enabled under Unitframes > Player > Debuffs > Filters, for either list) makes the "
-						.. "boundary between them use an inconsistent gap that doesn't respond to any spacing "
-						.. "setting. This collapses player Debuffs into a single unified group by disabling the "
-						.. "relevant ElvUI priority filters for you — both your own and others' debuffs still "
-						.. "show, just without the split. If you later re-enable any of those filters yourself, "
-						.. "the split will return until you toggle this off and back on.\n",
+					name = "ElvUI's player Debuffs ship with up to 5 separate priority groups active at once "
+						.. "(Unitframes > Player > Debuffs > Filters). The boundary between any two groups uses "
+						.. "an inconsistent gap that doesn't respond to any spacing setting. This merges every "
+						.. "currently-enabled group into one - all of them still show, just without the "
+						.. "boundary. If you later re-enable/edit a group yourself in ElvUI's own Filters UI, the "
+						.. "split can return until you toggle this off and back on.\n",
 				},
 				playerDebuffGroupingFix = {
 					order = 52,
