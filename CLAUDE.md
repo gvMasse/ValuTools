@@ -2660,18 +2660,33 @@ frame:SetAttribute("ping-receiver", true)
 -- setup routes around that. Not guessed at further; the right test is pinging
 -- via the PLAYER frame directly (now supported) rather than via a self-target.
 --
--- DIAGNOSTIC added instead of a blind third guess: db.debugPins (/vtping
--- debug) gates a live print on every OnPingPinFrameAdded call - matched or
--- not - showing the frame name, unit, texture kit, and tracked status.
--- Deliberately its OWN toggle, not the general VT:DebugPrint/debugMode flag -
--- this file's own repeatedly-learned lesson (CastColors/AddonTweaks history)
--- is that gating a diagnostic behind the general flag leaves it invisible to
--- a user who never turned that on, but this one would spam chat every ping in
--- a busy raid if left unconditional forever. `/vtping` alone (no args) also
--- dumps whether PingManager got hooked and which frames are currently tracked.
+-- DIAGNOSTIC added instead of a blind third guess: a live print on every
+-- OnPingPinFrameAdded call (matched or not), showing the frame name, unit,
+-- texture kit, and tracked status.
+--
+-- FIRST VERSION OF THIS DIAGNOSTIC (shipped, then corrected the same day,
+-- user feedback): gated it behind a brand-new db.debugPins toggle
+-- (/vtping debug) instead of the addon's existing general debug mode. Wrong
+-- call, flagged directly: this addon already has exactly one mechanism for
+-- "silent by default, verbose trace on demand, addon-wide" -
+-- E.db.ValuTools.debugMode / VT:DebugPrint / `/vtdebug` (Core.lua) - and
+-- spinning up a fresh per-module toggle every time a new investigation needs
+-- one is exactly the proliferation the user asked to stop. Re-routed through
+-- VT:DebugPrint instead, no new toggle - `/vtdebug` now covers this
+-- diagnostic (and should be the default home for any future one too).
+-- `/vtping` (no args) is kept as a plain one-shot state dump (current tracked
+-- frames, whether PingManager got hooked) - not a toggle, not overlapping
+-- with the general debug mode's job, the same category as this addon's other
+-- existing one-shot dumps (/vtdebuffs, /vtcastcolors).
+--
+-- AutoLogger.lua has an older instance of the exact pattern just corrected
+-- here (its own db.debug flag, toggled via `/vtlogger debug`, predating this
+-- fix) - not touched as part of this pass since it wasn't what was reported,
+-- but the same "route through /vtdebug instead" question applies there too
+-- if it's ever revisited.
 --
 -- NOT YET RE-CONFIRMED LIVE. If pinging via the player frame directly still
--- shows nothing, run `/vtping debug`, ping again, and read what (if anything)
+-- shows nothing, turn on `/vtdebug`, ping again, and read what (if anything)
 -- prints - that data is the next real lead, not another static guess.
 ```
 
@@ -5525,14 +5540,13 @@ local myVar = 42                       -- captured too late!
                 dumps per-button inCombat/iid-secrecy/duration state and the full
                 buttonInfo field set). Remove again once that bug is re-confirmed
                 fixed with real in-combat data, not before.
-/vtping       — PingIndicator debug (added 2026-09-16, first live report the next
-                day). `/vtping debug` toggles db.debugPins (live trace of every
-                Blizzard OnPingPinFrameAdded call, matched or not - frame name,
-                unit, texture kit, tracked status). `/vtping` alone dumps whether
+/vtping       — PingIndicator one-shot state dump (added 2026-09-16): whether
                 PingManager got hooked and which frames are currently tracked.
-                Remove once the feature is confirmed working live across the
-                player/target/party/raid cases documented in that module's own
-                section, not before.
+                Live event tracing (every Blizzard OnPingPinFrameAdded call,
+                matched or not) goes through the general `/vtdebug` toggle
+                instead - not a separate command/flag here (an earlier version
+                of this diagnostic used its own db.debugPins toggle; corrected
+                2026-09-17 per direct feedback against that pattern).
 ```
 
 Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
