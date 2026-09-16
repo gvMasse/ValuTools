@@ -54,7 +54,9 @@ P.ValuTools.pingIndicator = {
 		target = true,
 		focus = true,
 		pet = false,
+		player = true,
 	},
+	debugPins = false, -- /vtping debug - see ReportPingPin below
 }
 
 ----------------------------------------------------------------
@@ -80,6 +82,7 @@ local UNIT_GROUP_PATTERNS = {
 	{ "target", "^target$" },
 	{ "focus", "^focus$" },
 	{ "pet", "^pet$" },
+	{ "player", "^player$" },
 }
 
 local function GetUnitGroup(unit)
@@ -118,15 +121,29 @@ end)
 
 local function GetTargetInfo(frame) return { guid = UnitGUID(frame.__unit) } end
 
+-- Blizzard's OWN PingableType_PlayerUnitFrameMixin (PingableType.lua) treats a
+-- ping on your OWN player frame as a "resource" ping (isPlayerResource=true,
+-- e.g. "my cooldown is up") rather than a normal attack/assist/warning target -
+-- pinging yourself as a combat target doesn't make sense, and Blizzard's own
+-- ping-send validation may reject/no-op a plain unit ping whose guid equals the
+-- sender's own GUID. That mixin also branches on whether the mouse is over
+-- Blizzard's OWN PlayerFrame.PlayerFrameContainer.PlayerPortrait - a child
+-- structure ElvUI's own player frame doesn't have, so simplified here to
+-- always treat a player-frame ping as a resource ping (the more common/sane
+-- case) rather than trying to replicate that exact hover distinction.
+local function GetTargetInfo_Player() return { guid = UnitGUID("player"), isPlayerResource = true } end
+
 local function ApplyPingReceiver(frame)
 	if frame.vtPingReceiverApplied then return end
 	frame.vtPingReceiverApplied = true
 
+	local isPlayer = frame.__unit == "player"
+
 	-- Plain Lua methods - PingableTypeMixin itself is nothing more than these
 	-- three, confirmed via Blizzard's own PingableType.lua.
 	frame.GetIsPingable = frame.GetIsPingable or function() return true end
-	frame.GetAllowRadialWheel = frame.GetAllowRadialWheel or function() return true end
-	frame.GetTargetInfo = frame.GetTargetInfo or GetTargetInfo
+	frame.GetAllowRadialWheel = frame.GetAllowRadialWheel or function() return not isPlayer end
+	frame.GetTargetInfo = frame.GetTargetInfo or (isPlayer and GetTargetInfo_Player or GetTargetInfo)
 
 	if InCombatLockdown() then
 		pendingReceivers[frame] = true
@@ -182,6 +199,32 @@ end
 ----------------------------------------------------------------
 local pingManagerHooked = false
 
+-- Diagnostic (added 2026-09-17, first real-world report: "pinged myself while
+-- targeting myself, no icon on target"): gated behind its OWN db.debugPins
+-- toggle (/vtping), not the general VT:DebugPrint/debugMode flag - this file's
+-- own established lesson (CastColors/AddonTweaks history) is that gating a
+-- diagnostic behind the general debug flag makes it invisible to a user who
+-- never turned that on, but printing unconditionally forever would spam chat
+-- every time anyone in a raid pings anyone. Prints on EVERY OnPingPinFrameAdded
+-- call while armed, matched or not, so the next real ping shows whether
+-- Blizzard's own callback fires at all, what frame it names, and whether that
+-- frame is one we track - real data instead of guessing a second time. Remove
+-- once this is confirmed working live (see this file's own "Debug Slash
+-- Commands" convention elsewhere in the addon).
+local function ReportPingPin(frame, uiTextureKit)
+	local name = (frame and frame.GetName and frame:GetName()) or tostring(frame)
+	local unit = frame and frame.__unit
+	E:Print(
+		string.format(
+			"|cff33ff99VT PingIndicator:|r pin added on %s (unit=%s, kit=%s, tracked=%s)",
+			name,
+			tostring(unit),
+			tostring(uiTextureKit),
+			tostring(trackedFrames[frame] ~= nil)
+		)
+	)
+end
+
 local function ShowPingIcon(frame, uiTextureKit)
 	if not IsGroupEnabled(GetUnitGroup(frame.__unit)) then return end
 	local icon = frame.vtPingIcon
@@ -209,6 +252,7 @@ local function TryHookPingManager()
 	-- passes `self` (the PingManager table) as the callback's first argument, the
 	-- same gotcha this file's own AddonTweaks auraRestrictionFix hook already hit once.
 	hooksecurefunc(mgr, "OnPingPinFrameAdded", function(_, frame, uiTextureKit)
+		if GetDB() and GetDB().debugPins then pcall(ReportPingPin, frame, uiTextureKit) end
 		if not trackedFrames[frame] then return end
 		local ok, err = pcall(ShowPingIcon, frame, uiTextureKit)
 		if not ok then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(err)) end
@@ -343,7 +387,37 @@ VT:RegisterSubModule({
 				target = unitToggle("target", "Target", 14),
 				focus = unitToggle("focus", "Focus", 15),
 				pet = unitToggle("pet", "Pet", 16),
+				player = unitToggle("player", "Player", 17),
 			},
 		}
 	end,
 })
+
+----------------------------------------------------------------
+-- Debug slash command
+----------------------------------------------------------------
+SLASH_VTPING1 = "/vtping"
+SlashCmdList["VTPING"] = function(msg)
+	local db = GetDB()
+	if not db then
+		print("|cff52dccd[VT PingIndicator]|r Ping Icon isn't enabled - nothing to toggle.")
+		return
+	end
+
+	if msg == "debug" then
+		db.debugPins = not db.debugPins
+		print("|cff52dccd[VT PingIndicator]|r Pin debug trace: " .. (db.debugPins and "ON" or "OFF") .. " - watch chat next time a ping lands.")
+		return
+	end
+
+	print("=== VT PingIndicator Debug ===")
+	print("  enable:", db.enable)
+	print("  PingManager hooked:", pingManagerHooked)
+	local count, list = 0, {}
+	for frame in pairs(trackedFrames) do
+		count = count + 1
+		list[#list + 1] = string.format("%s(%s)", frame.__unit or "?", (frame.GetName and frame:GetName()) or "unnamed")
+	end
+	print("  tracked frames:", count, "-", table.concat(list, ", "))
+	print("  Run '/vtping debug' then ping something to trace every pin add live.")
+end
