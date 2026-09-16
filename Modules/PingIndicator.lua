@@ -56,7 +56,6 @@ P.ValuTools.pingIndicator = {
 		pet = false,
 		player = true,
 	},
-	debugPins = false, -- /vtping debug - see ReportPingPin below
 }
 
 ----------------------------------------------------------------
@@ -200,21 +199,20 @@ end
 local pingManagerHooked = false
 
 -- Diagnostic (added 2026-09-17, first real-world report: "pinged myself while
--- targeting myself, no icon on target"): gated behind its OWN db.debugPins
--- toggle (/vtping), not the general VT:DebugPrint/debugMode flag - this file's
--- own established lesson (CastColors/AddonTweaks history) is that gating a
--- diagnostic behind the general debug flag makes it invisible to a user who
--- never turned that on, but printing unconditionally forever would spam chat
--- every time anyone in a raid pings anyone. Prints on EVERY OnPingPinFrameAdded
--- call while armed, matched or not, so the next real ping shows whether
--- Blizzard's own callback fires at all, what frame it names, and whether that
--- frame is one we track - real data instead of guessing a second time. Remove
--- once this is confirmed working live (see this file's own "Debug Slash
--- Commands" convention elsewhere in the addon).
+-- targeting myself, no icon on target"): routed through VT:DebugPrint - the
+-- addon's ONE general debug toggle (E.db.ValuTools.debugMode, /vtdebug) -
+-- instead of a new per-module flag. A prior pass here added its own db.debugPins
+-- toggle, which was the wrong call: this addon already has exactly the
+-- mechanism this needs (VT:DebugPrint is silent by default, on demand via
+-- /vtdebug, addon-wide rather than one more command per module to remember).
+-- Prints on EVERY OnPingPinFrameAdded call while debugMode is on, matched or
+-- not, so the next real ping shows whether Blizzard's own callback fires at
+-- all, what frame it names, and whether that frame is one we track - real
+-- data instead of guessing a second time.
 local function ReportPingPin(frame, uiTextureKit)
 	local name = (frame and frame.GetName and frame:GetName()) or tostring(frame)
 	local unit = frame and frame.__unit
-	E:Print(
+	VT:DebugPrint(
 		string.format(
 			"|cff33ff99VT PingIndicator:|r pin added on %s (unit=%s, kit=%s, tracked=%s)",
 			name,
@@ -252,7 +250,7 @@ local function TryHookPingManager()
 	-- passes `self` (the PingManager table) as the callback's first argument, the
 	-- same gotcha this file's own AddonTweaks auraRestrictionFix hook already hit once.
 	hooksecurefunc(mgr, "OnPingPinFrameAdded", function(_, frame, uiTextureKit)
-		if GetDB() and GetDB().debugPins then pcall(ReportPingPin, frame, uiTextureKit) end
+		pcall(ReportPingPin, frame, uiTextureKit)
 		if not trackedFrames[frame] then return end
 		local ok, err = pcall(ShowPingIcon, frame, uiTextureKit)
 		if not ok then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(err)) end
@@ -394,24 +392,16 @@ VT:RegisterSubModule({
 })
 
 ----------------------------------------------------------------
--- Debug slash command
+-- Debug slash command - a one-shot state dump only (current tracked frames,
+-- whether PingManager got hooked). Live event tracing goes through the
+-- addon's ONE general debug toggle instead (/vtdebug, see ReportPingPin
+-- above) rather than a second, module-specific toggle living here too.
 ----------------------------------------------------------------
 SLASH_VTPING1 = "/vtping"
-SlashCmdList["VTPING"] = function(msg)
-	local db = GetDB()
-	if not db then
-		print("|cff52dccd[VT PingIndicator]|r Ping Icon isn't enabled - nothing to toggle.")
-		return
-	end
-
-	if msg == "debug" then
-		db.debugPins = not db.debugPins
-		print("|cff52dccd[VT PingIndicator]|r Pin debug trace: " .. (db.debugPins and "ON" or "OFF") .. " - watch chat next time a ping lands.")
-		return
-	end
-
+SlashCmdList["VTPING"] = function()
 	print("=== VT PingIndicator Debug ===")
-	print("  enable:", db.enable)
+	local db = GetDB()
+	print("  enable:", db and db.enable)
 	print("  PingManager hooked:", pingManagerHooked)
 	local count, list = 0, {}
 	for frame in pairs(trackedFrames) do
@@ -419,5 +409,5 @@ SlashCmdList["VTPING"] = function(msg)
 		list[#list + 1] = string.format("%s(%s)", frame.__unit or "?", (frame.GetName and frame:GetName()) or "unnamed")
 	end
 	print("  tracked frames:", count, "-", table.concat(list, ", "))
-	print("  Run '/vtping debug' then ping something to trace every pin add live.")
+	print("  Run /vtdebug then ping something to trace every pin add live.")
 end
