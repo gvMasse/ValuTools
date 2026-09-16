@@ -2623,6 +2623,58 @@ frame:SetAttribute("ping-receiver", true)
 -- one of these frames directly.
 ```
 
+#### FIRST LIVE REPORT (2026-09-17): "pinged myself while targeting myself, no icon on target" — added player-frame support + a real diagnostic instead of guessing which of several theories was right
+
+```lua
+-- No error printed (the pcall-wrapped hook bodies stayed silent), which itself
+-- narrows things: either OnPingPinFrameAdded never fired at all for this ping,
+-- or it fired with a frame this module was never tracking. Several real,
+-- unresolved-by-static-reading candidates existed at once:
+--
+-- 1. The "player" unit was NEVER added to this module's tracked unit list on
+--    purpose (self-pings didn't seem meaningful when first designed) - if the
+--    user actually clicked their OWN player frame to send the ping, it was
+--    never a registered ping-receiver at all, so Blizzard's hit-test would
+--    have fallen through to a world-point ping instead of a unit ping -
+--    explaining "no icon anywhere" regardless of anything else.
+-- 2. Even pinging via the TARGET frame while self-targeted sends a plain unit
+--    ping whose guid equals the sender's own GUID - Blizzard's OWN
+--    PingableType_PlayerUnitFrameMixin (confirmed via source) never lets a
+--    self-ping through that path at all; it specifically routes self-pings as
+--    an isPlayerResource=true "resource" ping (e.g. "my cooldown is up"), not
+--    a normal attack/assist/warning target. A plain self-targeted unit ping
+--    without that flag may simply be rejected/no-op'd server-side.
+--
+-- FIX (candidate 1, concrete and now fixed): added "player" to the tracked
+-- unit list, with its own GetTargetInfo returning
+-- `{ guid = UnitGUID("player"), isPlayerResource = true }` - mirrors Blizzard's
+-- own mixin's actual semantic (simplified: ElvUI's player frame has no
+-- PlayerFrameContainer.PlayerPortrait to branch on like Blizzard's own
+-- PlayerFrame does, so this always treats a player-frame ping as a resource
+-- ping rather than replicating that exact hover distinction - the more
+-- common/sane case regardless).
+--
+-- Candidate 2 is NOT fixed and may not be fixable from this addon at all - if
+-- self-targeting then pinging via the TARGET frame specifically is what's
+-- unsupported by Blizzard's own ping-send validation, no amount of ElvUI-side
+-- setup routes around that. Not guessed at further; the right test is pinging
+-- via the PLAYER frame directly (now supported) rather than via a self-target.
+--
+-- DIAGNOSTIC added instead of a blind third guess: db.debugPins (/vtping
+-- debug) gates a live print on every OnPingPinFrameAdded call - matched or
+-- not - showing the frame name, unit, texture kit, and tracked status.
+-- Deliberately its OWN toggle, not the general VT:DebugPrint/debugMode flag -
+-- this file's own repeatedly-learned lesson (CastColors/AddonTweaks history)
+-- is that gating a diagnostic behind the general flag leaves it invisible to
+-- a user who never turned that on, but this one would spam chat every ping in
+-- a busy raid if left unconditional forever. `/vtping` alone (no args) also
+-- dumps whether PingManager got hooked and which frames are currently tracked.
+--
+-- NOT YET RE-CONFIRMED LIVE. If pinging via the player frame directly still
+-- shows nothing, run `/vtping debug`, ping again, and read what (if anything)
+-- prints - that data is the next real lead, not another static guess.
+```
+
 ### Tags
 
 ```lua
@@ -5473,6 +5525,14 @@ local myVar = 42                       -- captured too late!
                 dumps per-button inCombat/iid-secrecy/duration state and the full
                 buttonInfo field set). Remove again once that bug is re-confirmed
                 fixed with real in-combat data, not before.
+/vtping       — PingIndicator debug (added 2026-09-16, first live report the next
+                day). `/vtping debug` toggles db.debugPins (live trace of every
+                Blizzard OnPingPinFrameAdded call, matched or not - frame name,
+                unit, texture kit, tracked status). `/vtping` alone dumps whether
+                PingManager got hooked and which frames are currently tracked.
+                Remove once the feature is confirmed working live across the
+                player/target/party/raid cases documented in that module's own
+                section, not before.
 ```
 
 Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
