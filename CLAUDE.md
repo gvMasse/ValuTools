@@ -1564,6 +1564,54 @@ end
 -- luacheck: ignore 111 122 on lines assigning _G.CombatText_OnEvent
 ```
 
+#### Blessing of Protection alert (2026-09-17) — Blizzard's own TTS engine, not a sound file
+
+```lua
+-- User request: "an alert to say 'Protection' when I get a Blessing of
+-- Protection", specifically "the moment the buff is applied" - a genuinely
+-- SPOKEN callout, not just another sound-kit alert like Ready Check/Queue
+-- Pop/Bloodlust already are.
+--
+-- C_VoiceChat.SpeakText(voiceID, text, rate, volume) is Blizzard's own
+-- accessibility text-to-speech engine (confirmed via `gh api` against
+-- Blizzard_APIDocumentationGenerated/VoiceChatDocumentation.lua, not
+-- guessed) - explicitly `SecretArguments = "AllowedWhenTainted"`, i.e. always
+-- safe to call from addon code, no combat-lockdown/taint concern at all.
+-- Confirmed live-usable via a real, currently-installed addon too -
+-- Immersion/Display/Onload.lua already calls this exact function for its own
+-- NPC-dialogue narration. No "channel" argument exists for this API at all -
+-- TTS is a completely separate audio pipeline from WoW's own Master/SFX/
+-- Music sliders, so unlike every other SoundAlerts entry this one has no
+-- channel picker; voice/rate/volume are read directly from C_TTSSettings
+-- (the same settings behind WoW's own Accessibility > Text to Speech panel)
+-- rather than adding a second, independent set of controls to configure.
+--
+-- Detection deliberately reuses the exact edge-detection shape already
+-- proven (the hard way, across five separate rounds) for Bloodlust in this
+-- same file - rising edge on UNIT_AURA("player"), a PLAYER_ENTERING_WORLD
+-- baseline deferred 1.5s (not captured synchronously - the same zone-in
+-- aura-payload race Bloodlust's own history already hit), and a
+-- C_Secrets.ShouldSpellAuraBeSecret probe so a genuine restriction is
+-- distinguishable in chat from "just not up right now" rather than guessed.
+-- One real difference from Bloodlust: Blessing of Protection is
+-- SINGLE-target, not raid-wide, so there's no safe "the caster's spell
+-- succeeded" secondary signal here - a successful cast doesn't tell you WHO
+-- it landed on, only reading the player's OWN aura directly answers "did it
+-- land on ME" correctly regardless of who cast it. No secondary signal was
+-- added for this reason, unlike Bloodlust's three independent paths.
+--
+-- NOT YET LIVE-CONFIRMED. Spell ID 1022 for Blessing of Protection is
+-- long-standing, unchanged-since-vanilla game data (not "Midnight"/12.1-era
+-- content that could have shifted), so that part isn't in question - what's
+-- unverified is whether the BUFF itself is secret to addon code during a
+-- real encounter/M+, the same class of restriction that's already bitten
+-- party/raid Debuffs and Bloodlust's own buff (though not its lockout
+-- debuff) elsewhere in this file. If the alert doesn't fire live, turn on
+-- `/vtdebug` first and read what (if anything) prints before touching this
+-- again - don't guess a fix blind, per this exact module's own repeatedly-
+-- learned lesson.
+```
+
 ### BuffReminders
 
 **Purpose:** icon reminders for missing buffs and consumables.

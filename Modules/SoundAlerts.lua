@@ -21,6 +21,32 @@ local function PlaySoundID(kitIDOrPath, channel)
 	end
 end
 
+-- Text-to-speech playback (Blizzard's own accessibility TTS engine, confirmed
+-- via Blizzard's real API docs - `gh api` against
+-- Blizzard_APIDocumentationGenerated/VoiceChatDocumentation.lua - not guessed).
+-- C_VoiceChat.SpeakText(voiceID, text, rate, volume[, overlap]) is explicitly
+-- marked `SecretArguments = "AllowedWhenTainted"` in Blizzard's own docs, i.e.
+-- always safe to call from addon code (no combat-lockdown/taint concern at
+-- all) - confirmed live-usable via a real, currently-installed addon
+-- (Immersion/Display/Onload.lua calls this exact function the same way).
+-- Deliberately uses the player's OWN configured voice/rate/volume
+-- (C_TTSSettings, the same settings behind WoW's own Accessibility > Text to
+-- Speech options) rather than hardcoding values - respects whatever the user
+-- already set up for narration elsewhere, instead of a second, independent
+-- volume/voice to configure just for this addon. No "channel" argument exists
+-- for this API at all (confirmed from the same docs) - TTS is a separate
+-- audio pipeline from WoW's own Master/SFX/Music sliders, so this alert has
+-- no channel option, unlike the sound-kit alerts below.
+local function SpeakText(text)
+	if not (C_VoiceChat and C_VoiceChat.SpeakText and C_TTSSettings) then return end
+	if not text or text == "" then return end
+	local voiceID = C_TTSSettings.GetVoiceOptionID and C_TTSSettings.GetVoiceOptionID(Enum.TtsVoiceType.Standard)
+	local rate = (C_TTSSettings.GetSpeechRate and C_TTSSettings.GetSpeechRate()) or 0
+	local volume = (C_TTSSettings.GetSpeechVolume and C_TTSSettings.GetSpeechVolume()) or 100
+	if not voiceID then return end
+	pcall(C_VoiceChat.SpeakText, voiceID, text, rate, volume)
+end
+
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
@@ -29,6 +55,7 @@ P.ValuTools.soundAlerts = {
 	queuePop = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
 	suppressRaidWarningSound = false,
 	bloodlust = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master" },
+	blessingOfProtection = { enable = false, text = "Protection" },
 	timerBar = {
 		enable = false,
 		showOnReadyCheck = true,
@@ -558,8 +585,104 @@ do
 end
 
 ----------------------------------------------------------------
--- Register
+-- Blessing of Protection detection (2026-09-17, user request: "an alert to
+-- say 'Protection' the moment the buff is applied")
 ----------------------------------------------------------------
+-- Same edge-detection shape as Bloodlust above (rising edge on UNIT_AURA,
+-- baseline deferred past PLAYER_ENTERING_WORLD, C_Secrets probe so a real
+-- restriction is distinguishable from "not up right now") - reused
+-- deliberately rather than invented fresh, since this addon's own Bloodlust
+-- saga already spent five separate rounds discovering every pitfall in
+-- exactly this shape of detection (spellId-off-the-event-payload being
+-- secret more often than expected, a synchronous zone-in baseline race,
+-- silently-swallowed pcalls hiding a real restriction). Blessing of
+-- Protection is a single-target buff though, not a raid-wide one like lust -
+-- so unlike Bloodlust's "someone cast it = it landed on everyone" logic,
+-- there's no safe secondary "caster succeeded" signal here (a cast succeeding
+-- doesn't tell you WHO it landed on) - detection is aura-only, reading the
+-- player's OWN aura directly, which is the actually-correct signal for "did
+-- it land on ME" regardless of who cast it.
+local BLESSING_OF_PROTECTION_ID = 1022
+
+local lastBoPErrorPrint = 0
+local function ReportBoPError(err)
+	local now = GetTime()
+	if now - lastBoPErrorPrint < 10 then return end
+	lastBoPErrorPrint = now
+	VT:DebugPrint("|cffff0000VT SoundAlerts (blessingOfProtection):|r " .. tostring(err))
+end
+
+local lastBoPRestrictedPrint = 0
+local function ReportBoPRestricted()
+	local now = GetTime()
+	if now - lastBoPRestrictedPrint < 30 then return end
+	lastBoPRestrictedPrint = now
+	VT:DebugPrint(
+		"|cffff0000VT SoundAlerts (blessingOfProtection):|r Blessing of Protection is currently flagged secret by the client - detection may be unreliable right now."
+	)
+end
+
+local function IsBoPActive()
+	if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret and C_Secrets.ShouldSpellAuraBeSecret(BLESSING_OF_PROTECTION_ID) then ReportBoPRestricted() end
+	local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, BLESSING_OF_PROTECTION_ID)
+	if not ok then
+		ReportBoPError(aura) -- aura holds the error message when ok == false
+		return false
+	end
+	return aura ~= nil
+end
+
+-- Blessing of Protection's own duration is 10s - a dedupe window a little
+-- longer than that is enough to absorb any burst of UNIT_AURA events from one
+-- single application, without being able to swallow a genuinely new one.
+local BOP_DEDUPE = 12
+local bopLastAlert = 0
+local bopZoneGuard = 0
+local bopWasActive = false
+
+local function TryTriggerBoPAlert()
+	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
+	local sub = db and db.blessingOfProtection
+	if not sub or not sub.enable then return end
+	local now = GetTime()
+	if now < bopZoneGuard then return end
+	if now - bopLastAlert < BOP_DEDUPE then return end
+	bopLastAlert = now
+	SpeakText(sub.text ~= "" and sub.text or "Protection")
+end
+
+do
+	local bf = CreateFrame("Frame")
+	bf:RegisterUnitEvent("UNIT_AURA", "player")
+	bf:RegisterEvent("PLAYER_ENTERING_WORLD")
+	bf:SetScript("OnEvent", function(_, event)
+		local ok, err = pcall(function()
+			if event == "PLAYER_ENTERING_WORLD" then
+				-- Same deferred-baseline fix already learned for Bloodlust: capturing
+				-- the baseline synchronously at this exact instant can race the
+				-- player's own aura payload not being resynced yet right after a
+				-- loading screen.
+				bopZoneGuard = GetTime() + 1.5
+				C_Timer.After(1.5, function()
+					local dOk, dErr = pcall(function() bopWasActive = IsBoPActive() end)
+					if not dOk then ReportBoPError(dErr) end
+				end)
+				return
+			end
+
+			if GetTime() < bopZoneGuard then return end
+
+			local isActive = IsBoPActive()
+			if isActive and not bopWasActive then TryTriggerBoPAlert() end
+			bopWasActive = isActive
+		end)
+		if not ok then ReportBoPError(err) end
+	end)
+end
+
+----------------------------------------------------------------
+-- Register
+----------------------------------------------------------
 VT:RegisterSubModule({
 	init = function()
 		SuppressNativeSoundsSetup()
@@ -1159,6 +1282,47 @@ VT:RegisterSubModule({
 					"Bloodlust / Heroism",
 					"Bloodlust, Heroism, Time Warp, Ancient Hysteria, Primal Rage, Drums of Fury, or Fury of the Aspects"
 				),
+				blessingOfProtection = {
+					order = 5,
+					type = "group",
+					name = "Blessing of Protection",
+					args = {
+						enable = {
+							order = 1,
+							type = "toggle",
+							name = "Enable",
+							desc = "Speak a phrase out loud the instant Blessing of Protection is applied to you.",
+							get = function() return E.db.ValuTools.soundAlerts.blessingOfProtection.enable end,
+							set = function(_, v) E.db.ValuTools.soundAlerts.blessingOfProtection.enable = v end,
+						},
+						desc = {
+							order = 2,
+							type = "description",
+							name = "Uses WoW's own Text to Speech engine (Accessibility > Text to Speech) - "
+								.. "the voice, rate, and volume are whatever you've already set up there, not a "
+								.. "second copy to configure here.\n",
+						},
+						text = {
+							order = 3,
+							type = "input",
+							name = "Phrase",
+							desc = "What to say when the buff lands.",
+							disabled = function() return not E.db.ValuTools.soundAlerts.blessingOfProtection.enable end,
+							get = function() return E.db.ValuTools.soundAlerts.blessingOfProtection.text or "Protection" end,
+							set = function(_, v) E.db.ValuTools.soundAlerts.blessingOfProtection.text = v end,
+						},
+						test = {
+							order = 4,
+							type = "execute",
+							name = "Test",
+							desc = "Speak the phrase right now to preview it.",
+							func = function()
+								local sub = E.db.ValuTools.soundAlerts.blessingOfProtection
+								SpeakText(sub.text ~= "" and sub.text or "Protection")
+							end,
+						},
+					},
+				},
 			},
 		}
 	end,

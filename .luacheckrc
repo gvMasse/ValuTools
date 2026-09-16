@@ -188,6 +188,10 @@ read_globals = {
     "C_Cursor",
     "Enum",
 
+    -- Text to speech / voice chat
+    "C_VoiceChat",
+    "C_TTSSettings",
+
     -- Content tracking
     "C_ContentTracking",
 
