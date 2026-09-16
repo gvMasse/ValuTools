@@ -30,5 +30,6 @@ Modules/BuffReminders.lua
 Modules/MacroBinds.lua
 Modules/BonusRollConfirm.lua
 Modules/ReleaseGuard.lua
+Modules/PingIndicator.lua
 Modules/Tags.lua
 

@@ -2553,6 +2553,76 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- up what's already stuck.
 ```
 
+### PingIndicator (new 2026-09-16)
+
+**Purpose:** show a small, resizable icon (same config shape as ElvUI's own Combat
+Icon element - one size slider, one anchor-point select, anchored to `frame.Health`)
+on a unit frame while someone's ping is actively pinned to that unit - e.g. someone
+alt-clicks a raid member to call "Attack" on them.
+
+```lua
+-- ROOT FINDING (confirmed via Blizzard's real source, `gh api` against
+-- Gethe/wow-ui-source, not guessed): Blizzard's ping system only shows its own
+-- native marker on a unit's frame if that frame is a registered "ping-receiver" -
+-- a secure attribute plus a tiny PingableTypeMixin (GetIsPingable/
+-- GetAllowRadialWheel/GetTargetInfo), applied via PingableUnitFrameTemplate in
+-- Blizzard's own CompactUnitFrame.xml/TargetFrame.xml/PetFrame.xml/
+-- PartyFrameTemplates.xml. ElvUI's own unit frames are plain CreateFrame()/oUF
+-- objects, never built from those XML templates, so they never get this
+-- attribute or mixin - pinging a raid member while using ElvUI's frames does
+-- nothing visible on their frame at all, confirmed by the complete absence of
+-- any "ping"/"Pingable" reference anywhere in ElvUI's own installed source.
+--
+-- FIX: PingableTypeMixin turned out to be nothing more than 3 small Lua
+-- methods (confirmed via Blizzard_SharedXML/PingableType.lua) with zero
+-- XML-only requirements, so it's replicated directly on ElvUI's frames:
+frame.GetIsPingable = function() return true end
+frame.GetAllowRadialWheel = function() return true end
+frame.GetTargetInfo = function(self) return { guid = UnitGUID(self.__unit) } end
+-- ...plus the secure attribute Blizzard's own PingReceiverAttributeTemplate sets:
+frame:SetAttribute("ping-receiver", true)
+-- Party/raid frames are SecureGroupHeader children - writing that attribute in
+-- combat is the same protected-write risk this addon's own HealerLayout module
+-- already defers to PLAYER_REGEN_ENABLED for, so it's deferred the same way here
+-- (a shared pending-set + one PLAYER_REGEN_ENABLED listener, not a fresh frame
+-- per call) regardless of whether the specific frame is a header child, since
+-- deferring costs nothing when already out of combat (the common case).
+--
+-- Detection/display: hooksecurefunc on PingManager:OnPingPinFrameAdded/
+-- OnPingPinFrameRemoved (Blizzard_PingUI/Blizzard_PingManager.lua) - a plain
+-- Lua table method, same safe hooksecurefunc category as every other
+-- ElvUI-table hook already used throughout this addon, NOT a secure C method.
+-- NOTE the leading `_` in the hook signature - hooksecurefunc on a colon-method
+-- (self:OnPingPinFrameAdded(...)) passes `self` as the callback's first
+-- argument, the same gotcha this file's own AddonTweaks auraRestrictionFix hook
+-- already documented once for a different ElvUI table. Filtered by a
+-- module-local `trackedFrames[frame]` set (not a field written onto the
+-- Blizzard/oUF frame - this file's own "module-local table keyed by frame"
+-- pitfall note) so only frames we actually set up ever get shown/hidden.
+--
+-- Default icon uses Blizzard's own per-ping-type atlas (`Ping_Marker_Icon_%s`,
+-- uiTextureKit from the callback - confirmed via Blizzard_PingUI.lua's own
+-- PingPinFrameMixin:SetPinStyle), falling back to a plain icon texture if the
+-- atlas ever fails to apply - so Attack/Assist/Warning/OnMyWay pings show their
+-- own distinct look for free, without ValuTools needing to track ping type
+-- itself.
+--
+-- Hooked at the same generic per-frame point HealerLayout already uses
+-- (hooksecurefunc(UF, "Configure_HealthBar", ...) - fires for every ElvUI unit
+-- frame regardless of type), plus the usual lazy-global retry (ADDON_LOADED +
+-- PLAYER_ENTERING_WORLD) in case Blizzard_PingUI isn't loaded yet at this
+-- addon's own init() time.
+--
+-- NOT YET LIVE-CONFIRMED. This is the first time anything in this addon has
+-- touched Blizzard's Ping subsystem - static source-reading strongly supports
+-- this design, but the secure "ping-receiver" attribute write and the actual
+-- pin-frame-added callback firing correctly for an ElvUI-built frame have not
+-- been tested live. Watch for any "VT PingIndicator:" error the first time
+-- this is actually used, and confirm the icon both (a) appears when someone
+-- else pings a tracked unit and (b) lets you send a ping yourself by clicking
+-- one of these frames directly.
+```
+
 ### Tags
 
 ```lua
