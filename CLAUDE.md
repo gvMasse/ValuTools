@@ -2869,6 +2869,73 @@ frame:SetAttribute("ping-receiver", true)
 -- against real source again, not guessed.
 ```
 
+#### HARDENED (2026-09-17, same day): the rewrite above was STILL completely silent live — added failure visibility instead of guessing a third mechanism
+
+```lua
+-- Second live report, same session: "debug trace still not showing anything
+-- when pinging and ping not showing on frames" - i.e. the UNIT_PING_PIN_ADDED
+-- rewrite immediately above did not fix it either, and produced the exact
+-- same total silence the OLD PingManager hook did. With no live client
+-- access to trace further, guessing a THIRD detection mechanism blind would
+-- repeat the same mistake this file's own standing rule already warns
+-- against ("do not guess a fix blind... read the actual error text").
+--
+-- Instead, hardened the parts of the 2026-09-17 rewrite that could fail
+-- SILENTLY and look identical to "the event just never fires" from a static
+-- read alone:
+--   1. pingEventFrame:RegisterEvent("UNIT_PING_PIN_ADDED"/"REMOVED") was
+--      never pcall'd - if either throws (unknown event, a restriction this
+--      file hasn't hit before), the failure was invisible.
+--   2. The OnEvent handler's own body ran un-pcall'd outside the one call it
+--      already wrapped (ReportPingEvent) - any error earlier in the handler
+--      (e.g. inside the trackedFrames loop) would abort silently before ever
+--      reaching that print.
+-- Both now pcall'd with an UNCONDITIONAL E:Print on failure (not gated behind
+-- debugMode - this is squarely "a real, always-visible loss" per this file's
+-- own established distinction between VT:DebugPrint and E:Print). `/vtping`
+-- now also reports whether registration actually succeeded
+-- (pingEventsRegistered).
+--
+-- This is NOT a claimed fix - it's the same move this file made for
+-- CastColors' "STILL OPEN" stuck-pink bug (2026-09-13 entry): remove the
+-- specific obstacle blocking further diagnosis, then read whatever the next
+-- real test actually shows rather than re-guessing the mechanism a third
+-- time. Two outcomes on the next test: an error prints now (told exactly
+-- what's failing, act on that) or nothing still prints even with these
+-- guards in place (which would mean the event genuinely never fires at all,
+-- and the next lead is re-verifying the event name/payload against a NEWER
+-- client patch than what was checked here, not another guess at the
+-- mechanism).
+```
+
+#### Icon reworked (2026-09-17): matched this addon's own spell-icon convention instead of ElvUI's borderless Combat Icon
+
+```lua
+-- User feedback: "icon for ping module is also not good, should be the same
+-- type of icon as the rest just a different one." The original icon was a
+-- bare, uncropped Texture straight off a raw Blizzard spell icon file
+-- (Interface\Icons\Ability_Hunter_MarkedForDeath) - that file still carries
+-- its own square beveled border baked into the image, which read as visually
+-- inconsistent next to every other icon this addon draws. Checked ElvUI's own
+-- real Combat Icon element (Elements/CombatIndicator.lua) first, since the
+-- original design explicitly copied its anchoring - confirmed it is ALSO
+-- borderless (no crop at all for its DEFAULT texture, a purpose-made
+-- spritesheet, not a raw spell icon), so "same as the rest" meant this
+-- addon's OWN icons, not ElvUI's.
+--
+-- FIX: ported BuffReminders.lua's own SkinIcon treatment (used for the
+-- Bloodlust availability icon, the Battle Res icon, every reminder icon) -
+-- crop with E.TexCoords (the standard {0.08,0.92,0.08,0.92} icon crop) and a
+-- plain 1px black border on all four sides, rather than inventing a new
+-- style. The icon element is now a small container Frame (holder.tex for the
+-- cropped texture, 4 border line textures) instead of a bare Texture -
+-- anchoring/sizing (ConfigurePingIcon) is otherwise unchanged, still pinned
+-- to frame.Health the same way. ShowPingIcon's SetAtlas call now targets
+-- holder.tex specifically; SetAtlas overwrites texcoords itself (Blizzard's
+-- atlas art doesn't need the manual crop), so the crop only matters for the
+-- DEFAULT_ICON fallback path, which reapplies it explicitly after SetTexture.
+```
+
 ### Tags
 
 ```lua
