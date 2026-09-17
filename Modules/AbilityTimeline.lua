@@ -576,7 +576,7 @@ local function ScanExistingEvents()
 			local eventID = (type(item) == "table") and item.id or item
 			if eventID then
 				local scanOk, err = pcall(AssignIcon, eventID)
-				if not scanOk then VT:DebugPrint("|cffff0000VT Timeline Scan error:|r " .. tostring(err)) end
+				if not scanOk then VT:DebugPrint("abilityTimeline", "|cffff0000VT Timeline Scan error:|r " .. tostring(err)) end
 			end
 		end
 	end
@@ -689,6 +689,8 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "abilityTimeline",
+	debugLabel = "Ability Timeline",
 	init = function()
 		-- Build the track frame (the "bar they slide on")
 		trackFrame = CreateFrame("Frame", "VT_AbilityTimelineTrack", E.UIParent, "BackdropTemplate")
@@ -752,7 +754,7 @@ VT:RegisterSubModule({
 
 				if event == "ENCOUNTER_TIMELINE_EVENT_ADDED" then
 					local ok, err = pcall(AssignIcon, eventID)
-					if not ok then VT:DebugPrint("|cffff0000VT Timeline ADDED error:|r " .. tostring(err)) end
+					if not ok then VT:DebugPrint("abilityTimeline", "|cffff0000VT Timeline ADDED error:|r " .. tostring(err)) end
 				elseif event == "ENCOUNTER_TIMELINE_EVENT_REMOVED" then
 					ReleaseIcon(eventID)
 				end

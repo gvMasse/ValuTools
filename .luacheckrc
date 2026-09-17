@@ -324,7 +324,6 @@ globals = {
     -- WoW slash command registration (write pattern required by the game)
     "SlashCmdList",
     "SLASH_VTLOGGER1",
-    "SLASH_VTPING1",
 }
 
 -- ── Exclude paths ─────────────────────────────────────────────────────────────

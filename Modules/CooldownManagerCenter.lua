@@ -447,6 +447,13 @@ end
 ----------------------------------------------------------------
 -- External Defensives (Blizzard ExternalDefensivesFrame)
 ----------------------------------------------------------------
+-- Rate-limits the in-combat diagnostic print below (2026-09-17 rework) -
+-- declared here, at FILE scope, not inside SkinExternalDef() itself, since
+-- that function is called repeatedly (button.vtUpdateHooked exists precisely
+-- because of that) and a local declared inside it would reset the limit on
+-- every call instead of actually persisting across the session.
+local lastExtDefDiagPrint = 0
+
 local function SkinExternalDef()
 	local extDef = _G.ExternalDefensivesFrame
 	if not extDef then return end
@@ -574,56 +581,44 @@ local function SkinExternalDef()
 							-- overlay was retracted - a follow-up report says the text specifically
 							-- doesn't show WHILE IN COMBAT, matching this codebase's own repeated
 							-- combat-vs-out-of-combat secret-value pattern (see this file's own bug
-							-- history above). Cached for /vtcdmextdef (Core.lua) so the next
-							-- in-combat test can confirm whether iid is secret specifically in
-							-- combat, and dump buttonInfo's own field set in case it carries a
-							-- plain fallback (e.g. spellID) this code isn't using yet.
+							-- history above).
 							--
-							-- Also cache C_Secrets.ShouldAurasBeSecret() (a global, no-argument
-							-- restriction probe found via cross-referencing EllesmereUI's own
-							-- AK.AurasRestricted() - not previously used anywhere in this addon).
-							-- EllesmereUI's own comment on an identical "player" GetAuraDuration
-							-- call warns the failure isn't purely a function of issecretvalue(iid)
-							-- - GetAuraDuration can fail more broadly during combat/instance aura
-							-- restrictions even with a clean-looking ID - so capture the actual
-							-- pcall error string on failure too, not just a pass/fail bit.
-							local restrictedOk, restricted = pcall(
-								function() return C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() end
-							)
-							self.vtLastAurasRestricted = restrictedOk and restricted
-							self.vtLastInCombat = UnitAffectingCombat("player")
-							self.vtLastIidPresent = iid ~= nil
-							self.vtLastIidSecret = iidSecret
-							self.vtLastDurPresent = dur ~= nil
-							self.vtLastDurErr = durErr
-							-- PERF (2026-09-10): this per-field dump (two pcalls + a table
-							-- allocation + table.concat, per field) used to run unconditionally
-							-- on EVERY External Defensive button update - i.e. live during real
-							-- external-defensive casts (Ironbark, PW:Barrier, etc.), purely to
-							-- serve the /vtcdmextdef debug command that's read on-demand. Gated
-							-- behind Debug Mode (the same E.db.ValuTools.debugMode toggle
-							-- VT:DebugPrint already uses) so it only does this work while someone
-							-- is actually mid-investigation; the cheaper single-value diagnostics
-							-- above (vtLastInCombat, vtLastIidSecret, etc.) are untouched since
-							-- they were never the expensive part.
-							if buttonInfo and E.db.ValuTools.debugMode then
-								local parts = {}
-								for k, v in pairs(buttonInfo) do
-									local secretOk, isSecret = pcall(issecretvalue, v)
-									local valStr
-									if secretOk and isSecret then
-										valStr = "<secret>"
-									else
-										local strOk, s = pcall(tostring, v)
-										valStr = strOk and s or "<unprintable>"
-									end
-									parts[#parts + 1] = tostring(k) .. "=" .. valStr
+							-- REWORKED (2026-09-17, direct user request): this used to just CACHE
+							-- these fields onto the button (vtLastInCombat/vtLastIidSecret/etc.,
+							-- plus a full buttonInfo dump) for the now-removed /vtcdmextdef command
+							-- to read on demand. With no slash command left to read them, cache
+							-- fields nobody ever looks at again are dead weight - replaced with an
+							-- immediate, rate-limited print at the exact moment the failure this
+							-- investigation cares about actually happens (an aura instance ID is
+							-- present but GetAuraDuration still didn't yield a duration), instead of
+							-- either a per-tick spam or a manual on-demand dump.
+							--
+							-- C_Secrets.ShouldAurasBeSecret() (a global, no-argument restriction
+							-- probe found via cross-referencing EllesmereUI's own AK.AurasRestricted()
+							-- - not previously used anywhere in this addon) is checked here too - per
+							-- EllesmereUI's own comment on an identical "player" GetAuraDuration call,
+							-- the failure isn't purely a function of issecretvalue(iid) - GetAuraDuration
+							-- can fail more broadly during combat/instance aura restrictions even with
+							-- a clean-looking ID.
+							if iid and not dur then
+								local now = GetTime()
+								if now - lastExtDefDiagPrint >= 10 then
+									lastExtDefDiagPrint = now
+									local restrictedOk, restricted = pcall(
+										function() return C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() end
+									)
+									VT:DebugPrint(
+										"cooldownManagerCenter",
+										string.format(
+											"|cff33ff99VT CooldownManagerCenter (ext def):|r no duration for an active aura - "
+												.. "inCombat=%s iidSecret=%s aurasRestricted=%s durErr=%s",
+											tostring(UnitAffectingCombat("player")),
+											tostring(iidSecret),
+											tostring(restrictedOk and restricted),
+											tostring(durErr)
+										)
+									)
 								end
-								self.vtLastButtonInfoDump = table.concat(parts, ",")
-							elseif buttonInfo then
-								self.vtLastButtonInfoDump = "(enable Debug Mode / vtdebug for a full dump)"
-							else
-								self.vtLastButtonInfoDump = "buttonInfo=nil"
 							end
 							if dur then
 								self.vtCooldown:SetCooldownFromDurationObject(dur)
@@ -633,7 +628,7 @@ local function SkinExternalDef()
 							StyleExtDefCdText(self.vtCooldown)
 						end
 					end)
-					if not ok then VT:DebugPrint("|cffff0000VT CooldownManagerCenter (ext def):|r " .. tostring(err)) end
+					if not ok then VT:DebugPrint("cooldownManagerCenter", "|cffff0000VT CooldownManagerCenter (ext def):|r " .. tostring(err)) end
 				end)
 				button.vtUpdateHooked = true
 			end
@@ -1844,6 +1839,8 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "cooldownManagerCenter",
+	debugLabel = "Cooldown Manager",
 	init = function()
 		local function OnCDVLoaded()
 			-- Create ElvUI mover anchors for ALL viewers unconditionally.

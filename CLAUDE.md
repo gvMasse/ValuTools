@@ -27,7 +27,10 @@
 ## Project Architecture
 
 ```
-Core.lua              — creates VT module, sub-module registry, all /vt* slash commands
+Core.lua              — creates VT module, sub-module registry, the debug-print gate,
+                         and the handful of REAL-FEATURE slash commands (/vt, /vtloot,
+                         /vtbufftest, /vtlogger). No pure-debug slash commands exist
+                         anymore (removed 2026-09-17, see "Debug Mode" below).
 Modules/*.lua         — each file is one sub-module loaded in TOC order
 ```
 
@@ -45,6 +48,13 @@ P.ValuTools.myModule = {
 
 -- 2. Register the sub-module
 VT:RegisterSubModule({
+
+    -- Optional - opts this module into the Developer tab's per-module debug
+    -- checklist (see "Debug Mode" under Key VT Methods below). Only add this
+    -- if the module actually calls VT:DebugPrint somewhere - a module with no
+    -- debug output would just add a dead checkbox that does nothing.
+    debugKey = "myModule",
+    debugLabel = "My Module",
 
     -- Runs once during VT:Initialize() (after ElvUI is loaded)
     init = function()
@@ -88,6 +98,79 @@ VT:RegisterStyleRefresh(fn)        -- fn() called whenever GlobalStyle settings 
 VT:ApplySegmentStyle(frame)        -- applies VT_BACKDROP (border+bg) to a frame
 -- VT._styledFrames                -- set; all frames that get re-styled on refresh
 -- VT_BACKDROP = nil               -- invalidate backdrop cache before RefreshAllStyles()
+```
+
+#### Debug Mode (REWORKED 2026-09-17 - no slash commands left at all, direct user request)
+
+```lua
+-- User feedback, verbatim: "I DON'T WANT ANY /VTWHATEVER AS COMMANDS ANYMORE
+-- ... I want to activate debug mode, maybe once it is active, having the
+-- possibility to check or uncheck what modules I want to debug ... every /vt
+-- should be replaced by event triggered print ... that shows without me
+-- doing /vtping or /vtcastcolor or whatever." This removed EVERY pure-debug
+-- slash command in the addon at once, not just the two named:
+--   /vtdebug          - gone. Debug Mode is now ONLY the Developer tab checkbox.
+--   /vtcastcolors     - gone. Its dump is still reachable - as the options
+--                        panel's own "Print State" execute button (a UI click,
+--                        not a command to remember).
+--   /vtping           - gone outright, no replacement command. A registration
+--                        failure now prints unconditionally the moment it
+--                        happens instead of waiting to be asked.
+--   /vtcdmextdef, /vtdebuffs, /vtpartydebuffs, /vtauraraw - gone outright.
+--                        These were one-shot INVESTIGATION probes for specific
+--                        bugs (see CooldownManagerCenter/DetachedDebuffs' own
+--                        bug history), not general tracing - CooldownManagerCenter's
+--                        one still-relevant case (STILL OPEN "vtCooldown text
+--                        missing IN COMBAT") was converted to an automatic,
+--                        rate-limited VT:DebugPrint fired exactly when the
+--                        failure condition occurs, not a per-tick dump. If a
+--                        NEW investigation needs one of these again, write a
+--                        fresh probe at that time - don't assume the deleted
+--                        one's exact shape still applies (this file's own
+--                        long-standing rule, now doubly true since there's no
+--                        command left to accidentally half-revive).
+--   /vtlogger debug    - gone. AutoLogger.lua had its OWN separate debug.enable
+--                        field + sub-command predating the general mechanism
+--                        (CLAUDE.md had flagged this exact gap once already) -
+--                        migrated onto VT:DebugPrint("autoLogger", ...) like
+--                        every other module instead of keeping a bespoke one.
+--                        /vtlogger itself (the real feature - force-start
+--                        logging right now) is UNCHANGED.
+--
+-- What's left, by design: /vt, /vtloot, /vtbufftest, /vtlogger - genuine
+-- feature shortcuts (open a real window, toggle a real preview mode, force a
+-- real action), never diagnostics. Debug Mode itself now lives ENTIRELY in
+-- the Developer options tab:
+--   1. "Debug Mode" toggle - the master switch (E.db.ValuTools.debugMode).
+--   2. "Modules to Debug" - a multiselect checklist, one entry per module that
+--      registered a debugKey/debugLabel (see the Sub-Module Pattern above).
+--      Built automatically from VT.debugModules, populated by RegisterSubModule
+--      itself - there is no separate hand-maintained list to fall out of sync.
+--
+-- VT:DebugPrint(moduleKey, msg) - every call site across the addon now takes
+-- the module's own key as its FIRST argument (previously just VT:DebugPrint(msg)).
+-- Gated on BOTH the master switch AND that module's own checkbox (missing from
+-- E.db.ValuTools.debugModules defaults to ON, so turning on the master switch
+-- alone still traces everything until narrowed down):
+function VT:DebugPrint(moduleKey, msg)
+    if not E.db.ValuTools.debugMode then return end
+    local dbgModules = E.db.ValuTools.debugModules
+    if dbgModules and dbgModules[moduleKey] == false then return end
+    E:Print(msg)
+end
+--
+-- The underlying PHILOSOPHY did not change, only the mechanism: a real,
+-- always-visible error/loss still goes through unconditional E:Print, never
+-- this gate (see [[feedback_use_general_debug_mode]] and this file's own
+-- CastColors/AddonTweaks history on that distinction) - what changed is that
+-- EVERY diagnostic that used to require typing a command to go LOOK for
+-- something now prints itself automatically, the instant the interesting
+-- event happens, exactly like this addon's other logs (e.g. AutoLogger's own
+-- "Autologging start/end" prints). While auditing every existing call site for
+-- this rework, one leftover gap in the SAME class this file had already fixed
+-- once elsewhere (CastColors' OnEvent dispatcher's own pcall, still printing
+-- through the debug-gated path instead of the already-established
+-- ReportCastColorsError) was found and fixed too - see CastColors' own section.
 ```
 
 #### Options helpers (added 2026-09-07 - use these for new/touched options() entries)
@@ -471,6 +554,35 @@ end)
 --
 -- Do not implement either direction without that live data first - this bug has
 -- already been declared fixed prematurely once.
+```
+
+#### /vtcdmextdef removed (2026-09-17) — its ongoing job moved onto an automatic, rate-limited print
+
+```lua
+-- Per direct user request (see Core.lua's "Debug Mode" section), every pure
+-- debug slash command in the addon was removed at once, including this one -
+-- with no command left to read them, the vtLastInCombat/vtLastAurasRestricted/
+-- vtLastIidPresent/vtLastIidSecret/vtLastDurPresent/vtLastDurErr/
+-- vtLastButtonInfoDump fields this bug's own investigation cached onto each
+-- button became dead weight (still computed, never read again).
+--
+-- Replaced with a direct VT:DebugPrint("cooldownManagerCenter", ...) fired at
+-- the EXACT moment this investigation actually cares about - an aura instance
+-- ID is present but GetAuraDuration still didn't produce a duration - instead
+-- of either a per-tick spam (this hook fires on every External Defensive
+-- button update, live during a real cast) or a manual on-demand dump. Rate-
+-- limited to once every 10s via a file-scope local (lastExtDefDiagPrint,
+-- declared OUTSIDE SkinExternalDef() itself since that function re-runs and
+-- would otherwise reset the limit every time). The full per-field buttonInfo
+-- dump was dropped entirely rather than folded into the automatic print - it
+-- was only ever useful for a human eyeballing a live table on demand, not as
+-- a repeating log line.
+--
+-- This does NOT change the bug's own open status - still not re-confirmed
+-- with real in-combat data. If it's revisited, `/vtdebug` is gone; turn on
+-- Debug Mode + check "Cooldown Manager" in the Developer tab's module list
+-- instead, then get an External Defensive active while in combat and read
+-- whatever prints.
 ```
 
 ### HealerLayout
@@ -1139,9 +1251,14 @@ end
 #### Debug
 
 ```
-/vtdebuffs — dumps ElvUF_Player.Debuffs container type + up to 5 live button fields
-             (shown/texture/time text). Use this to verify field names after any
-             future ElvUI aura-system change before touching this module blind.
+-- /vtdebuffs (dumped ElvUF_Player.Debuffs container type + up to 5 live button
+-- fields - shown/texture/time text) was removed 2026-09-17 along with every
+-- other pure-debug slash command in the addon (direct user request, see
+-- Core.lua's "Debug Mode" section). If a future ElvUI aura-system change needs
+-- this same field-name verification again, write a fresh probe through
+-- VT:DebugPrint("detachedDebuffs", ...) rather than assuming a resurrected
+-- /vtdebuffs would still show the same shape - this module's own history above
+-- is full of ElvUI-side field renames that a stale assumption would miss.
 ```
 
 ### SoundAlerts
@@ -1583,7 +1700,8 @@ end
 --
 -- NOT YET LIVE-CONFIRMED. If the sound doesn't fire during a real
 -- encounter/M+ pull now, that's the accepted trade-off surfacing, not
--- necessarily a bug - check `/vtdebug` for a "buff ... is currently flagged
+-- necessarily a bug - turn on Debug Mode (with "Sound Alerts" checked in the
+-- Developer tab's module list) and look for a "buff ... is currently flagged
 -- secret" print before assuming otherwise.
 ```
 
@@ -1654,9 +1772,9 @@ end
 -- real encounter/M+, the same class of restriction that's already bitten
 -- party/raid Debuffs and Bloodlust's own buff (though not its lockout
 -- debuff) elsewhere in this file. If the alert doesn't fire live, turn on
--- `/vtdebug` first and read what (if anything) prints before touching this
--- again - don't guess a fix blind, per this exact module's own repeatedly-
--- learned lesson.
+-- Debug Mode (Developer tab, "Sound Alerts" checked) first and read what (if
+-- anything) prints before touching this again - don't guess a fix blind, per
+-- this exact module's own repeatedly-learned lesson.
 ```
 
 ### BuffReminders
@@ -2280,9 +2398,11 @@ castbar._vtBaseR, castbar._vtBaseG, castbar._vtBaseB = curR or 1, curG or 1, cur
 -- NEITHER of these is a claimed fix for the underlying bug - per this file's
 -- own repeatedly-learned lesson, do not guess a fifth round blind. They
 -- remove the specific obstacle that made every prior "read the error, don't
--- guess further" instruction unactionable. The next real lead is whatever
--- /vtcastcolors or an unprompted E:Print actually shows live, during a real
--- recurrence - read that before touching this file again.
+-- guess further" instruction unactionable. The next real lead is whatever the
+-- options panel's "Print State" button (Cast Colors > Debug - the standalone
+-- /vtcastcolors command was removed 2026-09-17) or an unprompted E:Print
+-- actually shows live, during a real recurrence - read that before touching
+-- this file again.
 ```
 
 ### BossModTweaks
@@ -2388,6 +2508,22 @@ CHALLENGE_MODE_COMPLETED / CHALLENGE_MODE_RESET → stop logging
 -- confirmed against this user's specific tool, which is still unidentified as of this
 -- writing. Ask which tool is producing the "Depleted" label before investigating
 -- further; the fix, if any, lives in that tool's upload/parsing flow, not here.
+```
+
+#### Debug migrated to the general mechanism (2026-09-17)
+
+```lua
+-- This module used to carry its OWN separate debug toggle - autoLogger.debug,
+-- a "Debug Trace" checkbox under its own options group, and a `/vtlogger
+-- debug` slash sub-command - predating the addon-wide VT:DebugPrint gate and
+-- never migrated onto it (this file's own PingIndicator section had already
+-- flagged this exact gap once, before it was actually revisited). Removed all
+-- three; DebugTrace now calls VT:DebugPrint("autoLogger", ...) like every
+-- other module, controlled from the same Developer tab checklist. The
+-- unconditional "Autologging start/end" prints (the real, always-visible
+-- status message, not a debug trace) are untouched. /vtlogger itself keeps
+-- its one real feature - force-starting logging immediately - with its old
+-- verbose one-shot dump removed alongside the debug sub-command.
 ```
 
 ### BonusRollConfirm
@@ -2861,7 +2997,7 @@ frame:SetAttribute("ping-receiver", true)
 -- OnPingPinFrameAdded was the shared entry point for both, when it was
 -- actually neither for the receive side.
 --
--- NOT YET LIVE-CONFIRMED. `/vtdebug` should now print an
+-- NOT YET LIVE-CONFIRMED. Debug Mode should now print an
 -- "UNIT_PING_PIN_ADDED guid=... matched=N tracked=N" line for every ping,
 -- proving the event itself fires, before anything about matching or display
 -- needs to be trusted - if that line never appears either, the event names or
@@ -3822,8 +3958,8 @@ end
 --
 -- NOT YET LIVE-CONFIRMED. If tooltips still need a reload after this, that
 -- clears this specific mechanism (widgetSetID staleness) as the cause - the
--- next lever is turning on Debug Mode (E.db.ValuTools.debugMode, /vtdebug) so
--- any future "threw (recovered)"/"threw (suppressed)" print actually reaches
+-- next lever is turning on Debug Mode (Developer tab, "Addon Tweaks" checked)
+-- so any future "threw (recovered)"/"threw (suppressed)" print actually reaches
 -- chat instead of being silently gated off, since that print is currently the
 -- only way to tell "this known bug fired again" from "something new is wrong."
 ```
@@ -3994,8 +4130,11 @@ end
 -- same limitation as everything else in this file) - but the user's own
 -- before/after correlates: broken on v15.24, updated to v15.25, re-tested.
 -- If it recurs on v15.25, this specific mechanism is ruled out and the
--- investigation should resume from /vtpartydebuffs + /vtauraraw's last state
--- (both probes are still in Core.lua, safe to reuse).
+-- investigation should resume from this section's own last state (the
+-- /vtpartydebuffs and /vtauraraw probes that gathered it were removed
+-- 2026-09-17 along with every other pure-debug slash command - write fresh
+-- ones through VT:DebugPrint if this needs live data again, don't assume
+-- they're still sitting in Core.lua).
 --
 -- SEPARATELY, v15.25 also completely restructured the default filterLists
 -- scheme again (source-confirmed, Defaults/Profile.lua) - player/party/raid1
@@ -5756,45 +5895,24 @@ local myVar = 42                       -- captured too late!
 
 ---
 
-## Debug Slash Commands
+## Slash Commands
+
+> **No pure-debug slash commands exist anymore** (removed 2026-09-17, direct user
+> request - see Core.lua's own "Debug Mode" section under Key VT Methods above for
+> the full reasoning and the complete list of what was removed). Debug Mode lives
+> entirely in the ValuTools options panel now (Developer tab: a master toggle plus a
+> per-module "Modules to Debug" checklist) - there is nothing to type for it. Every
+> diagnostic that used to require running a command now prints itself automatically,
+> gated by that same options-panel state, the instant the relevant event happens.
 
 ```
 /vt           — open ValuTools config panel
-/vtloot       — open loot history (VT.OpenLootHistory) — real feature, not just debug
+/vtloot       — open loot history (VT.OpenLootHistory) — real feature
 /vtbufftest   — toggle BuffReminders Test Mode (VT.ToggleBuffRemindersTestMode) —
-                real feature (mirrors the options-panel toggle), not just debug
-/vtlogger     — AutoLogger debug + force StartLogging() — real feature, not just debug.
-                `/vtlogger debug` toggles autoLogger.debug (verbose per-event trace,
-                instType/state on every ENCOUNTER_START/END, CHALLENGE_MODE_*, and
-                BigWigs countdown fire - off by default; normal "Autologging
-                start/end" prints stay silent-of-reason unless this is on).
-/vtdebuffs    — DetachedDebuffs container/button field dump (post-12.1 AuraContainer).
-                Includes "spacing: element=... line=... group=... (fallback)spacing=...
-                filterGroups=N" - the tool for checking the row/icon-gap symptom below
-                against live numbers instead of guessing.
-/vtcastcolors — CastColors live state dump (kick CD, ticker, our configured Kick Down
-                color, per-castbar actual rendered color for target/focus/every active
-                nameplate, plus ElvUI's own configured castColor/castNoInterruptColor).
-                Same dump as the options panel's "Print State" button (Cast Colors >
-                Debug), just reachable without leaving combat to open config. Built for
-                checking a "wrong color while kick is up" report against live data -
-                this bug class has been mis-diagnosed from guesses multiple times
-                already (see CastColors' own bug history below, including the
-                2026-08-24 rewrite that removed color caching entirely).
-/vtcdmextdef  — CDM External Defensives probe (REOPENED 2026-08-17 - see
-                CooldownManagerCenter's "vtCooldown text missing IN COMBAT" bug;
-                dumps per-button inCombat/iid-secrecy/duration state and the full
-                buttonInfo field set). Remove again once that bug is re-confirmed
-                fixed with real in-combat data, not before.
-/vtping       — PingIndicator one-shot state dump (added 2026-09-16): which
-                frames are currently tracked. Live event tracing (every
-                UNIT_PING_PIN_ADDED/REMOVED, matched or not - rewritten
-                2026-09-17 from a PingManager:OnPingPinFrameAdded hook that
-                never fired at all, see that module's own bug history) goes
-                through the general `/vtdebug` toggle instead - not a separate
-                command/flag here (an earlier version of this diagnostic used
-                its own db.debugPins toggle; corrected 2026-09-17 per direct
-                feedback against that pattern).
+                real feature (mirrors the options-panel toggle)
+/vtlogger     — force-start Auto Logger's combat logging right now — real feature.
+                (its own separate debug sub-command and verbose dump were removed the
+                same day, migrated onto the general Debug Mode mechanism above)
 ```
 
 Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
@@ -5802,9 +5920,18 @@ Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
 commands for investigations that are resolved or superseded.
 Removed 2026-09-09: /vtpowerhide — its whole feature (Class Resources' Power
 Auto-Hide) was removed the same day it shipped, see that section above.
-Write a fresh debug command for a new investigation rather than assuming an
-old one still applies; addons referenced by removed commands may have changed
-since removal.
+Removed 2026-09-17 (direct user request, "I DON'T WANT ANY /VTWHATEVER AS COMMANDS
+ANYMORE"): /vtdebug, /vtcastcolors, /vtcdmextdef, /vtdebuffs, /vtpartydebuffs,
+/vtauraraw, /vtping, and AutoLogger's own `/vtlogger debug` sub-command — every one of
+these was either a manual toggle for the general debug gate (now the Developer tab's
+own checkbox) or a one-shot investigation probe (now either an automatic, rate-limited
+VT:DebugPrint at the moment the interesting condition occurs, or - for probes whose
+investigation is dormant - deleted outright rather than left as unreachable dead code).
+
+If a NEW investigation needs a fresh probe, don't add a slash command for it - wire it
+into VT:DebugPrint(moduleKey, ...) (registering a debugKey/debugLabel for that module
+if it doesn't have one yet) so it shows up automatically under Debug Mode instead of
+becoming one more command to remember and later forget to remove.
 
 ---
 

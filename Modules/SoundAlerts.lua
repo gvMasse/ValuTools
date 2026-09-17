@@ -327,8 +327,9 @@ end
 -- exact reason the debuff workaround existed in the first place) - this alert
 -- may miss a lust used while heavily restricted. Kept the same
 -- C_Secrets.ShouldSpellAuraBeSecret probe used throughout this file so a real
--- restriction is at least DISTINGUISHABLE in chat via `/vtdebug`, rather than
--- silently guessed at again.
+-- restriction is at least DISTINGUISHABLE in chat (Debug Mode, "Sound Alerts"
+-- checked under Developer > Modules to Debug), rather than silently guessed
+-- at again.
 --
 -- The two UNIT_SPELLCAST_SUCCEEDED-based secondary signals (player's own cast,
 -- a party member's cast) from the debuff-based design are REMOVED, not kept
@@ -369,7 +370,7 @@ local function ReportBloodlustError(err)
 	local now = GetTime()
 	if now - lastBloodlustErrorPrint < 10 then return end
 	lastBloodlustErrorPrint = now
-	VT:DebugPrint("|cffff0000VT SoundAlerts (bloodlust):|r " .. tostring(err))
+	VT:DebugPrint("soundAlerts", "|cffff0000VT SoundAlerts (bloodlust):|r " .. tostring(err))
 end
 
 -- Edges are rare (once or twice per key at most) so an unconditional trace print
@@ -404,6 +405,7 @@ local function ReportLustRestricted(spellID)
 	if lastLustRestrictedPrint[spellID] and now - lastLustRestrictedPrint[spellID] < 30 then return end
 	lastLustRestrictedPrint[spellID] = now
 	VT:DebugPrint(
+		"soundAlerts",
 		"|cffff0000VT SoundAlerts (bloodlust):|r buff "
 			.. tostring(spellID)
 			.. " is currently flagged secret by the client - Bloodlust detection may miss this cast."
@@ -484,7 +486,7 @@ local function ReportBoPError(err)
 	local now = GetTime()
 	if now - lastBoPErrorPrint < 10 then return end
 	lastBoPErrorPrint = now
-	VT:DebugPrint("|cffff0000VT SoundAlerts (blessingOfProtection):|r " .. tostring(err))
+	VT:DebugPrint("soundAlerts", "|cffff0000VT SoundAlerts (blessingOfProtection):|r " .. tostring(err))
 end
 
 local lastBoPRestrictedPrint = 0
@@ -493,6 +495,7 @@ local function ReportBoPRestricted()
 	if now - lastBoPRestrictedPrint < 30 then return end
 	lastBoPRestrictedPrint = now
 	VT:DebugPrint(
+		"soundAlerts",
 		"|cffff0000VT SoundAlerts (blessingOfProtection):|r Blessing of Protection is currently flagged secret by the client - detection may be unreliable right now."
 	)
 end
@@ -559,6 +562,8 @@ end
 -- Register
 ----------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "soundAlerts",
+	debugLabel = "Sound Alerts",
 	init = function()
 		SuppressNativeSoundsSetup()
 		-- Apply raid warning mute from saved db immediately and again at login

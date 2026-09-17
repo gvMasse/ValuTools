@@ -1976,13 +1976,15 @@ brLogFrame:SetScript("OnEvent", function(_, event)
 			UpdateAllIcons()
 		end
 	end)
-	if not ok then VT:DebugPrint("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+	if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 end)
 
 ----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "buffReminders",
+	debugLabel = "Buff Reminders",
 	init = function()
 		anchorFrame = CreateFrame("Frame", "VT_BuffRemindersAnchor", E.UIParent)
 		anchorFrame:SetSize(36, 36)
@@ -2075,7 +2077,7 @@ VT:RegisterSubModule({
 				-- Delayed refresh: on zone-in group members may not be loaded yet.
 				if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(3, UpdateAllIcons) end
 			end)
-			if not ok then VT:DebugPrint("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 		end)
 
 		-- Aura updates → throttled refresh
@@ -2088,7 +2090,7 @@ VT:RegisterSubModule({
 				auraTimer = C_Timer.After(0.5, function()
 					auraTimer = nil
 					local ok, err = pcall(UpdateAllIcons)
-					if not ok then VT:DebugPrint("|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+					if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 				end)
 			end
 		end)
@@ -2106,11 +2108,11 @@ VT:RegisterSubModule({
 					manaUpdateTimer = C_Timer.After(0.15, function()
 						manaUpdateTimer = nil
 						local ok2, err2 = pcall(UpdateManaBar)
-						if not ok2 then VT:DebugPrint("|cffff0000VT HealerMana:|r " .. tostring(err2)) end
+						if not ok2 then VT:DebugPrint("buffReminders", "|cffff0000VT HealerMana:|r " .. tostring(err2)) end
 					end)
 				end
 			end)
-			if not ok then VT:DebugPrint("|cffff0000VT HealerMana:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT HealerMana:|r " .. tostring(err)) end
 		end)
 
 		C_Timer.After(1, RefreshAll)
