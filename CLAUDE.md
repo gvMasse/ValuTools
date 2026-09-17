@@ -3044,6 +3044,72 @@ frame:SetAttribute("ping-receiver", true)
 -- mechanism).
 ```
 
+#### REVERTED (2026-09-18): UNIT_PING_PIN_ADDED is PROVEN impossible for a third-party addon — confirmed via live BugSack ADDON_ACTION_FORBIDDEN
+
+```lua
+-- The hardening above worked exactly as designed: on the next real test
+-- (a full game relaunch first, to rule out any /reload staleness, then Debug
+-- Mode + the new per-module checklist turned on for "Ping Icon" specifically),
+-- the user got a real error instead of silence -
+--   11x [ADDON_ACTION_FORBIDDEN] AddOn 'ElvUI_ValuTools' tried to call the
+--   protected function 'UNKNOWN()'.
+--   [ElvUI_ValuTools/Modules/PingIndicator.lua]:347: in main chunk
+-- Line 347 was exactly the pcall'd pingEventFrame:RegisterEvent("UNIT_PING_
+-- PIN_ADDED") call, at pure file-load scope - the SAME escape hatch already
+-- proven to work for the similarly HasRestrictions-flagged
+-- COMBAT_LOG_EVENT_UNFILTERED elsewhere in this file (SoundAlerts.lua's own
+-- Bloodlust history: "a pcall'd Frame:RegisterEvent(...) at pure FILE-LOAD
+-- SCOPE... registered successfully, live"). It did NOT work here.
+--
+-- CONFIRMS a genuinely new lesson, not a repeat of the CLEU one: file-load
+-- scope is not a universal bypass for every HasRestrictions-flagged event -
+-- it happened to work for COMBAT_LOG_EVENT_UNFILTERED specifically, but
+-- UNIT_PING_PIN_ADDED throws ADDON_ACTION_FORBIDDEN regardless of WHERE the
+-- registering call is made. This is a hard, addon-side wall: Blizzard's own
+-- UnitPingIconFrameMixin can register it because Blizzard's own code runs
+-- untainted; nothing outside Blizzard's own code can, under any calling
+-- convention found so far.
+--
+-- Also confirms something about WoW's error-reporting model worth keeping in
+-- mind for future work in this file: pcall DID catch the Lua-level throw
+-- (this module's own registration-failure branch would have run) - but
+-- ADDON_ACTION_FORBIDDEN is ALSO independently reported to the client's
+-- error/violation tracking system (BugGrabber/BugSack) as a SEPARATE
+-- notification, regardless of whether a local pcall caught the Lua-side
+-- error. A pcall around a protected-function call stops the exception from
+-- propagating up your own call stack; it does NOT prevent the security
+-- violation itself from being logged. Don't assume "no unconditional E:Print
+-- fired" means "no error happened" for this specific class of protected-call
+-- violation - it can still show up in BugSack even when your own code handled
+-- it gracefully.
+--
+-- FIX: reverted PingIndicator.lua's detection back to hooking
+-- PingManager:OnPingPinFrameAdded/OnPingPinFrameRemoved via hooksecurefunc -
+-- a plain Lua table-method hook, never an event registration, and the ONE
+-- mechanism across this entire saga (three detection designs now) that has
+-- never once thrown any error, in any test. The 2026-09-16 original design's
+-- own assumption - that this hook only drives the big animated flying pin and
+-- never fires for a plain unit ping - was never actually confirmed, only
+-- inferred from PingPinFrameTemplate's XML comment split ("world or units")
+-- reading ambiguously. Since the "definitely correct" replacement mechanism
+-- is now proven unreachable for any addon, this hook is the only detection
+-- avenue left at all, confirmed-safe-to-call even if its unit-ping coverage
+-- is still unconfirmed.
+--
+-- STILL OPEN, NOT YET LIVE-CONFIRMED: whether OnPingPinFrameAdded actually
+-- fires for a plain unit ping. Every test so far has been a SELF-ping
+-- (clicking one's own frame/target), which depends entirely on the SEND side
+-- (ApplyPingReceiver's "ping-receiver" attribute + hit-test setup) - never
+-- independently confirmed to work, and Blizzard's own
+-- PingableType_PlayerUnitFrameMixin source hints a self-targeted unit ping
+-- may be rejected/no-op'd server-side regardless of addon-side setup (see the
+-- 2026-09-17 FIRST LIVE REPORT entry above). The user was asked to test with
+-- a REAL other-player ping (a group member alt-clicking the user's own raid
+-- frame) specifically to separate "this hook doesn't cover unit pings at all"
+-- from "self-pinging specifically doesn't produce a real ping to detect" -
+-- that data point is the next thing to read here, not another guess.
+```
+
 #### Icon reworked (2026-09-17): matched this addon's own spell-icon convention instead of ElvUI's borderless Combat Icon
 
 ```lua
@@ -5397,6 +5463,29 @@ UnitChannelInfo(unit)   -- 8 values: NO protected field
 -- COMBAT_LOG_EVENT_UNFILTERED directly - it's sanctioned, pre-aggregated, and
 -- confirmed via LuckyoneUI's own installed source to be what modern meter addons
 -- actually build on in this expansion rather than raw combat-log parsing.
+
+-- CORRECTED AGAIN (2026-09-18, PingIndicator.lua's own saga, live BugSack
+-- proof): the "file-load scope bypasses the restriction" finding above does
+-- NOT generalize to every HasRestrictions-flagged event. UNIT_PING_PIN_ADDED/
+-- REMOVED (PingManagerSecureDocumentation.lua, also HasRestrictions=true)
+-- throws ADDON_ACTION_FORBIDDEN for a third-party addon's RegisterEvent call
+-- EVEN AT PURE FILE-LOAD SCOPE - confirmed live, not guessed
+-- ("[ElvUI_ValuTools/Modules/PingIndicator.lua]:347: in main chunk", 11x via
+-- BugSack). Each HasRestrictions event needs its own live verification before
+-- assuming a workaround proven for ONE of them (scope, pcall, deferral, etc.)
+-- carries over to another - "Blizzard's own code registers this with a plain
+-- RegisterEvent and no guard" is also NOT sufficient evidence it's safe for an
+-- addon (Blizzard's own frames run untainted; nothing outside Blizzard's own
+-- code does, regardless of technique).
+--
+-- Also confirmed live, independently useful beyond this one event: pcall
+-- catches the Lua-level throw from a protected-function violation (your own
+-- ok/err branch runs correctly), but ADDON_ACTION_FORBIDDEN is ALSO reported
+-- to BugGrabber/BugSack as a separate, independent notification regardless of
+-- whether a local pcall caught it. Do not treat "no unconditional error print
+-- fired from my own code" as proof "no protected-call violation happened" -
+-- check BugSack too, since this class of error can surface there even when
+-- your own pcall handled it gracefully.
 
 -- Interface version: 120100 (WoW 12.1)
 ```
