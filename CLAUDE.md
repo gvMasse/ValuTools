@@ -2785,6 +2785,90 @@ frame:SetAttribute("ping-receiver", true)
 -- prints - that data is the next real lead, not another static guess.
 ```
 
+#### REWRITTEN (2026-09-17): detection was hooked to the WRONG Blizzard system the whole time — the hook itself never fired
+
+```lua
+-- User re-reported: "pings not showing, debug not printing anything related
+-- to pings" - with /vtdebug ON. Since ReportPingPin was called UNCONDITIONALLY
+-- inside the OnPingPinFrameAdded hook (matched or not), a complete silence
+-- meant the hook itself was never being reached at all - not a downstream
+-- matching bug, the entry point itself.
+--
+-- ROOT CAUSE (confirmed via Blizzard's real, current source, `gh api` against
+-- Gethe/wow-ui-source, not guessed - fetched Blizzard_PingManager.lua,
+-- Blizzard_PingUI.lua, PingableType.lua, PingManagerSecureDocumentation.lua,
+-- CompactUnitFrame.lua, and TargetFrame.lua directly): PingManager:
+-- OnPingPinFrameAdded was NEVER the right hook for this feature.
+--   - It drives PingPinFrameMixin, the big animated "flying pin" overlay
+--     (intro/outro animations, flip-book icon, ground vs. unit pin styles) -
+--     used for world-point pings and the target frame's own separate
+--     contextual marker system.
+--   - It is fed by C_PingSecure.SetPingPinFrameAddedCallback, a genuinely
+--     C-side allocation decision this addon has no visibility or influence
+--     into - our own "ping-receiver" attribute + GetTargetInfo/GetIsPingable/
+--     GetAllowRadialWheel setup (ApplyPingReceiver) was ALWAYS irrelevant to
+--     it, because that whole mixin/attribute system is scoped to the SEND
+--     side only (C_PingSecure.GetTargetPingReceiver, a cursor-position hit
+--     test used when the LOCAL player clicks to send a ping) - confirmed via
+--     GetTargetPingReceiverInfo_Insecure in Blizzard_PingManager.lua, which
+--     never appears anywhere near OnPingPinFrameAdded's own call chain.
+--
+-- The actual mechanism behind the small, persistent ping icon on Blizzard's
+-- OWN party/raid/target frames - the exact feature being replicated here - is
+-- a completely different, much simpler system: UnitPingIconFrameMixin
+-- (Blizzard_PingUI/Blizzard_PingUI.lua). Confirmed via the real wiring in
+-- Blizzard_UnitFrame/Shared/CompactUnitFrame.lua and Blizzard_UnitFrame/
+-- Mainline/TargetFrame.lua:
+--   frame.pingIconFrame:SetGUIDMatch(function(guid)
+--       return frame.unit and guid == UnitGUID(frame.unit)
+--   end)
+-- and UnitPingIconFrameMixin:OnLoad itself:
+--   self:RegisterEvent("UNIT_PING_PIN_ADDED")
+--   self:RegisterEvent("UNIT_PING_PIN_REMOVED")
+-- Two plain WoW events (confirmed via PingManagerSecureDocumentation.lua):
+-- UNIT_PING_PIN_ADDED fires with (guid, uiTextureKit), UNIT_PING_PIN_REMOVED
+-- fires with (guid) - NO frame/region argument at all, and Blizzard's own
+-- OnEvent does a bare `guid == UnitGUID(unit)` Lua comparison with zero
+-- issecretvalue guard anywhere in that path - confirms the guid itself is not
+-- secret (matches this file's own established "verify the SPECIFIC operation"
+-- rule: a doc flag like PingManagerSecureDocumentation's `HasRestrictions`
+-- on the event entry did NOT mean "cannot register" here, same lesson as the
+-- COMBAT_LOG_EVENT_UNFILTERED false-generalization documented elsewhere in
+-- this file - the actual test was reading real, working Blizzard code, not
+-- the doc flag alone).
+--
+-- FIX: dropped PingManager/TryHookPingManager entirely - nothing in this
+-- module depends on PingManager or Blizzard_PingUI being loaded anymore, so
+-- the old ADDON_LOADED("Blizzard_PingUI")/PLAYER_ENTERING_WORLD retry frame is
+-- gone too, nothing left to retry. Replaced with a single file-load-scope
+-- event frame registering UNIT_PING_PIN_ADDED/UNIT_PING_PIN_REMOVED directly,
+-- matching the incoming guid against every currently tracked frame's own
+-- UnitGUID(frame.__unit) - a guid can legitimately match MORE than one
+-- tracked frame at once (e.g. your current target is also visible in your
+-- party frames), so every match gets shown/hidden, not just the first.
+--
+-- Also switched the icon atlas from Ping_Marker_Icon_%s (the flying-pin
+-- family, was always the wrong atlas for this context, just never visibly
+-- wrong before because the hook never fired to use it) to Ping_Frame_%s -
+-- Blizzard's OWN atlas for this exact small unit-frame icon, read directly
+-- off UnitPingIconFrameMixin:ShowPing.
+--
+-- ApplyPingReceiver (the "ping-receiver" attribute + mixin methods, the SEND
+-- side - lets you click one of these frames to send a ping) is UNCHANGED and
+-- still believed correct; this rewrite only replaces the RECEIVE/DISPLAY
+-- side. The two were always independent systems, confirmed by this same
+-- source read - the original 2026-09-16 design's mistake was assuming
+-- OnPingPinFrameAdded was the shared entry point for both, when it was
+-- actually neither for the receive side.
+--
+-- NOT YET LIVE-CONFIRMED. `/vtdebug` should now print an
+-- "UNIT_PING_PIN_ADDED guid=... matched=N tracked=N" line for every ping,
+-- proving the event itself fires, before anything about matching or display
+-- needs to be trusted - if that line never appears either, the event names or
+-- payload shape have changed since this was verified and need re-checking
+-- against real source again, not guessed.
+```
+
 ### Tags
 
 ```lua
@@ -5635,13 +5719,15 @@ local myVar = 42                       -- captured too late!
                 dumps per-button inCombat/iid-secrecy/duration state and the full
                 buttonInfo field set). Remove again once that bug is re-confirmed
                 fixed with real in-combat data, not before.
-/vtping       — PingIndicator one-shot state dump (added 2026-09-16): whether
-                PingManager got hooked and which frames are currently tracked.
-                Live event tracing (every Blizzard OnPingPinFrameAdded call,
-                matched or not) goes through the general `/vtdebug` toggle
-                instead - not a separate command/flag here (an earlier version
-                of this diagnostic used its own db.debugPins toggle; corrected
-                2026-09-17 per direct feedback against that pattern).
+/vtping       — PingIndicator one-shot state dump (added 2026-09-16): which
+                frames are currently tracked. Live event tracing (every
+                UNIT_PING_PIN_ADDED/REMOVED, matched or not - rewritten
+                2026-09-17 from a PingManager:OnPingPinFrameAdded hook that
+                never fired at all, see that module's own bug history) goes
+                through the general `/vtdebug` toggle instead - not a separate
+                command/flag here (an earlier version of this diagnostic used
+                its own db.debugPins toggle; corrected 2026-09-17 per direct
+                feedback against that pattern).
 ```
 
 Removed 2026-08-15: /vtdebuguf, /vtvendor, /vtvehicle, /vtnameplates, /vtcursor,
