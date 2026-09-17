@@ -32,50 +32,16 @@ local UF = E:GetModule("UnitFrames")
 -- one anchor-point select) - the user's own explicit ask, "same config as
 -- combat icon."
 --
--- REWRITTEN (2026-09-17, first live report: "pings not showing, debug not
--- printing anything related to pings"): the ENTIRE detection mechanism below
--- this comment used to be a hooksecurefunc on PingManager:OnPingPinFrameAdded
--- - that never fired for ANY frame, ours or Blizzard's own party/raid frames,
--- which is exactly why /vtdebug printed nothing at all: the hook itself was
--- never being reached, not a matching problem downstream of it.
---
--- ROOT CAUSE (confirmed via Blizzard's real, current source, `gh api` against
--- Gethe/wow-ui-source, not guessed): PingManager:OnPingPinFrameAdded drives
--- PingPinFrameMixin - the big animated "flying pin" overlay used for world-
--- point pings and the target frame's own separate contextual marker. It is
--- NOT what shows the small, persistent ping icon on party/raid/target frames
--- - that is a completely different system, UnitPingIconFrameMixin
--- (Blizzard_PingUI/Blizzard_PingUI.lua), and Blizzard's own unit frames wire
--- it up like this (confirmed via Blizzard_UnitFrame/Shared/
--- CompactUnitFrame.lua and Blizzard_UnitFrame/Mainline/TargetFrame.lua):
---   frame.pingIconFrame:SetGUIDMatch(function(guid)
---       return frame.unit and guid == UnitGUID(frame.unit)
---   end)
--- UnitPingIconFrameMixin:OnLoad just does
--- self:RegisterEvent("UNIT_PING_PIN_ADDED")/("UNIT_PING_PIN_REMOVED") - two
--- plain WoW events whose payload is (guid[, uiTextureKit]) and (guid), with
--- NO frame/region argument at all, and Blizzard's own OnEvent does a bare
--- `guid == UnitGUID(unit)` comparison with no issecretvalue guard anywhere -
--- confirming the guid is not secret. This is a MUCH simpler mechanism than
--- the old hook: no dependency on PingManager or Blizzard_PingUI's own pin-
--- frame allocation, no per-frame registration needed at all, just two global
--- events matched against every tracked frame's own UnitGUID(frame.__unit).
---
--- The "ping-receiver" attribute + GetIsPingable/GetAllowRadialWheel/
--- GetTargetInfo setup below (ApplyPingReceiver) is UNCHANGED and still
--- correct - that's the SEND side (letting you click one of these frames to
--- ping it), a completely separate system from the receive/display side this
--- rewrite fixes, confirmed via the same source read (GetTargetPingReceiver
--- hit-testing in Blizzard_PingManager.lua never touches UnitPingIconFrameMixin
--- or vice versa).
---
--- NOT YET LIVE-CONFIRMED. Watch for any "VT PingIndicator:" error, and if the
--- icon still doesn't show, turning on Debug Mode (Developer tab) with the
--- "Ping Icon" module checked should now at minimum print an
--- "UNIT_PING_PIN_ADDED guid=... matched=0" line proving the event itself
--- fires - if even THAT never prints, the event names or payload shape have
--- changed since this was verified and need re-checking against real source,
--- not guessed further.
+-- REWRITTEN then REVERTED (2026-09-17/18) - see the "Detect ping display"
+-- comment block further down this file for the full saga: a brief detour to
+-- UNIT_PING_PIN_ADDED/REMOVED (the mechanism Blizzard's own small unit-frame
+-- icon actually uses) was tried and PROVEN impossible for a third-party addon
+-- via a live BugSack ADDON_ACTION_FORBIDDEN capture, so detection is back to
+-- hooking PingManager:OnPingPinFrameAdded/OnPingPinFrameRemoved (the ONLY
+-- mechanism in this whole investigation that has never once thrown an error).
+-- Whether that hook actually FIRES for a unit ping (as opposed to only world-
+-- point/contextual pins) is still not live-confirmed - see that section for
+-- the current open question and what data would resolve it.
 ----------------------------------------------------------------
 P.ValuTools.pingIndicator = {
 	enable = true,
@@ -268,15 +234,47 @@ local function SetupFrame(frame)
 end
 
 ----------------------------------------------------------------
--- Detect ping display via UNIT_PING_PIN_ADDED/REMOVED - two plain global
--- events (guid[, uiTextureKit]) / (guid), the same mechanism Blizzard's own
--- party/raid/target frames use (see the REWRITTEN header comment above for
--- why the old PingManager:OnPingPinFrameAdded hook never fired). No
--- Blizzard_PingUI load-order dependency, no per-frame registration - just
--- match the incoming guid against every currently tracked frame's own
--- UnitGUID(frame.__unit). A single guid can legitimately match more than one
--- tracked frame at once (e.g. your current target is also visible in your
--- party frames), so every match gets the icon, not just the first.
+-- Detect ping display via PingManager:OnPingPinFrameAdded/OnPingPinFrameRemoved
+-- (Blizzard_PingUI/Blizzard_PingManager.lua) - a hooksecurefunc on a PLAIN LUA
+-- TABLE METHOD, never an event registration.
+--
+-- REVERTED (2026-09-18, live BugSack proof): the 2026-09-17 rewrite switched
+-- to UNIT_PING_PIN_ADDED/REMOVED, the mechanism Blizzard's OWN small unit-
+-- frame ping icon actually uses (UnitPingIconFrameMixin) - a better-fitting
+-- system on paper, confirmed via real source. It never worked in practice: a
+-- live BugSack capture proved Frame:RegisterEvent("UNIT_PING_PIN_ADDED")
+-- throws ADDON_ACTION_FORBIDDEN for a third-party addon
+-- ("[ElvUI_ValuTools/Modules/PingIndicator.lua]:347: in main chunk", 11x),
+-- even at pure file-load scope - the one escape hatch that DID work for the
+-- similarly HasRestrictions-flagged COMBAT_LOG_EVENT_UNFILTERED elsewhere in
+-- this addon (see SoundAlerts.lua's own Bloodlust history). This is a HARD,
+-- addon-side registration wall for this specific event, confirmed live, not
+-- a timing/scope issue - Blizzard's own frames can register it because they
+-- run untainted; nothing outside Blizzard's own code can, regardless of
+-- pcall (the pcall stopped the Lua-level throw from propagating, but WoW's
+-- security system separately reports the violation to the error tracker
+-- either way - the two are independent mechanisms).
+--
+-- Back to hooking PingManager:OnPingPinFrameAdded/OnPingPinFrameRemoved - the
+-- ONE mechanism in this entire saga that never once threw ANY error, across
+-- every round of testing. The original 2026-09-16 design assumed this only
+-- drives the big animated "flying pin" (world points, the target frame's own
+-- separate contextual marker) and never fires for a plain unit ping landing
+-- on a party/raid frame - but that assumption was inferred, not confirmed:
+-- PingPinFrameTemplate's own XML comment says "used for pings in the world OR
+-- ON UNITS", and OnPingPinFrameAdded's own signature takes an explicit
+-- isWorldPoint argument - both suggest it may fire for unit pings too,
+-- alongside (not instead of) the small-icon system. The very first live test
+-- (a self-ping) showed the diagnostic print never firing AT ALL, for
+-- anything - equally consistent with "this hook is wrong for unit pings" and
+-- "no valid ping was ever actually sent in the first place" (the SEND side,
+-- ApplyPingReceiver below, has never been independently confirmed either,
+-- and self-targeted pings may be rejected server-side regardless - see the
+-- 2026-09-17 FIRST LIVE REPORT entry in CLAUDE.md). Since the "more correct"
+-- replacement is now PROVEN impossible for an addon, this is the only
+-- detection mechanism left to test - and this time, test with a REAL other-
+-- player ping (not a self-ping) to finally separate "this hook doesn't fire
+-- for unit pings" from "no ping was ever sent."
 ----------------------------------------------------------------
 local function ShowPingIcon(frame, uiTextureKit)
 	if not IsGroupEnabled(GetUnitGroup(frame.__unit)) then return end
@@ -284,14 +282,10 @@ local function ShowPingIcon(frame, uiTextureKit)
 	if not icon or not icon.tex then return end
 
 	if uiTextureKit then
-		-- Ping_Frame_%s is Blizzard's OWN atlas for this exact small unit-frame
-		-- icon (UnitPingIconFrameMixin:ShowPing) - NOT Ping_Marker_Icon_%s,
-		-- which belongs to the animated flying pin (PingPinFrameMixin) this
-		-- rewrite stopped trying to replicate. SetAtlas overwrites the
-		-- texture's texcoords itself (correct - Blizzard's atlas art doesn't
-		-- need our manual crop); only the DEFAULT_ICON fallback needs it
-		-- reapplied, since that's a raw file path again.
-		local ok = pcall(icon.tex.SetAtlas, icon.tex, ("Ping_Frame_%s"):format(uiTextureKit), true)
+		-- Ping_Marker_Icon_%s is PingPinFrameMixin's OWN atlas (SetPinStyle) -
+		-- the correct atlas for THIS mechanism, unlike UnitPingIconFrameMixin's
+		-- Ping_Frame_%s used by the (now proven-unreachable) event-based design.
+		local ok = pcall(icon.tex.SetAtlas, icon.tex, ("Ping_Marker_Icon_%s"):format(uiTextureKit), true)
 		if not ok then
 			pcall(icon.tex.SetTexture, icon.tex, DEFAULT_ICON)
 			pcall(icon.tex.SetTexCoord, icon.tex, unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
@@ -305,76 +299,53 @@ local function HidePingIcon(frame)
 	if icon then icon:Hide() end
 end
 
--- Diagnostic (added 2026-09-17, first real-world report: "pinged myself while
--- targeting myself, no icon on target"; corrected the same day after a second
--- report - "pings not showing, debug not printing anything related to pings" -
--- proved the OLD hook point never fired at all): routed through VT:DebugPrint,
--- gated on the general Debug Mode switch AND this module's own checkbox
--- (Developer tab > Modules to Debug > "Ping Icon") - no slash command
--- involved anymore. Prints on EVERY UNIT_PING_PIN_ADDED/REMOVED while both are
--- on, matched or not, so the next real ping shows whether the event itself
--- fires at all and how many tracked frames it matched - real data instead of
--- guessing again.
-local function ReportPingEvent(event, guid, uiTextureKit, matchCount)
-	local trackedCount = 0
-	for _ in pairs(trackedFrames) do
-		trackedCount = trackedCount + 1
-	end
+-- Diagnostic: prints on EVERY OnPingPinFrameAdded call, matched or not, gated
+-- on Debug Mode + this module's own checkbox (Developer tab > Modules to
+-- Debug > "Ping Icon") - no slash command. If this never prints even once
+-- during a REAL other-player ping on a tracked unit, that's conclusive: this
+-- hook genuinely doesn't fire for unit pings, and no addon-side detection
+-- mechanism remains for this feature at all (this hook ruled out by never
+-- firing, the correct event already ruled out by being registration-blocked).
+local function ReportPingPin(frame, uiTextureKit, isWorldPoint)
+	local name = (frame and frame.GetName and frame:GetName()) or tostring(frame)
+	local unit = frame and frame.__unit
 	VT:DebugPrint(
 		"pingIndicator",
 		string.format(
-			"|cff33ff99VT PingIndicator:|r %s guid=%s kit=%s matched=%d tracked=%d",
-			event,
-			tostring(guid),
+			"|cff33ff99VT PingIndicator:|r pin added on %s (unit=%s, kit=%s, world=%s, tracked=%s)",
+			name,
+			tostring(unit),
 			tostring(uiTextureKit),
-			matchCount,
-			trackedCount
+			tostring(isWorldPoint),
+			tostring(trackedFrames[frame] ~= nil)
 		)
 	)
 end
 
--- Hardened 2026-09-17 after a second live report of total silence (no debug
--- print, no icon) even after the rewrite above: since we have no live client
--- to test against, a failure that used to be silent (an unpcall'd
--- RegisterEvent throw, or any error inside OnEvent before it ever reached the
--- pcall'd ReportPingEvent call) could look IDENTICAL to "the event just never
--- fires" from a pure static read. Both the registration and the WHOLE handler
--- body are now pcall'd with an UNCONDITIONAL (not debugMode-gated) E:Print on
--- failure - if either one is what's actually happening, the next test will
--- say so directly instead of staying silent a third time.
-local pingEventFrame = CreateFrame("Frame")
-do
-	local ok1, err1 = pcall(pingEventFrame.RegisterEvent, pingEventFrame, "UNIT_PING_PIN_ADDED")
-	local ok2, err2 = pcall(pingEventFrame.RegisterEvent, pingEventFrame, "UNIT_PING_PIN_REMOVED")
-	if not (ok1 and ok2) then
-		E:Print(
-			"|cffff0000VT PingIndicator:|r failed to register ping events ("
-				.. tostring(err1 or err2)
-				.. ") - the ping icon feature cannot work at all this session."
-		)
-	end
-end
+local pingManagerHooked = false
+local function TryHookPingManager()
+	if pingManagerHooked then return true end
+	local mgr = _G.PingManager
+	if not mgr or type(mgr.OnPingPinFrameAdded) ~= "function" or type(mgr.OnPingPinFrameRemoved) ~= "function" then return false end
+	pingManagerHooked = true
 
-pingEventFrame:SetScript("OnEvent", function(_, event, guid, uiTextureKit)
-	local ok, err = pcall(function()
-		local matchCount = 0
-		for frame in pairs(trackedFrames) do
-			local guidOk, unitGUID = pcall(UnitGUID, frame.__unit)
-			if guidOk and unitGUID and unitGUID == guid then
-				matchCount = matchCount + 1
-				local applyOk, applyErr
-				if event == "UNIT_PING_PIN_ADDED" then
-					applyOk, applyErr = pcall(ShowPingIcon, frame, uiTextureKit)
-				else
-					applyOk, applyErr = pcall(HidePingIcon, frame)
-				end
-				if not applyOk then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(applyErr)) end
-			end
-		end
-		ReportPingEvent(event, guid, uiTextureKit, matchCount)
+	-- NOTE the leading `_` - hooksecurefunc on a colon-method (self:OnPingPinFrameAdded(...))
+	-- passes `self` (the PingManager table) as the callback's first argument.
+	hooksecurefunc(mgr, "OnPingPinFrameAdded", function(_, frame, uiTextureKit, isWorldPoint)
+		pcall(ReportPingPin, frame, uiTextureKit, isWorldPoint)
+		if not trackedFrames[frame] then return end
+		local ok, err = pcall(ShowPingIcon, frame, uiTextureKit)
+		if not ok then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(err)) end
 	end)
-	if not ok then E:Print("|cffff0000VT PingIndicator:|r ping event handler threw: " .. tostring(err)) end
-end)
+
+	hooksecurefunc(mgr, "OnPingPinFrameRemoved", function(_, frame)
+		if not trackedFrames[frame] then return end
+		local ok, err = pcall(HidePingIcon, frame)
+		if not ok then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(err)) end
+	end)
+
+	return true
+end
 
 ----------------------------------------------------------------
 -- Update (refresh styling on every tracked frame, called on option changes)
@@ -392,13 +363,31 @@ VT:RegisterSubModule({
 	debugKey = "pingIndicator",
 	debugLabel = "Ping Icon",
 	init = function()
+		TryHookPingManager()
+
 		hooksecurefunc(UF, "Configure_HealthBar", function(_, frame)
 			local ok, err = pcall(SetupFrame, frame)
 			if not ok then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(err)) end
 		end)
+
+		-- PingManager comes from Blizzard_PingUI - retry in case it isn't
+		-- loaded yet at this addon's own init() time.
+		local retryFrame = CreateFrame("Frame")
+		retryFrame:RegisterEvent("ADDON_LOADED")
+		retryFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+		retryFrame:SetScript("OnEvent", function(self, event, addonName)
+			if event == "ADDON_LOADED" and addonName ~= "Blizzard_PingUI" then return end
+			if TryHookPingManager() then
+				self:UnregisterEvent("ADDON_LOADED")
+				self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+			end
+		end)
 	end,
 
-	update = function() RefreshAll() end,
+	update = function()
+		TryHookPingManager()
+		RefreshAll()
+	end,
 
 	options = function(args)
 		local function isDisabled()
@@ -490,9 +479,8 @@ VT:RegisterSubModule({
 
 ----------------------------------------------------------------
 -- No slash command here anymore (2026-09-17, direct user request - see
--- Core.lua's "Real-feature quick-access slash commands" comment). Everything
--- this used to require running /vtping to see now happens automatically:
--- a registration failure prints unconditionally the moment it happens (see
--- pingEventsRegistered above), and live event tracing prints on its own via
--- VT:DebugPrint whenever Debug Mode + the "Ping Icon" module checkbox are on.
+-- Core.lua's "Real-feature quick-access slash commands" comment). Live event
+-- tracing prints on its own via VT:DebugPrint whenever Debug Mode + the
+-- "Ping Icon" module checkbox are on, and any hooksecurefunc-body error
+-- prints unconditionally via E:Print the moment it happens.
 ----------------------------------------------------------------
