@@ -70,7 +70,8 @@ local UF = E:GetModule("UnitFrames")
 -- or vice versa).
 --
 -- NOT YET LIVE-CONFIRMED. Watch for any "VT PingIndicator:" error, and if the
--- icon still doesn't show, `/vtdebug` should now at minimum print an
+-- icon still doesn't show, turning on Debug Mode (Developer tab) with the
+-- "Ping Icon" module checked should now at minimum print an
 -- "UNIT_PING_PIN_ADDED guid=... matched=0" line proving the event itself
 -- fires - if even THAT never prints, the event names or payload shape have
 -- changed since this was verified and need re-checking against real source,
@@ -308,17 +309,19 @@ end
 -- targeting myself, no icon on target"; corrected the same day after a second
 -- report - "pings not showing, debug not printing anything related to pings" -
 -- proved the OLD hook point never fired at all): routed through VT:DebugPrint,
--- the addon's ONE general debug toggle (E.db.ValuTools.debugMode, /vtdebug),
--- not a new per-module flag. Prints on EVERY UNIT_PING_PIN_ADDED/REMOVED while
--- debugMode is on, matched or not, so the next real ping shows whether the
--- event itself fires at all and how many tracked frames it matched - real
--- data instead of guessing again.
+-- gated on the general Debug Mode switch AND this module's own checkbox
+-- (Developer tab > Modules to Debug > "Ping Icon") - no slash command
+-- involved anymore. Prints on EVERY UNIT_PING_PIN_ADDED/REMOVED while both are
+-- on, matched or not, so the next real ping shows whether the event itself
+-- fires at all and how many tracked frames it matched - real data instead of
+-- guessing again.
 local function ReportPingEvent(event, guid, uiTextureKit, matchCount)
 	local trackedCount = 0
 	for _ in pairs(trackedFrames) do
 		trackedCount = trackedCount + 1
 	end
 	VT:DebugPrint(
+		"pingIndicator",
 		string.format(
 			"|cff33ff99VT PingIndicator:|r %s guid=%s kit=%s matched=%d tracked=%d",
 			event,
@@ -340,13 +343,10 @@ end
 -- failure - if either one is what's actually happening, the next test will
 -- say so directly instead of staying silent a third time.
 local pingEventFrame = CreateFrame("Frame")
-local pingEventsRegistered = false
 do
 	local ok1, err1 = pcall(pingEventFrame.RegisterEvent, pingEventFrame, "UNIT_PING_PIN_ADDED")
 	local ok2, err2 = pcall(pingEventFrame.RegisterEvent, pingEventFrame, "UNIT_PING_PIN_REMOVED")
-	if ok1 and ok2 then
-		pingEventsRegistered = true
-	else
+	if not (ok1 and ok2) then
 		E:Print(
 			"|cffff0000VT PingIndicator:|r failed to register ping events ("
 				.. tostring(err1 or err2)
@@ -389,6 +389,8 @@ end
 -- Register with ValuTools
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "pingIndicator",
+	debugLabel = "Ping Icon",
 	init = function()
 		hooksecurefunc(UF, "Configure_HealthBar", function(_, frame)
 			local ok, err = pcall(SetupFrame, frame)
@@ -487,22 +489,10 @@ VT:RegisterSubModule({
 })
 
 ----------------------------------------------------------------
--- Debug slash command - a one-shot state dump only (current tracked frames).
--- Live event tracing goes through the addon's ONE general debug toggle
--- instead (/vtdebug, see ReportPingEvent above) rather than a second,
--- module-specific toggle living here too.
+-- No slash command here anymore (2026-09-17, direct user request - see
+-- Core.lua's "Real-feature quick-access slash commands" comment). Everything
+-- this used to require running /vtping to see now happens automatically:
+-- a registration failure prints unconditionally the moment it happens (see
+-- pingEventsRegistered above), and live event tracing prints on its own via
+-- VT:DebugPrint whenever Debug Mode + the "Ping Icon" module checkbox are on.
 ----------------------------------------------------------------
-SLASH_VTPING1 = "/vtping"
-SlashCmdList["VTPING"] = function()
-	print("=== VT PingIndicator Debug ===")
-	local db = GetDB()
-	print("  enable:", db and db.enable)
-	print("  UNIT_PING_PIN_ADDED/REMOVED registered:", pingEventsRegistered)
-	local count, list = 0, {}
-	for frame in pairs(trackedFrames) do
-		count = count + 1
-		list[#list + 1] = string.format("%s(%s)", frame.__unit or "?", (frame.GetName and frame:GetName()) or "unnamed")
-	end
-	print("  tracked frames:", count, "-", table.concat(list, ", "))
-	print("  Run /vtdebug then ping something to trace every pin add live.")
-end

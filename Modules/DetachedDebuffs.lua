@@ -185,7 +185,7 @@ local function HookAurasUpdateButton()
 			local db = GetDB()
 			if db and db.enable then OverrideDurationFont(button) end
 		end)
-		if not ok then VT:DebugPrint("|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)) end
+		if not ok then VT:DebugPrint("detachedDebuffs", "|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)) end
 
 		local ok2, err2 = pcall(function()
 			if not button or not button.SetMouseMotionEnabled then return end
@@ -195,7 +195,7 @@ local function HookAurasUpdateButton()
 			local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough
 			button:SetMouseMotionEnabled(not clickThrough)
 		end)
-		if not ok2 then VT:DebugPrint("|cffff0000VT DetachedDebuffs (click-through):|r " .. tostring(err2)) end
+		if not ok2 then VT:DebugPrint("detachedDebuffs", "|cffff0000VT DetachedDebuffs (click-through):|r " .. tostring(err2)) end
 	end)
 end
 
@@ -329,6 +329,8 @@ end
 -- Register with ValuTools
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "detachedDebuffs",
+	debugLabel = "Detached Debuffs",
 	init = function()
 		anchorFrame = CreateFrame("Frame", "ElvUI_VT_DetachedDebuffsAnchor", E.UIParent)
 		anchorFrame:SetSize(200, 36)

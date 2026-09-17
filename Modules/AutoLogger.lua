@@ -8,7 +8,6 @@ P.ValuTools.autoLogger = {
 	enable = false,
 	raidEnable = true,
 	mplusEnable = true,
-	debug = false,
 }
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.autoLogger end
@@ -20,34 +19,28 @@ local function IsMplusEnabled()
 	local db = GetDB()
 	return db and db.enable and db.mplusEnable
 end
-local function IsDebugEnabled()
-	local db = GetDB()
-	return db and db.enable and db.debug
-end
 
 ----------------------------------------------------------------
 -- Logging state
 ----------------------------------------------------------------
 local weStartedLogging = false
 
--- Verbose per-event tracing (instType/state on every fire, not just when it acts) -
--- silent by default, only for diagnosing start/stop bugs. Toggle via the options
--- panel or `/vtlogger debug`.
-local function DebugTrace(msg)
-	if not IsDebugEnabled() then return end
-	print("|cff52dccd[VT AutoLogger]|r " .. msg)
-end
+-- Verbose per-event tracing (instType/state on every fire, not just when it
+-- acts) - silent by default. REWORKED 2026-09-17 (direct user request): this
+-- module used to carry its OWN separate debug.enable field + a `/vtlogger
+-- debug` toggle, the exact per-module-command proliferation the user asked
+-- to stop everywhere. Now routes through the addon's general per-module
+-- debug checklist (VT:DebugPrint("autoLogger", ...), Developer tab) like
+-- every other module instead of its own bespoke mechanism.
+local function DebugTrace(msg) VT:DebugPrint("autoLogger", "|cff52dccd[VT AutoLogger]|r " .. msg) end
 
 local function StartLogging(reason)
 	if not (GetDB() and GetDB().enable) then return end
 	if not LoggingCombat() then
 		LoggingCombat(true)
 		weStartedLogging = true
-		if IsDebugEnabled() then
-			print("|cff52dccd[EVT]|r |cff99ffaa Autologging start|r (" .. tostring(reason) .. ")")
-		else
-			print("|cff52dccd[EVT]|r |cff99ffaa Autologging start|r")
-		end
+		print("|cff52dccd[EVT]|r |cff99ffaa Autologging start|r")
+		DebugTrace("Autologging start (" .. tostring(reason) .. ")")
 	end
 end
 
@@ -55,11 +48,8 @@ local function StopLogging(reason)
 	if weStartedLogging then
 		LoggingCombat(false)
 		weStartedLogging = false
-		if IsDebugEnabled() then
-			print("|cff52dccd[EVT]|r |cffff7777 Autologging end|r (" .. tostring(reason) .. ")")
-		else
-			print("|cff52dccd[EVT]|r |cffff7777 Autologging end|r")
-		end
+		print("|cff52dccd[EVT]|r |cffff7777 Autologging end|r")
+		DebugTrace("Autologging end (" .. tostring(reason) .. ")")
 	end
 end
 
@@ -99,6 +89,8 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "autoLogger",
+	debugLabel = "Auto Logger",
 	init = function()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -185,50 +177,16 @@ VT:RegisterSubModule({
 					get = function() return E.db.ValuTools.autoLogger.mplusEnable end,
 					set = function(_, v) E.db.ValuTools.autoLogger.mplusEnable = v end,
 				},
-				debugHeader = { order = 30, type = "header", name = "Debug" },
-				debug = {
-					order = 31,
-					type = "toggle",
-					name = "Debug Trace",
-					desc = "Print a detailed trace (instType, state) for every start/stop-related event. "
-						.. "Leave off for normal use - only turn on to diagnose a start/stop problem.",
-					get = function() return E.db.ValuTools.autoLogger.debug end,
-					set = function(_, v) E.db.ValuTools.autoLogger.debug = v end,
-				},
 			},
 		}
 	end,
 })
 
 ----------------------------------------------------------------
--- Debug slash command
+-- Real feature: force-start logging right now, regardless of any trigger.
+-- The old verbose state dump + its own `/vtlogger debug` sub-command were
+-- removed 2026-09-17 (direct user request) - diagnostic tracing now happens
+-- automatically via DebugTrace above instead of on demand.
 ----------------------------------------------------------------
 SLASH_VTLOGGER1 = "/vtlogger"
-SlashCmdList["VTLOGGER"] = function(msg)
-	if msg == "debug" then
-		local db = GetDB()
-		if not db then
-			print("|cff52dccd[VT AutoLogger]|r Auto Logger isn't enabled - nothing to toggle.")
-			return
-		end
-		db.debug = not db.debug
-		print("|cff52dccd[VT AutoLogger]|r Debug Trace: " .. (db.debug and "ON" or "OFF"))
-		return
-	end
-
-	print("=== VT AutoLogger Debug ===")
-	local db = GetDB()
-	print("  db exists:", db ~= nil)
-	print("  enable:", db and db.enable)
-	print("  raidEnable:", db and db.raidEnable)
-	print("  mplusEnable:", db and db.mplusEnable)
-	print("  debug:", db and db.debug)
-	print("  bwRegistered:", bwRegistered)
-	print("  BigWigsLoader:", BigWigsLoader ~= nil)
-	print("  weStartedLogging:", weStartedLogging)
-	print("  LoggingCombat():", LoggingCombat())
-	local inInst, instType = IsInInstance()
-	print("  instance:", inInst, instType)
-	print("  -- force StartLogging() --")
-	StartLogging("manual /vtlogger")
-end
+SlashCmdList["VTLOGGER"] = function() StartLogging("manual /vtlogger") end

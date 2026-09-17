@@ -78,7 +78,7 @@ local function SafeGameTooltipClearWidgetSet(...)
 	local now = GetTime() -- luacheck: ignore 113
 	if now - lastGTWidgetSetErrorPrint > 10 then
 		lastGTWidgetSetErrorPrint = now
-		VT:DebugPrint("|cffff0000VT AddonTweaks:|r GameTooltip_ClearWidgetSet threw (suppressed): " .. tostring(err))
+		VT:DebugPrint("addonTweaks", "|cffff0000VT AddonTweaks:|r GameTooltip_ClearWidgetSet threw (suppressed): " .. tostring(err))
 	end
 end
 -- Installed at FILE LOAD TIME, not deferred to init() - tooltips (and therefore
@@ -146,7 +146,7 @@ local function WrapWidgetContainerUnregister(container)
 		local now = GetTime() -- luacheck: ignore 113
 		if now - lastUnregisterWidgetSetErrorPrint > 10 then
 			lastUnregisterWidgetSetErrorPrint = now
-			VT:DebugPrint("|cffff0000VT AddonTweaks:|r UnregisterForWidgetSet threw (recovered): " .. tostring(err))
+			VT:DebugPrint("addonTweaks", "|cffff0000VT AddonTweaks:|r UnregisterForWidgetSet threw (recovered): " .. tostring(err))
 		end
 		self.widgetSetID = nil
 		self.layoutFunc = nil
@@ -193,7 +193,7 @@ local function SafeGameTooltipAddWidgetSet(self, ...)
 	local now = GetTime() -- luacheck: ignore 113
 	if now - lastGTAddWidgetSetErrorPrint > 10 then
 		lastGTAddWidgetSetErrorPrint = now
-		VT:DebugPrint("|cffff0000VT AddonTweaks:|r GameTooltip_AddWidgetSet threw (suppressed): " .. tostring(ret))
+		VT:DebugPrint("addonTweaks", "|cffff0000VT AddonTweaks:|r GameTooltip_AddWidgetSet threw (suppressed): " .. tostring(ret))
 	end
 	return nil
 end
@@ -1285,7 +1285,7 @@ local function CorrectPredictionAlpha(tex)
 		local now = GetTime() -- luacheck: ignore 113
 		if now - lastPredictionAlphaErrorPrint > 10 then
 			lastPredictionAlphaErrorPrint = now
-			VT:DebugPrint("|cffff0000VT AddonTweaks (power prediction alpha):|r " .. tostring(err))
+			VT:DebugPrint("addonTweaks", "|cffff0000VT AddonTweaks (power prediction alpha):|r " .. tostring(err))
 		end
 	end
 end
@@ -1339,6 +1339,8 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "addonTweaks",
+	debugLabel = "Addon Tweaks",
 	init = function()
 		SetupImmersionFix()
 		SetupWaypointUIFix()

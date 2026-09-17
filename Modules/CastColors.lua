@@ -109,8 +109,9 @@ local castIsChannel = {} -- [unit] = true if channeling
 local castInterruptible = {} -- [unit] = true only when cast CAN be interrupted
 
 -- Diagnostic only - NOT read by any color-decision code. Records the last
--- wantOverride this file itself computed for a unit, so /vtcastcolors can
--- show it next to the castbar's actual rendered color. A live mismatch
+-- wantOverride this file itself computed for a unit, so the options panel's
+-- "Print State" button (PrintDebugState) can show it next to the castbar's
+-- actual rendered color. A live mismatch
 -- (lastWantOverride correctly false, but actual color still reads as the
 -- configured Kick Down color) bisects the two remaining hypotheses from this
 -- file's own history: false+stuck-pink points at ClearCastbarColor's repaint
@@ -924,8 +925,11 @@ local function DumpCastbarColorState(label, castbar, unit)
 	E:Print(string.format("  %s: actual=%.2f,%.2f,%.2f,%.2f lastWantOverride=%s", label, actR or -1, actG or -1, actB or -1, actA or -1, lwoStr))
 end
 
--- Shared by the options panel's "Print State" button and /vtcastcolors, so both
--- reach the exact same live dump.
+-- Reachable only from the options panel's "Print State" button (2026-09-17:
+-- the standalone /vtcastcolors slash command was removed per direct user
+-- request - see Core.lua's "Real-feature quick-access slash commands"
+-- comment - a click-through-the-UI action is fine, a command to memorize
+-- isn't).
 local function PrintDebugState()
 	local kickName = activeKickSpell and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(activeKickSpell) -- luacheck: ignore 113
 	local kick = activeKickSpell and (tostring(activeKickSpell) .. (kickName and (" (" .. kickName .. ")") or "")) or "nil"
@@ -962,9 +966,6 @@ local function PrintDebugState()
 	end
 end
 
-SLASH_VTCASTCOLORS1 = "/vtcastcolors" -- luacheck: ignore 111
-SlashCmdList["VTCASTCOLORS"] = PrintDebugState
-
 VT:RegisterSubModule({
 	init = function()
 		CleanupLegacyKeys()
@@ -993,7 +994,12 @@ VT:RegisterSubModule({
 
 		ef:SetScript("OnEvent", function(_, event, ...)
 			local ok, err = pcall(OnEventBody, event, ...)
-			if not ok then VT:DebugPrint("|cffff0000ValuTools CastColors:|r " .. tostring(err)) end
+			-- Routed through the same always-visible, rate-limited reporter as
+			-- every other error in this file (not VT:DebugPrint) - this exact
+			-- gap (a real throw invisible to anyone not already in Debug Mode)
+			-- was already found and fixed once for ReportCastColorsError's own
+			-- call sites above; this dispatcher-level catch had been missed.
+			if not ok then ReportCastColorsError(err) end
 		end)
 
 		local UF_mod = E:GetModule("UnitFrames")
@@ -1205,7 +1211,7 @@ VT:RegisterSubModule({
 					order = 99,
 					type = "execute",
 					name = "Print State",
-					desc = "Print kick tracking state to chat. Also available as /vtcastcolors.",
+					desc = "Print kick tracking state to chat.",
 					func = PrintDebugState,
 				},
 			},

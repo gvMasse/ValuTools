@@ -436,6 +436,8 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "blizzardTweaks",
+	debugLabel = "Blizzard Tweaks",
 	init = function()
 		-- ── ElvUI NP:NamePlateCallBack unit-token guard ──────────────
 		-- In 12.x C_NamePlate.GetNamePlateForUnit throws (instead of returning nil)
@@ -553,7 +555,7 @@ VT:RegisterSubModule({
 		toastEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		toastEventFrame:SetScript("OnEvent", function()
 			local ok, err = pcall(ApplyEventToast)
-			if not ok then VT:DebugPrint("|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("blizzardTweaks", "|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
 		end)
 		C_Timer.After(2, function() pcall(ApplyEventToast) end)
 
@@ -1072,7 +1074,7 @@ VT:RegisterSubModule({
 							-- actually begins.
 							WQStartTicker()
 						end)
-						if not ok then VT:DebugPrint("|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
+						if not ok then VT:DebugPrint("blizzardTweaks", "|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
 					end)
 				end
 			end)

@@ -351,6 +351,8 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "releaseGuard",
+	debugLabel = "Release Guard",
 	init = function()
 		local ef = CreateFrame("Frame")
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -378,7 +380,7 @@ VT:RegisterSubModule({
 				end
 				UpdateVisibility()
 			end)
-			if not ok then VT:DebugPrint("|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("releaseGuard", "|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
 		end)
 
 		-- Catch-all: a rez offer being declined or timing out fires no event, and the
@@ -388,7 +390,7 @@ VT:RegisterSubModule({
 			local db = GetDB()
 			if db and db.enable and IsInDungeonOrRaid() and PlayerIsDead() then
 				local ok, err = pcall(UpdateVisibility)
-				if not ok then VT:DebugPrint("|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
+				if not ok then VT:DebugPrint("releaseGuard", "|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
 			end
 		end)
 

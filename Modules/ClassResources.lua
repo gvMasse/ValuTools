@@ -1854,6 +1854,8 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "classResources",
+	debugLabel = "Class Resources",
 	init = function()
 		container = CreateFrame("Frame", "VT_ClassResourcesFrame", E.UIParent)
 		container:SetSize(200, 28)
@@ -1916,7 +1918,7 @@ VT:RegisterSubModule({
 					end
 				end
 			end)
-			if not ok then VT:DebugPrint("|cffff0000VT ClassResources:|r " .. tostring(err)) end
+			if not ok then VT:DebugPrint("classResources", "|cffff0000VT ClassResources:|r " .. tostring(err)) end
 		end)
 
 		RegisterEvents()
