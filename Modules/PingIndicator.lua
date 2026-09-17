@@ -186,16 +186,59 @@ local function ApplyPingReceiver(frame)
 end
 
 ----------------------------------------------------------------
--- Icon element (mirrors ElvUI's own Combat Icon element construction -
--- Elements/CombatIndicator.lua - so it layers/anchors consistently with it)
+-- Icon element (anchored/sized the same way ElvUI's own Combat Icon element
+-- is - Elements/CombatIndicator.lua - but STYLED to match this addon's OWN
+-- other spell-icon indicators instead of ElvUI's borderless Combat Icon.
+--
+-- REWORKED (2026-09-17, user feedback: "icon for ping module is also not
+-- good, should be the same type of icon as the rest just a different one"):
+-- the original version was a bare, uncropped Texture straight off
+-- DEFAULT_ICON - a raw Blizzard spell icon still carries its own square
+-- beveled border baked into the image, which reads as visually inconsistent
+-- next to every other icon this addon draws. Every other spell-icon
+-- indicator in this addon (BuffReminders.lua's SkinIcon - the Bloodlust
+-- availability icon, the Battle Res icon, every reminder icon) crops with
+-- E.TexCoords and adds a plain 1px black border on all four sides instead of
+-- using the icon's own baked-in edge. Ported that exact treatment here rather
+-- than inventing a new one, so this icon now reads as "the same kind of
+-- thing" as those, just a different picture.
 ----------------------------------------------------------------
 local function ConstructPingIcon(frame)
 	if frame.vtPingIcon then return frame.vtPingIcon end
-	local icon = frame.RaisedElementParent.TextureParent:CreateTexture(nil, "OVERLAY")
-	icon:SetTexture(DEFAULT_ICON)
-	icon:Hide()
-	frame.vtPingIcon = icon
-	return icon
+
+	local holder = CreateFrame("Frame", nil, frame.RaisedElementParent.TextureParent)
+	holder:Hide()
+
+	local tex = holder:CreateTexture(nil, "ARTWORK")
+	tex:SetAllPoints()
+	tex:SetTexture(DEFAULT_ICON)
+	tex:SetTexCoord(unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
+	holder.tex = tex
+
+	local function MakeLine()
+		local t = holder:CreateTexture(nil, "OVERLAY", nil, 7)
+		t:SetColorTexture(0, 0, 0, 1)
+		return t
+	end
+	local bTop = MakeLine()
+	bTop:SetHeight(1)
+	bTop:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+	bTop:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
+	local bBot = MakeLine()
+	bBot:SetHeight(1)
+	bBot:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, 0)
+	bBot:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
+	local bL = MakeLine()
+	bL:SetWidth(1)
+	bL:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+	bL:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, 0)
+	local bR = MakeLine()
+	bR:SetWidth(1)
+	bR:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
+	bR:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
+
+	frame.vtPingIcon = holder
+	return holder
 end
 
 local function ConfigurePingIcon(frame)
@@ -237,15 +280,21 @@ end
 local function ShowPingIcon(frame, uiTextureKit)
 	if not IsGroupEnabled(GetUnitGroup(frame.__unit)) then return end
 	local icon = frame.vtPingIcon
-	if not icon then return end
+	if not icon or not icon.tex then return end
 
 	if uiTextureKit then
 		-- Ping_Frame_%s is Blizzard's OWN atlas for this exact small unit-frame
 		-- icon (UnitPingIconFrameMixin:ShowPing) - NOT Ping_Marker_Icon_%s,
 		-- which belongs to the animated flying pin (PingPinFrameMixin) this
-		-- rewrite stopped trying to replicate.
-		local ok = pcall(icon.SetAtlas, icon, ("Ping_Frame_%s"):format(uiTextureKit), true)
-		if not ok then pcall(icon.SetTexture, icon, DEFAULT_ICON) end
+		-- rewrite stopped trying to replicate. SetAtlas overwrites the
+		-- texture's texcoords itself (correct - Blizzard's atlas art doesn't
+		-- need our manual crop); only the DEFAULT_ICON fallback needs it
+		-- reapplied, since that's a raw file path again.
+		local ok = pcall(icon.tex.SetAtlas, icon.tex, ("Ping_Frame_%s"):format(uiTextureKit), true)
+		if not ok then
+			pcall(icon.tex.SetTexture, icon.tex, DEFAULT_ICON)
+			pcall(icon.tex.SetTexCoord, icon.tex, unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
+		end
 	end
 	icon:Show()
 end
@@ -281,25 +330,50 @@ local function ReportPingEvent(event, guid, uiTextureKit, matchCount)
 	)
 end
 
+-- Hardened 2026-09-17 after a second live report of total silence (no debug
+-- print, no icon) even after the rewrite above: since we have no live client
+-- to test against, a failure that used to be silent (an unpcall'd
+-- RegisterEvent throw, or any error inside OnEvent before it ever reached the
+-- pcall'd ReportPingEvent call) could look IDENTICAL to "the event just never
+-- fires" from a pure static read. Both the registration and the WHOLE handler
+-- body are now pcall'd with an UNCONDITIONAL (not debugMode-gated) E:Print on
+-- failure - if either one is what's actually happening, the next test will
+-- say so directly instead of staying silent a third time.
 local pingEventFrame = CreateFrame("Frame")
-pingEventFrame:RegisterEvent("UNIT_PING_PIN_ADDED")
-pingEventFrame:RegisterEvent("UNIT_PING_PIN_REMOVED")
-pingEventFrame:SetScript("OnEvent", function(_, event, guid, uiTextureKit)
-	local matchCount = 0
-	for frame in pairs(trackedFrames) do
-		local ok, unitGUID = pcall(UnitGUID, frame.__unit)
-		if ok and unitGUID and unitGUID == guid then
-			matchCount = matchCount + 1
-			local applyOk, err
-			if event == "UNIT_PING_PIN_ADDED" then
-				applyOk, err = pcall(ShowPingIcon, frame, uiTextureKit)
-			else
-				applyOk, err = pcall(HidePingIcon, frame)
-			end
-			if not applyOk then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(err)) end
-		end
+local pingEventsRegistered = false
+do
+	local ok1, err1 = pcall(pingEventFrame.RegisterEvent, pingEventFrame, "UNIT_PING_PIN_ADDED")
+	local ok2, err2 = pcall(pingEventFrame.RegisterEvent, pingEventFrame, "UNIT_PING_PIN_REMOVED")
+	if ok1 and ok2 then
+		pingEventsRegistered = true
+	else
+		E:Print(
+			"|cffff0000VT PingIndicator:|r failed to register ping events ("
+				.. tostring(err1 or err2)
+				.. ") - the ping icon feature cannot work at all this session."
+		)
 	end
-	pcall(ReportPingEvent, event, guid, uiTextureKit, matchCount)
+end
+
+pingEventFrame:SetScript("OnEvent", function(_, event, guid, uiTextureKit)
+	local ok, err = pcall(function()
+		local matchCount = 0
+		for frame in pairs(trackedFrames) do
+			local guidOk, unitGUID = pcall(UnitGUID, frame.__unit)
+			if guidOk and unitGUID and unitGUID == guid then
+				matchCount = matchCount + 1
+				local applyOk, applyErr
+				if event == "UNIT_PING_PIN_ADDED" then
+					applyOk, applyErr = pcall(ShowPingIcon, frame, uiTextureKit)
+				else
+					applyOk, applyErr = pcall(HidePingIcon, frame)
+				end
+				if not applyOk then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(applyErr)) end
+			end
+		end
+		ReportPingEvent(event, guid, uiTextureKit, matchCount)
+	end)
+	if not ok then E:Print("|cffff0000VT PingIndicator:|r ping event handler threw: " .. tostring(err)) end
 end)
 
 ----------------------------------------------------------------
@@ -423,6 +497,7 @@ SlashCmdList["VTPING"] = function()
 	print("=== VT PingIndicator Debug ===")
 	local db = GetDB()
 	print("  enable:", db and db.enable)
+	print("  UNIT_PING_PIN_ADDED/REMOVED registered:", pingEventsRegistered)
 	local count, list = 0, {}
 	for frame in pairs(trackedFrames) do
 		count = count + 1
