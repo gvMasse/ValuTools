@@ -308,26 +308,59 @@ end
 ----------------------------------------------------------------
 -- Bloodlust / Heroism detection
 ----------------------------------------------------------------
--- The lust BUFF (2825 Bloodlust, 32182 Heroism, 80353 Time Warp, …) is a SECRET
--- aura in 12.x: GetPlayerAuraBySpellID returns nil for it in combat, which is the
--- only time it is ever up — so the buff can never be detected when it matters.
--- Detect the lockout DEBUFF instead: Sated / Exhaustion / … lands on the player in
--- the same instant as the buff, is not secret, and reads fine mid-fight.
-local SATED_DEBUFFS = {
-	[57723] = true, -- Exhaustion (Heroism, Drums)
-	[57724] = true, -- Sated (Bloodlust)
-	[80354] = true, -- Temporal Displacement (Time Warp)
-	[95809] = true, -- Insanity (Ancient Hysteria)
-	[160455] = true, -- Fatigued (Netherwinds)
-	[264689] = true, -- Fatigued (Primal Rage)
-	[390435] = true, -- Exhaustion (Fury of the Aspects)
+-- REWRITTEN (2026-09-18, user request): this used to detect the lockout DEBUFF
+-- (Sated/Exhaustion/...) instead of the lust BUFF itself, because the buff is a
+-- SECRET aura in 12.x during combat - GetPlayerAuraBySpellID(2825) returns nil
+-- exactly when it matters most. That workaround shipped with its own real cost,
+-- confirmed live: the debuff lasts ~10 MINUTES (the actual lust cooldown), so
+-- any /reload during that whole window could race the edge-detection baseline
+-- (captured fresh on every PLAYER_ENTERING_WORLD) and misread a stale "not
+-- active" -> "active" transition as a fresh cast, firing the sound for a lust
+-- that happened many minutes ago, before the reload.
+--
+-- FIX: track the BUFF directly for the sound alert instead. The buff only
+-- lasts 40s, so the reload-race window shrinks from ~10 minutes down to ~40
+-- seconds - by the time anyone reloads, the buff has almost always already
+-- expired on its own, so there's rarely a stale "true" baseline left to race
+-- against at all. TRADE-OFF, disclosed rather than silently accepted: the buff
+-- IS still confirmed secret to addon code during real combat/encounters (the
+-- exact reason the debuff workaround existed in the first place) - this alert
+-- may miss a lust used while heavily restricted. Kept the same
+-- C_Secrets.ShouldSpellAuraBeSecret probe used throughout this file so a real
+-- restriction is at least DISTINGUISHABLE in chat via `/vtdebug`, rather than
+-- silently guessed at again.
+--
+-- The two UNIT_SPELLCAST_SUCCEEDED-based secondary signals (player's own cast,
+-- a party member's cast) from the debuff-based design are REMOVED, not kept
+-- alongside this - they existed specifically to route around the debuff maybe
+-- being restricted, which no longer applies now that detection reads the buff
+-- directly (a cast succeeding and the buff landing are, for the player's own
+-- aura, the same signal one step later). Full history of the CLEU saga and the
+-- 428628-was-noise investigation that shaped the OLD design is kept in
+-- CLAUDE.md's own SoundAlerts section - not repeated here since none of it
+-- describes the mechanism actually in use anymore.
+--
+-- BuffReminders.lua's OWN Bloodlust availability icon deliberately keeps using
+-- the DEBUFF (its own LUST_SATED_DEBUFFS copy) - that feature's job is tracking
+-- the REMAINING COOLDOWN until lust is available again, which is exactly what
+-- the ~10-minute debuff duration represents; the buff itself (40s) would be
+-- the wrong signal for that specific job. Different jobs, deliberately
+-- different signals - not an oversight that the two modules use different IDs.
+local LUST_BUFFS = {
+	[2825] = true, -- Bloodlust (Shaman)
+	[32182] = true, -- Heroism (Shaman)
+	[80353] = true, -- Time Warp (Mage)
+	[90355] = true, -- Ancient Hysteria (Hunter pet)
+	[160452] = true, -- Netherwinds (Hunter pet)
+	[264667] = true, -- Primal Rage (Hunter pet)
+	[390386] = true, -- Fury of the Aspects (Evoker)
 }
 
--- A lust lasts 40s and its lockout debuff far longer, so one alert per 40s can
--- never swallow a real second lust.
+-- A lust lasts 40s, so one alert per 40s can never swallow a real second lust.
 local BLOODLUST_DEDUPE = 40
 local bloodlustLastAlert = 0
 local bloodlustZoneGuard = 0
+local bloodlustWasActive = false -- edge-detection baseline; set fresh on PLAYER_ENTERING_WORLD
 
 -- Rate-limited error print so a persistent throw can't spam chat every UNIT_AURA -
 -- matches the established pattern elsewhere in this addon (CastColors' TickBody).
@@ -350,8 +383,6 @@ local function ReportBloodlustEdge(enabled)
 	E:Print("|cffff0000VT SoundAlerts:|r Bloodlust edge detected, but the alert is disabled - " .. "enable it under ValuTools > Sound Alerts.")
 end
 
--- Shared trigger, used by every "lust was just cast" detection path below - keeps
--- the zone-guard/dedupe state consistent regardless of which one catches it first.
 local function TryTriggerBloodlustAlert()
 	local db = E.db.ValuTools and E.db.ValuTools.soundAlerts
 	local sub = db and db.bloodlust
@@ -364,94 +395,24 @@ local function TryTriggerBloodlustAlert()
 	PlayAlert("bloodlust")
 end
 
--- BUG (fixed): "not working during fights or M+" was chased through several wrong
--- turns before landing on a design that actually works:
---   1. Reading spellId back off the UNIT_AURA event's addedAuras entries (instead
---      of querying by known ID) - fixed; that field can be secret far more often
---      than assumed (same class of bug as CooldownManagerCenter's External
---      Defensives text).
---   2. A SECOND, independent detection path via COMBAT_LOG_EVENT_UNFILTERED, on
---      the theory that C_UnitAuras.GetPlayerAuraBySpellID might be subject to the
---      same Challenge Mode/Encounter aura-restriction class documented elsewhere
---      in this addon (AddonTweaks' auraRestrictionFix). This one never got to be
---      tested for THAT theory at all - registering COMBAT_LOG_EVENT_UNFILTERED
---      itself threw ADDON_ACTION_FORBIDDEN on Frame:RegisterEvent(), confirmed
---      live via BugSack, and recurred across three separate fix attempts (a
---      direct call in init(), C_Timer.After(0) from init(), and moving the whole
---      call into this module's own update() hook - PLAYER_ENTERING_WORLD + a
---      further C_Timer.After(1)) - none of which cleared it. Traced stack (first
---      occurrence): Blizzard_RaidFrame.lua -> LoadAddOn -> AceAddon EnableAddon ->
---      ElvUI's own module Initialize -> VT:Initialize -> SetupBloodlustAlert -
---      looks like a recurring quirk in how ElvUI itself gets enabled on this
---      user's setup, not a one-off coincidence, since even a late, event-driven
---      deferral never escaped it.
---
--- Found a real, working reference at the user's own direction: KiraUI-Plugin (a
--- Bloodlust-tracker addon by streamer Kiratank_tv, inspected from a local copy in
--- Downloads) achieves the identical detection WITHOUT ever registering
--- COMBAT_LOG_EVENT_UNFILTERED at all - just UNIT_AURA + PLAYER_ENTERING_WORLD, the
--- same two events this file already had. Its key design difference: it never
--- inspects the UNIT_AURA event's own payload (addedAuras/isFullUpdate) at all - on
--- every UNIT_AURA fire it re-queries C_UnitAuras.GetPlayerAuraBySpellID fresh for
--- ground truth and edge-detects against its own remembered boolean, baselined
--- silently on PLAYER_ENTERING_WORLD so a debuff already active on zone-in can't
--- read as a fresh edge. This sidesteps the isFullUpdate/addedAuras secrecy
--- questions entirely rather than working around them, and is proven live.
---
--- FIX: removed COMBAT_LOG_EVENT_UNFILTERED entirely (eliminates the crash outright
--- rather than working around it) and ported KiraUI's re-query-and-edge-detect
--- design in its place.
-local bloodlustWasActive = false -- edge-detection baseline; set fresh on PLAYER_ENTERING_WORLD
-
--- BUG (still being chased): user reports NEITHER alert fires "during encounter or
--- m+" even with three independent detection paths now in place (aura-based +
--- two UNIT_SPELLCAST_SUCCEEDED paths). If all three fail together, the most
--- likely shared cause is that the per-ID pcall below was silently swallowing a
--- THROW (not just a nil return) on every single call during that restriction,
--- with nothing ever reported - the exact "silently-swallowed pcall hides a
--- persistent problem" class of bug this addon's own CastColors ticker history
--- already warns about. Added real error/diagnostic visibility instead of a bare
--- ok-check, and a live probe via C_Secrets.ShouldSpellAuraBeSecret (documented
--- elsewhere in this file as the per-spell restriction check) so a genuine
--- restriction is now DISTINGUISHABLE, in chat, from a plain "not sated right
--- now" - actual data instead of another guess, without needing the user to run
--- a debug command.
--- BUG (fixed): this used ONE shared cooldown timer for every spell ID, so if
--- more than one of the 8 tracked IDs was flagged secret at the same time, only
--- whichever one pairs() happened to visit first ever got printed - the others
--- were silently suppressed by that same shared cooldown, giving an incomplete
--- (and misleading) picture of which IDs are actually affected. Rate-limit is now
--- keyed PER spell ID instead.
---
--- CONFIRMED (2026-08-28, live, across two separate test sessions after the
--- per-ID fix above): only 428628 was EVER flagged secret - never any of the
--- other 7 real, well-known Sated-class IDs (including 57724 Sated and 57723
--- Exhaustion, the ones that matter most). With per-ID reporting now correctly
--- surfacing every affected ID independently, this rules out the "hiding other
--- IDs" theory - 428628 really is the only one, every time. It was always a
--- speculative, unconfirmed "Exhaustion (variant)" entry with no real source;
--- this result strongly suggests it isn't even a genuine Bloodlust-related
--- debuff, just noise. Removed from SATED_DEBUFFS entirely (also removed from
--- BuffReminders.lua's own copy for consistency) rather than kept as inert
--- data - it was never observed to correspond to a present aura either, so
--- coverage is unaffected. This also means the core Sated-class detection is
--- NOT broadly secret-restricted, contrary to the leading hypothesis - if the
--- "used" alert is still unreliable, the aura-read layer is probably not why.
-local lastSatedRestrictedPrint = {}
-local function ReportSatedRestricted(spellID)
+-- Per-ID rate limit (not one shared timer) so if more than one tracked ID is
+-- flagged secret at once, every affected ID still gets reported - the same
+-- fix this file's OLD debuff-based diagnostic already learned the hard way.
+local lastLustRestrictedPrint = {}
+local function ReportLustRestricted(spellID)
 	local now = GetTime()
-	if lastSatedRestrictedPrint[spellID] and now - lastSatedRestrictedPrint[spellID] < 30 then return end
-	lastSatedRestrictedPrint[spellID] = now
+	if lastLustRestrictedPrint[spellID] and now - lastLustRestrictedPrint[spellID] < 30 then return end
+	lastLustRestrictedPrint[spellID] = now
 	VT:DebugPrint(
-		"|cffff0000VT SoundAlerts (bloodlust):|r aura "
+		"|cffff0000VT SoundAlerts (bloodlust):|r buff "
 			.. tostring(spellID)
-			.. " is currently flagged secret by the client - Bloodlust detection may be unreliable right now."
+			.. " is currently flagged secret by the client - Bloodlust detection may miss this cast."
 	)
 end
 
-local function IsSatedActive()
-	for spellID in pairs(SATED_DEBUFFS) do
-		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret and C_Secrets.ShouldSpellAuraBeSecret(spellID) then ReportSatedRestricted(spellID) end
+local function IsLustBuffActive()
+	for spellID in pairs(LUST_BUFFS) do
+		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret and C_Secrets.ShouldSpellAuraBeSecret(spellID) then ReportLustRestricted(spellID) end
 		local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
 		if ok then
 			if aura then return true end
@@ -462,78 +423,24 @@ local function IsSatedActive()
 	return false
 end
 
--- BUG (fixed): reported STILL not working "in instance" even after the design
--- above replaced CLEU. Re-scanned KiraUI-Plugin_Bloodlust.lua again specifically
--- for an instance-case workaround (2026-08-28, per direct request) - it has none:
--- it uses the exact same presence-based C_UnitAuras.GetPlayerAuraBySpellID query,
--- and its own /kiralust diagnostic can't distinguish "not sated" from "query
--- silently returned nil" either. There is no hidden trick in that reference for
--- this specific case - it shares the same potential blind spot if the Sated-class
--- debuff itself is ever unreadable under Challenge Mode/Encounter restriction
--- (this file's "reads fine mid-fight" claim was apparently never verified
--- specifically against that restriction, only against general open-world combat).
---
--- Added a genuinely INDEPENDENT second signal rather than trust the aura read
--- alone: UNIT_SPELLCAST_SUCCEEDED for the lust ability ITSELF - a successful
--- spell CAST is a completely different Blizzard data channel from an aura read,
--- so a restriction on one does not imply a restriction on the other. Ported this
--- addon's OWN already-proven pattern from GroupInterrupts.lua (interrupt
--- tracking), which already reads this event reliably for party members inside an
--- instance: spellID is PLAIN for "player"'s own cast, but MAY be secret for
--- party members' casts - guard with issecretvalue before comparing, exactly as
--- GroupInterrupts.lua's own party-cast handler does. Player + party1-4 covers a
--- full M+ group (the user's own stated context - "during fights or M+"); raid-wide
--- lust is still covered by the aura-based path above, this is a 5-man-focused
--- supplementary path.
---
--- Also moved event registration to FILE-LOAD SCOPE (not called from init())
--- rather than a plain function invoked from init() - matching GroupInterrupts.lua's
--- own explicit comment on this exact class of problem: "Event frames — created at
--- FILE-LOAD SCOPE to avoid ADDON_ACTION_FORBIDDEN inside VT:Initialize()". That
--- lesson was already sitting in this codebase and would have shortcut the whole
--- COMBAT_LOG_EVENT_UNFILTERED chase had it been cross-referenced sooner.
-local LUST_CAST_SPELLS = {
-	[2825] = true, -- Bloodlust (Shaman)
-	[32182] = true, -- Heroism (Shaman)
-	[80353] = true, -- Time Warp (Mage)
-	[90355] = true, -- Ancient Hysteria (Hunter pet)
-	[160452] = true, -- Netherwinds (Hunter pet)
-	[264667] = true, -- Primal Rage (Hunter pet)
-	[390386] = true, -- Fury of the Aspects (Evoker)
-}
-
 do
 	local bf = CreateFrame("Frame")
 	bf:RegisterUnitEvent("UNIT_AURA", "player")
 	bf:RegisterEvent("PLAYER_ENTERING_WORLD")
 	bf:SetScript("OnEvent", function(_, event)
 		-- pcall-wrapped per this addon's own established rule for event handlers that
-		-- touch secret/aura data (matches PartyCooldowns' and BuffReminders' own
-		-- UNIT_AURA handlers) - an uncaught throw here doesn't just silently fail, it
-		-- was confirmed elsewhere in this codebase to cascade taint into unrelated
+		-- touch secret/aura data - an uncaught throw here doesn't just silently fail,
+		-- it was confirmed elsewhere in this codebase to cascade taint into unrelated
 		-- Blizzard code for the rest of that tick.
 		local ok, err = pcall(function()
 			if event == "PLAYER_ENTERING_WORLD" then
-				-- BUG (fixed 2026-09-06): baselining bloodlustWasActive SYNCHRONOUSLY
-				-- right here, at the exact PLAYER_ENTERING_WORLD instant, could capture
-				-- a false "not active" even when Sated genuinely was - the player's own
-				-- aura payload isn't guaranteed fully resynced the instant a loading
-				-- screen clears. Reported symptom matched exactly: the sound fired
-				-- after EVERY loading screen where Sated happened to still be on
-				-- cooldown at all, regardless of how long ago it was actually applied
-				-- (not just a fresh-within-45s case) - i.e. the baseline itself was
-				-- wrong, not the edge logic. The zone guard below already delayed the
-				-- NEXT comparison, but never re-armed the baseline once that delay
-				-- elapsed, so the first post-guard UNIT_AURA compared against the same
-				-- stale, possibly-wrong value captured here.
-				--
-				-- FIX: defer the baseline capture by the SAME window the guard already
-				-- blocks comparisons for, giving aura data time to settle first -
-				-- matching this addon's own established "data may not be ready yet on
-				-- zone-in" pattern (BuffReminders' own delayed post-zone refresh).
+				-- Deferred baseline (kept from the debuff-based design): the player's
+				-- own aura payload isn't guaranteed fully resynced the instant a
+				-- loading screen clears, so capture the baseline a moment later
+				-- rather than synchronously at this exact instant.
 				bloodlustZoneGuard = GetTime() + 1.5
 				C_Timer.After(1.5, function()
-					local dOk, dErr = pcall(function() bloodlustWasActive = IsSatedActive() end)
+					local dOk, dErr = pcall(function() bloodlustWasActive = IsLustBuffActive() end)
 					if not dOk then ReportBloodlustError(dErr) end
 				end)
 				return
@@ -541,7 +448,7 @@ do
 
 			if GetTime() < bloodlustZoneGuard then return end
 
-			local isActive = IsSatedActive()
+			local isActive = IsLustBuffActive()
 			if isActive and not bloodlustWasActive then
 				-- Rising edge: lust was just cast on you.
 				TryTriggerBloodlustAlert()
@@ -550,38 +457,6 @@ do
 		end)
 		if not ok then ReportBloodlustError(err) end
 	end)
-end
-
--- Second, independent signal: player's own lust cast. spellID is plain for a
--- local UNIT_SPELLCAST_SUCCEEDED (per GroupInterrupts.lua's own established note).
-do
-	local f = CreateFrame("Frame")
-	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
-		local ok, err = pcall(function()
-			if unit ~= "player" then return end
-			if not LUST_CAST_SPELLS[spellID] then return end
-			TryTriggerBloodlustAlert()
-		end)
-		if not ok then ReportBloodlustError(err) end
-	end)
-	f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-end
-
--- Third, independent signal: a party member's lust cast. spellID may be secret
--- here - guard before comparing (GroupInterrupts.lua's own established pattern).
-do
-	local f = CreateFrame("Frame")
-	f:SetScript("OnEvent", function(_, _, _, _, spellID)
-		local ok, err = pcall(function()
-			if issecretvalue and issecretvalue(spellID) then return end -- luacheck: ignore 113
-			if not LUST_CAST_SPELLS[spellID] then return end
-			TryTriggerBloodlustAlert()
-		end)
-		if not ok then ReportBloodlustError(err) end
-	end)
-	for _, u in ipairs({ "party1", "party2", "party3", "party4" }) do
-		f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
-	end
 end
 
 ----------------------------------------------------------------

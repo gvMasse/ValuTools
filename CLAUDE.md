@@ -1540,6 +1540,53 @@ end
 -- LIVE-CONFIRMED as of this writing.
 ```
 
+#### REWRITTEN (2026-09-18, user request): sound alert switched from the lockout debuff back to the buff itself, to shrink the reload-false-positive window
+
+```lua
+-- User report: gets the "Bloodlust" sound right after a /reload, purely
+-- because the Sated-class lockout DEBUFF is still active from an earlier real
+-- cast - a variant of the exact reload-race bug already fixed once above (the
+-- deferred-baseline fix), still recurring. User's own diagnosis, confirmed
+-- correct: the debuff's OWN ~10-minute duration is the real problem - any
+-- /reload during that entire window is a chance for the edge-detection
+-- baseline to race the debuff's true state, no matter how well-deferred the
+-- baseline capture is. The buff itself only lasts 40s, so switching the SOUND
+-- alert back to tracking the buff shrinks that risk window from ~10 minutes
+-- down to ~40 seconds - by the time anyone reloads, the buff has almost
+-- always already expired on its own, so there's rarely a stale "true"
+-- baseline left to race against at all.
+--
+-- TRADE-OFF, explicitly surfaced before making the change, not silently
+-- accepted: the buff IS still confirmed secret to addon code during real
+-- combat/encounters - the exact reason the debuff-based workaround existed in
+-- the first place (see the section above this one). This alert may now miss
+-- a lust cast while heavily restricted, in exchange for the debuff-based
+-- version's reload false-positive going away. User's own framing, correcting
+-- an overstatement in how this was explained to them: the reason Bloodlust
+-- detection actually works day-to-day was never really the
+-- UNIT_SPELLCAST_SUCCEEDED secondary signals (those were only ever a backup,
+-- added during the "not working during encounters" saga in case the aura read
+-- went dark) - it's simply reading your own aura and edge-detecting it, which
+-- is exactly the same core technique now used for Blessing of Protection too.
+-- Both two-signal secondary paths (player's own cast, a party member's cast)
+-- were removed rather than kept alongside the buff-based read - they existed
+-- specifically to route around the DEBUFF maybe being restricted, which
+-- stopped being relevant once detection reads the buff directly.
+--
+-- BuffReminders.lua's OWN Bloodlust availability icon deliberately KEEPS
+-- using the debuff (its own LUST_SATED_DEBUFFS copy, untouched by this
+-- change) - that feature's job is "how long until lust is available again",
+-- which is exactly what the debuff's ~10-minute duration represents; the
+-- 40s-long buff would be the wrong signal for THAT job. Two different jobs,
+-- deliberately different signals now - not an oversight that the two modules
+-- read different spell ID sets.
+--
+-- NOT YET LIVE-CONFIRMED. If the sound doesn't fire during a real
+-- encounter/M+ pull now, that's the accepted trade-off surfacing, not
+-- necessarily a bug - check `/vtdebug` for a "buff ... is currently flagged
+-- secret" print before assuming otherwise.
+```
+
 #### C_Secrets.ShouldSpellAuraBeSecret(spellID)
 
 ```lua

@@ -106,14 +106,17 @@ end
 
 ----------------------------------------------------------------
 -- Bloodlust / Heroism availability
--- Own copy of the same Sated-class lockout debuff table SoundAlerts.lua uses (this
--- addon's own established convention - see GroupInterrupts.lua's separate copy of
--- interrupt spell IDs vs CastColors.lua's own - small reference tables are
--- duplicated per-module rather than shared, so each module stays self-contained).
--- The lust BUFF itself is a SECRET aura in 12.x during the only time it matters
--- (combat), so availability is inferred from the ABSENCE of its lockout debuff
--- instead - not secret, reads fine mid-fight. See SoundAlerts.lua's own Bloodlust
--- section for the full reasoning.
+-- Tracks the Sated-class LOCKOUT DEBUFF, deliberately - this feature's job is
+-- "how long until lust is available again", and the debuff's own ~10 minute
+-- duration IS that cooldown. This is a DIFFERENT job from SoundAlerts.lua's
+-- Bloodlust sound alert, which tracks the BUFF itself instead (REWRITTEN
+-- 2026-09-18 away from this same debuff table - see that file's own Bloodlust
+-- section) since its job is "the instant someone calls it", not the cooldown
+-- remaining. Two different jobs, deliberately different signals, so this is no
+-- longer literally "the same table SoundAlerts.lua uses" - kept as its own
+-- module-local copy regardless (this addon's own established convention - see
+-- GroupInterrupts.lua's separate copy of interrupt spell IDs vs CastColors.lua's
+-- own - small reference tables are duplicated per-module rather than shared).
 ----------------------------------------------------------------
 local LUST_SATED_DEBUFFS = {
 	[57723] = true, -- Exhaustion (Heroism, Drums)
@@ -2450,8 +2453,10 @@ VT:RegisterSubModule({
 							order = 28.5,
 							type = "description",
 							name = "Shows an icon while in a group and lust is available to call - hidden once "
-								.. "someone's used it this pull (detected the same way as the Bloodlust sound "
-								.. "alert: the lockout debuff, since the buff itself is unreadable mid-fight).\n",
+								.. "someone's used it this pull (tracked via the lockout debuff, which lasts the "
+								.. "full ~10 minute cooldown - the Bloodlust sound alert tracks the buff itself "
+								.. "instead, since that's the moment someone actually calls it, not how long "
+								.. "until it's available again).\n",
 						},
 						lustEnable = {
 							order = 29,
