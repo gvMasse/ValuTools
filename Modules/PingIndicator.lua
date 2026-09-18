@@ -332,12 +332,20 @@ local function ReportPingPin(frame, uiTextureKit, isWorldPoint)
 	)
 end
 
+-- Success confirmation (2026-09-18) - deliberately NOT a failure/deadline
+-- warning (the previous one of those was a proven false-alarm generator,
+-- since PingManager loads lazily at an unpredictable time - see CLAUDE.md).
+-- Prints exactly once, the moment the hook actually installs, gated on Debug
+-- Mode + this module's checkbox like every other trace here - closes the
+-- remaining "did the hook even install" gap without risking another false
+-- alarm against something with no predictable ready time.
 local pingManagerHooked = false
 local function TryHookPingManager()
 	if pingManagerHooked then return true end
 	local mgr = _G.PingManager
 	if not mgr or type(mgr.OnPingPinFrameAdded) ~= "function" or type(mgr.OnPingPinFrameRemoved) ~= "function" then return false end
 	pingManagerHooked = true
+	VT:DebugPrint("pingIndicator", "|cff33ff99VT PingIndicator:|r PingManager hooked successfully.")
 
 	-- NOTE the leading `_` - hooksecurefunc on a colon-method (self:OnPingPinFrameAdded(...))
 	-- passes `self` (the PingManager table) as the callback's first argument.
