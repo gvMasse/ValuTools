@@ -70,7 +70,18 @@ P.ValuTools.pingIndicator = {
 -- for frame.CombatIndicator).
 local trackedFrames = setmetatable({}, { __mode = "k" }) -- [frame] = true once set up
 
-local DEFAULT_ICON = "Interface\\Icons\\Ability_Hunter_MarkedForDeath"
+-- REWORKED AGAIN (2026-09-18, direct user request: "not a spell icon from
+-- wow"): the previous default was a raw Blizzard SPELL icon file
+-- (Ability_Hunter_MarkedForDeath) - cropped/bordered to match this addon's
+-- own icon convention (see ConstructPingIcon below), but still fundamentally
+-- a spell-icon graphic, which the user explicitly doesn't want here. Switched
+-- to Blizzard's OWN dedicated ping atlas glyph instead - Ping_Marker_Icon_%s
+-- (confirmed via PingPinFrameMixin:SetPinStyle, same atlas family the live
+-- per-ping display already uses below) - a purpose-built ping marker, not a
+-- spell icon, and thematically exact for this feature. "Attack" is the
+-- default/resting variant; the live SetAtlas call in ShowPingIcon still swaps
+-- to whichever ping type (Assist/Warning/OnMyWay) actually landed.
+local DEFAULT_ATLAS = "Ping_Marker_Icon_Attack"
 
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.pingIndicator end
 
@@ -159,16 +170,19 @@ end
 --
 -- REWORKED (2026-09-17, user feedback: "icon for ping module is also not
 -- good, should be the same type of icon as the rest just a different one"):
--- the original version was a bare, uncropped Texture straight off
--- DEFAULT_ICON - a raw Blizzard spell icon still carries its own square
--- beveled border baked into the image, which reads as visually inconsistent
--- next to every other icon this addon draws. Every other spell-icon
+-- the original version was a bare, uncropped Texture. Every OTHER spell-icon
 -- indicator in this addon (BuffReminders.lua's SkinIcon - the Bloodlust
--- availability icon, the Battle Res icon, every reminder icon) crops with
--- E.TexCoords and adds a plain 1px black border on all four sides instead of
--- using the icon's own baked-in edge. Ported that exact treatment here rather
--- than inventing a new one, so this icon now reads as "the same kind of
--- thing" as those, just a different picture.
+-- availability icon, the Battle Res icon, every reminder icon) adds a plain
+-- 1px black border on all four sides - ported that same border treatment
+-- here so this icon reads as "the same kind of thing" as those.
+--
+-- REWORKED AGAIN (2026-09-18, direct user request: "not a spell icon from
+-- wow"): the icon itself is now Blizzard's own ping-marker ATLAS
+-- (DEFAULT_ATLAS, see its own comment above), not a spell-icon file, so
+-- there's no baked-in bevel to crop away either - SetAtlas computes its own
+-- clean UVs, unlike a raw spell-icon file. The manual E.TexCoords crop this
+-- section used to apply is gone for exactly that reason - it was only ever
+-- needed to strip a spell icon's own border, which no longer applies.
 ----------------------------------------------------------------
 local function ConstructPingIcon(frame)
 	if frame.vtPingIcon then return frame.vtPingIcon end
@@ -178,8 +192,7 @@ local function ConstructPingIcon(frame)
 
 	local tex = holder:CreateTexture(nil, "ARTWORK")
 	tex:SetAllPoints()
-	tex:SetTexture(DEFAULT_ICON)
-	tex:SetTexCoord(unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
+	tex:SetAtlas(DEFAULT_ATLAS, true)
 	holder.tex = tex
 
 	local function MakeLine()
@@ -286,10 +299,7 @@ local function ShowPingIcon(frame, uiTextureKit)
 		-- the correct atlas for THIS mechanism, unlike UnitPingIconFrameMixin's
 		-- Ping_Frame_%s used by the (now proven-unreachable) event-based design.
 		local ok = pcall(icon.tex.SetAtlas, icon.tex, ("Ping_Marker_Icon_%s"):format(uiTextureKit), true)
-		if not ok then
-			pcall(icon.tex.SetTexture, icon.tex, DEFAULT_ICON)
-			pcall(icon.tex.SetTexCoord, icon.tex, unpack(E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }))
-		end
+		if not ok then pcall(icon.tex.SetAtlas, icon.tex, DEFAULT_ATLAS, true) end
 	end
 	icon:Show()
 end
@@ -382,6 +392,21 @@ VT:RegisterSubModule({
 				self:UnregisterEvent("PLAYER_ENTERING_WORLD")
 			end
 		end)
+
+		-- Diagnostic (2026-09-18): a live report of "no errors, but still no
+		-- icon and no debug print at all" left one real gap unexplained -
+		-- nothing ever confirmed whether TryHookPingManager actually SUCCEEDED.
+		-- If PingManager or its two methods never materialize, every retry
+		-- above silently keeps failing forever with zero visibility. Checked
+		-- unconditionally (not debugMode-gated - a hook that never installs is
+		-- a real, always-visible loss, matching this file's own established
+		-- E:Print-vs-VT:DebugPrint distinction), well after every retry point
+		-- should have had a chance to fire.
+		C_Timer.After(15, function()
+			if not pingManagerHooked then
+				E:Print("|cffff0000VT PingIndicator:|r PingManager never became available - " .. "the ping icon feature cannot detect any pings this session.")
+			end
+		end)
 	end,
 
 	update = function()
@@ -408,7 +433,13 @@ VT:RegisterSubModule({
 		args.pingIndicator = {
 			order = 140,
 			type = "group",
-			name = VT:TabIcon("Ping Icon", DEFAULT_ICON),
+			-- VT:TabIcon only supports a file-path texture escape (|T...|t) -
+			-- DEFAULT_ATLAS is an atlas name now, so the inline-atlas escape
+			-- (|A:atlasName:height:width:offX:offY|a - confirmed via
+			-- Blizzard's own CreateAtlasMarkup, TextureUtil.lua) is built
+			-- directly here instead of touching that shared helper, which
+			-- every other module still calls with plain file paths.
+			name = string.format("|A:%s:16:16:0:0|a Ping Icon", DEFAULT_ATLAS),
 			args = {
 				header = VT:OptHeader("Ping Icon", 0),
 				desc = VT:OptDesc(
