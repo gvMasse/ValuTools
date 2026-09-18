@@ -408,9 +408,50 @@ VT:RegisterSubModule({
 		retryFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		retryFrame:SetScript("OnEvent", function() TryHookPingManager() end)
 
+		-- Diagnostic (2026-09-18, second round): the ticker above retried
+		-- indefinitely with zero result - the "hook installed" confirmation
+		-- NEVER printed, even after the earlier "give up" deadline was
+		-- replaced with unlimited retries. That rules out pure timing as the
+		-- explanation and raises a new one: Blizzard_PingUI's own .toc
+		-- declares `## UseSecureEnvironment: 1` (confirmed via `gh api`,
+		-- shared with a handful of other Blizzard systems this addon has
+		-- already found to be restricted in other ways - AuraContainer,
+		-- PrivateAurasUI, CombatLogProcessor) - addons in a restricted/secure
+		-- Lua environment may not expose their file-scope globals to the
+		-- normal shared _G a regular addon reads from at all, which would
+		-- mean no amount of retrying could ever succeed (a structural wall,
+		-- not a load-order race). NOT independently confirmed via Blizzard
+		-- documentation (searched, found no explicit statement either way) -
+		-- this print exists to get the ACTUAL data point instead of resting
+		-- on that inference: after 10 failed attempts (~30s, long past any
+		-- plausible load time), report exactly what _G.PingManager currently
+		-- is - nil (global never appears at all) vs. a table missing the
+		-- expected methods (a different, more interesting finding). Printed
+		-- ONCE, unconditionally (not debugMode-gated - this is genuinely
+		-- diagnostic infrastructure information, not a routine trace).
+		local retryAttempts = 0
+		local reportedMissing = false
 		local retryTicker -- declared before assignment - the closure below captures this upvalue
 		retryTicker = C_Timer.NewTicker(3, function()
-			if TryHookPingManager() then retryTicker:Cancel() end
+			if TryHookPingManager() then
+				retryTicker:Cancel()
+				return
+			end
+			retryAttempts = retryAttempts + 1
+			if retryAttempts == 10 and not reportedMissing then
+				reportedMissing = true
+				local ok, summary = pcall(function()
+					local mgr = _G.PingManager
+					local mgrType = type(mgr)
+					if mgrType ~= "table" then return "type=" .. mgrType end
+					return "type=table, OnPingPinFrameAdded=" .. type(mgr.OnPingPinFrameAdded)
+				end)
+				E:Print(
+					"|cffff0000VT PingIndicator:|r PingManager still not found after 30s ("
+						.. (ok and summary or ("errored reading it: " .. tostring(summary)))
+						.. ") - the ping icon feature likely cannot detect pings this session."
+				)
+			end
 		end)
 	end,
 
