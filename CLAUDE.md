@@ -1705,6 +1705,58 @@ end
 -- secret" print before assuming otherwise.
 ```
 
+#### REWRITTEN AGAIN (2026-09-18, same day): the disclosed trade-off above fired for real within hours — back to the debuff, but with the reload-race eliminated structurally instead of shrunk
+
+```lua
+-- User report, same session: "bloodlust sound does not trigger in fight
+-- anymore" - exactly the accepted trade-off the rewrite above disclosed up
+-- front (the lust BUFF is confirmed secret during real combat/encounters),
+-- now confirmed to actually matter rather than staying theoretical.
+--
+-- Rather than trade reload-safety against combat-reliability again (the buff
+-- rewrite's whole premise - shrink the race window from ~10 minutes to ~40s -
+-- was still a race, just a smaller one), eliminated the race itself. The
+-- earlier debuff-based design's problem was never really "wrong data source",
+-- it was the EDGE-DETECTION MECHANISM: remembering bloodlustWasActive across
+-- a session and guessing when it's safe to (re)capture that baseline after a
+-- zone transition. Every fix attempt on that design (immediate capture,
+-- deferred capture, wider zone guard) was tuning WHEN to trust a remembered
+-- boolean - never fixing the fact that a remembered boolean can always be
+-- wrong at the wrong moment.
+--
+-- FIX: stop remembering anything. C_UnitAuras.GetPlayerAuraBySpellID's own
+-- AuraData table carries duration and expirationTime - `expirationTime -
+-- duration` is the exact moment THIS application started, a fact independent
+-- of any session state. Comparing that against GetTime() on every UNIT_AURA
+-- fire answers "was this a genuinely fresh cast" directly, with nothing to
+-- desync across a /reload: a debuff still active from 5 minutes ago always
+-- reports an old applied time, reload or not, so there's no baseline left to
+-- race against at all - not a smaller window, structurally zero window.
+-- Guarded with the same issecretvalue() check BuffReminders.lua's own
+-- Bloodlust availability icon already uses successfully on this exact table
+-- (duration/expirationTime can be secret even when the aura's mere presence
+-- isn't - confirmed elsewhere in this file).
+--
+-- Back to reading the Sated-class DEBUFF (SATED_DEBUFFS, the same 7-ID list
+-- confirmed reliable across multiple independent live sessions earlier in
+-- this saga - see "428628 was noise, not signal" above), not the buff - the
+-- whole reason to prefer the debuff was always that it reads reliably in
+-- combat; the only thing ever wrong with it was the edge-detection baseline
+-- built on top of it, which is now gone. The two UNIT_SPELLCAST_SUCCEEDED
+-- secondary signals from the ORIGINAL debuff-based design are still not
+-- reinstated - they existed to route around the debuff maybe being
+-- restricted, which was never actually confirmed to happen (see "428628 was
+-- noise" above) and the freshness check doesn't need a backup signal either.
+--
+-- NOT YET LIVE-CONFIRMED. If this still doesn't fire during a real pull,
+-- that would mean the Sated-class debuff itself has become restricted in a
+-- way it wasn't during any of the earlier live tests - a genuinely new
+-- finding, not a repeat of anything already ruled out. Turn on Debug Mode
+-- ("Sound Alerts" checked) and look for a "debuff ... is currently flagged
+-- secret" print before assuming that, though - the C_Secrets probe is still
+-- in place and would catch it.
+```
+
 #### C_Secrets.ShouldSpellAuraBeSecret(spellID)
 
 ```lua
@@ -3257,6 +3309,50 @@ frame:SetAttribute("ping-receiver", true)
 -- blocked (UNIT_PING_PIN_ADDED registration, live ADDON_ACTION_FORBIDDEN) or
 -- very strongly suspected blocked (PingManager table access), and the
 -- complete C_Ping surface has already been checked for an alternative.
+```
+
+#### Diagnostic visibility bug found (2026-09-18, same day): the two-outcome diagnostic above had an unequal-visibility gap, making "no message" ambiguous
+
+```lua
+-- User retest report: "pings does not show any message from the debug" -
+-- with no further detail on which of the diagnostic's TWO possible prints
+-- (success confirmation vs. 30s failure warning) was expected but missing.
+-- Re-reading TryHookPingManager() found a real asymmetry: the 30s failure
+-- print (E:Print, unconditional) and the one-time success confirmation
+-- ("PingManager hooked successfully", VT:DebugPrint, gated behind Debug Mode
+-- + the "Ping Icon" module checkbox) are a matched pair answering the SAME
+-- question - did the hook install - but were shipped at different visibility
+-- levels for no principled reason. That makes "I saw no message" genuinely
+-- ambiguous between two very different situations: the hook never installed
+-- (the failure print should have fired but somehow didn't - a new problem),
+-- or the hook installed FINE and Debug Mode simply wasn't on at the time
+-- (in which case everything downstream - including whether OnPingPinFrameAdded
+-- fires for a real unit ping, the actual open question this whole saga is
+-- trying to answer - is still completely untested).
+--
+-- FIX (diagnostic-only, not a new detection mechanism - does not violate the
+-- "no fourth mechanism" rule above, since it changes visibility of an
+-- existing print, not what's being detected): promoted the success
+-- confirmation from VT:DebugPrint to an unconditional E:Print, matching the
+-- failure print's own visibility. Safe to do because this print fires AT
+-- MOST ONCE per session (guarded by pingManagerHooked) - unlike the per-pin
+-- ReportPingPin trace, which fires on every ping and correctly stays gated
+-- behind Debug Mode to avoid spam. Now BOTH halves of "did the hook
+-- install" are visible with zero configuration, closing the ambiguity for
+-- good - a future "no message" report can only mean the hook is still
+-- retrying (neither print has fired yet, still within the first ~30s) or a
+-- genuinely new problem, never a Debug Mode oversight.
+--
+-- This does NOT resolve the underlying open question either way - whether
+-- OnPingPinFrameAdded actually fires for a unit ping is still unconfirmed.
+-- Next real test: reload, then ping (ideally from ANOTHER player onto a
+-- tracked frame, per the standing instruction above, since self-ping
+-- validity is a separate unresolved question) and read whichever of the two
+-- now-unconditional prints appears. If "hooked successfully" prints but the
+-- per-pin trace (Debug Mode + "Ping Icon" checked) never does for a real
+-- other-player ping, that is the FIRST conclusive data this entire saga has
+-- produced: the hook genuinely doesn't cover unit pings, and no addon-side
+-- detection mechanism remains for this feature's display side at all.
 ```
 
 #### Icon reworked (2026-09-17): matched this addon's own spell-icon convention instead of ElvUI's borderless Combat Icon

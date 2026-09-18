@@ -308,60 +308,57 @@ end
 ----------------------------------------------------------------
 -- Bloodlust / Heroism detection
 ----------------------------------------------------------------
--- REWRITTEN (2026-09-18, user request): this used to detect the lockout DEBUFF
--- (Sated/Exhaustion/...) instead of the lust BUFF itself, because the buff is a
--- SECRET aura in 12.x during combat - GetPlayerAuraBySpellID(2825) returns nil
--- exactly when it matters most. That workaround shipped with its own real cost,
--- confirmed live: the debuff lasts ~10 MINUTES (the actual lust cooldown), so
--- any /reload during that whole window could race the edge-detection baseline
--- (captured fresh on every PLAYER_ENTERING_WORLD) and misread a stale "not
--- active" -> "active" transition as a fresh cast, firing the sound for a lust
--- that happened many minutes ago, before the reload.
+-- REWRITTEN AGAIN (2026-09-18, same day, live regression): the buff-based
+-- rewrite this section used to have traded away in-combat reliability for a
+-- smaller reload false-positive window - and that disclosed trade-off is
+-- exactly what the user hit within the same session: "bloodlust sound does
+-- not trigger in fight anymore." The lust BUFF is confirmed secret to addon
+-- code during real combat/encounters (GetPlayerAuraBySpellID returns nil
+-- exactly when it matters), so buff-based detection was never going to work
+-- reliably during an actual pull.
 --
--- FIX: track the BUFF directly for the sound alert instead. The buff only
--- lasts 40s, so the reload-race window shrinks from ~10 minutes down to ~40
--- seconds - by the time anyone reloads, the buff has almost always already
--- expired on its own, so there's rarely a stale "true" baseline left to race
--- against at all. TRADE-OFF, disclosed rather than silently accepted: the buff
--- IS still confirmed secret to addon code during real combat/encounters (the
--- exact reason the debuff workaround existed in the first place) - this alert
--- may miss a lust used while heavily restricted. Kept the same
--- C_Secrets.ShouldSpellAuraBeSecret probe used throughout this file so a real
--- restriction is at least DISTINGUISHABLE in chat (Debug Mode, "Sound Alerts"
--- checked under Developer > Modules to Debug), rather than silently guessed
--- at again.
+-- FIX: back to the Sated-class lockout DEBUFF (confirmed, across several
+-- independent live sessions earlier in this saga, to read reliably in
+-- combat/M+/raid - see CLAUDE.md's own "428628 was noise, not signal"
+-- entry) - but WITHOUT the session-spanning edge-detection baseline that
+-- caused the original reload false-positive (the whole reason the buff
+-- detour happened in the first place). Instead of remembering "was this
+-- active a moment ago" and guessing when it's safe to (re)capture that
+-- baseline - the exact mechanism that kept racing reloads across five
+-- earlier rounds of fixes - read the debuff's OWN applied time directly off
+-- its aura data: expirationTime - duration is the instant it was applied,
+-- so comparing that against GetTime() answers "was this a genuinely fresh
+-- cast" with zero baseline and nothing to desync. A debuff still active
+-- from 5 minutes ago always reports an old applied time, /reload or not -
+-- structurally nothing left to race. Guarded with the same issecretvalue()
+-- pattern BuffReminders.lua's own Bloodlust icon already uses successfully
+-- on this exact table (duration/expirationTime CAN be secret even on the
+-- player's own aura elsewhere in this codebase, even when the aura's mere
+-- presence isn't).
 --
--- The two UNIT_SPELLCAST_SUCCEEDED-based secondary signals (player's own cast,
--- a party member's cast) from the debuff-based design are REMOVED, not kept
--- alongside this - they existed specifically to route around the debuff maybe
--- being restricted, which no longer applies now that detection reads the buff
--- directly (a cast succeeding and the buff landing are, for the player's own
--- aura, the same signal one step later). Full history of the CLEU saga and the
--- 428628-was-noise investigation that shaped the OLD design is kept in
--- CLAUDE.md's own SoundAlerts section - not repeated here since none of it
--- describes the mechanism actually in use anymore.
---
--- BuffReminders.lua's OWN Bloodlust availability icon deliberately keeps using
--- the DEBUFF (its own LUST_SATED_DEBUFFS copy) - that feature's job is tracking
--- the REMAINING COOLDOWN until lust is available again, which is exactly what
--- the ~10-minute debuff duration represents; the buff itself (40s) would be
--- the wrong signal for that specific job. Different jobs, deliberately
--- different signals - not an oversight that the two modules use different IDs.
-local LUST_BUFFS = {
-	[2825] = true, -- Bloodlust (Shaman)
-	[32182] = true, -- Heroism (Shaman)
-	[80353] = true, -- Time Warp (Mage)
-	[90355] = true, -- Ancient Hysteria (Hunter pet)
-	[160452] = true, -- Netherwinds (Hunter pet)
-	[264667] = true, -- Primal Rage (Hunter pet)
-	[390386] = true, -- Fury of the Aspects (Evoker)
+-- BuffReminders.lua's OWN Bloodlust availability icon is untouched - it
+-- already reads this same debuff for a different job (remaining cooldown
+-- until lust is available again), unaffected by anything in this file.
+local SATED_DEBUFFS = {
+	[57723] = true, -- Exhaustion (Heroism, Drums)
+	[57724] = true, -- Sated (Bloodlust)
+	[80354] = true, -- Temporal Displacement (Time Warp)
+	[95809] = true, -- Insanity (Ancient Hysteria)
+	[160455] = true, -- Fatigued (Netherwinds)
+	[264689] = true, -- Fatigued (Primal Rage)
+	[390435] = true, -- Exhaustion (Fury of the Aspects)
+	-- 428628 deliberately excluded - confirmed noise across two independent
+	-- live sessions, not a real Bloodlust-related debuff (CLAUDE.md history).
 }
 
--- A lust lasts 40s, so one alert per 40s can never swallow a real second lust.
+-- A lust lasts 40s. FRESHNESS_WINDOW only needs to be a few seconds - wide
+-- enough to catch every UNIT_AURA fire for one real application, far too
+-- narrow to ever mistake a leftover debuff from an earlier cast for a new
+-- one. BLOODLUST_DEDUPE (unchanged) still guards against firing twice for
+-- the same application across repeated UNIT_AURA events inside that window.
+local FRESHNESS_WINDOW = 3
 local BLOODLUST_DEDUPE = 40
 local bloodlustLastAlert = 0
-local bloodlustZoneGuard = 0
-local bloodlustWasActive = false -- edge-detection baseline; set fresh on PLAYER_ENTERING_WORLD
 
 -- Rate-limited error print so a persistent throw can't spam chat every UNIT_AURA -
 -- matches the established pattern elsewhere in this addon (CastColors' TickBody).
@@ -373,15 +370,14 @@ local function ReportBloodlustError(err)
 	VT:DebugPrint("soundAlerts", "|cffff0000VT SoundAlerts (bloodlust):|r " .. tostring(err))
 end
 
--- Edges are rare (once or twice per key at most) so an unconditional trace print
--- here isn't spammy, and it directly answers the one question none of the
--- restriction/error diagnostics above can: did detection actually fire an edge,
--- and if so, why didn't a sound result. Distinguishes "the toggle is off" (the
--- single most likely oversight after this much focus on detection reliability)
--- from a genuine remaining bug.
+-- Fresh casts are rare (once or twice per key at most) so an unconditional
+-- trace print here isn't spammy, and it directly answers the one question
+-- none of the restriction/error diagnostics above can: did detection
+-- actually see a fresh cast, and if so, why didn't a sound result.
+-- Distinguishes "the toggle is off" from a genuine remaining bug.
 local function ReportBloodlustEdge(enabled)
 	if enabled then return end
-	E:Print("|cffff0000VT SoundAlerts:|r Bloodlust edge detected, but the alert is disabled - " .. "enable it under ValuTools > Sound Alerts.")
+	E:Print("|cffff0000VT SoundAlerts:|r Bloodlust detected, but the alert is disabled - " .. "enable it under ValuTools > Sound Alerts.")
 end
 
 local function TryTriggerBloodlustAlert()
@@ -390,7 +386,6 @@ local function TryTriggerBloodlustAlert()
 	ReportBloodlustEdge(sub and sub.enable)
 	if not sub or not sub.enable then return end
 	local now = GetTime()
-	if now < bloodlustZoneGuard then return end
 	if now - bloodlustLastAlert < BLOODLUST_DEDUPE then return end
 	bloodlustLastAlert = now
 	PlayAlert("bloodlust")
@@ -406,57 +401,38 @@ local function ReportLustRestricted(spellID)
 	lastLustRestrictedPrint[spellID] = now
 	VT:DebugPrint(
 		"soundAlerts",
-		"|cffff0000VT SoundAlerts (bloodlust):|r buff "
+		"|cffff0000VT SoundAlerts (bloodlust):|r debuff "
 			.. tostring(spellID)
 			.. " is currently flagged secret by the client - Bloodlust detection may miss this cast."
 	)
 end
 
-local function IsLustBuffActive()
-	for spellID in pairs(LUST_BUFFS) do
+local function CheckLustDebuffs()
+	local now = GetTime()
+	for spellID in pairs(SATED_DEBUFFS) do
 		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret and C_Secrets.ShouldSpellAuraBeSecret(spellID) then ReportLustRestricted(spellID) end
 		local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
-		if ok then
-			if aura then return true end
-		else
+		if not ok then
 			ReportBloodlustError(aura) -- aura holds the error message when ok == false
+		elseif aura then
+			local dur, expiry = aura.duration, aura.expirationTime
+			if dur and expiry and not issecretvalue(dur) and not issecretvalue(expiry) and dur > 0 then
+				local appliedAt = expiry - dur
+				if (now - appliedAt) < FRESHNESS_WINDOW then TryTriggerBloodlustAlert() end
+			end
 		end
 	end
-	return false
 end
 
 do
 	local bf = CreateFrame("Frame")
 	bf:RegisterUnitEvent("UNIT_AURA", "player")
-	bf:RegisterEvent("PLAYER_ENTERING_WORLD")
-	bf:SetScript("OnEvent", function(_, event)
+	bf:SetScript("OnEvent", function()
 		-- pcall-wrapped per this addon's own established rule for event handlers that
 		-- touch secret/aura data - an uncaught throw here doesn't just silently fail,
 		-- it was confirmed elsewhere in this codebase to cascade taint into unrelated
 		-- Blizzard code for the rest of that tick.
-		local ok, err = pcall(function()
-			if event == "PLAYER_ENTERING_WORLD" then
-				-- Deferred baseline (kept from the debuff-based design): the player's
-				-- own aura payload isn't guaranteed fully resynced the instant a
-				-- loading screen clears, so capture the baseline a moment later
-				-- rather than synchronously at this exact instant.
-				bloodlustZoneGuard = GetTime() + 1.5
-				C_Timer.After(1.5, function()
-					local dOk, dErr = pcall(function() bloodlustWasActive = IsLustBuffActive() end)
-					if not dOk then ReportBloodlustError(dErr) end
-				end)
-				return
-			end
-
-			if GetTime() < bloodlustZoneGuard then return end
-
-			local isActive = IsLustBuffActive()
-			if isActive and not bloodlustWasActive then
-				-- Rising edge: lust was just cast on you.
-				TryTriggerBloodlustAlert()
-			end
-			bloodlustWasActive = isActive
-		end)
+		local ok, err = pcall(CheckLustDebuffs)
 		if not ok then ReportBloodlustError(err) end
 	end)
 end
