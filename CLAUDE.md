@@ -3189,6 +3189,76 @@ frame:SetAttribute("ping-receiver", true)
 -- another player) with Debug Mode + "Ping Icon" checked, same as before.
 ```
 
+#### LIKELY DEAD END (2026-09-18): PingManager itself may be structurally inaccessible from a normal addon - a third, independent detection avenue confirmed exhausted
+
+```lua
+-- User retest: STILL nothing - no "PingManager hooked successfully" print,
+-- no per-pin trace, across BOTH a self-targeted-then-ping test AND clicking
+-- the player frame directly. Critically, the persistent 3s retry ticker from
+-- the fix immediately above got an unbounded amount of time to succeed and
+-- never did - this rules out pure timing/load-order as the explanation,
+-- the exact theory the previous entry's fix was built on.
+--
+-- Re-checked Blizzard's source for anything that changed since the last read
+-- (2026-08-11, build 12.1.0/69214) - nothing has: `gh api` against the "live"
+-- branch's commit history for the whole Blizzard_PingUI folder shows no newer
+-- commit, and Blizzard_PingManager.lua still opens with a plain top-level
+-- `PingManager = {};` (no `local`), exactly as read before. The source
+-- reading was never wrong - what's newly relevant is a TOC line that was
+-- never checked before: Blizzard_PingUI.toc declares
+-- `## UseSecureEnvironment: 1`. Cross-referencing which OTHER Blizzard addons
+-- carry this same flag (via `gh api` code search) turned up a suggestive
+-- pattern: Blizzard_AuraContainer, Blizzard_PrivateAurasUI,
+-- Blizzard_CombatLogProcessor, Blizzard_StoreUI - i.e. exactly the class of
+-- system this addon has independently found to be restricted from addon code
+-- in OTHER ways elsewhere in this file (DetachedDebuffs' AuraContainer
+-- struggles, COMBAT_LOG_EVENT_UNFILTERED's own registration wall).
+--
+-- HYPOTHESIS (NOT independently confirmed via Blizzard's own documentation -
+-- searched warcraft.wiki.gg's RestrictedEnvironment article directly and it
+-- describes which APIs a restricted addon may CALL, not whether a NORMAL
+-- addon can read a restricted addon's own file-scope globals from outside):
+-- a UseSecureEnvironment addon's globals may simply never populate the
+-- shared _G a normal addon reads from at all - a structural isolation wall,
+-- not a load-order race. This would explain every single result in this
+-- entire saga with zero contradiction: the hook never fires because we can
+-- never even get a real reference to hook in the first place, regardless of
+-- how long or how many ways we retry.
+--
+-- Also checked whether a plain, non-secure polling alternative exists before
+-- accepting this conclusion: C_Ping (Environment="All", confirmed via
+-- PingManagerDocumentation.lua, distinct from the secure C_PingSecure
+-- namespace) exposes GetCooldownInfo/GetDefaultPingOptions/
+-- GetTextureKitForType/IsPingSystemEnabled and two HasRestrictions-flagged
+-- send functions - NOTHING that reports current ping-pin state for any unit.
+-- There is no addon-safe way to poll "is a ping currently active on this
+-- unit" at all, confirmed via the complete C_Ping function list, not assumed.
+--
+-- ADDED (not yet a fix, one more precision diagnostic before concluding):
+-- after 10 failed retry attempts (~30s, long past any plausible load time),
+-- an UNCONDITIONAL one-time print now reports the ACTUAL type() of
+-- _G.PingManager at that point - nil (the global genuinely never appears)
+-- vs. a table missing the expected methods (a different, more interesting
+-- finding that would reopen the investigation in a new direction) - rather
+-- than resting purely on the UseSecureEnvironment inference without a live
+-- data point to back it.
+--
+-- IF this next print confirms type=nil (or an error reading it): treat this
+-- feature's DISPLAY side (showing an icon when someone else's ping lands on
+-- a tracked unit) as a genuine, Blizzard-side technical wall - the same
+-- category as this file's own "3D enemy portraits in instances" and "ID-based
+-- aura allow/blocklist for friendly debuffs" conclusions elsewhere, not a bug
+-- to keep chasing. The SEND side (ApplyPingReceiver - clicking one of these
+-- frames to send a ping) is UNCHANGED and structurally unrelated to any of
+-- this - confirmed working in the sense that pinging itself works for the
+-- user, whether or not it's actually going through OUR ping-receiver setup
+-- specifically or Blizzard's own separate mechanism. Do not attempt a FOURTH
+-- detection mechanism without a genuinely new lead - two are now confirmed
+-- blocked (UNIT_PING_PIN_ADDED registration, live ADDON_ACTION_FORBIDDEN) or
+-- very strongly suspected blocked (PingManager table access), and the
+-- complete C_Ping surface has already been checked for an alternative.
+```
+
 #### Icon reworked (2026-09-17): matched this addon's own spell-icon convention instead of ElvUI's borderless Combat Icon
 
 ```lua
