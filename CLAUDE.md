@@ -3110,6 +3110,40 @@ frame:SetAttribute("ping-receiver", true)
 -- that data point is the next thing to read here, not another guess.
 ```
 
+#### Hardened again (2026-09-18): a `/reload` retest still showed nothing, and no live data - closed the one remaining diagnostic gap
+
+```lua
+-- User reloaded (not a full relaunch this time) and retested after the
+-- revert above: no errors anymore (confirming the hooksecurefunc approach
+-- itself is safe, as expected), but STILL no icon and STILL no debug print
+-- at all. Unlike the previous round, this leaves a real gap in what's
+-- actually been ruled out: nothing ever confirmed whether
+-- TryHookPingManager() actually SUCCEEDED at all. If _G.PingManager or its
+-- two methods never materialize for some reason, every one of the three
+-- retry points (init, ADDON_LOADED, PLAYER_ENTERING_WORLD) would keep
+-- silently failing forever, with zero visibility - a hooksecurefunc call
+-- that's simply never reached prints nothing, unlike the previous UNIT_
+-- PING_PIN_ADDED design which at least reported a registration failure
+-- unconditionally.
+--
+-- FIX (diagnostic, not a claimed root-cause fix): a C_Timer.After(15) check
+-- in init() reports, UNCONDITIONALLY (not debugMode-gated - a hook that never
+-- installs is a real, always-visible loss), whether pingManagerHooked is
+-- still false well after every retry point should have had its chance. This
+-- closes the LAST remaining silent-failure gap in this module - between this
+-- and the existing per-pin ReportPingPin diagnostic, there is no longer any
+-- unaccounted-for path from "nothing happens" back to "why." Three possible
+-- outcomes on the next test now: (a) the hook-never-installed warning fires -
+-- a genuinely new, different problem from anything investigated so far;
+-- (b) the hook installs fine (no warning) but STILL nothing prints even for a
+-- REAL other-player ping - meaning OnPingPinFrameAdded genuinely doesn't
+-- cover unit pings, and no addon-side detection avenue remains for this
+-- feature at all; or (c) it works for another player's ping but not a
+-- self-ping - meaning the self-ping send path specifically is the
+-- (separately already-flagged, likely unfixable) limitation. Do not guess
+-- past whichever of these three the next real test actually shows.
+```
+
 #### Icon reworked (2026-09-17): matched this addon's own spell-icon convention instead of ElvUI's borderless Combat Icon
 
 ```lua
@@ -3136,6 +3170,42 @@ frame:SetAttribute("ping-receiver", true)
 -- holder.tex specifically; SetAtlas overwrites texcoords itself (Blizzard's
 -- atlas art doesn't need the manual crop), so the crop only matters for the
 -- DEFAULT_ICON fallback path, which reapplies it explicitly after SetTexture.
+```
+
+#### Icon reworked AGAIN (2026-09-18): the underlying graphic itself was still a spell icon — swapped it for Blizzard's own ping atlas
+
+```lua
+-- The 2026-09-17 fix above addressed the STYLE (crop+border) but never
+-- changed the underlying picture - it was still Interface\Icons\Ability_
+-- Hunter_MarkedForDeath, a raw Blizzard SPELL icon. Direct user correction:
+-- "you still have not changed the icon... for an icon similar to the rest,
+-- not a spell icon from wow." Every OTHER icon in this addon (Bloodlust,
+-- Battle Res, every reminder) is ALSO technically a spell icon under the
+-- hood, just styled - so "similar to the rest" here means the STYLE
+-- convention (border), while "not a spell icon" rules out reusing that same
+-- source category for THIS specific feature.
+--
+-- FIX: switched the underlying graphic to Blizzard's OWN ping-marker atlas -
+-- Ping_Marker_Icon_Attack (DEFAULT_ATLAS), the exact atlas family
+-- PingPinFrameMixin:SetPinStyle already uses for the live per-ping-type
+-- display (Assist/Warning/OnMyWay swap in automatically once a real ping
+-- lands) - a purpose-built UI marker glyph, not a spell icon, and
+-- thematically exact for a ping feature. Since SetAtlas computes its own
+-- clean UVs, the manual E.TexCoords crop from the 2026-09-17 fix is no longer
+-- needed at all (it only ever existed to strip a spell icon's own baked-in
+-- bevel) - removed. The 1px border treatment is kept, for visual consistency
+-- with this addon's other unit-frame indicators.
+--
+-- The options panel's own tab icon needed a different escape sequence for
+-- this: VT:TabIcon only supports a file-path texture markup (|T...|t), not
+-- atlases, and rather than change that shared helper (used by every other
+-- module with plain file paths), the inline-atlas escape was built directly
+-- at this one call site - confirmed via Blizzard's own CreateAtlasMarkup
+-- (Blizzard_SharedXMLBase/TextureUtil.lua, fetched via `gh api`, not
+-- guessed): |A:atlasName:height:width:offsetX:offsetY|a (note the argument
+-- ORDER - height before width, which the source's own format string proves
+-- despite CreateAtlasMarkup's own Lua parameter list reading width-then-
+-- height; irrelevant here since a square icon's height and width are equal).
 ```
 
 ### Tags
