@@ -3144,6 +3144,51 @@ frame:SetAttribute("ping-receiver", true)
 -- past whichever of these three the next real test actually shows.
 ```
 
+#### FALSE ALARM (2026-09-18, same day): the "PingManager never became available" warning fired, then the user confirmed ping itself works fine
+
+```lua
+-- Outcome (a) from the diagnostic above actually happened - the 15s-deadline
+-- warning fired, in chat, exactly as designed. But the user immediately
+-- pointed out ping itself works ("is always available since I can literally
+-- target myself and ping") - so PingManager genuinely does exist and get
+-- used, just not within OUR specific 15-second window after login.
+--
+-- ROOT CAUSE (inferred from this behavior, not yet independently source-
+-- confirmed - Gethe/wow-ui-source's "live" branch's own last PingManager.lua
+-- commit is from build 12.1.0/69214, 2026-08-11, checked via `gh api` to rule
+-- out an obviously stale mirror before assuming anything else): Blizzard_PingUI
+-- (or whatever addon actually contains PingManager - never independently
+-- confirmed either) most plausibly lazy-loads on the player's FIRST actual
+-- ping-related action, not at login/PLAYER_ENTERING_WORLD. The retry design
+-- this whole time had two structural gaps that made this invisible: the
+-- ADDON_LOADED listener was filtered to a SPECIFIC addon name
+-- ("Blizzard_PingUI") that was assumed, never confirmed against real source -
+-- if that name is wrong, the listener silently never matches anything; and
+-- the whole retry mechanism gave up after a ONE-SHOT 15s deadline, which
+-- cannot ever succeed against something that loads on-demand at an
+-- unpredictable later moment (the user's own first ping, whenever that
+-- happens to be).
+--
+-- FIX: replaced the deadline with a persistent, low-cost RECURRING ticker
+-- (C_Timer.NewTicker(3, ...), self-cancels the moment TryHookPingManager
+-- succeeds) instead of giving up after a fixed window, and widened the
+-- ADDON_LOADED listener to react to EVERY addon load instead of filtering by
+-- a name that was never actually verified. TryHookPingManager() itself is
+-- just two cheap type() checks when it fails, so retrying indefinitely every
+-- 3s costs nothing meaningful. The premature "never became available"
+-- E:Print was removed entirely, since it's now a false-alarm generator by
+-- design rather than a useful signal - if PingManager truly never loads this
+-- session (e.g. the player never pings at all), there is genuinely nothing
+-- to detect anyway, so there's no useful warning to give.
+--
+-- NOT YET LIVE-CONFIRMED that this fixes the underlying detection (whether
+-- OnPingPinFrameAdded fires for a unit ping at all is STILL the open
+-- question from the entries above) - this only fixes the retry mechanism
+-- itself so the hook has an actual chance to install before that real
+-- question can be tested. Next real test: ping (self AND, ideally, from
+-- another player) with Debug Mode + "Ping Icon" checked, same as before.
+```
+
 #### Icon reworked (2026-09-17): matched this addon's own spell-icon convention instead of ElvUI's borderless Combat Icon
 
 ```lua

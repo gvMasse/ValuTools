@@ -380,32 +380,29 @@ VT:RegisterSubModule({
 			if not ok then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(err)) end
 		end)
 
-		-- PingManager comes from Blizzard_PingUI - retry in case it isn't
-		-- loaded yet at this addon's own init() time.
+		-- REWORKED (2026-09-18): the previous version gave up after a single
+		-- ADDON_LOADED check (filtered to an addon name, "Blizzard_PingUI",
+		-- that was never actually confirmed correct) plus a one-shot 15s
+		-- deadline - CONFIRMED a false alarm live: the deadline's own warning
+		-- fired, then the user immediately confirmed ping itself works fine
+		-- ("I can literally target myself and ping"). PingManager evidently
+		-- becomes available LATER than login/PLAYER_ENTERING_WORLD - very
+		-- plausibly lazy-loaded on the user's first actual ping-related
+		-- action, not at a fixed point we can predict or wait out. Retrying
+		-- via a plain, low-cost recurring ticker instead of a deadline -
+		-- TryHookPingManager's own check is two cheap type() calls, trivial to
+		-- repeat indefinitely until it succeeds, and it self-cancels the
+		-- moment it does.
 		local retryFrame = CreateFrame("Frame")
-		retryFrame:RegisterEvent("ADDON_LOADED")
+		retryFrame:RegisterEvent("ADDON_LOADED") -- NOT filtered by name anymore -
+		-- which addon/file actually defines PingManager was never confirmed,
+		-- so react to every load instead of guessing a name that might be wrong.
 		retryFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-		retryFrame:SetScript("OnEvent", function(self, event, addonName)
-			if event == "ADDON_LOADED" and addonName ~= "Blizzard_PingUI" then return end
-			if TryHookPingManager() then
-				self:UnregisterEvent("ADDON_LOADED")
-				self:UnregisterEvent("PLAYER_ENTERING_WORLD")
-			end
-		end)
+		retryFrame:SetScript("OnEvent", function() TryHookPingManager() end)
 
-		-- Diagnostic (2026-09-18): a live report of "no errors, but still no
-		-- icon and no debug print at all" left one real gap unexplained -
-		-- nothing ever confirmed whether TryHookPingManager actually SUCCEEDED.
-		-- If PingManager or its two methods never materialize, every retry
-		-- above silently keeps failing forever with zero visibility. Checked
-		-- unconditionally (not debugMode-gated - a hook that never installs is
-		-- a real, always-visible loss, matching this file's own established
-		-- E:Print-vs-VT:DebugPrint distinction), well after every retry point
-		-- should have had a chance to fire.
-		C_Timer.After(15, function()
-			if not pingManagerHooked then
-				E:Print("|cffff0000VT PingIndicator:|r PingManager never became available - " .. "the ping icon feature cannot detect any pings this session.")
-			end
+		local retryTicker -- declared before assignment - the closure below captures this upvalue
+		retryTicker = C_Timer.NewTicker(3, function()
+			if TryHookPingManager() then retryTicker:Cancel() end
 		end)
 	end,
 
