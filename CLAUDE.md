@@ -2843,6 +2843,13 @@ Icon element - one size slider, one anchor-point select, anchored to `frame.Heal
 on a unit frame while someone's ping is actively pinned to that unit - e.g. someone
 alt-clicks a raid member to call "Attack" on them.
 
+> **DISPLAY side CONFIRMED impossible in 12.x as of 2026-09-18** (live
+> `type=nil` diagnostic - see the "Diagnostic visibility bug" and "PingManager
+> itself may be structurally inaccessible" entries near the end of this
+> section for the full evidence trail). Do not re-attempt detection without a
+> genuinely new lead. The SEND side (clicking one of these frames to ping
+> someone yourself, `ApplyPingReceiver`) is unaffected and confirmed working.
+
 ```lua
 -- ROOT FINDING (confirmed via Blizzard's real source, `gh api` against
 -- Gethe/wow-ui-source, not guessed): Blizzard's ping system only shows its own
@@ -3353,6 +3360,46 @@ frame:SetAttribute("ping-receiver", true)
 -- other-player ping, that is the FIRST conclusive data this entire saga has
 -- produced: the hook genuinely doesn't cover unit pings, and no addon-side
 -- detection mechanism remains for this feature's display side at all.
+```
+
+#### CONFIRMED DEAD END (2026-09-18, same day): the promoted diagnostic answered its own question on the very next login
+
+```lua
+-- The unconditional-promotion fix immediately above didn't even need the
+-- planned "ping from another player" test to produce its answer - the FAILURE
+-- half of the pair fired first, live: "PingManager still not found after 30s
+-- (type=nil) - the ping icon feature likely cannot detect pings this
+-- session." type=nil is not "not found yet" - it's the actual, current value
+-- of _G.PingManager, read directly, after 30 full seconds and every retry
+-- point (init, every ADDON_LOADED, PLAYER_ENTERING_WORLD) had already had its
+-- chance. This is exactly the data point the "LIKELY DEAD END" entry above
+-- was designed to obtain, and it resolves that entry's own open question
+-- outright: the global genuinely never appears in a third-party addon's _G,
+-- confirming the UseSecureEnvironment isolation-wall hypothesis rather than
+-- merely supporting it by correlation.
+--
+-- STATUS CHANGE: "LIKELY DEAD END" -> CONFIRMED DEAD END. This is now filed
+-- in the same category as this file's own "3D enemy portraits in instances"
+-- and "ID-based aura allow/blocklist for friendly debuffs" conclusions - a
+-- genuine, permanent Blizzard-side technical wall, not a bug to keep
+-- chasing. Per this investigation's own standing rule, no fifth detection
+-- mechanism should be attempted without a genuinely new lead (a future WoW
+-- patch changing Blizzard_PingUI's TOC flags would count; nothing else
+-- would).
+--
+-- CLEANUP (same commit): the perpetual 3s retry ticker and its "still not
+-- found" print - both now confirmed to accomplish nothing but repeat a
+-- known, accepted limitation on every single future login - were removed
+-- entirely. TryHookPingManager() is still attempted opportunistically off
+-- ADDON_LOADED/PLAYER_ENTERING_WORLD (near-zero cost, no ongoing timer) in
+-- case a future patch ever changes this - no further code changes would be
+-- needed if that happens, since the hook already wires up correctly the
+-- moment PingManager becomes reachable.
+--
+-- FINAL STATE: this feature ships as SEND-only. Clicking a tracked frame to
+-- ping someone works (ApplyPingReceiver, never in question). An icon
+-- appearing on a frame when SOMEONE ELSE'S ping lands on it does not, and
+-- cannot, from any addon, in this client version.
 ```
 
 #### Icon reworked (2026-09-17): matched this addon's own spell-icon convention instead of ElvUI's borderless Combat Icon

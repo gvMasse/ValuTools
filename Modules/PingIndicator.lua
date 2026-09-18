@@ -36,12 +36,17 @@ local UF = E:GetModule("UnitFrames")
 -- comment block further down this file for the full saga: a brief detour to
 -- UNIT_PING_PIN_ADDED/REMOVED (the mechanism Blizzard's own small unit-frame
 -- icon actually uses) was tried and PROVEN impossible for a third-party addon
--- via a live BugSack ADDON_ACTION_FORBIDDEN capture, so detection is back to
--- hooking PingManager:OnPingPinFrameAdded/OnPingPinFrameRemoved (the ONLY
--- mechanism in this whole investigation that has never once thrown an error).
--- Whether that hook actually FIRES for a unit ping (as opposed to only world-
--- point/contextual pins) is still not live-confirmed - see that section for
--- the current open question and what data would resolve it.
+-- via a live BugSack ADDON_ACTION_FORBIDDEN capture, so detection went back
+-- to hooking PingManager:OnPingPinFrameAdded/OnPingPinFrameRemoved.
+--
+-- CONFIRMED DEAD END (2026-09-18): that hook can never install either -
+-- _G.PingManager itself is definitively nil for a third-party addon (live
+-- "type=nil" diagnostic, not inference), matching Blizzard_PingUI.toc's own
+-- `## UseSecureEnvironment: 1` declaration. The DISPLAY side of this feature
+-- (an icon appearing when someone else's ping lands on a tracked unit) is a
+-- genuine, permanent Blizzard-side technical wall - see "Detect ping
+-- display" below for the full evidence trail. The SEND side (clicking one
+-- of these frames to ping someone) is unaffected and confirmed working.
 ----------------------------------------------------------------
 P.ValuTools.pingIndicator = {
 	enable = true,
@@ -397,71 +402,44 @@ VT:RegisterSubModule({
 			if not ok then E:Print("|cffff0000VT PingIndicator:|r " .. tostring(err)) end
 		end)
 
-		-- REWORKED (2026-09-18): the previous version gave up after a single
-		-- ADDON_LOADED check (filtered to an addon name, "Blizzard_PingUI",
-		-- that was never actually confirmed correct) plus a one-shot 15s
-		-- deadline - CONFIRMED a false alarm live: the deadline's own warning
-		-- fired, then the user immediately confirmed ping itself works fine
-		-- ("I can literally target myself and ping"). PingManager evidently
-		-- becomes available LATER than login/PLAYER_ENTERING_WORLD - very
-		-- plausibly lazy-loaded on the user's first actual ping-related
-		-- action, not at a fixed point we can predict or wait out. Retrying
-		-- via a plain, low-cost recurring ticker instead of a deadline -
-		-- TryHookPingManager's own check is two cheap type() calls, trivial to
-		-- repeat indefinitely until it succeeds, and it self-cancels the
-		-- moment it does.
+		-- CONFIRMED DEAD END (2026-09-18): a prior round of this fix ran an
+		-- unconditional diagnostic after 10 retries (~30s) reporting the exact
+		-- type() of _G.PingManager, specifically to settle the
+		-- UseSecureEnvironment hypothesis below with real data instead of
+		-- inference. Live result: "PingManager still not found after 30s
+		-- (type=nil)". This is CONCLUSIVE, not "likely" - _G.PingManager does
+		-- not merely load late, it never populates the shared _G a
+		-- third-party addon reads from AT ALL, confirming
+		-- Blizzard_PingUI.toc's `## UseSecureEnvironment: 1` is a genuine,
+		-- permanent isolation wall for this specific global (matching the
+		-- pattern already seen with other UseSecureEnvironment Blizzard
+		-- systems elsewhere in this codebase - AuraContainer, PrivateAurasUI,
+		-- CombatLogProcessor). No amount of retrying, on any timeline, can
+		-- ever succeed.
+		--
+		-- Per this investigation's own standing rule, this is now filed
+		-- alongside this codebase's other genuine Blizzard-side technical
+		-- walls (3D enemy portraits in instances, ID-based aura filtering on
+		-- friendly debuffs) rather than kept as an active bug. Accordingly,
+		-- the perpetual retry ticker and its recurring "still not found"
+		-- print (which would otherwise fire every single login, forever, for
+		-- something now definitively known rather than merely suspected)
+		-- have been REMOVED - repeating a confirmed, accepted limitation
+		-- every session is noise, not a diagnostic. TryHookPingManager() is
+		-- still attempted opportunistically below (ADDON_LOADED,
+		-- PLAYER_ENTERING_WORLD) at near-zero cost, purely in case a FUTURE
+		-- WoW patch changes this - no code changes are needed if that ever
+		-- happens, since TryHookPingManager() already succeeds and wires
+		-- everything up correctly the moment PingManager becomes reachable.
+		--
+		-- The SEND side (ApplyPingReceiver - clicking one of these frames to
+		-- send a ping yourself) is UNCHANGED, unaffected by any of this, and
+		-- confirmed working. Only the DISPLAY side (showing an icon when
+		-- someone else's ping lands on a tracked unit) is a dead end.
 		local retryFrame = CreateFrame("Frame")
-		retryFrame:RegisterEvent("ADDON_LOADED") -- NOT filtered by name anymore -
-		-- which addon/file actually defines PingManager was never confirmed,
-		-- so react to every load instead of guessing a name that might be wrong.
+		retryFrame:RegisterEvent("ADDON_LOADED")
 		retryFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		retryFrame:SetScript("OnEvent", function() TryHookPingManager() end)
-
-		-- Diagnostic (2026-09-18, second round): the ticker above retried
-		-- indefinitely with zero result - the "hook installed" confirmation
-		-- NEVER printed, even after the earlier "give up" deadline was
-		-- replaced with unlimited retries. That rules out pure timing as the
-		-- explanation and raises a new one: Blizzard_PingUI's own .toc
-		-- declares `## UseSecureEnvironment: 1` (confirmed via `gh api`,
-		-- shared with a handful of other Blizzard systems this addon has
-		-- already found to be restricted in other ways - AuraContainer,
-		-- PrivateAurasUI, CombatLogProcessor) - addons in a restricted/secure
-		-- Lua environment may not expose their file-scope globals to the
-		-- normal shared _G a regular addon reads from at all, which would
-		-- mean no amount of retrying could ever succeed (a structural wall,
-		-- not a load-order race). NOT independently confirmed via Blizzard
-		-- documentation (searched, found no explicit statement either way) -
-		-- this print exists to get the ACTUAL data point instead of resting
-		-- on that inference: after 10 failed attempts (~30s, long past any
-		-- plausible load time), report exactly what _G.PingManager currently
-		-- is - nil (global never appears at all) vs. a table missing the
-		-- expected methods (a different, more interesting finding). Printed
-		-- ONCE, unconditionally (not debugMode-gated - this is genuinely
-		-- diagnostic infrastructure information, not a routine trace).
-		local retryAttempts = 0
-		local reportedMissing = false
-		local retryTicker -- declared before assignment - the closure below captures this upvalue
-		retryTicker = C_Timer.NewTicker(3, function()
-			if TryHookPingManager() then
-				retryTicker:Cancel()
-				return
-			end
-			retryAttempts = retryAttempts + 1
-			if retryAttempts == 10 and not reportedMissing then
-				reportedMissing = true
-				local ok, summary = pcall(function()
-					local mgr = _G.PingManager
-					local mgrType = type(mgr)
-					if mgrType ~= "table" then return "type=" .. mgrType end
-					return "type=table, OnPingPinFrameAdded=" .. type(mgr.OnPingPinFrameAdded)
-				end)
-				E:Print(
-					"|cffff0000VT PingIndicator:|r PingManager still not found after 30s ("
-						.. (ok and summary or ("errored reading it: " .. tostring(summary)))
-						.. ") - the ping icon feature likely cannot detect pings this session."
-				)
-			end
-		end)
 	end,
 
 	update = function()
