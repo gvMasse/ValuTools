@@ -2034,13 +2034,71 @@ end
 -- ids as "present". GetAuraDataByIndex scan is out-of-combat only.
 ```
 
-#### Spec exclusion (12.x gotcha)
+#### REWRITTEN (2026-09-19): class-level beneficiary lists + a spec-level exclude list on top → one spec-keyed table, direct user request
 
 ```lua
--- C_PlayerInfo.GetPlayerSpecializationID returns 0 for party members whose spec
--- is not yet loaded. spec=0 means "unknown", NOT "has no spec".
--- Treat spec=0 as includable (not excluded) — a false-positive reminder is
--- less harmful than silently skipping members who definitely benefit.
+-- User report: "buff reminder still tells me to rebuff or get buffs for
+-- wrong specs" - the Battle Shout (attackPower) and Arcane Intellect
+-- (intellect) reminders were still misfiring for specs that don't actually
+-- use that stat. User's own explicit framing, and the actual root cause:
+-- "always spec based not class based cause some class have different specs
+-- that need different type of buffs" - e.g. Demon Hunter's Havoc/Vengeance
+-- are Agility, but its third spec Devourer (added in Midnight, confirmed
+-- via live web research - Devourer is a genuine Intellect-scaling melee/
+-- caster hybrid, spec ID 1480) is Intellect. Same split exists on Paladin,
+-- Druid, Shaman, Monk - every one of these classes needed its OLD design's
+-- TWO tables (a class-level allow-list, BUFF_BENEFICIARIES, PLUS a spec-level
+-- exclude-list, receiverSpecExclude, layered on top) to agree independently
+-- for every one of its specs.
+--
+-- Auditing the actual numbers (cross-checked against warcraft.wiki.gg/wiki/
+-- SpecID for the full, current 40-spec roster) found the two tables' DATA
+-- was actually still internally consistent at the time of this rewrite -
+-- the real bug was a separate, silent behavioral flip buried in
+-- CountMissingBuff's per-unit spec check:
+--   -- When spec is unknown (0), be conservative and skip the unit to avoid
+--   -- false-positive reminders (e.g. Holy Paladin triggering Battle Shout reminder).
+--   local specExcluded = false
+--   if def.receiverSpecExclude then
+--       if data.spec and data.spec ~= 0 then ... end
+--       -- spec == 0 (unknown): ... Include the unit rather than exclude —
+--       -- a false-positive reminder is less harmful than silently missing
+--       -- members who definitely benefit ...
+-- Two comments in the SAME function directly contradicted each other - the
+-- first claims unknown spec is SKIPPED (excluded), the second (and the
+-- actual code: specExcluded only ever becomes true when data.spec is known
+-- AND matches an exclude entry) says unknown spec is INCLUDED. The real
+-- behavior matched the second comment: C_PlayerInfo.GetPlayerSpecializationID
+-- returning 0 for a group member whose spec hadn't synced yet caused them to
+-- be counted as "missing" the buff regardless of whether their real spec
+-- would have excluded them - a Holy Paladin (spec 65, excluded from
+-- attackPower) read as spec=0 would incorrectly nag the group's Warrior to
+-- cast Battle Shout on them. This is very plausibly the actual mechanism
+-- behind the reported symptom, not a data error in the exclude lists
+-- themselves.
+--
+-- FIX: replaced BOTH tables with ONE spec-keyed table, SPEC_PRIMARY_STAT
+-- (BuffReminders.lua) - every real spec ID mapped directly to "STR"/"AGI"/
+-- "INT", nothing keyed by class at all. def.statGroup ("PHYSICAL" for
+-- attackPower, "INT" for intellect) is checked via
+-- SpecBenefitsFromStatGroup(specID, statGroup) - a single function, single
+-- source of truth, that ALSO flips the unknown-spec default: unknown (0) or
+-- an unrecognized spec ID now returns false (does NOT benefit) rather than
+-- true. This is the opposite of this file's own OLD standing rule (quoted
+-- above, now superseded) - direct user feedback confirmed the false-positive
+-- cost was the actual problem being hit repeatedly, not a theoretical
+-- tradeoff. GROUP_ROSTER_UPDATE/PLAYER_SPECIALIZATION_CHANGED still trigger
+-- a fresh rescan the moment a member's spec actually resolves, so this only
+-- ever under-counts for the brief window before that happens (near-instant
+-- for the local player; the same event fires for OTHER units too per
+-- Blizzard's own docs, not just the local player), never a permanent miss.
+--
+-- Every other raid buff in this file (stamina, versatility, bronze,
+-- skyfury) has no def.statGroup at all and is unaffected - those benefit
+-- every spec regardless of stat, by design, and SpecBenefitsFromStatGroup
+-- returns true unconditionally when statGroup is nil.
+--
+-- NOT YET LIVE-CONFIRMED as of this writing.
 ```
 
 #### Group NPCs (Delve companions etc.) must be excluded from the unit cache

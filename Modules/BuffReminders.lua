@@ -155,16 +155,10 @@ local BUFF_DEFS = {
 		class = "WARRIOR",
 		levelRequired = 10,
 		section = "raid",
-		-- Exclude INT specs of mixed-primary classes; pure-INT classes not in beneficiaries.
-		receiverSpecExclude = {
-			65, -- Paladin: Holy (INT)
-			102,
-			105, -- Druid: Balance, Restoration (INT)
-			262,
-			264, -- Shaman: Elemental, Restoration (INT)
-			270, -- Monk: Mistweaver (INT)
-			1480, -- Demon Hunter: Devourer (INT)
-		},
+		-- Benefits STR and AGI specs only - see SPEC_PRIMARY_STAT/SpecBenefitsFromStatGroup
+		-- below (spec-keyed, never class-keyed: several classes mix an INT spec in
+		-- with STR/AGI ones, e.g. Demon Hunter's Devourer vs Havoc/Vengeance).
+		statGroup = "PHYSICAL",
 	},
 	{
 		key = "intellect",
@@ -173,20 +167,8 @@ local BUFF_DEFS = {
 		class = "MAGE",
 		levelRequired = 8,
 		section = "raid",
-		-- Exclude every non-INT spec from mixed-primary classes.
-		-- Pure-INT classes (Mage, Priest, Warlock, Evoker) filtered at BUFF_BENEFICIARIES level.
-		-- AGI/STR-only classes (Warrior, DK, Rogue, Hunter) not in beneficiaries, handled there.
-		receiverSpecExclude = {
-			66,
-			70, -- Paladin: Prot, Ret (STR)
-			103,
-			104, -- Druid: Feral, Guardian (AGI)
-			263, -- Shaman: Enhancement (AGI)
-			268,
-			269, -- Monk: Brewmaster, Windwalker (AGI)
-			577,
-			581, -- Demon Hunter: Havoc, Vengeance (AGI — both specs)
-		},
+		-- Benefits INT specs only - see SPEC_PRIMARY_STAT/SpecBenefitsFromStatGroup below.
+		statGroup = "INT",
 	},
 	{
 		key = "versatility",
@@ -983,34 +965,83 @@ local function HasConsumable(def)
 end
 
 ----------------------------------------------------------------
--- Buff beneficiaries — classes that benefit from a buff key.
--- nil = everyone benefits (all classes counted for missing checks).
--- Mirrors reference BuffReminders addon's BR.BuffBeneficiaries.
-----------------------------------------------------------------
-local BUFF_BENEFICIARIES = {
-	intellect = {
-		MAGE = true,
-		WARLOCK = true,
-		PRIEST = true,
-		DRUID = true,
-		SHAMAN = true,
-		MONK = true,
-		EVOKER = true,
-		PALADIN = true, -- Holy (65) benefits; Prot (66) and Ret (70) excluded via receiverSpecExclude
-		DEMONHUNTER = true, -- Both specs use AGI; all excluded via receiverSpecExclude (kept for group-scan completeness)
-	},
-	attackPower = {
-		WARRIOR = true,
-		ROGUE = true,
-		HUNTER = true,
-		DEATHKNIGHT = true,
-		PALADIN = true,
-		MONK = true,
-		DRUID = true,
-		DEMONHUNTER = true,
-		SHAMAN = true,
-	},
+-- Spec primary stat — SPEC-KEYED, never class-keyed, on purpose: several
+-- classes mix a differently-stated spec in with the rest of their kit
+-- (Demon Hunter's Havoc/Vengeance are Agility, but its third spec Devourer
+-- is Intellect; Paladin/Druid/Shaman/Monk each split the same way). A
+-- class-level allow-list with a spec-level exception list layered on top
+-- (this file's OLD design) requires the two tables to independently agree
+-- for every spec - exactly the kind of thing that silently drifts, or gets
+-- a new spec added to only one side, without ever throwing an error. One
+-- table, one spec ID per entry, verified against the current (Midnight
+-- 12.1) spec roster - warcraft.wiki.gg/wiki/SpecID.
+local SPEC_PRIMARY_STAT = {
+	[62] = "INT",
+	[63] = "INT",
+	[64] = "INT", -- Mage: Arcane, Fire, Frost
+	[65] = "INT", -- Paladin: Holy
+	[66] = "STR", -- Paladin: Protection
+	[70] = "STR", -- Paladin: Retribution
+	[71] = "STR",
+	[72] = "STR",
+	[73] = "STR", -- Warrior: Arms, Fury, Protection
+	[102] = "INT", -- Druid: Balance
+	[103] = "AGI", -- Druid: Feral
+	[104] = "AGI", -- Druid: Guardian
+	[105] = "INT", -- Druid: Restoration
+	[250] = "STR",
+	[251] = "STR",
+	[252] = "STR", -- Death Knight: Blood, Frost, Unholy
+	[253] = "AGI",
+	[254] = "AGI",
+	[255] = "AGI", -- Hunter: Beast Mastery, Marksmanship, Survival
+	[256] = "INT",
+	[257] = "INT",
+	[258] = "INT", -- Priest: Discipline, Holy, Shadow
+	[259] = "AGI",
+	[260] = "AGI",
+	[261] = "AGI", -- Rogue: Assassination, Outlaw, Subtlety
+	[262] = "INT", -- Shaman: Elemental
+	[263] = "AGI", -- Shaman: Enhancement
+	[264] = "INT", -- Shaman: Restoration
+	[265] = "INT",
+	[266] = "INT",
+	[267] = "INT", -- Warlock: Affliction, Demonology, Destruction
+	[268] = "AGI", -- Monk: Brewmaster
+	[269] = "AGI", -- Monk: Windwalker
+	[270] = "INT", -- Monk: Mistweaver
+	[577] = "AGI", -- Demon Hunter: Havoc
+	[581] = "AGI", -- Demon Hunter: Vengeance
+	[1480] = "INT", -- Demon Hunter: Devourer (Midnight 12.1 - Intellect void caster)
+	[1467] = "INT",
+	[1468] = "INT",
+	[1473] = "INT", -- Evoker: Devastation, Preservation, Augmentation
 }
+
+-- def.statGroup: "INT" (Arcane Intellect) or "PHYSICAL" (Battle Shout -
+-- Strength AND Agility both benefit from Attack Power). Returns true when
+-- specID's own primary stat matches - i.e. this spec actually benefits.
+--
+-- An unknown spec (0, or an ID not yet in the table above - e.g. a brand
+-- new spec this file hasn't been updated for) returns false rather than
+-- true. This is a deliberate flip from this file's OLD design, which
+-- defaulted an unknown spec to "benefits" on the theory that a false-
+-- positive reminder is less harmful than a silent miss - direct, repeated
+-- user feedback showed the opposite in practice: those false positives (a
+-- Holy Paladin's Warrior getting nagged to cast Battle Shout on them
+-- because C_PlayerInfo.GetPlayerSpecializationID hadn't resolved that
+-- Paladin's spec yet) were the actual, reported bug. GROUP_ROSTER_UPDATE/
+-- PLAYER_SPECIALIZATION_CHANGED already trigger a fresh rescan the moment a
+-- member's spec actually resolves, so this only ever under-counts for the
+-- brief window before that happens - never a permanent miss.
+local function SpecBenefitsFromStatGroup(specID, statGroup)
+	if not statGroup then return true end -- buff has no stat requirement at all
+	local stat = specID and SPEC_PRIMARY_STAT[specID]
+	if not stat then return false end
+	if statGroup == "INT" then return stat == "INT" end
+	if statGroup == "PHYSICAL" then return stat == "STR" or stat == "AGI" end
+	return true
+end
 
 ----------------------------------------------------------------
 -- IterateGroup — calls fn("player") + all party/raid members
@@ -1082,7 +1113,7 @@ local function BuildValidUnitCache()
 		then
 			local _, cls = UnitClass(unit)
 			if cls then
-				-- Store spec for receiverSpecExclude filtering in CountMissingBuff.
+				-- Store spec for SpecBenefitsFromStatGroup filtering in CountMissingBuff.
 				-- C_PlayerInfo.GetPlayerSpecializationID works for group members who share spec
 				-- via the group system (automatic in party/raid). Returns 0 if unknown.
 				local spec
@@ -1110,69 +1141,41 @@ end
 -- Count group members who are missing buff def and benefit from it.
 -- playerOnly=true: only check the local player (non-provider receiver perspective).
 local function CountMissingBuff(def, playerOnly)
-	local _, playerClass = UnitClass("player")
-	local beneficiaries = BUFF_BENEFICIARIES[def.key]
 	local missing = 0
 	if playerOnly or #currentValidUnits <= 1 then
-		if beneficiaries and not beneficiaries[playerClass] then return 0 end
-		if def.receiverSpecExclude then
-			local specID = GetPlayerSpecID()
-			for _, s in ipairs(def.receiverSpecExclude) do
-				if s == specID then return 0 end
-			end
-		end
+		if not SpecBenefitsFromStatGroup(GetPlayerSpecID(), def.statGroup) then return 0 end
 		if not UnitIsDeadOrGhost("player") and not HasBuff("player", def) then missing = 1 end
 		return missing
 	end
 	for _, data in ipairs(currentValidUnits) do
-		if not beneficiaries or beneficiaries[data.class] then
-			-- Apply receiverSpecExclude per-unit.
-			-- When spec is unknown (0), be conservative and skip the unit to avoid
-			-- false-positive reminders (e.g. Holy Paladin triggering Battle Shout reminder).
-			local specExcluded = false
-			if def.receiverSpecExclude then
-				if data.spec and data.spec ~= 0 then
-					for _, s in ipairs(def.receiverSpecExclude) do
-						if s == data.spec then
-							specExcluded = true
-							break
-						end
-					end
-				end
-				-- spec == 0 (unknown): C_PlayerInfo.GetPlayerSpecializationID returns 0
-				-- for party members in 12.x. Include the unit rather than exclude —
-				-- a false-positive reminder is less harmful than silently missing members
-				-- who definitely benefit (e.g. Enhancement Shaman with unknown spec).
-			end
-			if not specExcluded then
-				-- Exclude dead units. For live non-player units, check connected status
-				-- (UnitIsConnected is nil-safe: if the API doesn't exist, skip the check)
-				-- AND range (UnitIsVisible - the established safe proxy for spell range
-				-- in this codebase, see the top-level Secret Value Taint "Key patterns"
-				-- section: UnitInRange returns a secret bool, UnitIsVisible doesn't).
-				--
-				-- BUG (fixed 2026-09-06), regression from the 2026-08-31 Earth Shield
-				-- fix: removing UnitIsVisible from BuildValidUnitCache's own membership
-				-- gate (correct - that gate feeds checkAny buffs like Earth Shield,
-				-- which must NOT be range-gated per that fix's own reasoning) also
-				-- removed the ONLY range check anywhere in this file - it turns out
-				-- CountMissingBuff (THIS raid-buff "someone needs a rebuff" scan) had
-				-- been implicitly range-filtered by the very same cache the whole time.
-				-- Reported: "I should not be asked to apply buffs with no one in range" -
-				-- confirmed, since currentValidUnits now includes far-away group members
-				-- unconditionally, CountMissingBuff started counting them as legitimately
-				-- "missing" a buff there's no way to actually cast on them right now.
-				--
-				-- FIX: add the range check back, but scoped to exactly this function -
-				-- not the shared cache - so it can never again silently affect checkAny
-				-- defs that must stay range-agnostic (Earth Shield, Soulstone, etc.).
-				-- This is the OTHER, legitimate UnitIsVisible use case the top-level
-				-- pattern note already distinguishes from group-roster membership.
-				local isCheckable = not UnitIsDeadOrGhost(data.unit)
-					and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
-					and (data.unit == "player" or UnitIsVisible(data.unit))
-				if isCheckable and not HasBuff(data.unit, def) then missing = missing + 1 end
-			end
+		if SpecBenefitsFromStatGroup(data.spec, def.statGroup) then
+			-- Exclude dead units. For live non-player units, check connected status
+			-- (UnitIsConnected is nil-safe: if the API doesn't exist, skip the check)
+			-- AND range (UnitIsVisible - the established safe proxy for spell range
+			-- in this codebase, see the top-level Secret Value Taint "Key patterns"
+			-- section: UnitInRange returns a secret bool, UnitIsVisible doesn't).
+			--
+			-- BUG (fixed 2026-09-06), regression from the 2026-08-31 Earth Shield
+			-- fix: removing UnitIsVisible from BuildValidUnitCache's own membership
+			-- gate (correct - that gate feeds checkAny buffs like Earth Shield,
+			-- which must NOT be range-gated per that fix's own reasoning) also
+			-- removed the ONLY range check anywhere in this file - it turns out
+			-- CountMissingBuff (THIS raid-buff "someone needs a rebuff" scan) had
+			-- been implicitly range-filtered by the very same cache the whole time.
+			-- Reported: "I should not be asked to apply buffs with no one in range" -
+			-- confirmed, since currentValidUnits now includes far-away group members
+			-- unconditionally, CountMissingBuff started counting them as legitimately
+			-- "missing" a buff there's no way to actually cast on them right now.
+			--
+			-- FIX: add the range check back, but scoped to exactly this function -
+			-- not the shared cache - so it can never again silently affect checkAny
+			-- defs that must stay range-agnostic (Earth Shield, Soulstone, etc.).
+			-- This is the OTHER, legitimate UnitIsVisible use case the top-level
+			-- pattern note already distinguishes from group-roster membership.
+			local isCheckable = not UnitIsDeadOrGhost(data.unit)
+				and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
+				and (data.unit == "player" or UnitIsVisible(data.unit))
+			if isCheckable and not HasBuff(data.unit, def) then missing = missing + 1 end
 		end
 	end
 	return missing
@@ -1340,8 +1343,9 @@ local function CheckBuff(def)
 		return true, not anyHas
 	else
 		-- Raid buff: provider scans the whole group; non-provider checks only themselves.
-		-- CountMissingBuff applies BUFF_BENEFICIARIES filtering (e.g. warriors don't count
-		-- as "missing intellect", mages don't count as "missing Battle Shout").
+		-- CountMissingBuff applies SpecBenefitsFromStatGroup filtering, spec by spec (e.g.
+		-- Havoc/Vengeance Demon Hunters don't count as "missing intellect", but their own
+		-- Devourer spec does; Fury Warriors don't count as "missing Arcane Intellect").
 		local missing = CountMissingBuff(def, not isProvider)
 		return true, missing > 0
 	end
