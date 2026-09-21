@@ -112,8 +112,9 @@ end
 -- purpose - secure frames can't be re-parented/shown during combat lockdown, and
 -- dying near a boss is exactly when this matters most. Blizzard's own release
 -- button is locked the whole time the guard is active; it only unlocks (the click
--- itself is still the player's) by holding the configured modifier (Ctrl/Shift/Alt)
--- continuously for the configured duration, visualized as
+-- itself is still the player's) after holding the configured modifier (Ctrl/Shift/Alt)
+-- continuously for the configured duration, and re-locks the moment it's let go -
+-- visualized as
 -- a cooldown swipe + live countdown text laid directly over Blizzard's button -
 -- nothing shown anywhere else on screen.
 local releaseOverlayBtn
@@ -196,14 +197,27 @@ end
 -- C_InstanceEncounter.IsEncounterSuppressingRelease() is true - so pressing the
 -- modifier mid-fight to "prepare" made RepopMe() a no-op while StaticPopup_Hide
 -- still removed the popup, leaving nothing to click once the encounter ended.
--- The hold now only UNLOCKS: the overlay steps aside and Blizzard's own button
--- (and its own encounter/no-release-aura rules) takes over, so the release is
--- always a normal click, whenever Blizzard itself allows it.
+-- The hold now only UNLOCKS, and only for as long as the modifier stays down:
+-- the overlay goes click-through (EnableMouse(false), still shown so PollHoldKey
+-- keeps watching the key) and Blizzard's own button - with its own encounter/
+-- no-release-aura rules - takes over, so the release is a normal click made
+-- WHILE holding. Letting go re-locks immediately (RelockRelease).
 local function UnlockRelease()
 	guardUnlocked = true
 	RestoreReleaseButton()
+	if not releaseOverlayBtn then return end
+	releaseOverlayBtn.holdStart = nil
+	releaseOverlayBtn:SetScript("OnUpdate", nil)
+	if releaseOverlayBtn.cooldown then releaseOverlayBtn.cooldown:SetCooldown(0, 0) end
+	if releaseOverlayBtn.holdText then releaseOverlayBtn.holdText:Hide() end
+	SetReleaseOverlayDimmed(false)
+	releaseOverlayBtn:EnableMouse(false)
+end
+
+local function RelockRelease()
+	guardUnlocked = false
+	if releaseOverlayBtn then releaseOverlayBtn:EnableMouse(true) end
 	CancelHold()
-	if releaseOverlayBtn then releaseOverlayBtn:Hide() end
 end
 
 local function StartHold()
@@ -282,7 +296,7 @@ local function EnsureOverlayButton()
 		GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
 		GameTooltip:AddLine("Hold to Unlock", 1, 1, 1)
 		GameTooltip:AddLine(
-			("Hold |cffffffff%s|r for %.0fs to unlock, then click Release."):format(MODIFIER_LABELS[GetModifier()], seconds),
+			("Hold |cffffffff%s|r for %.0fs, then click Release while still holding."):format(MODIFIER_LABELS[GetModifier()], seconds),
 			0.9,
 			0.9,
 			0.9,
@@ -301,7 +315,10 @@ end
 local function ClearReleaseGuard()
 	RestoreReleaseButton()
 	CancelHold()
-	if releaseOverlayBtn then releaseOverlayBtn:Hide() end
+	if releaseOverlayBtn then
+		releaseOverlayBtn:Hide()
+		releaseOverlayBtn:EnableMouse(true)
+	end
 	lastReleaseButton = nil
 	guardUnlocked = false
 end
@@ -312,7 +329,9 @@ end
 local function PollHoldKey()
 	if not (releaseOverlayBtn and releaseOverlayBtn:IsShown()) then return end
 	if IsGuardModifierDown() then
-		StartHold()
+		if not guardUnlocked then StartHold() end
+	elseif guardUnlocked then
+		RelockRelease()
 	else
 		CancelHold()
 	end
@@ -333,19 +352,16 @@ local function UpdateReleaseBlocker(forceDisable)
 		return
 	end
 
-	-- Already unlocked by a completed hold: leave Blizzard's own button entirely alone.
-	if guardUnlocked then
-		if releaseOverlayBtn then releaseOverlayBtn:Hide() end
-		return
+	-- Hard-disable Blizzard's own button while locked - it only unlocks via the
+	-- modifier-hold below (and only while that key stays down), never a plain click.
+	-- While unlocked, leave Blizzard's own button entirely alone.
+	if not guardUnlocked then
+		if btn ~= disabledButton then
+			RestoreReleaseButton()
+			disabledButton = btn
+		end
+		if btn.IsEnabled and btn:IsEnabled() and btn.Disable then btn:Disable() end
 	end
-
-	-- Hard-disable Blizzard's own button for the whole guarded window - it only
-	-- unlocks via the modifier-hold below, never a direct click.
-	if btn ~= disabledButton then
-		RestoreReleaseButton()
-		disabledButton = btn
-	end
-	if btn.IsEnabled and btn:IsEnabled() and btn.Disable then btn:Disable() end
 
 	if btn ~= lastReleaseButton then
 		releaseOverlayBtn:ClearAllPoints()
@@ -444,10 +460,11 @@ VT:RegisterSubModule({
 				desc = VT:OptDesc(
 					"While dead near a boss (during the encounter, or up to a minute after it ends) "
 						.. "locks the Release Spirit button until you hold a modifier key for a moment, with a "
-						.. "countdown shown right on the button. Holding only UNLOCKS it - you still click Release "
-						.. "yourself, and Blizzard's own rules still apply (it stays unavailable while the encounter "
-						.. "blocks releasing). Doesn't trigger for ordinary trash deaths, and never puts anything "
-						.. "in the middle of your screen.\n",
+						.. "countdown shown right on the button. Once the countdown ends the button is unlocked for "
+						.. "as long as you keep holding - click Release yourself while holding; letting go locks it "
+						.. "again. Blizzard's own rules still apply (it stays unavailable while the encounter blocks "
+						.. "releasing). Doesn't trigger for ordinary trash deaths, and never puts anything in the "
+						.. "middle of your screen.\n",
 					1
 				),
 				enable = VT:OptToggle("Enable", nil, 2, function() return IsEnabled() and true or false end, function(_, v)
@@ -466,7 +483,7 @@ VT:RegisterSubModule({
 					function() return GetModifier() end,
 					function(_, v)
 						E.db.ValuTools.releaseGuard.modifier = v
-						CancelHold() -- a hold in progress against the OLD modifier shouldn't carry over
+						RelockRelease() -- a hold/unlock against the OLD modifier shouldn't carry over
 					end,
 					{ disabled = isDisabled }
 				),

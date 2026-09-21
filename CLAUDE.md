@@ -2925,6 +2925,19 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- (popup gone / alive / boss window over), so the next death starts locked
 -- again. Tooltip and options text now say "unlock", not "release".
 --
+-- REFINED (same day, user clarification: "the modifier should be held to
+-- release... I should be holding the button for at least 2 sec and if I release
+-- the hold it should be blocked again"): the unlock is NOT a one-time latch. It
+-- lasts only while the modifier stays down. UnlockRelease() makes the overlay
+-- click-through (EnableMouse(false), still shown so PollHoldKey keeps watching
+-- the key) and hands Blizzard's button back; the moment PollHoldKey sees the
+-- modifier up while guardUnlocked, RelockRelease() re-enables the overlay's
+-- mouse, re-dims it and lets UpdateReleaseBlocker re-Disable() the real button.
+-- Intended flow: hold Ctrl 2s -> countdown ends -> click Release while STILL
+-- holding -> let go and it's locked again. The Hold Modifier option's set()
+-- also calls RelockRelease() now, so switching the key mid-unlock can't leave
+-- it stuck open.
+--
 -- NOT YET LIVE-CONFIRMED.
 ```
 
