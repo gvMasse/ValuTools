@@ -2894,6 +2894,40 @@ release - guards against a misclick forfeiting a pending battle rez.
 -- up what's already stuck.
 ```
 
+#### BUG (fixed, 2026-09-21): finishing the hold released instantly and hid the popup — mid-fight "prepare" left nothing to click after the encounter
+
+```lua
+-- User report: "release blocker should unlock the button, not try to instant
+-- release. Every time the fight is not over, I press control to prepare and it
+-- makes the panel disappear, and once the boss encounter is over I can't
+-- release then."
+--
+-- ROOT CAUSE (Blizzard's own source, Blizzard_StaticPopup_Game/Mainline/
+-- GameDialogDefs.lua fetched via `gh api`): the DEATH popup's OnUpdate
+-- re-applies Button1's enabled state EVERY frame -
+--   local encounterSuppressRelease = C_InstanceEncounter.IsEncounterSuppressingRelease()
+--   if encounterSuppressRelease then Button1:SetEnabled(false) ...
+--   else Button1:SetEnabled(not hasNoReleaseAura) ...
+-- so while a boss encounter suppresses releasing, RepopMe() is a no-op. This
+-- module's DoRelease() (run when the hold completed) called RepopMe() AND THEN
+-- StaticPopup_Hide("DEATH") - the release silently did nothing, but the popup
+-- was gone, and the popup is the only way to release. Holding the modifier
+-- "to prepare" mid-fight therefore destroyed the only Release button until the
+-- next death.
+--
+-- FIX: DoRelease() is gone. Completing the hold now calls UnlockRelease(): it
+-- sets guardUnlocked, restores Blizzard's button and hides our click-eating
+-- overlay - it NEVER calls RepopMe() or hides the popup. The player clicks
+-- Blizzard's own Release button themselves, and Blizzard's own rules still
+-- decide when that works (still greyed while the encounter suppresses release,
+-- live as soon as it ends). guardUnlocked is checked in UpdateReleaseBlocker
+-- (so the 0.25s ticker doesn't re-lock it) and reset in ClearReleaseGuard
+-- (popup gone / alive / boss window over), so the next death starts locked
+-- again. Tooltip and options text now say "unlock", not "release".
+--
+-- NOT YET LIVE-CONFIRMED.
+```
+
 ### PingIndicator (new 2026-09-16)
 
 **Purpose:** show a small, resizable icon (same config shape as ElvUI's own Combat

@@ -111,14 +111,15 @@ end
 -- Not a protected action, so this stays entirely in the insecure environment on
 -- purpose - secure frames can't be re-parented/shown during combat lockdown, and
 -- dying near a boss is exactly when this matters most. Blizzard's own release
--- button is hard-disabled the whole time the guard is active; release only ever
--- happens by holding the configured modifier (Ctrl/Shift/Alt) continuously for the
--- configured duration, visualized as
+-- button is locked the whole time the guard is active; it only unlocks (the click
+-- itself is still the player's) by holding the configured modifier (Ctrl/Shift/Alt)
+-- continuously for the configured duration, visualized as
 -- a cooldown swipe + live countdown text laid directly over Blizzard's button -
 -- nothing shown anywhere else on screen.
 local releaseOverlayBtn
 local lastReleaseButton
 local disabledButton -- the Blizzard release button we've :Disable()'d, to restore later
+local guardUnlocked = false -- hold completed for this death: hands the button back to Blizzard until the popup goes away
 
 -- BUG (fixed): an earlier version of this "can't click yet" visual cue called
 -- fs:SetTextColor() directly on the real StaticPopup button's own FontString.
@@ -155,13 +156,6 @@ local function RestoreReleaseButton()
 	end
 end
 
--- Perform the actual release (insecure call - legal in and out of combat).
-local function DoRelease()
-	RestoreReleaseButton()
-	RepopMe() -- luacheck: ignore 113
-	StaticPopup_Hide("DEATH") -- luacheck: ignore 113
-end
-
 local function IsReleaseButton(btn)
 	if not btn or not btn.GetText then return false end
 	local t = btn:GetText()
@@ -195,6 +189,23 @@ local function CancelHold()
 	SetReleaseOverlayDimmed(true)
 end
 
+-- BUG (fixed 2026-09-21): finishing the hold used to call RepopMe() and then
+-- StaticPopup_Hide("DEATH") - an instant release. Blizzard's own DEATH popup
+-- (GameDialogDefs.lua, fetched via `gh api`) re-applies its release button's
+-- enabled state EVERY frame from its OnUpdate, and forces it disabled while
+-- C_InstanceEncounter.IsEncounterSuppressingRelease() is true - so pressing the
+-- modifier mid-fight to "prepare" made RepopMe() a no-op while StaticPopup_Hide
+-- still removed the popup, leaving nothing to click once the encounter ended.
+-- The hold now only UNLOCKS: the overlay steps aside and Blizzard's own button
+-- (and its own encounter/no-release-aura rules) takes over, so the release is
+-- always a normal click, whenever Blizzard itself allows it.
+local function UnlockRelease()
+	guardUnlocked = true
+	RestoreReleaseButton()
+	CancelHold()
+	if releaseOverlayBtn then releaseOverlayBtn:Hide() end
+end
+
 local function StartHold()
 	if not releaseOverlayBtn or releaseOverlayBtn.holdStart then return end
 	SetReleaseOverlayDimmed(false)
@@ -212,7 +223,7 @@ local function StartHold()
 			self.holdStart = nil
 			self:SetScript("OnUpdate", nil)
 			if self.holdText then self.holdText:Hide() end
-			DoRelease()
+			UnlockRelease()
 			return
 		end
 		if self.holdText then self.holdText:SetFormattedText("%.1f", remaining) end
@@ -269,8 +280,14 @@ local function EnsureOverlayButton()
 		local db = GetDB()
 		local seconds = (db and db.holdSeconds) or 2
 		GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-		GameTooltip:AddLine("Hold to Release", 1, 1, 1)
-		GameTooltip:AddLine(("Hold |cffffffff%s|r for %.0fs to Release Spirit."):format(MODIFIER_LABELS[GetModifier()], seconds), 0.9, 0.9, 0.9, true)
+		GameTooltip:AddLine("Hold to Unlock", 1, 1, 1)
+		GameTooltip:AddLine(
+			("Hold |cffffffff%s|r for %.0fs to unlock, then click Release."):format(MODIFIER_LABELS[GetModifier()], seconds),
+			0.9,
+			0.9,
+			0.9,
+			true
+		)
 		if HasPendingRezOffer() then
 			GameTooltip:AddLine("A resurrection is being offered - accept that instead!", 0.2, 1.0, 0.2, true)
 		elseif RezIsIncoming() then
@@ -286,6 +303,7 @@ local function ClearReleaseGuard()
 	CancelHold()
 	if releaseOverlayBtn then releaseOverlayBtn:Hide() end
 	lastReleaseButton = nil
+	guardUnlocked = false
 end
 
 -- Poll the configured modifier's state and start/cancel the hold accordingly.
@@ -315,8 +333,14 @@ local function UpdateReleaseBlocker(forceDisable)
 		return
 	end
 
-	-- Hard-disable Blizzard's own button for the whole guarded window - release only
-	-- ever happens via the modifier-hold below, never a direct click.
+	-- Already unlocked by a completed hold: leave Blizzard's own button entirely alone.
+	if guardUnlocked then
+		if releaseOverlayBtn then releaseOverlayBtn:Hide() end
+		return
+	end
+
+	-- Hard-disable Blizzard's own button for the whole guarded window - it only
+	-- unlocks via the modifier-hold below, never a direct click.
 	if btn ~= disabledButton then
 		RestoreReleaseButton()
 		disabledButton = btn
@@ -419,9 +443,11 @@ VT:RegisterSubModule({
 				header = VT:OptHeader("Release Guard", 0),
 				desc = VT:OptDesc(
 					"While dead near a boss (during the encounter, or up to a minute after it ends) "
-						.. "disables the Release Spirit button and requires holding a modifier key for a moment "
-						.. "to actually release, with a countdown shown right on the button. Doesn't trigger for "
-						.. "ordinary trash deaths, and never puts anything in the middle of your screen.\n",
+						.. "locks the Release Spirit button until you hold a modifier key for a moment, with a "
+						.. "countdown shown right on the button. Holding only UNLOCKS it - you still click Release "
+						.. "yourself, and Blizzard's own rules still apply (it stays unavailable while the encounter "
+						.. "blocks releasing). Doesn't trigger for ordinary trash deaths, and never puts anything "
+						.. "in the middle of your screen.\n",
 					1
 				),
 				enable = VT:OptToggle("Enable", nil, 2, function() return IsEnabled() and true or false end, function(_, v)
