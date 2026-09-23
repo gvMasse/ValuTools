@@ -2101,6 +2101,45 @@ end
 -- NOT YET LIVE-CONFIRMED as of this writing.
 ```
 
+#### REWRITTEN AGAIN (2026-09-23): the unknown-spec fallback's OTHER direction — a Rogue standing next to the reporting Warrior never got nagged for Battle Shout
+
+```lua
+-- User report: "buff reminder still broken, now I have a rogue in my group,
+-- am on a warrior, it does not tell me to buff even tho he is right next to
+-- me and no warrior buff [is] active." This is the exact mirror image of the
+-- 2026-09-19 fix's own reported bug (Holy Paladin false-positive-nagged) -
+-- both are the SAME underlying fragility (C_PlayerInfo.
+-- GetPlayerSpecializationID(unit) for an OTHER group member resolving late,
+-- or possibly never, this session) surfacing in the OPPOSITE direction
+-- depending on which way "unknown spec" was defaulted. Flipping the default
+-- again would just trade one false result for the other a third time - the
+-- real problem is depending on spec resolution for a case where it was
+-- never actually needed.
+--
+-- ROOT INSIGHT: every Rogue spec (259/260/261) is Agility. Every Warrior,
+-- Death Knight, Hunter, Mage, Priest, Warlock, and Evoker spec is likewise
+-- uniform within its class (STR/AGI/INT/INT/INT/INT/INT respectively) - 8 of
+-- the game's 13 classes need ZERO spec information to answer "does this
+-- unit benefit from Battle Shout/Arcane Intellect" correctly. Only Paladin,
+-- Druid, Shaman, Monk, and Demon Hunter genuinely mix stats across their own
+-- specs (the whole reason this file went spec-based on 2026-09-19) and
+-- actually require a real, resolved spec ID.
+--
+-- FIX: SpecBenefitsFromStatGroup now takes class as well as specID and
+-- checks a new CLASS_UNIFORM_STAT table FIRST - if the unit's class is one
+-- of the 8 uniform ones, the answer is immediate and can never be wrong
+-- regardless of whether C_PlayerInfo.GetPlayerSpecializationID has resolved
+-- for that unit yet, or ever. Only for the remaining 5 mixed classes does it
+-- fall through to the spec-keyed SPEC_PRIMARY_STAT lookup from the previous
+-- rewrite, unknown-spec-defaults-to-false unchanged - the exact same
+-- fallback as before, just now scoped to a fifth of the classes that used
+-- to depend on it, and only for units where spec genuinely can change the
+-- answer. Both CountMissingBuff call sites (player-only and full-group)
+-- updated to pass class through.
+--
+-- NOT YET LIVE-CONFIRMED as of this writing.
+```
+
 #### Group NPCs (Delve companions etc.) must be excluded from the unit cache
 
 ```lua

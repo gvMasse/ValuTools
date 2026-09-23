@@ -1018,29 +1018,63 @@ local SPEC_PRIMARY_STAT = {
 	[1473] = "INT", -- Evoker: Devastation, Preservation, Augmentation
 }
 
--- def.statGroup: "INT" (Arcane Intellect) or "PHYSICAL" (Battle Shout -
--- Strength AND Agility both benefit from Attack Power). Returns true when
--- specID's own primary stat matches - i.e. this spec actually benefits.
+-- REWRITTEN (2026-09-23): the unknown-spec fallback above ("doesn't benefit")
+-- fixed a real false positive (Holy Paladin nagged for Battle Shout) but
+-- created the mirror-image false negative, reported next: a Rogue in group,
+-- on a Warrior, never got nagged to cast Battle Shout on them even standing
+-- right next to them with no buff up. Root cause is the SAME fragility in
+-- both reports - C_PlayerInfo.GetPlayerSpecializationID(unit) for a GROUP
+-- MEMBER (not the local player) can apparently take a while to resolve, or
+-- possibly never resolve at all this session - and neither a "benefits when
+-- unknown" nor a "doesn't benefit when unknown" default is correct while
+-- spec is genuinely unresolved; whichever way it's flipped, some real case
+-- reads wrong.
 --
--- An unknown spec (0, or an ID not yet in the table above - e.g. a brand
--- new spec this file hasn't been updated for) returns false rather than
--- true. This is a deliberate flip from this file's OLD design, which
--- defaulted an unknown spec to "benefits" on the theory that a false-
--- positive reminder is less harmful than a silent miss - direct, repeated
--- user feedback showed the opposite in practice: those false positives (a
--- Holy Paladin's Warrior getting nagged to cast Battle Shout on them
--- because C_PlayerInfo.GetPlayerSpecializationID hadn't resolved that
--- Paladin's spec yet) were the actual, reported bug. GROUP_ROSTER_UPDATE/
--- PLAYER_SPECIALIZATION_CHANGED already trigger a fresh rescan the moment a
--- member's spec actually resolves, so this only ever under-counts for the
--- brief window before that happens - never a permanent miss.
-local function SpecBenefitsFromStatGroup(specID, statGroup)
-	if not statGroup then return true end -- buff has no stat requirement at all
-	local stat = specID and SPEC_PRIMARY_STAT[specID]
-	if not stat then return false end
+-- FIX: stop depending on spec resolution AT ALL for classes where it can
+-- never change the answer. Warrior/Rogue/Hunter/Death Knight/Mage/Priest/
+-- Warlock/Evoker each have EVERY spec on the SAME primary stat - class alone
+-- already fully determines PHYSICAL-vs-INT for these 8 classes, with zero
+-- ambiguity, so there's nothing for a spec lookup to ever resolve. Only
+-- Paladin/Druid/Shaman/Monk/Demon Hunter genuinely mix stats across their
+-- own specs (this is the whole reason this file went spec-based in the
+-- first place - see the REWRITTEN 2026-09-19 entry in CLAUDE.md) and
+-- actually need a real spec ID to answer correctly. Checking class first
+-- makes the common case (8 of 13 classes) instant and deterministic
+-- regardless of how slowly or unreliably spec info syncs for OTHER group
+-- members, and shrinks the genuinely-ambiguous "spec still unknown" case
+-- down to only the 5 classes where it's unavoidable.
+local CLASS_UNIFORM_STAT = {
+	WARRIOR = "STR",
+	DEATHKNIGHT = "STR",
+	ROGUE = "AGI",
+	HUNTER = "AGI",
+	MAGE = "INT",
+	PRIEST = "INT",
+	WARLOCK = "INT",
+	EVOKER = "INT",
+}
+
+local function StatMatchesGroup(stat, statGroup)
 	if statGroup == "INT" then return stat == "INT" end
 	if statGroup == "PHYSICAL" then return stat == "STR" or stat == "AGI" end
 	return true
+end
+
+-- def.statGroup: "INT" (Arcane Intellect) or "PHYSICAL" (Battle Shout -
+-- Strength AND Agility both benefit from Attack Power). class is checked
+-- FIRST (see CLASS_UNIFORM_STAT above); specID only matters for the 5
+-- classes that actually mix stats across specs. For those, an unknown spec
+-- (0, or an ID not yet in SPEC_PRIMARY_STAT - e.g. a brand new spec this
+-- file hasn't been updated for) defaults to "doesn't benefit" - a
+-- deliberately narrower blast radius than the OLD addon-wide default this
+-- replaces, now that the 8 uniform classes never reach this fallback at all.
+local function SpecBenefitsFromStatGroup(class, specID, statGroup)
+	if not statGroup then return true end -- buff has no stat requirement at all
+	local uniform = class and CLASS_UNIFORM_STAT[class]
+	if uniform then return StatMatchesGroup(uniform, statGroup) end
+	local stat = specID and SPEC_PRIMARY_STAT[specID]
+	if not stat then return false end
+	return StatMatchesGroup(stat, statGroup)
 end
 
 ----------------------------------------------------------------
@@ -1143,12 +1177,13 @@ end
 local function CountMissingBuff(def, playerOnly)
 	local missing = 0
 	if playerOnly or #currentValidUnits <= 1 then
-		if not SpecBenefitsFromStatGroup(GetPlayerSpecID(), def.statGroup) then return 0 end
+		local _, playerClass = UnitClass("player")
+		if not SpecBenefitsFromStatGroup(playerClass, GetPlayerSpecID(), def.statGroup) then return 0 end
 		if not UnitIsDeadOrGhost("player") and not HasBuff("player", def) then missing = 1 end
 		return missing
 	end
 	for _, data in ipairs(currentValidUnits) do
-		if SpecBenefitsFromStatGroup(data.spec, def.statGroup) then
+		if SpecBenefitsFromStatGroup(data.class, data.spec, def.statGroup) then
 			-- Exclude dead units. For live non-player units, check connected status
 			-- (UnitIsConnected is nil-safe: if the API doesn't exist, skip the check)
 			-- AND range (UnitIsVisible - the established safe proxy for spell range
