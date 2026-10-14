@@ -1,6 +1,12 @@
 # ElvUI_ValuTools — Developer Reference
 
-> **⚠️ Document last updated: 2026-09-14 (WoW 12.1 / Interface 120100, ElvUI v15.26)**
+> **⚠️ Document last updated: 2026-10-14 (WoW 12.1 / Interface 120100 + 120105, ElvUI v16.00)**
+> ElvUI 16.0 (2026-10) is a structural release (E.Retail → E.Modern, aura containers
+> created hidden and driven by unit-frame Show/Hide, nameplate fade/PostUpdateAllElements
+> removed, new coroutine/Eventless update code). Every ElvUI-specific section below that
+> predates 2026-10-14 was written against v15.x - the "ElvUI 16.0 audit" entry under
+> BlizzardTweaks and the matching note under DetachedDebuffs record what was re-verified
+> against v16.00 and what was only checked statically.
 > This file captures findings from reading installed addon source code and in-game testing.
 > Other addons (BigWigs, ElvUI, etc.) may have changed since this snapshot. Treat anything
 > addon-specific as a strong hint, not a guarantee — re-read the source if behaviour diverges.
@@ -171,6 +177,27 @@ end
 -- once elsewhere (CastColors' OnEvent dispatcher's own pcall, still printing
 -- through the debug-gated path instead of the already-established
 -- ReportCastColorsError) was found and fixed too - see CastColors' own section.
+```
+
+#### VT.API (added 2026-10-14) - native replacements for removed/deprecated globals
+
+```lua
+-- Core.lua. Take WoW API functions from here instead of probing for a global
+-- (`GetSpecialization and GetSpecialization()` style guards are gone):
+VT.API.IsSpellKnown(spellID, isPet)   -- C_SpellBook.IsSpellInSpellBook(id, bank, false)
+VT.API.IsPlayerSpell(spellID)         -- C_SpellBook.IsSpellKnown(id, Player)
+VT.API.GetSpecialization / GetSpecializationInfo   -- C_SpecializationInfo.*
+VT.API.GetItemCount                   -- C_Item.GetItemCount
+VT.API.IsEncounterInProgress          -- C_InstanceEncounter.IsEncounterInProgress
+VT.API.GetTemporaryEnchantmentInfo    -- C_PaperDollInfo.* (replaces GetWeaponEnchantInfo)
+-- The table is built at FILE LOAD of Core.lua, so a missing C_ function there would
+-- kill the whole addon: IsEncounterInProgress and GetTemporaryEnchantmentInfo (the two
+-- newest) fall back to the legacy global / a GetWeaponEnchantInfo adapter.
+-- Why: the old globals are compat shims that only exist while Blizzard_Deprecated*
+-- loads (CVar loadDeprecationFallbacks), and some (GetSpellCooldown) are already gone.
+-- Check a function against Blizzard_Deprecated* in Gethe/wow-ui-source (`live` branch)
+-- before assuming a global still works. Reference-only names (C_SpellBook etc.) must
+-- also be listed in .luacheckrc read_globals.
 ```
 
 #### Options helpers (added 2026-09-07 - use these for new/touched options() entries)
@@ -487,6 +514,37 @@ end)
 -- SetHideCountdownNumbers exists on it, its shown state, and each button's
 -- cached last-Update auraInstanceID/duration outcome) was removed 2026-08-17
 -- once both bugs below were confirmed fixed live - see "Debug Slash Commands".
+```
+
+#### Pandemic (red "expiring") glow on CDM icons/bars is Blizzard's, hidden by re-parenting (2026-10-09)
+
+```lua
+-- User report: "some buff in the CDM have a kind of highlight when expiring,
+-- like some kind of red glow - how to remove?" Not ValuTools (zero pandemic/glow
+-- references in this module or anywhere in the addon) and not any other installed
+-- addon (grep of the whole AddOns folder: only Details' DF lib mentions it).
+-- Blizzard_CooldownViewer/CooldownViewer.lua (Gethe/wow-ui-source via `gh api`):
+-- CooldownViewerItemMixin:CheckPandemicTimeDisplay -> ShowPandemicStateFrame ->
+-- viewer:SetupPandemicStateFrameForItem acquires a frame from
+-- viewer.pandemicIconPool (template CooldownPandemicFXTemplate, or
+-- CooldownPandemicBarFXTemplate on the bar viewer), SetParent(item), then
+-- viewer:AnchorPandemicStateFrame(frame, item). It runs for ANY aura whose spell
+-- supports a PandemicTime alert and is inside its refresh window - there is NO
+-- Blizzard toggle for it (the Cooldown Manager's per-item "alerts" are separate
+-- sound/visual events, not this indicator).
+--
+-- FIX (CooldownManagerCenter.lua, hidePandemicGlow, default true): post-hook each
+-- viewer INSTANCE's AnchorPandemicStateFrame (the only step that receives the
+-- pooled frame - SetupPandemicStateFrameForItem returns it, which a hooksecurefunc
+-- post-hook cannot see) and SetParent it to E.HiddenFrame. The template is
+-- self-contained (AnimateWhileShownTemplate + children, no parent lookups), so a
+-- hidden parent just stops it rendering; Blizzard's next Acquire re-parents it to
+-- the item and our hook re-hides it, so toggling the option off needs no cleanup.
+-- Chosen over SetAlpha(0) on purpose: its AnimationGroups drive alpha natively and
+-- win that write (same lesson as the M+ banner and WQ popup sagas in BlizzardTweaks),
+-- and over overriding the shared CooldownViewerItemMixin (a Lua replacement would
+-- run Blizzard's secret-aura CDM chain tainted). Independent of the module's
+-- `enable` skinning toggle. NOT YET LIVE-CONFIRMED.
 ```
 
 #### BUG (STILL OPEN - premature "fixed" claim retracted): vtCooldown text missing specifically IN COMBAT
@@ -937,6 +995,23 @@ UnitChannelInfo(unit)  -- 8 values: name, text, texture, start, end, isTradeSkil
 --                                   (NO "protected" field for channels)
 ```
 
+#### Cast icon border thicker on the right (fixed 2026-10-09): unscaled size/inset
+
+```lua
+-- User report: "target cast icon on detached frame seems to have bigger border on
+-- right side". The cast/stance overlay is a dark fill (ovBg) with the spell icon
+-- inset by ICON_BORDER on every side. Both ICON_BORDER (raw 2) and the anchor's
+-- size (raw db.width/db.height) were unscaled UI units, which are not a whole
+-- number of physical pixels at the user's UI scale (E.mult 0.8333: 1 px = 0.8333
+-- units, so 2 units = 2.4 px and a 64-unit width = 76.8 px). Texture edges snap to
+-- the pixel grid independently, so the left inset rounded down to 2 px while the
+-- right edge (anchored to a non-pixel-aligned right side) rounded up to 3 px.
+-- Same root cause as BuffReminders' "pixel-perfect misalignment" entry.
+-- FIX: E:Scale() both - ICON_BORDER = E:Scale(2) (exactly 2 px) and
+-- anchor:SetSize(E:Scale(w), E:Scale(h)) so the right edge lands on a pixel
+-- boundary too. NOT YET LIVE-CONFIRMED.
+```
+
 #### Camera control (12.x)
 
 ```lua
@@ -1246,6 +1321,23 @@ end
 -- This is either an ElvUI bug or a filter-configuration misunderstanding on the
 -- ElvUI side - out of scope for ValuTools to fix or work around. Do not re-attempt
 -- a VT-side fix without new evidence that detachment is actually implicated.
+```
+
+#### ElvUI 16.0 (2026-10-14): re-read against v16.00, no code change needed
+
+```lua
+-- The module's three dependencies were re-checked against the installed v16.00
+-- source after the major update: hooksecurefunc(E, "Auras_UpdateButton") still gets
+-- (E, container, button) and the button fields it touches (textFrame.time, the
+-- button itself for SetMouseMotionEnabled) are unchanged; the container spacing
+-- fields (elementSpacing/lineSpacing/groupSpacing) are still read straight off the
+-- container by E:Auras_UpdateLayout; UF:Configure_Auras(frame, "Debuffs") keeps its
+-- signature. What DID change is lifecycle - containers are created hidden and
+-- built on first Show (needsGroups), UF:Configure_Auras sets auras.allowEnable
+-- instead of Show()/SetEnabled() - which is harmless here because this module
+-- never reparents the container and only re-anchors it (our SetPoint hook still
+-- fires off Configure_Auras's auras:Point(...)). See the "ElvUI 16.0 audit" entry
+-- under BlizzardTweaks for the full list and for what still needs a live check.
 ```
 
 #### Debug
@@ -2140,6 +2232,169 @@ end
 -- NOT YET LIVE-CONFIRMED as of this writing.
 ```
 
+#### CLIENT CRASH (2026-10-05): GetInstanceInfo() null-reads inside Wow.exe in The Venomous Abyss — mitigated by not polling it
+
+```lua
+-- Five WoW crash reports (_retail_/Errors/, build 12.1.0.69933) - 2026-09-28,
+-- 09-30 and three on 10-05 (21:28/22:01/23:06) - are byte-for-byte the same
+-- crash: ACCESS_VIOLATION reading 0x0, the SAME faulting instruction in
+-- Wow.exe every time (same low 16 bits of the address, ASLR moves the rest),
+-- Lua stack top = `[C]: in function 'GetInstanceInfo'` called from
+-- BuffReminders.lua:1829 (the Battle Res slot's difficulty check) via
+-- UpdateAllIcons. ALL FIVE were in MapId 3004, The Venomous Abyss raid (various
+-- subzones), at random points 33min-3h into a session. (The two other crashes
+-- on this build, 09-30 14:11 and 10-05 14:45, are PRIV_INSTRUCTION at load with
+-- 0 time in world - a different bug, unrelated.)
+--
+-- This is a Blizzard client bug, not misuse: GetInstanceInfo() takes no
+-- arguments, so there is nothing for an addon to pass wrong. ValuTools is only
+-- the one getting caught - UpdateAllIcons ran on EVERY throttled UNIT_AURA burst
+-- (0.5s timer), i.e. effectively ~2 calls/second all raid long, while other
+-- addons call it only on zone events. A rare client-side race inside that call
+-- therefore almost always lands on this caller.
+--
+-- MITIGATION (BuffReminders.lua): GetCachedInstance() reads instanceType/
+-- difficultyID once and re-reads only after PLAYER_ENTERING_WORLD (again at the
+-- +3s delayed refresh), PLAYER_DIFFICULTY_CHANGED or ZONE_CHANGED_NEW_AREA.
+-- Cuts calls from ~2/s to a handful per session, and none at all when the Battle
+-- Res icon option is off (the lookup is skipped before the enable check). A 6th
+-- crash at 23:12 (6min after launch) still showed BuffReminders.lua:1829 - that
+-- client had launched BEFORE this edit, so it was the OLD code and says nothing
+-- about the fix: Lua files load at login/reload only. A post-fix crash will show
+-- the call at GetCachedInstance (~line 621) instead. It does NOT remove the client
+-- bug - if a crash with this exact stack still happens, the trigger is the
+-- call itself at one of those events, and the only remaining lever is not
+-- calling GetInstanceInfo at all (IsInInstance for the type + C_ChallengeMode
+-- for M+ would be the substitutes to try).
+--
+-- NOT YET LIVE-CONFIRMED. luacheck and stylua --check pass (run after a CLI
+-- restart cleared the Smart App Control block). 12.1.5 (2026-10-07) may fix the
+-- client bug itself; the cache stays either way - it is harmless and cheaper.
+```
+
+#### API modernization + perf pass (2026-10-14): C_Timer.After never returned a handle, a spec API that doesn't exist, and a spell-cooldown call to a deleted global
+
+```lua
+-- Requested after the ElvUI 16.0 update: "if there is a better way for BuffReminders
+-- go for it ... in adequation with Elv16/new WoW API". Everything below was checked
+-- against Blizzard's live source (`gh api` on Gethe/wow-ui-source, Blizzard_API
+-- DocumentationGenerated + Blizzard_Deprecated*), not remembered.
+--
+-- 1. BUG, found while reading: the aura throttle never throttled.
+--      auraTimer = C_Timer.After(0.5, function() auraTimer = nil ... end)
+--    C_Timer.After has NO return value (UITimerDocumentation.lua: no Returns block;
+--    only NewTimer/NewTicker return a handle). auraTimer was therefore always nil, the
+--    `if not auraTimer` guard always passed, and EVERY UNIT_AURA from ANY unit
+--    (nameplates, target, focus, bosses, the whole raid) plus every BAG_UPDATE queued
+--    its own full UpdateAllIcons() 0.5s later. Same bug on manaUpdateTimer for
+--    UNIT_POWER_UPDATE. Fixed with plain boolean "queued" flags (auraRefreshQueued,
+--    mainRefreshQueued, manaRefreshQueued). RULE: never store C_Timer.After's result;
+--    use NewTimer when you need a Cancel handle, a boolean flag when you only need
+--    "already scheduled".
+--
+-- 2. Event scoping / call volume
+--    * UNIT_AURA only arms a refresh for player, pet, party1-4, raid1-40
+--      (RELEVANT_AURA_UNITS), and only while the module is enabled.
+--    * BAG_UPDATE -> BAG_UPDATE_DELAYED (one event per batch), and only acted on while
+--      a ready check is running (the healthstone icon is readyCheckOnly).
+--    * UNIT_POWER_UPDATE is no longer registered globally. SetHealerUnit() registers it
+--      with RegisterUnitEvent for the ONE tracked healer and drops it when there isn't
+--      one; the handler lives outside any pcall(function() ... end) so there is no
+--      closure allocation per event. (Single-unit RegisterUnitEvent is fine; only the
+--      multi-unit form is broken, see "Event Registration Rules".)
+--    * The power tick runs UpdateManaBar(true) = value/text only. Styling and placement
+--      are cached (manaStyle/manaPos) and re-applied only when the options change.
+--    * Roster/zone/combat events go through RequestRefresh() (one refresh on the next
+--      frame) instead of a synchronous full refresh per event; PLAYER_SPECIALIZATION_
+--      CHANGED is registered for "player" only. UNIT_PET("player") was ADDED: a pet
+--      dying/being summoned never touches the player's auras, so the pet reminders only
+--      refreshed by coincidence before.
+--
+-- 3. Allocation/C-call volume per refresh
+--    RAID_UNITS/PARTY_UNITS token tables instead of "raid"..i concatenation;
+--    PLAYER_CLASS (E.myclass) instead of UnitClass("player") per check; the player's
+--    spec ID cached (InvalidatePlayerSpec on PLAYER_SPECIALIZATION_CHANGED, 0 never
+--    cached); currentValidUnits entry tables reused between passes; GetBuffIDs(def)
+--    resolves the aura ID list + lookup set once per def; IsIDsCombatSafe memoized per
+--    list (COMBAT_SAFE_SPELLS is static). The out-of-combat "scan player-cast auras on a
+--    group member" fallback in HasBuff used pcall(function() return aura.spellId == id
+--    end) per aura per ID per member per refresh - now an issecretvalue-guarded set
+--    lookup. Icon texture/texcoord, label text, stack-text anchor, per-slot size and
+--    position are only written when they changed (_vt* fields on our OWN icon frames,
+--    never on Blizzard frames); the unscaled SetSize in UpdateAllIcons was dropped
+--    because LayoutVisible always overwrote it with the pixel-scaled size anyway.
+--
+-- 4. API modernization (all via VT.API in Core.lua so no module probes for globals)
+--    The old globals only exist while the Blizzard_Deprecated* addons are loaded
+--    (CVar loadDeprecationFallbacks; Blizzard's own header: "removed at the next
+--    expansion") and ElvUI 16 dropped its fallbacks to them:
+--      IsSpellKnown(id,isPet)  -> C_SpellBook.IsSpellInSpellBook(id, bank, false)
+--      IsPlayerSpell(id)       -> C_SpellBook.IsSpellKnown(id, Enum.SpellBookSpellBank.Player)
+--      GetSpecialization/Info  -> C_SpecializationInfo.* (same returns)
+--      GetItemCount            -> C_Item.GetItemCount
+--      IsEncounterInProgress   -> C_InstanceEncounter.IsEncounterInProgress
+--      GetWeaponEnchantInfo    -> C_PaperDollInfo.GetTemporaryEnchantmentInfo(INVSLOT_*)
+--                                 (TemporaryItemEnchantInfo | nil; enchantID, remainingTimeMs, ...)
+--      Get*BarIndex globals    -> C_ActionBar.* (VehicleBar _barIdx; the restricted-
+--                                 environment snippet already maps to C_ActionBar)
+--      GetItemInfo(...) class  -> C_Item.GetItemInfoInstant (numeric classID; the old
+--                                 check compared the LOCALIZED class name to "Weapon",
+--                                 wrong on every non-English client, and nil when uncached)
+--    IsSpellKnown keeps the removed global's exact semantics (spellbook entry, overrides
+--    off) on purpose - do not "upgrade" it to IsSpellKnownOrInSpellBook without
+--    re-checking every requiresSpellID/excludeSpellID def.
+--
+-- 5. BUG, found while porting: GetSpellCooldown no longer exists AT ALL (it is in no
+--    Blizzard_Deprecated* file, only C_Spell.GetSpellCooldown remains).
+--    `local GetSpellCooldown = GetSpellCooldown` was nil and the reminder icons'
+--    `pcall(GetSpellCooldown, castID)` silently returned false, so the "this spell is
+--    on cooldown" swipe on missing-buff icons has been dead since the 11.x removal.
+--    Restored through C_Spell.GetSpellCooldownDuration(spellID, ignoreGCD=true) +
+--    Cooldown:SetCooldownFromDurationObject (a duration object is the only form that
+--    survives cooldown secrecy, SecretWhenCooldownsRestricted). ignoreGCD is on so the
+--    swipe doesn't flash on every global cooldown. Visible behavior change: icons show
+--    a real cooldown swipe again.
+--
+-- 6. BUG, found while porting: C_PlayerInfo.GetPlayerSpecializationID DOES NOT EXIST
+--    (zero hits in Blizzard's live source, and ValuTools is the only installed addon
+--    that mentions it). BuildValidUnitCache called it behind an `and` guard, so every
+--    non-player group member had spec 0 since that line was written - the 2026-09-19/
+--    09-23 "spec resolves later via GROUP_ROSTER_UPDATE" reasoning above never applied.
+--    There is no API for another player's spec (ElvUI scans the unit tooltip; the real
+--    C_SpecializationInfo.GetInspectSpecialization needs a finished inspect).
+--    The 8 class-uniform classes were never affected (CLASS_UNIFORM_STAT). For the 5
+--    mixed classes the group ROLE now narrows it (ROLE_PRIMARY_STAT, from
+--    UnitGroupRolesAssigned): Paladin/Monk resolve for every role, Druid/Shaman/DH only
+--    where the role fixes the stat (Resto/Guardian, Resto, Vengeance); a DAMAGER Druid/
+--    Shaman/DH stays "doesn't benefit" (Balance vs Feral, Elemental vs Enhancement,
+--    Havoc vs Devourer are indistinguishable by role). Net effect: a Retribution
+--    Paladin or Windwalker Monk now gets Battle Shout reminders, a Holy Paladin/
+--    Mistweaver still doesn't. Role is NONE in hand-made groups - unchanged from before.
+--
+-- NOT live-tested (no client access): confirm after a /reload that reminder icons still
+-- appear/clear, the healer mana bar tracks in a dungeon, and the cooldown swipe shows.
+```
+
+#### Other modules, same pass (2026-10-14)
+
+```lua
+-- ClassResources: UNIT_MAXHEALTH/UNIT_AURA/UNIT_POWER_FREQUENT/UNIT_MAXPOWER now
+--   RegisterUnitEvent(..., "player") - UNIT_POWER_FREQUENT for every unit in the game
+--   used to reach a handler that allocates a closure before its `unit ~= "player"` check.
+-- DetachedPortraits: the 15 UNIT_* events (spellcast, portrait, model, connection) fire
+--   for every unit in range; OnCastEnd scheduled a C_Timer.After(0, closure) for ALL of
+--   them. Now dropped up front unless anchors[unit] exists (player/target only) and the
+--   handler body is a named function (no per-event closure).
+-- CastColors: UNIT_SPELLCAST_START/CHANNEL_START/(NOT_)INTERRUPTIBLE/STOP/INTERRUPTED/
+--   CHANNEL_STOP are dropped unless the unit is target/focus/nameplate1-60; before,
+--   each cast by any raid/boss/party unit paid a pcall'd C_NamePlate.GetNamePlateForUnit
+--   (which THROWS for party/raid/boss tokens in 12.x) just to find out there was no
+--   castbar to paint.
+-- VehicleBar/HealerLayout/ClassResources/AbilityTimeline/CastColors: moved off the
+--   deprecated globals via VT.API (see above); HealerLayout's pcall around
+--   GetSpecializationInfo was dropped (a plain C API, nothing to catch).
+```
+
 #### Group NPCs (Delve companions etc.) must be excluded from the unit cache
 
 ```lua
@@ -2778,6 +3033,55 @@ end)
 -- Do not attempt a UI-side "restore the prompt after the cinematic" fix without
 -- new evidence this is actually a visibility bug rather than a genuine expired
 -- deadline - the source above says it's very unlikely to be the former.
+```
+
+### AlertFrameDirection (new 2026-10-14)
+
+**Purpose:** Misc > QoL > "Loot / Alert Frames" - force ElvUI's Loot / Alert Frames mover to
+always grow up or always grow down. Default Automatic = ElvUI's own behavior, nothing installed.
+
+```lua
+-- User question: "the default elvui loot/alert frame does not have a toggle for grow
+-- down/up, it adjusts automatically based on position on the screen - is there a way to
+-- have our own toggle". Verified first that ElvUI really has none (ElvUI_Options: no
+-- alert-direction key anywhere; only general.lootRoll spacing/size under Loot Roll).
+-- E.PostAlertMove (Blizzard/AlertFrame.lua) decides: perks (Trading Post) -> up, else
+-- `AlertFrameMover center Y < UIParent top * 0.5` -> up, else down, and writes the result
+-- into FILE-LOCAL upvalues (POSITION/POINT/X_OFFSET/Y_OFFSET/BASE_YOFFSET). Those are
+-- unreachable, and E.PostAlertMove itself is captured BY VALUE (mover postdrag,
+-- BL:SecureHook(AlertFrame, "UpdateAnchors", E.PostAlertMove), the Perks hooks), so
+-- replacing E.PostAlertMove does nothing. What IS replaceable is every CONSUMER of those
+-- locals, all looked up on the BL/M tables at call time:
+--   BL:GetAlertAnchors()                    -> also feeds M:PositionGroupLootContainer/
+--                                              UpdateGroupLootContainer (the loot rolls)
+--   BL.AdjustQueuedAnchors / AdjustAnchors / AdjustAnchorsNonAlert -> copied onto each
+--                                              Blizzard alert subsystem by value by
+--                                              BL:AdjustSubSystemPosition
+-- Modules/AlertFrameDirection.lua swaps those four fields and re-runs
+-- BL:AdjustSubSystemPosition over AlertFrame.alertFrameSubSystems (subsystems added later
+-- read the BL fields at call time and pick ours up on their own). Every replacement is
+-- derived from ElvUI's OWN return values - when ElvUI's chosen position differs from the
+-- forced one it flips position/point and negates yOffset - so ElvUI's spacing (+/-5), its
+-- Trading Post special case (passed through untouched when `perks` is set) and its
+-- roll-bar anchor logic (M:UpdateLootRollAnchors, re-run for the flipped position) are
+-- never duplicated. With the option on Automatic every replacement delegates to the
+-- original on its first line, and nothing is installed until a direction is forced.
+--
+-- The three Adjust* bodies ARE copies of ElvUI's (a few lines each, over Blizzard's alert
+-- subsystem API: alertFramePool:EnumerateActive / alertFrame / anchorFrame). If ElvUI
+-- reshuffles any of the names Install() checks it prints one red line and leaves the option
+-- inert instead of half-installing.
+--
+-- Label: ElvUI sets "<mover> (Grow Up|Down)" through AlertFrameMover:SetFormattedText on
+-- every PostAlertMove; a hooksecurefunc on that method re-labels it "(Grow Up - Forced)" and
+-- doubles as the point where our cached direction (`state`) is refreshed, since that is
+-- exactly when ElvUI recomputes its own. Same ordering ElvUI has: a layout pass uses the
+-- direction from the PREVIOUS PostAlertMove; changing the option calls
+-- AlertFrame:UpdateAnchors() + M:PositionGroupLootContainer() so it takes effect at once.
+--
+-- NOT YET LIVE-CONFIRMED. Test with ElvUI's own alert tests (see the comment block at the
+-- bottom of AlertFrame.lua, e.g. /run MoneyWonAlertSystem:AddAlert(81500)) with the mover
+-- both above and below the screen middle, and a loot roll if lootRoll is enabled.
 ```
 
 ### ReleaseGuard
@@ -3735,11 +4039,12 @@ frame:SetAttribute("ping-receiver", true)
 --   UIWidget layout system causing 600+ LayoutFrame.lua errors
 -- Event Toasts: EventToastManagerFrame hooks
 -- Info Panel reanchor: SetPoint above health bar
--- Non-target nameplate alpha: UNIT_NAMEPLATE_SHOW + hooksecurefunc(UpdateAlpha)
--- Target/Focus nameplate texture: hooksecurefunc on ElvUI's own NamePlates
---   update functions (Update_StatusBars/PostUpdateAllElements/
---   NAME_PLATE_UNIT_REMOVED), not independent event listeners - see its own
---   section below for why.
+-- Non-target nameplate alpha: NAME_PLATE_UNIT_ADDED + PLAYER_TARGET_CHANGED listeners
+--   that SetAlpha on plate.unitFrame (ElvUI 16 removed NP:PlateFade, so nothing
+--   fades the plate back afterwards)
+-- Target/Focus nameplate texture: hooksecurefunc(NP, "Update_StatusBars") plus our
+--   own NAME_PLATE_UNIT_ADDED/REMOVED + target/focus listeners (ElvUI 16 removed
+--   NP:PostUpdateAllElements) - see the ElvUI 16.0 audit entry below.
 ```
 
 #### FIX (2026-09-06): Boss Banner switched to UnregisterAllEvents() — a strictly safer technique than Hide()
@@ -3819,6 +4124,107 @@ frame:SetAttribute("ping-receiver", true)
 -- Rewritten to a proper diff-based reconciliation (desired-this-pass vs.
 -- already-applied, keyed by unitFrame) instead of a single "last styled
 -- plate" upvalue, so it scales cleanly to N special units instead of just one.
+--
+-- SUPERSEDED 2026-10-14 for the PostUpdateAllElements/NAME_PLATE_UNIT_REMOVED
+-- hooks (see the ElvUI 16.0 audit entry right below) - only the Update_StatusBars
+-- hook survives; per-plate refresh moved to our own listeners.
+```
+
+#### ElvUI 16.0 audit (2026-10-14): init error "hooksecurefunc(): PostUpdateAllElements is not a function" + what else was re-verified
+
+```lua
+-- Reported on the first login after ElvUI went 15.26 -> 16.00:
+--   ElvUI: ValuTools: sub-module init error: BlizzardTweaks.lua:930:
+--   hooksecurefunc(): PostUpdateAllElements is not a function
+-- Root cause (installed Nameplates.lua vs a v15.26 copy fetched with
+-- `gh api -H "Accept: application/vnd.github.raw" repos/tukui-org/ElvUI/contents/<path>?ref=v15.26`
+-- and diffed CR-stripped; the `compare` API reports +0/-0 stats for modified
+-- files and is useless for this): ElvUI 16 deleted NP:PostUpdateAllElements,
+-- NP:PlateFade, NP:ScalePlate and NP:UpdateNumPlates, and the profile key
+-- nameplates.fadeIn. The oUF nameplate driver now captures the handlers BY
+-- VALUE at init -
+--   driver:SetAddedCallback(NP.NAME_PLATE_UNIT_ADDED)
+--   driver:SetRemovedCallback(NP.NAME_PLATE_UNIT_REMOVED)
+--   driver:SetTargetCallback(NP.PLAYER_TARGET_CHANGED)
+-- - so hooksecurefunc(NP, "NAME_PLATE_UNIT_REMOVED", ...) after init compiles and
+-- never fires (it was a silent no-op even before the init error aborted the
+-- sub-module). pcall around an install like this would only have hidden it.
+--
+-- FIX (BlizzardTweaks.lua):
+--   * Kept hooksecurefunc(NP, "Update_StatusBars") - still exists, still the only
+--     ElvUI call that re-sets a plate's health texture after construction
+--     (Health.lua sets it once in Construct_Health; NAME_PLATE_UNIT_ADDED never
+--     touches it).
+--   * Dropped the PostUpdateAllElements and NAME_PLATE_UNIT_REMOVED hooks. The
+--     existing `ev` frame now also registers NAME_PLATE_UNIT_ADDED/REMOVED and
+--     coalesces them into ONE C_Timer.After(0, ApplyAllTextures) per frame.
+--     ApplyAllTextures' reconcile already restores any unitFrame in styledPlates
+--     that is no longer target/focus, so a pooled plate that got removed is put
+--     back to ElvUI's texture on the next pass without a REMOVED-specific hook.
+--   * Deleted the dead C_Timer.After(3) NP.PlateFade hook in the non-target-alpha
+--     block (it was guarded `if not NP.PlateFade then return end`, i.e. already a
+--     silent no-op). ElvUI 16 has no enemy-plate fade-in; oUF's Fader element is
+--     only enabled for the player's own plate (NP:Update_Fader is called only when
+--     `nameplate == NP.PlayerFrame`), so a plain SetAlpha on plate.unitFrame sticks.
+--     ApplyAlphaToUF's FadeObject patch is kept (harmless, generic E:UIFrameFade
+--     field) but nothing in ElvUI 16 sets it on enemy plates anymore.
+--
+-- RE-VERIFIED against v16.00 source, no change needed:
+--   * Every ElvUI function ValuTools hooks still exists with the same arguments:
+--     E:Auras_UpdateButton(container, button), E:Auras_UpdateLayout(container),
+--     E:UpdateMedia, E:UpdateFrameTemplates, E:UpdateBackdropColors (inside a
+--     do-block, grep for `^function E:` misses it), UF:Configure_HealthBar/
+--     Configure_Power/Configure_InfoPanel/Configure_CustomTexts, UF:SetStatusBarColor,
+--     NP:Castbar_CheckInterrupt, UF.GetInterruptColor(castbar, db, unit),
+--     NP:NamePlateCallBack (byte-identical to 15.26, so the BlizzardTweaks token
+--     guard around it is still valid).
+--   * ElvUI's modern-aura/AuraContainer code paths moved from `E.Retail` to
+--     `E.Modern` (= E.Retail or E.Forever, Initialize.lua). ValuTools only ships on
+--     mainline so its few `E.Retail` checks
+--     (ClassResources) stay correct; do not "port" them to E.Modern.
+--   * E:Auras_UpdateLayout still has NO lineSpacing fallback (layout.lineSpacing =
+--     container.lineSpacing, elementSpacing = E:Auras_GetSpacing(container)), so
+--     AddonTweaks' auraLineSpacingFix is still needed. Default filterLists for
+--     player/party/raid debuffs are unchanged (E.filterMax = 8 groups, same group1..5
+--     strings), so playerDebuffGroupingFix's token-intersection merge still applies.
+--   * E:CoroutineUpdate gained a `finish` arg BEFORE `limit` and now uses a ticker
+--     per function (0.1s) - ValuTools never calls it directly (grep), only hooks the
+--     functions that start it (UpdateMedia/UpdateFrameTemplates/UpdateBackdropColors).
+--
+-- Things that changed in 16 and are worth a LIVE check next login (static read says
+-- fine, no live confirmation yet):
+--   * Aura containers are now created HIDDEN (E:Auras_Create calls container:Hide()
+--     and hooks Show/Hide). E:Auras_SetContainer/SetHighlight/SetIndicator return
+--     early with container.needsGroups/needsHighlight/needsIndicator = true until the
+--     container is shown; the Show hook (E.Auras_Show) then builds the groups.
+--     Unit frames hook their own Show/Hide (UF.Show/UF.Hide in UF:AfterStyleCallback)
+--     and call E:Auras_ToggleActive on every Auras/Buffs/Debuffs/AuraWatch/AuraBars/
+--     AuraHighlight container. DetachedDebuffs only re-anchors the player Debuffs
+--     container (never reparents it), so it keeps following the player frame's
+--     visibility exactly like before; its debounced UF:Configure_Auras(player,
+--     "Debuffs") rebuild still works whether the container is shown (builds now) or
+--     hidden (builds on next Show).
+--   * UF:Configure_Auras no longer calls auras:Show()/SetEnabled() on Modern - it
+--     sets auras.allowEnable and lets E:Auras_ToggleEnable decide. Only matters if a
+--     future VT feature wants to force a container visible: set allowEnable, don't
+--     call Show() on it yourself.
+--   * Party/raid (E.AuraGroupHeaders) containers are disabled+hidden by
+--     E:Auras_ToggleEnable whenever E:Auras_AssistUnit finds the unit not visible
+--     (UnitIsVisible) or not assistable (UnitCanAssist); highlight containers also
+--     need canReach (UnitCanAssist with the range args). Re-evaluated from the
+--     per-container events frame (GROUP_ROSTER_UPDATE, UNIT_IN_RANGE_UPDATE,
+--     UNIT_DISTANCE_CHECK_UPDATE, UNIT_CONNECTION/FACTION/PHASE/FLAGS). This is
+--     ElvUI's own gating - expect party/raid debuff icons to disappear for members
+--     outside render distance, which is NOT a ValuTools bug (compare BuffReminders'
+--     BuildValidUnitCache history: aura DATA is readable for out-of-range members,
+--     ElvUI just chooses not to show it).
+--   * SetAuraBorder/ClearAuraBorder -> button:AddDispelTypeTexture/ClearDispelTypeTextures
+--     (Enum.CustomAuraButtonDispelTypeTextureStyle). ValuTools never touched either.
+--   * E.Libs.Dispel:GetBadList() and the BadDispel debuff color were removed - not
+--     referenced anywhere in ValuTools (grep).
+--   * Blizzard deprecated GetWeaponEnchantInfo in 12.1.0 (compat shim only); ValuTools
+--     now uses C_PaperDollInfo.GetTemporaryEnchantmentInfo everywhere - see the
+--     "API modernization + perf pass (2026-10-14)" entry in the BuffReminders section.
 ```
 
 #### BUG (SUSPENDED, not yet confirmed): M+ End Banner hide correlates with tooltips silently breaking
@@ -4358,7 +4764,61 @@ end
 -- report upstream to Details! if it recurs.
 ```
 
-#### FIX: GameTooltip_ClearWidgetSet — Blizzard-side secret-number bug caused "no tooltips" after M+ runs
+#### REMOVED (2026-10-14): the three GameTooltip widget-set wrappers below were themselves the source of the "tainted by 'ElvUI_ValuTools'" errors
+
+```lua
+-- Everything in the next two entries (the GameTooltip_ClearWidgetSet pcall wrap, the
+-- GameTooltip_AddWidgetSet pcall wrap and the per-instance widgetContainer:
+-- UnregisterForWidgetSet wrap, option gameTooltipWidgetSetFix) is DELETED from
+-- AddonTweaks.lua. Kept below only as history. Trigger: a BugSack paste -
+--   29x/38x Blizzard_UIWidgetTemplateBase.lua:1638/1694 "arithmetic on a secret number
+--        (execution tainted by 'ElvUI_ValuTools')", Setup <- ContinuableContainer callback
+--   1327x Blizzard_UIWidgetTemplateTextWithState.lua:35 "arithmetic on local 'textHeight'
+--        (secret, tainted by 'ElvUI_ValuTools')", Setup <- ProcessWidget <- a ticker
+--   (plus 50x "!BugGrabber insecure scripts exceeded execution limit" = BugGrabber being
+--   fed that spam, and an Immersion-only ADDON_ACTION_BLOCKED SetPropagateMouseClicks)
+-- Every dumped container had `_vtUnregisterWrapped=true`, a field only our
+-- GameTooltip_AddWidgetSet wrapper sets, and one stack (the 'Immersion'-attributed 1694)
+-- showed AddonTweaks.lua:187 in the chain between AreaPoiUtil and RegisterForWidgetSet.
+--
+-- ROOT CAUSE (Blizzard_UIWidgetManager.lua / GameTooltip.lua, Gethe/wow-ui-source `live`):
+--   1. GameTooltip_AddWidgetSet is a global called by Blizzard's secure AreaPoiUtil. Once
+--      our function sits in that global slot, the execution is tainted by us from the
+--      moment secure code reads it, and RegisterForWidgetSet -> ProcessAllWidgets ->
+--      ProcessWidget -> widgetFrame:Setup() all run tainted. Secure code may do arithmetic
+--      on secret numbers (widget heights/widths derived from secret strings); tainted code
+--      throws. The pcall hid the first throw and made the rest look like "someone else's".
+--   2. Work started inside that tainted run outlives the pcall. UIWidgetContainerMixin:
+--      RegisterTimerWidget creates `self.ticker = C_Timer.NewTicker(TIMER_UPDATE_...,
+--      function() for id, widget in pairs(self.timerWidgets) do self:ProcessWidget(...)`
+--      from inside Setup (hasTimer widgets such as "Patrols will rotate in: ..."), and item
+--      widgets register ContinuableContainer callbacks. Closures created tainted run tainted
+--      forever, so each tick/callback throws on its own with NO ValuTools frame in its
+--      stack. One hover on a timer pin = hundreds of identical errors.
+--   3. The UnregisterForWidgetSet instance wrapper is the same mistake on the OnHide side:
+--      GameTooltip_OnHide -> GameTooltip_ClearWidgetSet reads a tainted field on the
+--      container, so UpdateWidgetLayout runs tainted.
+--   The earlier claim "CONFIRMED WORKING (2026-09-03): suppressed prints tainted by
+--   'ElvUI_ValuTools' prove the guard does its job" in the entry below was wrong: those
+--   prints were this same mechanism. Replacing a bare global is NOT safer than replacing a
+--   frame method when Blizzard's secure code calls it - the "NEVER override a secure C
+--   method" pitfall applies to both.
+--
+-- FIX: removed all three wrappers and the option. A hooksecurefunc post-hook would not
+-- taint but cannot catch a throw, so there is no taint-free way to keep this guard.
+-- Errors in a paste that name 'Immersion' or 'ElvUI_WindTools' are their addon's own taint
+-- (Immersion's Tooltip:SetFocus / pooled tooltip clones, map pin code) and are not
+-- fixable here. If tooltips ever break again with Debug-free, ValuTools-free stacks, wrap
+-- THAT addon's own entry method in pcall (e.g. Immersion's), never a Blizzard global.
+-- Other places in this addon that replace a Blizzard global/method called by secure code
+-- (LootRollHistory's SetItemRef/ToggleLootHistoryFrame/SetLootHistoryFrameToEncounter wraps,
+-- BlizzardTweaks' ChallengeModeCompleteBanner_OnChallengeModeCompleted wrap, AddonTweaks'
+-- _G.print filter) have the same theoretical exposure; none is implicated by any trace so
+-- far - look there first if a new "tainted by 'ElvUI_ValuTools'" appears. NOT live-confirmed
+-- (no client access): after a /reload the ValuTools-attributed widget errors should be gone.
+```
+
+#### FIX (REMOVED 2026-10-14, see above): GameTooltip_ClearWidgetSet — Blizzard-side secret-number bug caused "no tooltips" after M+ runs
 
 ```lua
 -- Investigation for "no tooltips" (see BlizzardTweaks' own M+ End Banner section,
@@ -4437,7 +4897,7 @@ end
 -- concerning - and it's direct proof the guard is doing exactly its job.
 ```
 
-#### FIX (2026-09-09): the wrap above only ever suppressed the throw — it never undid the state corruption behind "still bugging, needs multiple reloads"
+#### FIX (2026-09-09, REMOVED 2026-10-14, see above): the wrap above only ever suppressed the throw — it never undid the state corruption behind "still bugging, needs multiple reloads"
 
 ```lua
 -- Reported 2026-09-09: tooltips still bugging, need multiple reload/relaunch to
@@ -5959,7 +6419,8 @@ UnitChannelInfo(unit)   -- 8 values: NO protected field
 -- check BugSack too, since this class of error can surface there even when
 -- your own pcall handled it gracefully.
 
--- Interface version: 120100 (WoW 12.1)
+-- Interface version: 120100 (WoW 12.1); the TOC also lists 120105 (12.1.5, expected 2026-10-07)
+-- so the addon isn't flagged out of date the day that patch lands.
 ```
 
 ---
