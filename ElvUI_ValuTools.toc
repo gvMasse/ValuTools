@@ -1,4 +1,4 @@
-## Interface: 120100
+## Interface: 120100, 120105
 ## Title: |cff1784d1ElvUI|r |cff52dccdValu|r|cffffd100Tools|r
 ## Notes: Quality of life tools for ElvUI by Valu.
 ## Author: Valu
@@ -29,6 +29,7 @@ Modules/FCT.lua
 Modules/BuffReminders.lua
 Modules/MacroBinds.lua
 Modules/BonusRollConfirm.lua
+Modules/AlertFrameDirection.lua
 Modules/ReleaseGuard.lua
 Modules/PingIndicator.lua
 Modules/Tags.lua
