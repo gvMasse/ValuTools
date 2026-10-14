@@ -6,10 +6,11 @@ local CreateFrame = CreateFrame
 local RegisterStateDriver, UnregisterStateDriver = RegisterStateDriver, UnregisterStateDriver
 local format, pairs, ipairs, wipe = format, pairs, ipairs, wipe
 
--- Compat: get a bar-index function, trying both the global namespace and C_ActionBar.
--- Returns the numeric index (> 0) or the provided default.
-local function _barIdx(globalName, default)
-	local fn = _G[globalName] or (C_ActionBar and C_ActionBar[globalName])
+-- Bar index from C_ActionBar (the old Get*BarIndex globals only exist while
+-- Blizzard_DeprecatedActionBar is loaded). Returns the numeric index (> 0) or the
+-- provided default.
+local function _barIdx(name, default)
+	local fn = C_ActionBar[name]
 	if fn then
 		local ok, v = pcall(fn)
 		if ok and type(v) == "number" and v > 0 then return v end

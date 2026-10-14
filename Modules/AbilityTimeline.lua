@@ -854,7 +854,7 @@ VT:RegisterSubModule({
 
 				local total
 				if event == "START_PLAYER_COUNTDOWN" then
-					if IsEncounterInProgress() then return end
+					if VT.API.IsEncounterInProgress() then return end
 					total = math.floor(timeSeconds or 10)
 				elseif event == "START_TIMER" then
 					-- Skip long BG prep timers (60s+); only show short countdowns (arenas, scenarios)
