@@ -13,7 +13,6 @@ P.ValuTools.addonTweaks = {
 	playerDebuffGroupingFix = true,
 	auraLineSpacingFix = true,
 	detailsDebugPrintFix = true,
-	gameTooltipWidgetSetFix = true,
 	powerPredictionAlphaFix = true,
 }
 
@@ -24,180 +23,38 @@ local function IsEnabled(key)
 end
 
 ----------------------------------------------------------------
--- GameTooltip_ClearWidgetSet: guard against a Blizzard-side secret-number bug
--- that can leave GameTooltip's OnHide cleanup half-run.
+-- GameTooltip widget-set guards (GameTooltip_ClearWidgetSet / GameTooltip_AddWidgetSet /
+-- widgetContainer:UnregisterForWidgetSet pcall wrappers) — REMOVED (2026-10-14).
 --
--- CONFIRMED live via BugSack (2026-09-01, 776x in one session, "tooltips just
--- stop showing, no error" after a M+ run): Blizzard_SharedXML/LayoutFrame.lua:491
--- does an unguarded comparison on a widget-layout number that can be SECRET in
--- 12.x, reached via GameTooltip_ClearWidgetSet -> UnregisterForWidgetSet ->
--- UpdateWidgetLayout -> DefaultWidgetLayout -> LayoutFrame. This session's error
--- was tainted by 'Immersion' - confirmed via Immersion's own installed source
--- (Components/Tooltip.lua's Tooltip:SetFocus -> GameTooltip_ShowCompareItem,
--- using its own pool of GameTooltip-template clones, Logic/Inspector.lua) - but
--- this is a Blizzard-side bug, not an Immersion-only one: this file's own
--- TrueStatValues fix already reasoned about NOT causing this exact same throw
--- itself (see that section's "NB: we deliberately do NOT override GameTooltip.
--- GetFrameLevel" comment, which names HandyNotes map pins as another possible
--- trigger). Any addon that shows/hides a tooltip with secret widget data at the
--- wrong moment can hit this.
---
--- MECHANISM (confirmed via Blizzard's own live source, Blizzard_GameTooltip/
--- Mainline/GameTooltip.lua): GameTooltip_ClearWidgetSet(self) is called from
--- GameTooltip_OnHide(self) - the shared OnHide script for EVERY GameTooltip-type
--- frame, including the MAIN _G.GameTooltip itself, not just a private clone:
---   GameTooltip_ClearMoney(self); GameTooltip_ClearStatusBars(self);
---   GameTooltip_ClearProgressBars(self); GameTooltip_ClearWidgetSet(self); -- <- throws here, uncaught
---   TooltipComparisonManager:Clear(self); GameTooltip_HideBattlePetTooltip();
---   if self.ItemTooltip then EmbeddedItemTooltip_Hide(self.ItemTooltip) end
---   self:ClearPadding(); ...
--- An uncaught throw here ABORTS every line after it in OnHide, every single
--- time it fires - comparison-manager clear, embedded item tooltip cleanup,
--- padding reset all silently skipped. Happening 776x in one session plausibly
--- leaves GameTooltip's internal bookkeeping accumulating inconsistent state
--- until it simply fails to lay out/render correctly on a later Show() - no new
--- error needed for that, which matches the reported "no tooltips, no error"
--- symptom better than a candidate that would need to throw again to matter.
---
--- FIX: pcall-wrap GameTooltip_ClearWidgetSet itself, not any specific
--- triggering addon - it's the outermost point in the chain that is a plain,
--- addon-extensible global function (the same safe category as the print()/
--- SetItemRef/ToggleLootHistoryFrame wraps elsewhere in this file), NOT the
--- "NEVER override a secure C method on GameTooltip" category the TrueStatValues
--- comment warns about (we are replacing a bare global function, not a method ON
--- a frame object). Scoped specifically to widget-set clearing, not a broad
--- UIWidget hook. NEVER inspects or compares the arguments - just calls the
--- original inside pcall - so this can't repeat the exact mistake the Details!
--- print() wrapper made (comparing a possibly-secret value directly).
-local origGameTooltipClearWidgetSet = _G.GameTooltip_ClearWidgetSet
-local lastGTWidgetSetErrorPrint = 0
-local function SafeGameTooltipClearWidgetSet(...)
-	if not IsEnabled("gameTooltipWidgetSetFix") then return origGameTooltipClearWidgetSet(...) end
-	local ok, err = pcall(origGameTooltipClearWidgetSet, ...)
-	if ok then return end
-	local now = GetTime() -- luacheck: ignore 113
-	if now - lastGTWidgetSetErrorPrint > 10 then
-		lastGTWidgetSetErrorPrint = now
-		VT:DebugPrint("addonTweaks", "|cffff0000VT AddonTweaks:|r GameTooltip_ClearWidgetSet threw (suppressed): " .. tostring(err))
-	end
-end
--- Installed at FILE LOAD TIME, not deferred to init() - tooltips (and therefore
--- this OnHide path) can fire before VT:Initialize() ever runs, e.g. hovering
--- something during the loading-screen-to-world transition.
-_G.GameTooltip_ClearWidgetSet = SafeGameTooltipClearWidgetSet -- luacheck: ignore 122
-
-----------------------------------------------------------------
--- GameTooltip.widgetContainer:UnregisterForWidgetSet — repair the state
--- corruption a throw leaves behind, not just suppress the throw itself.
---
--- Blizzard's own UnregisterForWidgetSet (Blizzard_UIWidgetManager.lua,
--- fetched via `gh api`, not guessed) runs in this order:
---   self:RemoveAllWidgets(); self:UpdateWidgetLayout();  -- <- can throw here
---   self.widgetSetID = nil; self.layoutFunc = nil; self.initFunc = nil
---   self.dirtyLayout = nil
---   self:UnregisterEvent("UPDATE_ALL_UI_WIDGETS"); ...UPDATE_UI_WIDGET...
---   UIWidgetManager:OnWidgetContainerUnregistered(self)
--- SafeGameTooltipClearWidgetSet below stops an UpdateWidgetLayout throw from
--- propagating into GameTooltip_OnHide (so the rest of OnHide - comparison
--- manager clear, embedded item tooltip, padding - still runs), but it does
--- NOT undo the fact that UnregisterForWidgetSet itself died BEFORE reaching
--- its own cleanup tail: self.widgetSetID is left pointing at the OLD,
--- already-hidden widget set forever.
---
--- That stale ID is load-bearing: RegisterForWidgetSet (called the next time
--- ANY tooltip needs a DIFFERENT widget set) checks `if self.widgetSetID then
--- ... self:UnregisterForWidgetSet() end` BEFORE it will ever set the new ID
--- or call ProcessAllWidgets - and THAT internal call is a raw, unwrapped
--- `self:UnregisterForWidgetSet()`, completely unprotected by the
--- GameTooltip_ClearWidgetSet wrap (which only ever sees the call made from
--- GameTooltip_OnHide, not this reentrant one from inside RegisterForWidgetSet).
--- If the underlying secret-value condition is still present, this second call
--- throws too, this time aborting RegisterForWidgetSet before it ever sets the
--- new widgetSetID or populates the container - the tooltip's widget data
--- silently never shows. No NEW error is needed to explain that, and nothing
--- prints unless Debug Mode is on (VT:DebugPrint's default), which plausibly
--- explains "no errors, tooltip just doesn't show right, needs a reload" better
--- than the existing suppression-only fix: a reload is the only thing that
--- recreates GameTooltip.widgetContainer with a fresh, non-stale widgetSetID.
---
--- FIX: wrap UnregisterForWidgetSet directly on GameTooltip's OWN
--- widgetContainer INSTANCE - never the shared UIWidgetContainerMixin table.
--- This is deliberately narrower than the UIWidgetContainerMixin:
--- UpdateWidgetLayout fix removed above: Mixin() copies each method BY VALUE
--- onto the object it's mixed into, so patching one instance's own field
--- cannot reach nameplates' or any other UIWidget container's separate copy -
--- there is no shared-mixin blast radius here, only this one specific object
--- already implicated by the live BugSack trace. On a throw, manually complete
--- the exact cleanup tail Blizzard's own function never reached, so a stale
--- widgetSetID can never survive a failed unregister - this covers BOTH the
--- GameTooltip_OnHide call path AND RegisterForWidgetSet's own internal
--- reentrant call, since both resolve `self:UnregisterForWidgetSet()` to this
--- same wrapped instance field automatically - no separate hook needed there.
-local lastUnregisterWidgetSetErrorPrint = 0
-local function WrapWidgetContainerUnregister(container)
-	if not container or container._vtUnregisterWrapped then return end
-	if type(container.UnregisterForWidgetSet) ~= "function" then return end
-	container._vtUnregisterWrapped = true
-	local origUnregister = container.UnregisterForWidgetSet
-	container.UnregisterForWidgetSet = function(self, ...)
-		if not IsEnabled("gameTooltipWidgetSetFix") then return origUnregister(self, ...) end
-		local ok, err = pcall(origUnregister, self, ...)
-		if ok then return end
-		local now = GetTime() -- luacheck: ignore 113
-		if now - lastUnregisterWidgetSetErrorPrint > 10 then
-			lastUnregisterWidgetSetErrorPrint = now
-			VT:DebugPrint("addonTweaks", "|cffff0000VT AddonTweaks:|r UnregisterForWidgetSet threw (recovered): " .. tostring(err))
-		end
-		self.widgetSetID = nil
-		self.layoutFunc = nil
-		self.initFunc = nil
-		self.dirtyLayout = nil
-		pcall(self.UnregisterEvent, self, "UPDATE_ALL_UI_WIDGETS")
-		pcall(self.UnregisterEvent, self, "UPDATE_UI_WIDGET")
-	end
-end
-
-----------------------------------------------------------------
--- GameTooltip_AddWidgetSet: same bug family, opposite end of the lifecycle.
---
--- CONFIRMED live via BugSack (2026-09-07): a widget's own Setup() (e.g.
--- Blizzard_UIWidgetTemplateTextWithState.lua:35, arithmetic on a secret
--- textHeight) can throw uncaught while REGISTERING a widget set, reached via
--- GameTooltip_AddWidgetSet -> RegisterForWidgetSet -> ProcessAllWidgets ->
--- ProcessWidget -> Setup (confirmed via Blizzard's own live source, fetched via
--- `gh api`, not guessed - GameTooltip_AddWidgetSet is a plain global at
--- GameTooltip.lua:588, the exact same "addon-extensible bare function, not a
--- secure method" category as GameTooltip_ClearWidgetSet above). On this session's
--- error the trigger was hovering an AreaPOI map pin (Blizzard_FrameXMLUtil/
--- AreaPoiUtil.lua -> AreaPOIDataProvider.lua), tainted by 'ElvUI_ValuTools' -
--- per the established "taint attributes to whoever's code was on the stack when
--- a LATER call inherited it, not necessarily who created the secret value"
--- pattern already documented above, this does not mean our own code triggered
--- it, just that some earlier secret-value touch by us left this execution
--- context tainted.
---
--- FIX: pcall-wrap it the same way, preserving the original's return value (a
--- plain number some callers use for tooltip height math) on success, and
--- falling back to nil (the same no-op return GameTooltip_AddWidgetSet's own
--- `if not widgetSetID then return end` early-out already uses) on failure.
-local origGameTooltipAddWidgetSet = _G.GameTooltip_AddWidgetSet
-local lastGTAddWidgetSetErrorPrint = 0
-local function SafeGameTooltipAddWidgetSet(self, ...)
-	if not IsEnabled("gameTooltipWidgetSetFix") then return origGameTooltipAddWidgetSet(self, ...) end
-	local ok, ret = pcall(origGameTooltipAddWidgetSet, self, ...)
-	-- self.widgetContainer is created unconditionally near the top of the
-	-- original function, before RegisterForWidgetSet is ever called - so it
-	-- exists here regardless of whether that call just succeeded or threw.
-	if self and self.widgetContainer then WrapWidgetContainerUnregister(self.widgetContainer) end
-	if ok then return ret end
-	local now = GetTime() -- luacheck: ignore 113
-	if now - lastGTAddWidgetSetErrorPrint > 10 then
-		lastGTAddWidgetSetErrorPrint = now
-		VT:DebugPrint("addonTweaks", "|cffff0000VT AddonTweaks:|r GameTooltip_AddWidgetSet threw (suppressed): " .. tostring(ret))
-	end
-	return nil
-end
-_G.GameTooltip_AddWidgetSet = SafeGameTooltipAddWidgetSet -- luacheck: ignore 122
+-- They were shipped 2026-09-01..09-09 to stop uncaught "secret number" throws in
+-- Blizzard's UIWidget layout from aborting GameTooltip's OnHide cleanup. They were the
+-- cause of the errors that kept being reported "tainted by 'ElvUI_ValuTools'":
+--   29x/38x Blizzard_UIWidgetTemplateBase.lua:1638/1694 (ItemDisplay Setup, from a
+--          ContinuableContainer callback) and 1327x Blizzard_UIWidgetTemplateTextWithState.lua:35
+--          (timer widget "Patrols will rotate in", from a ticker), every container
+--          carrying our `_vtUnregisterWrapped` field.
+-- Why a wrapper makes it WORSE (Blizzard's own live source, Gethe/wow-ui-source `live`):
+--   * Replacing a global that Blizzard's secure code calls (GameTooltip_AddWidgetSet,
+--     called from AreaPoiUtil) or a field on a Blizzard container (UnregisterForWidgetSet,
+--     called from GameTooltip_OnHide) puts a TAINTED slot in the call path: the moment
+--     secure code reads it, the execution is tainted by this addon, and everything below
+--     it - RegisterForWidgetSet -> ProcessAllWidgets -> ProcessWidget -> Setup - runs
+--     tainted. Secure code may do arithmetic on secret numbers; tainted code throws.
+--     So the pcall caught throws the wrapper itself had just made possible.
+--   * Worse, work started inside that tainted run outlives the pcall: widget Setup
+--     creates callbacks (UIWidgetContainerMixin:RegisterTimerWidget makes a
+--     C_Timer.NewTicker that re-runs ProcessWidget every tick; item widgets register
+--     ContinuableContainer callbacks). Those closures are created tainted, so every
+--     later tick/callback throws by itself, with no ValuTools frame in its stack -
+--     hence 1327x from a single hover.
+-- Hooks that run AFTER the original (hooksecurefunc) don't have this problem, but they
+-- can't catch a throw, so there is no taint-free way to keep this guard. The remaining
+-- tooltip-widget errors in a BugSack paste that name 'Immersion' (Immersion's own
+-- Tooltip:SetFocus / map pin code) or 'ElvUI_WindTools' are those addons' taint, not ours.
+-- Do not re-add a wrapper on any of these three without a design that never puts addon
+-- code in the call path (and read the "NEVER override a secure C method on GameTooltip"
+-- pitfall note first - the same rule applies to the bare globals here).
+-- The `gameTooltipWidgetSetFix` option was removed with it; an old saved value is inert.
 
 ----------------------------------------------------------------
 -- UIWidgetContainerMixin:UpdateWidgetLayout — REMOVED (2026-09-07), same day it
@@ -1543,27 +1400,6 @@ VT:RegisterSubModule({
 					name = "Suppress Details! Debug Print",
 					get = function() return E.db.ValuTools.addonTweaks.detailsDebugPrintFix end,
 					set = function(_, v) E.db.ValuTools.addonTweaks.detailsDebugPrintFix = v end,
-				},
-
-				-- ── GameTooltip / UIWidget Layout Guard ──────────────────
-				gameTooltipWidgetSetHeader = { order = 90, type = "header", name = "GameTooltip / UIWidget Layout Guard" },
-				gameTooltipWidgetSetDesc = {
-					order = 91,
-					type = "description",
-					name = "A Blizzard-side bug (LayoutFrame.lua, WoW 12.x) can throw when a tooltip's widget "
-						.. "data (map pin timers, story-variant text, etc.) is secret at the moment it shows or "
-						.. "hides. Left unguarded, hiding can abort the rest of GameTooltip's own cleanup with no "
-						.. "further error, and showing/laying out can get stuck retrying every single rendered "
-						.. "frame forever. Any addon that shows a tooltip or UIWidget with secret data can "
-						.. "trigger it (confirmed via Immersion's and WindTools' own tooltips, plus map pin "
-						.. "hovers); this catches all three failure points regardless of source.\n",
-				},
-				gameTooltipWidgetSetFix = {
-					order = 92,
-					type = "toggle",
-					name = "Guard GameTooltip/UIWidget Layout",
-					get = function() return E.db.ValuTools.addonTweaks.gameTooltipWidgetSetFix end,
-					set = function(_, v) E.db.ValuTools.addonTweaks.gameTooltipWidgetSetFix = v end,
 				},
 
 				-- ── Power Prediction ────────────────────────────────────
