@@ -7,24 +7,62 @@ local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local UnitIsConnected = UnitIsConnected -- luacheck: ignore 113
 local UnitIsPlayer = UnitIsPlayer
 local IsInRaid = IsInRaid
-local IsSpellKnown = IsSpellKnown
-local IsPlayerSpell = IsPlayerSpell
-local GetSpellCooldown = GetSpellCooldown
-local GetSpecialization = GetSpecialization
-local GetSpecializationInfo = GetSpecializationInfo
-local GetWeaponEnchantInfo = GetWeaponEnchantInfo
-local GetItemCount = GetItemCount
 local UnitLevel = UnitLevel
+
+local API = VT.API
+local IsSpellKnown = API.IsSpellKnown
+local IsPlayerSpell = API.IsPlayerSpell
+local GetSpecialization = API.GetSpecialization
+local GetSpecializationInfo = API.GetSpecializationInfo
+local GetItemCount = API.GetItemCount
+local GetTemporaryEnchantmentInfo = API.GetTemporaryEnchantmentInfo
+local GetSpellCooldownDuration = C_Spell.GetSpellCooldownDuration
+local GetUnitAuraBySpellID = C_UnitAuras.GetUnitAuraBySpellID
+local GetAuraDataByIndex = C_UnitAuras.GetAuraDataByIndex
+
+local PLAYER_CLASS = E.myclass
+
+-- Group unit tokens, built once - "raid" .. i / "party" .. i in a per-refresh loop
+-- allocates up to 40 strings every pass.
+local RAID_UNITS, PARTY_UNITS = {}, {}
+for i = 1, 40 do
+	RAID_UNITS[i] = "raid" .. i
+end
+for i = 1, 4 do
+	PARTY_UNITS[i] = "party" .. i
+end
+
+-- UNIT_AURA/UNIT_PET only matter for the player, its pet and the group; every
+-- nameplate/target/focus/boss aura update in the game would otherwise arm a refresh.
+local RELEVANT_AURA_UNITS = { player = true, pet = true }
+for i = 1, 40 do
+	RELEVANT_AURA_UNITS[RAID_UNITS[i]] = true
+end
+for i = 1, 4 do
+	RELEVANT_AURA_UNITS[PARTY_UNITS[i]] = true
+end
+
+-- Temporary weapon enchants (imbues, oils, poisons applied to the weapon) by slot.
+local function GetTempEnchantID(slot)
+	local info = GetTemporaryEnchantmentInfo(slot)
+	return info and info.enchantID
+end
+
+local function HasTempEnchant(slot) return GetTemporaryEnchantmentInfo(slot) ~= nil end
+
+local function TempEnchantMatches(enchantID) return GetTempEnchantID(INVSLOT_MAINHAND) == enchantID or GetTempEnchantID(INVSLOT_OFFHAND) == enchantID end
 
 ----------------------------------------------------------------
 -- Pre-BUFF_DEFS helpers (referenced in customCheck closures)
 ----------------------------------------------------------------
 
 local function HasOffHandWeapon()
-	local itemID = GetInventoryItemID("player", 17) -- INVSLOT_OFFHAND
+	local itemID = GetInventoryItemID("player", INVSLOT_OFFHAND)
 	if not itemID then return false end
-	local ok, _, _, _, _, itemClass = pcall(GetItemInfo, itemID)
-	return ok and itemClass == "Weapon"
+	-- GetItemInfoInstant needs no item-cache round trip and returns the numeric
+	-- classID, so unlike GetItemInfo's localized class name it works on every locale.
+	local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(itemID)
+	return classID == Enum.ItemClass.Weapon
 end
 
 -- Rogue poison helpers —————————————————————————————————————
@@ -611,6 +649,19 @@ local BR_DIFFICULTIES = {
 	[23] = true, -- Mythic (old classification)
 }
 
+-- Polling GetInstanceInfo every refresh crashes Wow.exe (null read, 12.1.0.69933); read it once per zone/difficulty change.
+local instanceTypeCache, instanceDiffCache
+local function InvalidateInstanceCache()
+	instanceTypeCache, instanceDiffCache = nil, nil
+end
+local function GetCachedInstance()
+	if instanceTypeCache == nil then
+		local _, instanceType, diffID = GetInstanceInfo()
+		instanceTypeCache, instanceDiffCache = instanceType or "none", diffID or 0
+	end
+	return instanceTypeCache, instanceDiffCache
+end
+
 ----------------------------------------------------------------
 -- Defaults
 ----------------------------------------------------------------
@@ -715,11 +766,18 @@ local function GetHealerManaDB()
 	return db and db.healerMana
 end
 
+-- Read on every CheckBuff/CountMissingBuff; only changes on a spec swap, so it is
+-- cached and dropped by PLAYER_SPECIALIZATION_CHANGED. 0 (not resolved yet) is never cached.
+local playerSpecID
+local function InvalidatePlayerSpec() playerSpecID = nil end
 local function GetPlayerSpecID()
-	if not GetSpecialization then return 0 end
+	if playerSpecID then return playerSpecID end
 	local idx = GetSpecialization()
 	if not idx or idx == 0 then return 0 end
-	return select(1, GetSpecializationInfo(idx)) or 0
+	local specID = GetSpecializationInfo(idx)
+	if not specID or specID == 0 then return 0 end
+	playerSpecID = specID
+	return specID
 end
 
 -- inReadyCheck: set on READY_CHECK, cleared on READY_CHECK_FINISHED
@@ -819,11 +877,37 @@ local COMBAT_SAFE_SPELLS = {
 	[462757] = true,
 }
 
+-- COMBAT_SAFE_SPELLS is static, so each ID list only needs scanning once.
+local combatSafeByIDs = setmetatable({}, { __mode = "k" })
 local function IsIDsCombatSafe(ids)
+	local safe = combatSafeByIDs[ids]
+	if safe ~= nil then return safe end
+	safe = false
 	for _, id in ipairs(ids) do
-		if COMBAT_SAFE_SPELLS[id] then return true end
+		if COMBAT_SAFE_SPELLS[id] then
+			safe = true
+			break
+		end
 	end
-	return false
+	combatSafeByIDs[ids] = safe
+	return safe
+end
+
+-- Aura IDs HasBuff checks for a def, plus a lookup set of them for scanning
+-- auras by spellId. Resolved once per def instead of rebuilding `{ id }` tables
+-- and re-walking the lists on every refresh.
+local function GetBuffIDs(def)
+	local ids = def._buffIDs
+	if not ids then
+		local override = def.buffIdOverride
+		ids = (override and (type(override) == "table" and override or { override })) or def.spellID or {}
+		local set = {}
+		for _, id in ipairs(ids) do
+			set[id] = true
+		end
+		def._buffIDs, def._buffIDSet = ids, set
+	end
+	return ids, def._buffIDSet
 end
 
 ----------------------------------------------------------------
@@ -831,15 +915,8 @@ end
 -- Supports: buffIdOverride, requiresBuffWithEnchant, enchantID
 ----------------------------------------------------------------
 local function HasBuff(unit, def)
-	if not C_UnitAuras then return false end
-
-	-- Determine which IDs to check for the aura
-	local buffIDs
-	if def.buffIdOverride then
-		buffIDs = type(def.buffIdOverride) == "table" and def.buffIdOverride or { def.buffIdOverride }
-	else
-		buffIDs = def.spellID
-	end
+	-- Which IDs to check for the aura (buffIdOverride wins over spellID)
+	local buffIDs, buffIDSet = GetBuffIDs(def)
 
 	-- During combat/encounters, non-whitelisted spell IDs return nil (indistinguishable
 	-- from "buff missing"). Skip the check and treat as present to avoid false reminders.
@@ -854,7 +931,7 @@ local function HasBuff(unit, def)
 	if unit ~= "player" then
 		for _, id in ipairs(buffIDs) do
 			if not (inCombat and not COMBAT_SAFE_SPELLS[id]) then
-				local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
+				local ok, data = pcall(GetUnitAuraBySpellID, unit, id)
 				if ok and data ~= nil then return true end
 			end
 		end
@@ -864,15 +941,16 @@ local function HasBuff(unit, def)
 		-- data can still be secret independent of the LOCAL player's inCombat flag,
 		-- e.g. mid-M+ or right as the group re-engages. pcall-wrap the call itself,
 		-- same as HasConsumable's identical scan below.)
-		if not inCombat and C_UnitAuras.GetAuraDataByIndex then
+		-- The spellId read is guarded with issecretvalue and looked up in the def's
+		-- ID set - the old per-aura pcall(function() ... end) allocated a closure for
+		-- every aura x every ID, for every group member, on every refresh.
+		if not inCombat then
 			local i = 1
 			while true do
-				local callOk, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL|PLAYER")
+				local callOk, aura = pcall(GetAuraDataByIndex, unit, i, "HELPFUL|PLAYER")
 				if not callOk or not aura then break end
-				for _, id in ipairs(buffIDs) do
-					local ok, matched = pcall(function() return aura.spellId == id end)
-					if ok and matched then return true end
-				end
+				local spellId = aura.spellId
+				if spellId ~= nil and not issecretvalue(spellId) and buffIDSet[spellId] then return true end
 				i = i + 1
 			end
 		end
@@ -881,11 +959,9 @@ local function HasBuff(unit, def)
 
 	-- requiresBuffWithEnchant: need BOTH the weapon enchant AND the buff aura
 	if def.requiresBuffWithEnchant and def.enchantID then
-		local mhHas, _, _, mhID, ohHas, _, _, ohID = GetWeaponEnchantInfo()
-		local hasEnchant = (mhHas and mhID == def.enchantID) or (ohHas and ohID == def.enchantID)
-		if not hasEnchant then return false end
+		if not TempEnchantMatches(def.enchantID) then return false end
 		for _, id in ipairs(buffIDs) do
-			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
+			local ok, data = pcall(GetUnitAuraBySpellID, unit, id)
 			if ok and data ~= nil then return true end
 		end
 		return false
@@ -898,15 +974,12 @@ local function HasBuff(unit, def)
 	-- where Lightning/Water Shield are active but not combat-safe to query).
 	for _, id in ipairs(buffIDs) do
 		if inCombat and not COMBAT_SAFE_SPELLS[id] then return true end
-		local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
+		local ok, data = pcall(GetUnitAuraBySpellID, unit, id)
 		if ok and data ~= nil then return true end
 	end
 
 	-- Weapon enchant fallback (standard enchant-OR-buff logic)
-	if def.enchantID and not def.requiresBuffWithEnchant then
-		local mhHas, _, _, mhID, ohHas, _, _, ohID = GetWeaponEnchantInfo()
-		if (mhHas and mhID == def.enchantID) or (ohHas and ohID == def.enchantID) then return true end
-	end
+	if def.enchantID and not def.requiresBuffWithEnchant and TempEnchantMatches(def.enchantID) then return true end
 
 	return false
 end
@@ -920,9 +993,10 @@ local function HasConsumable(def)
 		local found = false
 		local i = 1
 		while true do
-			local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+			local ok, aura = pcall(GetAuraDataByIndex, "player", i, "HELPFUL")
 			if not ok or not aura then break end
-			if aura.icon == def.buffIconID then
+			local icon = aura.icon
+			if icon ~= nil and not issecretvalue(icon) and icon == def.buffIconID then
 				found = true
 				break
 			end
@@ -935,29 +1009,26 @@ local function HasConsumable(def)
 	-- In combat, non-whitelisted IDs return nil — skip to avoid false "missing" reminders.
 	if def.spellID and #def.spellID > 0 and not (inCombat and not IsIDsCombatSafe(def.spellID)) then
 		for _, id in ipairs(def.spellID) do
-			local ok, data = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", id)
+			local ok, data = pcall(GetUnitAuraBySpellID, "player", id)
 			if ok and data ~= nil then return true end
 		end
 	end
 
 	-- Main-hand weapon enchant (any enchant)
-	if def.checkWeaponEnchant then
-		local mhHas = select(1, GetWeaponEnchantInfo())
-		if mhHas then return true end
-	end
+	if def.checkWeaponEnchant and HasTempEnchant(INVSLOT_MAINHAND) then return true end
 
 	-- Off-hand weapon enchant (any enchant)
-	if def.checkWeaponEnchantOH then
-		local _, _, _, _, ohHas = GetWeaponEnchantInfo()
-		if ohHas then return true end
-	end
+	if def.checkWeaponEnchantOH and HasTempEnchant(INVSLOT_OFFHAND) then return true end
 
 	-- Inventory check
-	if def.itemID then
-		local ids = type(def.itemID) == "table" and def.itemID or { def.itemID }
-		for _, iid in ipairs(ids) do
-			local ok, count = pcall(GetItemCount, iid)
-			if ok and count and count > 0 then return true end
+	local itemID = def.itemID
+	if itemID then
+		if type(itemID) == "table" then
+			for _, iid in ipairs(itemID) do
+				if GetItemCount(iid) > 0 then return true end
+			end
+		elseif GetItemCount(itemID) > 0 then
+			return true
 		end
 	end
 
@@ -1068,11 +1139,32 @@ end
 -- file hasn't been updated for) defaults to "doesn't benefit" - a
 -- deliberately narrower blast radius than the OLD addon-wide default this
 -- replaces, now that the 8 uniform classes never reach this fallback at all.
-local function SpecBenefitsFromStatGroup(class, specID, statGroup)
+--
+-- No API returns ANOTHER player's spec (C_PlayerInfo.GetPlayerSpecializationID,
+-- which an older revision of this file called, does not exist - grep of Blizzard's
+-- live source and every installed addon finds nothing; ElvUI itself scans the unit
+-- tooltip for it, and the only real API, C_SpecializationInfo.GetInspectSpecialization,
+-- needs a completed inspect). So a group member's specID is always 0 and the
+-- group ROLE (UnitGroupRolesAssigned, set by LFG/the leader) is what narrows the
+-- 5 mixed classes down. Only combinations where the role alone fixes the primary
+-- stat are listed; anything else stays "doesn't benefit" exactly as before.
+local ROLE_PRIMARY_STAT = {
+	PALADIN = { HEALER = "INT", TANK = "STR", DAMAGER = "STR" },
+	MONK = { HEALER = "INT", TANK = "AGI", DAMAGER = "AGI" },
+	DRUID = { HEALER = "INT", TANK = "AGI" }, -- DAMAGER: Balance (INT) or Feral (AGI)
+	SHAMAN = { HEALER = "INT" }, -- DAMAGER: Elemental (INT) or Enhancement (AGI)
+	DEMONHUNTER = { TANK = "AGI" }, -- DAMAGER: Havoc (AGI) or Devourer (INT)
+}
+
+local function SpecBenefitsFromStatGroup(class, specID, statGroup, role)
 	if not statGroup then return true end -- buff has no stat requirement at all
 	local uniform = class and CLASS_UNIFORM_STAT[class]
 	if uniform then return StatMatchesGroup(uniform, statGroup) end
 	local stat = specID and SPEC_PRIMARY_STAT[specID]
+	if not stat then
+		local byRole = class and ROLE_PRIMARY_STAT[class]
+		stat = byRole and role and byRole[role]
+	end
 	if not stat then return false end
 	return StatMatchesGroup(stat, statGroup)
 end
@@ -1087,14 +1179,16 @@ local function IterateGroup(fn)
 		-- Iterate all 40 raid slots directly; GetNumGroupMembers() can return the
 		-- sub-group size in some WoW contexts, missing members in other raid groups.
 		for i = 1, 40 do
-			if UnitExists("raid" .. i) then
-				if fn("raid" .. i) == false then return end
+			local unit = RAID_UNITS[i]
+			if UnitExists(unit) then
+				if fn(unit) == false then return end
 			end
 		end
 	else
 		for i = 1, 4 do
-			if UnitExists("party" .. i) then
-				if fn("party" .. i) == false then return end
+			local unit = PARTY_UNITS[i]
+			if UnitExists(unit) then
+				if fn(unit) == false then return end
 			end
 		end
 	end
@@ -1127,40 +1221,56 @@ local classMaxLevels = {} -- class → max player level among group members
 -- (Soulstone, Source of Magic, Blistering Scales, Symbiotic Relationship, both
 -- Beacons), not just Earth Shield.
 
+-- Entry tables are reused between passes (this runs on every refresh); `count`
+-- is the live length, anything past it is trimmed so ipairs/# stay correct.
+local function PushValidUnit(count, unit, class, spec, role)
+	local entry = currentValidUnits[count]
+	if not entry then
+		entry = {}
+		currentValidUnits[count] = entry
+	end
+	entry.unit, entry.class, entry.spec, entry.role = unit, class, spec, role
+end
+
 local function BuildValidUnitCache()
-	wipe(currentValidUnits)
 	wipe(classMaxLevels)
-	local _, playerClass = UnitClass("player")
+	local count = 0
 	local inRaid = IsInRaid()
 	local groupSize = GetNumGroupMembers()
 	if groupSize == 0 then
 		-- Solo
-		currentValidUnits[1] = { unit = "player", class = playerClass, spec = GetPlayerSpecID() }
-		classMaxLevels[playerClass] = UnitLevel("player")
-		return
-	end
-	for i = 1, groupSize do
-		local unit = inRaid and ("raid" .. i) or (i == 1 and "player" or ("party" .. (i - 1)))
-		if
-			UnitExists(unit)
-			and (unit == "player" or (UnitIsPlayer(unit) and UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitPhaseReason(unit) == nil))
-		then
-			local _, cls = UnitClass(unit)
-			if cls then
-				-- Store spec for SpecBenefitsFromStatGroup filtering in CountMissingBuff.
-				-- C_PlayerInfo.GetPlayerSpecializationID works for group members who share spec
-				-- via the group system (automatic in party/raid). Returns 0 if unknown.
-				local spec
-				if unit == "player" then
-					spec = GetPlayerSpecID()
-				else
-					spec = (C_PlayerInfo and C_PlayerInfo.GetPlayerSpecializationID and C_PlayerInfo.GetPlayerSpecializationID(unit)) or 0
+		count = 1
+		PushValidUnit(1, "player", PLAYER_CLASS, GetPlayerSpecID())
+		classMaxLevels[PLAYER_CLASS] = UnitLevel("player")
+	else
+		for i = 1, groupSize do
+			local unit = inRaid and RAID_UNITS[i] or (i == 1 and "player" or PARTY_UNITS[i - 1])
+			if
+				UnitExists(unit)
+				and (unit == "player" or (UnitIsPlayer(unit) and UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitPhaseReason(unit) == nil))
+			then
+				local _, cls = UnitClass(unit)
+				if cls then
+					-- Spec (exact, player only) or group role (everyone else) for
+					-- SpecBenefitsFromStatGroup filtering in CountMissingBuff - see
+					-- ROLE_PRIMARY_STAT for why other members have no spec.
+					local spec, role = 0, nil
+					if unit == "player" then
+						spec = GetPlayerSpecID()
+					else
+						role = UnitGroupRolesAssigned(unit)
+					end
+					count = count + 1
+					PushValidUnit(count, unit, cls, spec, role)
+					local level = UnitLevel(unit)
+					if not classMaxLevels[cls] or level > classMaxLevels[cls] then classMaxLevels[cls] = level end
 				end
-				currentValidUnits[#currentValidUnits + 1] = { unit = unit, class = cls, spec = spec }
-				local level = UnitLevel(unit)
-				if not classMaxLevels[cls] or level > classMaxLevels[cls] then classMaxLevels[cls] = level end
 			end
 		end
+	end
+
+	for i = #currentValidUnits, count + 1, -1 do
+		currentValidUnits[i] = nil
 	end
 end
 
@@ -1177,13 +1287,13 @@ end
 local function CountMissingBuff(def, playerOnly)
 	local missing = 0
 	if playerOnly or #currentValidUnits <= 1 then
-		local _, playerClass = UnitClass("player")
+		local playerClass = PLAYER_CLASS
 		if not SpecBenefitsFromStatGroup(playerClass, GetPlayerSpecID(), def.statGroup) then return 0 end
 		if not UnitIsDeadOrGhost("player") and not HasBuff("player", def) then missing = 1 end
 		return missing
 	end
 	for _, data in ipairs(currentValidUnits) do
-		if SpecBenefitsFromStatGroup(data.class, data.spec, def.statGroup) then
+		if SpecBenefitsFromStatGroup(data.class, data.spec, def.statGroup, data.role) then
 			-- Exclude dead units. For live non-player units, check connected status
 			-- (UnitIsConnected is nil-safe: if the API doesn't exist, skip the check)
 			-- AND range (UnitIsVisible - the established safe proxy for spell range
@@ -1225,7 +1335,7 @@ local function FindHealer()
 	if IsInRaid() then return nil end
 	if GetNumGroupMembers() < 1 then return nil end
 	for i = 1, 4 do
-		local unit = "party" .. i
+		local unit = PARTY_UNITS[i]
 		if UnitExists(unit) and UnitGroupRolesAssigned(unit) == "HEALER" then return unit end
 	end
 	return nil
@@ -1241,12 +1351,12 @@ local function GroupHasHealer()
 	if GetNumGroupMembers() < 1 then return false end
 	if IsInRaid() then
 		for i = 1, 40 do
-			local unit = "raid" .. i
+			local unit = RAID_UNITS[i]
 			if UnitExists(unit) and not UnitIsUnit(unit, "player") and UnitGroupRolesAssigned(unit) == "HEALER" then return true end
 		end
 	else
 		for i = 1, 4 do
-			local unit = "party" .. i
+			local unit = PARTY_UNITS[i]
 			if UnitExists(unit) and UnitGroupRolesAssigned(unit) == "HEALER" then return true end
 		end
 	end
@@ -1299,7 +1409,7 @@ local function CheckBuff(def)
 	-- readyCheckOnly
 	if def.readyCheckOnly and not inReadyCheck then return false, false end
 
-	local _, playerClass = UnitClass("player")
+	local playerClass = PLAYER_CLASS
 
 	-- checkSelf: only check the local player
 	if def.checkSelf then
@@ -1490,7 +1600,6 @@ local manaBarFrame
 local manaBar
 local manaText
 local healerUnit
-local manaUpdateTimer
 
 ----------------------------------------------------------------
 -- Icon skinning
@@ -1528,6 +1637,16 @@ local function SkinIcon(frame)
 	VT:ApplySegmentStyle(frame)
 end
 
+-- The three Apply*/Set* helpers below write to every icon on every refresh; they
+-- remember what they last applied (fields on our own icon frames) and skip the
+-- ClearAllPoints/SetPoint/SetTexture churn when nothing changed.
+local function SetStackTextPoint(frame, anchor, ox, oy)
+	if frame._vtStackAnchor == anchor and frame._vtStackX == ox and frame._vtStackY == oy then return end
+	frame._vtStackAnchor, frame._vtStackX, frame._vtStackY = anchor, ox, oy
+	frame.stackText:ClearAllPoints()
+	frame.stackText:SetPoint(anchor, frame, anchor, ox, oy)
+end
+
 local function ApplyStackTextPos(frame)
 	if not frame or not frame.stackText then return end
 	local db = GetDB()
@@ -1537,8 +1656,7 @@ local function ApplyStackTextPos(frame)
 		if db.stackOffsetX ~= nil then ox = db.stackOffsetX end
 		if db.stackOffsetY ~= nil then oy = db.stackOffsetY end
 	end
-	frame.stackText:ClearAllPoints()
-	frame.stackText:SetPoint(anchor, frame, anchor, ox, oy)
+	SetStackTextPoint(frame, anchor, ox, oy)
 end
 
 local function ApplyBRStackTextPos(frame)
@@ -1547,8 +1665,45 @@ local function ApplyBRStackTextPos(frame)
 	local anchor = (brdb and brdb.brStackAnchor) or "BOTTOMRIGHT"
 	local ox = (brdb and brdb.brStackOffsetX ~= nil) and brdb.brStackOffsetX or -1
 	local oy = (brdb and brdb.brStackOffsetY ~= nil) and brdb.brStackOffsetY or 1
-	frame.stackText:ClearAllPoints()
-	frame.stackText:SetPoint(anchor, frame, anchor, ox, oy)
+	SetStackTextPoint(frame, anchor, ox, oy)
+end
+
+local TEXCOORDS = E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }
+
+local function SetSlotIcon(frame, texture, rawCoords)
+	if frame._vtIcon == texture and frame._vtIconRaw == rawCoords then return end
+	frame._vtIcon, frame._vtIconRaw = texture, rawCoords
+	frame.tex:SetTexture(texture)
+	if rawCoords then
+		frame.tex:SetTexCoord(0, 1, 0, 1)
+	else
+		frame.tex:SetTexCoord(unpack(TEXCOORDS))
+	end
+end
+
+local function SetSlotLabel(frame, text)
+	if text == nil or text == "" then
+		if frame._vtLabel ~= false then
+			frame._vtLabel = false
+			frame.labelText:Hide()
+		end
+	elseif frame._vtLabel ~= text then
+		frame._vtLabel = text
+		frame.labelText:SetText(text)
+		frame.labelText:Show()
+	end
+end
+
+-- Cooldown swipe of the spell this reminder asks you to cast. ignoreGCD keeps the
+-- swipe from flashing on every global cooldown; the duration object (rather than
+-- start/duration numbers) is what stays usable when the cooldown is secret.
+local function SetSlotSpellCooldown(cooldown, spellID)
+	local duration = spellID and IsSpellKnown(spellID) and GetSpellCooldownDuration(spellID, true)
+	if duration then
+		cooldown:SetCooldownFromDurationObject(duration, true)
+	else
+		cooldown:Clear()
+	end
 end
 
 local function CreateIconFrame(parent)
@@ -1601,6 +1756,20 @@ end
 -- already-scaled per-step deltas across a growing index isn't guaranteed to
 -- stay clean.
 ----------------------------------------------------------------
+local function PlaceSlot(frame, sz, sp, fn, idx, oYBase)
+	local ox, oy = fn(sz, sp, idx)
+	local x, y = E:Scale(ox), E:Scale(oy + oYBase)
+	if frame._vtSize ~= sz then
+		frame._vtSize = sz
+		frame:SetSize(sz, sz)
+	end
+	if frame._vtX ~= x or frame._vtY ~= y then
+		frame._vtX, frame._vtY = x, y
+		frame:ClearAllPoints()
+		frame:SetPoint("CENTER", anchorFrame, "CENTER", x, y)
+	end
+end
+
 local function LayoutVisible(slots, extraOY)
 	local db = GetDB()
 	if not db or not anchorFrame then return end
@@ -1613,7 +1782,10 @@ local function LayoutVisible(slots, extraOY)
 	-- the real icon's rendered edge no matter how precisely it's dragged. Movers
 	-- are thin overlays that track their target frame's actual bounds, so
 	-- resizing anchorFrame itself here is enough to fix the mover's highlight too.
-	anchorFrame:SetSize(sz, sz)
+	if anchorFrame._vtSize ~= sz then
+		anchorFrame._vtSize = sz
+		anchorFrame:SetSize(sz, sz)
+	end
 	local dir = db.growDirection or "RIGHT"
 	local fn = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
 	local oYBase = extraOY or 0
@@ -1623,30 +1795,21 @@ local function LayoutVisible(slots, extraOY)
 	for _, slot in ipairs(slots) do
 		if slot.isBR and slot.frame:IsShown() then
 			idx = idx + 1
-			slot.frame:SetSize(sz, sz)
-			local ox, oy = fn(sz, sp, idx)
-			slot.frame:ClearAllPoints()
-			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", E:Scale(ox), E:Scale(oy + oYBase))
+			PlaceSlot(slot.frame, sz, sp, fn, idx, oYBase)
 		end
 	end
 	-- Bloodlust slot second, same "no-op when hidden" behavior as BR above.
 	for _, slot in ipairs(slots) do
 		if slot.isBloodlust and slot.frame:IsShown() then
 			idx = idx + 1
-			slot.frame:SetSize(sz, sz)
-			local ox, oy = fn(sz, sp, idx)
-			slot.frame:ClearAllPoints()
-			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", E:Scale(ox), E:Scale(oy + oYBase))
+			PlaceSlot(slot.frame, sz, sp, fn, idx, oYBase)
 		end
 	end
 	-- Regular buff slots positioned after BR/Bloodlust
 	for _, slot in ipairs(slots) do
 		if not slot.isBR and not slot.isBloodlust and slot.frame:IsShown() then
 			idx = idx + 1
-			slot.frame:SetSize(sz, sz)
-			local ox, oy = fn(sz, sp, idx)
-			slot.frame:ClearAllPoints()
-			slot.frame:SetPoint("CENTER", anchorFrame, "CENTER", E:Scale(ox), E:Scale(oy + oYBase))
+			PlaceSlot(slot.frame, sz, sp, fn, idx, oYBase)
 		end
 	end
 end
@@ -1672,6 +1835,7 @@ end
 -- separately - E:Scale() is a floor/modulo snap, not a linear function, so
 -- E:Scale(a) + E:Scale(b) is not guaranteed to equal E:Scale(a + b).
 ----------------------------------------------------------------
+local manaPos = {} -- last values PositionManaBar applied
 local function PositionManaBar()
 	local db = GetDB()
 	local mdb = GetHealerManaDB()
@@ -1682,6 +1846,12 @@ local function PositionManaBar()
 	local iconSz = db.iconSize or 36
 	local dir = db.growDirection or "RIGHT"
 	local pos = mdb.position or "ABOVE"
+
+	-- Nothing about the placement changed (the common case on every aura refresh).
+	local last = manaPos
+	if last.barW == barW and last.barH == barH and last.gap == gap and last.iconSz == iconSz and last.dir == dir and last.pos == pos then return end
+	last.barW, last.barH, last.gap, last.iconSz, last.dir, last.pos = barW, barH, gap, iconSz, dir, pos
+
 	local half = iconSz / 2
 
 	manaBarFrame:SetSize(E:Scale(barW), E:Scale(barH))
@@ -1714,13 +1884,72 @@ local function PositionManaBar()
 end
 
 ----------------------------------------------------------------
--- UpdateManaBar — show/update the healer mana bar, or hide it
+-- Healer tracking - UNIT_POWER_UPDATE fires constantly for every unit in the
+-- game (raid frames, nameplates, ...), so it is only registered for the one
+-- healer unit being shown, and dropped again the moment there isn't one.
 ----------------------------------------------------------------
-local function UpdateManaBar()
+local manaEvents -- event frame, created in init
+local function SetHealerUnit(unit)
+	if healerUnit == unit then return end
+	healerUnit = unit
+	if not manaEvents then return end
+	manaEvents:UnregisterEvent("UNIT_POWER_UPDATE")
+	if unit then manaEvents:RegisterUnitEvent("UNIT_POWER_UPDATE", unit) end
+end
+
+-- Styling that only changes with the options; remembered so a refresh doesn't
+-- re-issue SetFont/SetBackdropColor/... for every aura event.
+local manaStyle = {}
+local function ApplyManaStyle(mdb)
+	local bgAlpha = mdb.bgAlpha or 0.5
+	if manaStyle.bgAlpha ~= bgAlpha then
+		manaStyle.bgAlpha = bgAlpha
+		manaBarFrame:SetBackdropColor(0, 0, 0, bgAlpha)
+	end
+
+	local bc = mdb.barColor
+	local r, g, b, a = bc and bc.r or 0.0, bc and bc.g or 0.44, bc and bc.b or 0.87, bc and bc.a or 1.0
+	if manaBar and (manaStyle.r ~= r or manaStyle.g ~= g or manaStyle.b ~= b or manaStyle.a ~= a) then
+		manaStyle.r, manaStyle.g, manaStyle.b, manaStyle.a = r, g, b, a
+		manaBar:SetStatusBarColor(r, g, b, a)
+	end
+
+	if not manaText then return end
+	if mdb.showText == false then
+		if manaStyle.showText ~= false then
+			manaStyle.showText = false
+			manaText:Hide()
+		end
+		return
+	end
+	local tc = mdb.textColor
+	local tr, tg, tb, ta = tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0
+	local textSize = mdb.textSize or 11
+	if manaStyle.showText ~= true or manaStyle.tr ~= tr or manaStyle.tg ~= tg or manaStyle.tb ~= tb or manaStyle.ta ~= ta then
+		manaStyle.tr, manaStyle.tg, manaStyle.tb, manaStyle.ta = tr, tg, tb, ta
+		manaText:SetTextColor(tr, tg, tb, ta)
+	end
+	if manaStyle.showText ~= true or manaStyle.textSize ~= textSize then
+		manaStyle.textSize = textSize
+		manaText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", textSize, "OUTLINE")
+	end
+	if manaStyle.showText ~= true then
+		manaStyle.showText = true
+		manaText:Show()
+	end
+end
+
+----------------------------------------------------------------
+-- UpdateManaBar — show/update the healer mana bar, or hide it.
+-- valuesOnly: just refresh the bar value/text (the UNIT_POWER_UPDATE path);
+-- styling and placement are skipped while the bar is already up.
+----------------------------------------------------------------
+local function UpdateManaBar(valuesOnly)
 	if not manaBarFrame then return end
 	local db = GetDB()
 	local mdb = GetHealerManaDB()
 	if not db or not db.enable or not mdb or not mdb.enable then
+		SetHealerUnit(nil)
 		manaBarFrame:Hide()
 		return
 	end
@@ -1732,20 +1961,27 @@ local function UpdateManaBar()
 		-- No real dungeon/healer required - fake a partially-drained mana pool so
 		-- the bar and its text are visible for positioning anywhere.
 		power, maxPower, pct100 = 65, 100, 65
-		healerUnit = nil
+		SetHealerUnit(nil)
 	else
-		-- Only show inside party instances (dungeons / M+)
-		local _, instanceType = IsInInstance()
-		if instanceType ~= "party" then
-			manaBarFrame:Hide()
-			return
-		end
+		if valuesOnly and healerUnit and manaBarFrame:IsShown() then
+			-- A power tick can't change the instance or who the healer is; the full
+			-- refresh (roster/zone/role events) re-validates both.
+			unit = healerUnit
+		else
+			-- Only show inside party instances (dungeons / M+)
+			local _, instanceType = IsInInstance()
+			if instanceType ~= "party" then
+				SetHealerUnit(nil)
+				manaBarFrame:Hide()
+				return
+			end
 
-		unit = FindHealer()
-		healerUnit = unit
-		if not unit then
-			manaBarFrame:Hide()
-			return
+			unit = FindHealer()
+			SetHealerUnit(unit)
+			if not unit then
+				manaBarFrame:Hide()
+				return
+			end
 		end
 
 		power = UnitPower(unit, 0)
@@ -1761,13 +1997,11 @@ local function UpdateManaBar()
 		pct100 = UnitPowerPercent(unit, 0, false, CurveConstants.ScaleTo100)
 	end
 
-	-- Background via backdrop (BackdropTemplate frame)
-	manaBarFrame:SetBackdropColor(0, 0, 0, mdb.bgAlpha or 0.5)
+	local wasShown = manaBarFrame:IsShown()
+	if not (valuesOnly and wasShown) then ApplyManaStyle(mdb) end
 
 	-- Bar fill — Blizzard C calls accept tainted values
 	if manaBar then
-		local bc = mdb.barColor
-		manaBar:SetStatusBarColor(bc and bc.r or 0.0, bc and bc.g or 0.44, bc and bc.b or 0.87, bc and bc.a or 1.0)
 		manaBar:SetMinMaxValues(0, maxPower)
 		manaBar:SetValue(power or 0)
 	end
@@ -1775,20 +2009,10 @@ local function UpdateManaBar()
 	-- Text: avoid Lua arithmetic operators (throw on tainted numbers).
 	-- string.format is a C call — propagates taint silently, never throws.
 	-- SetText is a Blizzard C call — accepts tainted strings fine.
-	if manaText then
-		if mdb.showText ~= false then
-			local tc = mdb.textColor
-			manaText:SetTextColor(tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0)
-			manaText:SetFont(VT_FONT or "Fonts\\FRIZQT__.TTF", mdb.textSize or 11, "OUTLINE")
-			if pct100 ~= nil then manaText:SetText(string.format("%.0f", pct100)) end
-			manaText:Show()
-		else
-			manaText:Hide()
-		end
-	end
+	if manaText and mdb.showText ~= false and pct100 ~= nil then manaText:SetText(string.format("%.0f", pct100)) end
 
-	PositionManaBar()
-	manaBarFrame:Show()
+	if not (valuesOnly and wasShown) then PositionManaBar() end
+	if not wasShown then manaBarFrame:Show() end
 end
 
 ----------------------------------------------------------------
@@ -1811,9 +2035,8 @@ local function UpdateAllIcons()
 
 	local buffDB = db.buffs or {}
 	local brdb = db.battleRes
-	local sz = db.iconSize or 36
-	local tc = E.TexCoords or { 0.08, 0.92, 0.08, 0.92 }
 
+	-- Icon size/position are set once per pass in LayoutVisible, not here.
 	local anyVisible = false
 	for _, slot in ipairs(iconSlots) do
 		if slot.isBR then
@@ -1826,16 +2049,16 @@ local function UpdateAllIcons()
 			-- Show in raid/M+ difficulties for ALL classes — icon indicates whether
 			-- a battle res is available in the group (BigWigs difficultiesWithBattleRes).
 			-- Also match any instanceType=="raid" to cover new Midnight difficulty IDs.
-			local _, instanceType, diffID = GetInstanceInfo()
-			local inBRDiff = testMode or BR_DIFFICULTIES[diffID] or instanceType == "raid"
+			local inBRDiff = testMode
+			if not inBRDiff and brdb and brdb.enable then
+				local instanceType, diffID = GetCachedInstance()
+				inBRDiff = BR_DIFFICULTIES[diffID] or instanceType == "raid"
+			end
 			if not brdb or not brdb.enable or not inBRDiff then
 				slot.frame:Hide()
 			else
 				-- Use Rebirth (20484) as the icon — consistent across all classes.
-				local brIcon = C_Spell.GetSpellTexture(20484) or [[Interface\Icons\Spell_Nature_Reincarnation]]
-				slot.frame.tex:SetTexture(brIcon)
-				slot.frame.tex:SetTexCoord(unpack(tc))
-				slot.frame:SetSize(sz, sz)
+				SetSlotIcon(slot.frame, C_Spell.GetSpellTexture(20484) or [[Interface\Icons\Spell_Nature_Reincarnation]])
 				slot.frame:Show()
 				anyVisible = true
 
@@ -1875,10 +2098,7 @@ local function UpdateAllIcons()
 			if not lustdb or not lustdb.enable or not inGroup then
 				slot.frame:Hide()
 			else
-				local lustIcon = C_Spell.GetSpellTexture(2825) or [[Interface\Icons\Spell_Nature_BloodLust]]
-				slot.frame.tex:SetTexture(lustIcon)
-				slot.frame.tex:SetTexCoord(unpack(tc))
-				slot.frame:SetSize(sz, sz)
+				SetSlotIcon(slot.frame, C_Spell.GetSpellTexture(2825) or [[Interface\Icons\Spell_Nature_BloodLust]])
 				slot.frame.stackText:Hide()
 
 				if testMode then
@@ -1928,32 +2148,13 @@ local function UpdateAllIcons()
 				if visible and missing then
 					local tex, rawCoords = GetRemindIcon(def)
 					if tex then
-						slot.frame.tex:SetTexture(tex)
-						if rawCoords then
-							slot.frame.tex:SetTexCoord(0, 1, 0, 1)
-						else
-							slot.frame.tex:SetTexCoord(unpack(tc))
-						end
-						local cdStart, cdDur = 0, 0
-						local castID = def.castSpellID or def.castID or (def.spellID and def.spellID[1])
-						if castID and IsSpellKnown(castID) then
-							local cdOk, s, d = pcall(GetSpellCooldown, castID)
-							if cdOk then
-								cdStart, cdDur = s or 0, d or 0
-							end
-						end
-						slot.frame.cooldown:SetCooldown(cdStart, cdDur)
+						SetSlotIcon(slot.frame, tex, rawCoords)
+						SetSlotSpellCooldown(slot.frame.cooldown, def.castSpellID or def.castID or (def.spellID and def.spellID[1]))
 						slot.frame.stackText:Hide()
-						slot.frame:SetSize(sz, sz)
 						-- Label text
 						local lbl = db.buffLabels and db.buffLabels[slot.key]
 						if lbl == nil then lbl = def.labelDefault end
-						if lbl and lbl ~= "" then
-							slot.frame.labelText:SetText(lbl)
-							slot.frame.labelText:Show()
-						else
-							slot.frame.labelText:Hide()
-						end
+						SetSlotLabel(slot.frame, lbl)
 						slot.frame:Show()
 						anyVisible = true
 					else
@@ -2017,6 +2218,87 @@ brLogFrame:SetScript("OnEvent", function(_, event)
 	end)
 	if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
 end)
+
+----------------------------------------------------------------
+-- Event handling
+--
+-- NOTE: C_Timer.After returns nothing, so a "timer pending" handle can never be
+-- stored from it - the old `auraTimer = C_Timer.After(...)` was always nil, which
+-- meant the guard never held and EVERY UNIT_AURA/BAG_UPDATE (any unit in the game)
+-- queued its own full refresh. The pending state is a plain boolean flag now.
+----------------------------------------------------------------
+local mainRefreshQueued, auraRefreshQueued, manaRefreshQueued = false, false, false
+
+local function RunRefresh()
+	local ok, err = pcall(UpdateAllIcons)
+	if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+end
+
+local function RunMainRefresh()
+	mainRefreshQueued = false
+	RunRefresh()
+end
+
+local function RunAuraRefresh()
+	auraRefreshQueued = false
+	RunRefresh()
+end
+
+local function RunManaRefresh()
+	manaRefreshQueued = false
+	local ok, err = pcall(UpdateManaBar, true)
+	if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT HealerMana:|r " .. tostring(err)) end
+end
+
+-- Roster/zone/combat events can arrive in bursts (a raid forming, a loading screen);
+-- one refresh on the next frame covers all of them.
+local function RequestRefresh()
+	if mainRefreshQueued then return end
+	mainRefreshQueued = true
+	C_Timer.After(0, RunMainRefresh)
+end
+
+local function OnMainEvent(_, event)
+	if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_DIFFICULTY_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" then InvalidateInstanceCache() end
+	if event == "PLAYER_SPECIALIZATION_CHANGED" then InvalidatePlayerSpec() end
+
+	if event == "PLAYER_REGEN_DISABLED" then
+		inCombat = true
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		inCombat = false
+	elseif event == "READY_CHECK" then
+		inReadyCheck = true
+	elseif event == "READY_CHECK_FINISHED" or event == "READY_CHECK_CONFIRM" then
+		inReadyCheck = false
+	end
+
+	RequestRefresh()
+
+	-- Delayed refresh: on zone-in group members may not be loaded yet.
+	if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(3, function()
+		InvalidateInstanceCache()
+		RequestRefresh()
+	end) end
+end
+
+local function OnAuraEvent(_, event, unit)
+	if event == "UNIT_AURA" then
+		if unit == nil or issecretvalue(unit) or not RELEVANT_AURA_UNITS[unit] then return end
+	elseif not inReadyCheck then
+		return -- BAG_UPDATE_DELAYED: only the ready-check healthstone icon reads the bags
+	end
+
+	local db = GetDB()
+	if not (db and db.enable) or auraRefreshQueued then return end
+	auraRefreshQueued = true
+	C_Timer.After(0.5, RunAuraRefresh)
+end
+
+local function OnManaPower(_, _, unit, powerType)
+	if unit ~= healerUnit or issecretvalue(powerType) or powerType ~= "MANA" or manaRefreshQueued then return end
+	manaRefreshQueued = true
+	C_Timer.After(0.15, RunManaRefresh)
+end
 
 ----------------------------------------------------------------
 -- Register
@@ -2091,7 +2373,8 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("GROUP_ROSTER_UPDATE")
 		ef:RegisterEvent("PLAYER_ROLES_ASSIGNED") -- re-evaluate healer-gated reminders on role changes
 		ef:RegisterEvent("PLAYER_ENTERING_WORLD")
-		ef:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+		ef:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
+		ef:RegisterUnitEvent("UNIT_PET", "player") -- pet reminders: a pet dying/dismissed/summoned never touches the player's auras
 		ef:RegisterEvent("SPELLS_CHANGED")
 		ef:RegisterEvent("READY_CHECK")
 		ef:RegisterEvent("READY_CHECK_FINISHED")
@@ -2101,58 +2384,21 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("PLAYER_DEAD")
 		ef:RegisterEvent("PLAYER_ALIVE")
 		ef:RegisterEvent("PLAYER_UNGHOST")
-		ef:SetScript("OnEvent", function(_, event)
-			local ok, err = pcall(function()
-				if event == "PLAYER_REGEN_DISABLED" then
-					inCombat = true
-				elseif event == "PLAYER_REGEN_ENABLED" then
-					inCombat = false
-				elseif event == "READY_CHECK" then
-					inReadyCheck = true
-				elseif event == "READY_CHECK_FINISHED" or event == "READY_CHECK_CONFIRM" then
-					inReadyCheck = false
-				end
-				UpdateAllIcons()
-				-- Delayed refresh: on zone-in group members may not be loaded yet.
-				if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(3, UpdateAllIcons) end
-			end)
-			if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
-		end)
+		ef:RegisterEvent("PLAYER_DIFFICULTY_CHANGED")
+		ef:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+		ef:SetScript("OnEvent", OnMainEvent)
 
-		-- Aura updates → throttled refresh
+		-- Aura / bag updates → throttled refresh
 		local auraFrame = CreateFrame("Frame")
 		auraFrame:RegisterEvent("UNIT_AURA")
-		auraFrame:RegisterEvent("BAG_UPDATE") -- for healthstone inventory check
-		local auraTimer
-		auraFrame:SetScript("OnEvent", function()
-			if not auraTimer then
-				auraTimer = C_Timer.After(0.5, function()
-					auraTimer = nil
-					local ok, err = pcall(UpdateAllIcons)
-					if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
-				end)
-			end
-		end)
+		auraFrame:RegisterEvent("BAG_UPDATE_DELAYED") -- healthstone check; one event per batch of bag changes
+		auraFrame:SetScript("OnEvent", OnAuraEvent)
 
-		-- Healer mana: update on UNIT_POWER_UPDATE only for our tracked healer's mana.
-		-- All other triggers (GROUP_ROSTER_UPDATE, PLAYER_ENTERING_WORLD) already reach
-		-- UpdateManaBar via UpdateAllIcons from the main event frame above.
-		local manaEf = CreateFrame("Frame")
-		manaEf:RegisterEvent("UNIT_POWER_UPDATE")
-		manaEf:SetScript("OnEvent", function(_, event, arg1, arg2)
-			local ok, err = pcall(function()
-				if arg2 ~= "MANA" then return end
-				if arg1 ~= healerUnit then return end
-				if not manaUpdateTimer then
-					manaUpdateTimer = C_Timer.After(0.15, function()
-						manaUpdateTimer = nil
-						local ok2, err2 = pcall(UpdateManaBar)
-						if not ok2 then VT:DebugPrint("buffReminders", "|cffff0000VT HealerMana:|r " .. tostring(err2)) end
-					end)
-				end
-			end)
-			if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT HealerMana:|r " .. tostring(err)) end
-		end)
+		-- Healer mana: UNIT_POWER_UPDATE is registered by SetHealerUnit for the tracked
+		-- healer only (see there). All other triggers (GROUP_ROSTER_UPDATE,
+		-- PLAYER_ENTERING_WORLD) already reach UpdateManaBar via UpdateAllIcons.
+		manaEvents = CreateFrame("Frame")
+		manaEvents:SetScript("OnEvent", OnManaPower)
 
 		C_Timer.After(1, RefreshAll)
 	end,
