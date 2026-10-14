@@ -2,8 +2,8 @@ local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
 local InCombatLockdown = InCombatLockdown
-local GetSpecialization = GetSpecialization
-local GetSpecializationInfo = GetSpecializationInfo
+local GetSpecialization = VT.API.GetSpecialization
+local GetSpecializationInfo = VT.API.GetSpecializationInfo
 local wipe = wipe
 local pairs = pairs
 
@@ -42,10 +42,10 @@ local hooked = false
 local function GetDB() return E.db.ValuTools and E.db.ValuTools.healerLayout end
 
 local function IsHealerSpec()
-	local spec = GetSpecialization and GetSpecialization()
+	local spec = GetSpecialization()
 	if not spec then return false end
-	local ok, _, _, _, _, role = pcall(GetSpecializationInfo, spec)
-	return (ok and role == "HEALER") or false
+	local _, _, _, _, role = GetSpecializationInfo(spec)
+	return role == "HEALER"
 end
 
 local function PlayerFrame() return _G.ElvUF_Player end

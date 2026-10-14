@@ -280,13 +280,8 @@ end
 -- interrupt.  Lets us pick the right spell per spec/talent/pet instead of always
 -- assuming the first id listed for the class.
 local function IsKickKnown(id)
-	if IsPlayerSpell and IsPlayerSpell(id) then return true end -- luacheck: ignore 113
-	if IsSpellKnown then -- luacheck: ignore 113
-		if IsSpellKnown(id) then return true end -- luacheck: ignore 113
-		local ok, known = pcall(IsSpellKnown, id, true) -- pet spellbook -- luacheck: ignore 113
-		if ok and known then return true end
-	end
-	return false
+	local API = VT.API
+	return API.IsPlayerSpell(id) or API.IsSpellKnown(id) or API.IsSpellKnown(id, true) -- true = pet spellbook
 end
 
 local function RefreshKickAbility()
@@ -800,8 +795,26 @@ end
 ----------------------------------------------------------------
 -- Event handler
 ----------------------------------------------------------------
+-- Castbars are only ever painted for target, focus and nameplates, but the cast
+-- events below fire for every unit in range (a whole raid, boss units, ...) and each
+-- one used to cost a pcall'd C_NamePlate lookup that throws for party/raid/boss tokens.
+local PAINTED_CAST_EVENTS = {
+	UNIT_SPELLCAST_START = true,
+	UNIT_SPELLCAST_CHANNEL_START = true,
+	UNIT_SPELLCAST_INTERRUPTIBLE = true,
+	UNIT_SPELLCAST_NOT_INTERRUPTIBLE = true,
+	UNIT_SPELLCAST_STOP = true,
+	UNIT_SPELLCAST_INTERRUPTED = true,
+	UNIT_SPELLCAST_CHANNEL_STOP = true,
+}
+local PAINTED_CAST_UNITS = { target = true, focus = true }
+for i = 1, 60 do
+	PAINTED_CAST_UNITS["nameplate" .. i] = true
+end
+
 local function OnEventBody(event, unit, ...)
 	if not IsEnabled() then return end
+	if PAINTED_CAST_EVENTS[event] and (unit == nil or issecretvalue(unit) or not PAINTED_CAST_UNITS[unit]) then return end
 	if event == "PLAYER_LOGIN" then
 		kickCooldownEndTime = 0
 		RefreshKickAbility()

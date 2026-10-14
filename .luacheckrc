@@ -167,9 +167,6 @@ read_globals = {
 
     -- Action bars
     "C_ActionBar",
-    "GetBonusBarIndex",
-    "GetOverrideBarIndex",
-    "GetVehicleBarIndex",
 
     -- Nameplate
     "C_NamePlate",
@@ -204,6 +201,10 @@ read_globals = {
     -- Item / spell info
     "C_Item",
     "C_Spell",
+    "C_SpellBook",
+    "C_SpecializationInfo",
+    "C_PaperDollInfo",
+    "C_InstanceEncounter",
     "C_LootHistory",
 
     -- Merchant
@@ -255,6 +256,8 @@ read_globals = {
     "GetContainerNumSlots",
     "GetContainerItemInfo",
     "GetInventoryItemID",
+    "INVSLOT_MAINHAND",
+    "INVSLOT_OFFHAND",
     "GetItemCount",
 
     -- Unit query (extended)

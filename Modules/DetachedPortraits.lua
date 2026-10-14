@@ -377,7 +377,7 @@ local function Update(unit)
 	if not anchor then return end
 
 	if db and db.enable then
-		anchor:SetSize(db.width, db.height)
+		anchor:SetSize(E:Scale(db.width), E:Scale(db.height))
 		anchor:SetFrameStrata(db.strata)
 		anchor:SetBackdropColor(db.bgR or 0, db.bgG or 0, db.bgB or 0, db.bgAlpha or 0.8)
 		anchor:SetBackdropBorderColor(unpack(E.media.bordercolor))
@@ -452,7 +452,7 @@ VT:RegisterSubModule({
 			local ovBg = ovFrame:CreateTexture(nil, "BACKGROUND")
 			ovBg:SetAllPoints()
 			ovBg:SetColorTexture(0.05, 0.05, 0.05, 1)
-			local ICON_BORDER = 2
+			local ICON_BORDER = E:Scale(2)
 			local ov = ovFrame:CreateTexture(nil, "ARTWORK")
 			ov:SetPoint("TOPLEFT", ovFrame, "TOPLEFT", ICON_BORDER, -ICON_BORDER)
 			ov:SetPoint("BOTTOMRIGHT", ovFrame, "BOTTOMRIGHT", -ICON_BORDER, ICON_BORDER)
@@ -502,33 +502,55 @@ VT:RegisterSubModule({
 		ef:RegisterEvent("UNIT_SPELLCAST_EMPOWER_UPDATE")
 		ef:RegisterEvent("UNIT_SPELLCAST_EMPOWER_STOP")
 
+		-- Events whose first argument is the unit they fired for. They fire for EVERY
+		-- unit in range (raid members, nameplates...), so anything that isn't one of
+		-- our own portrait units is dropped before any closure or timer is created.
+		local UNIT_EVENTS = {
+			UNIT_PORTRAIT_UPDATE = true,
+			UNIT_MODEL_CHANGED = true,
+			UNIT_CONNECTION = true,
+			UNIT_SPELLCAST_START = true,
+			UNIT_SPELLCAST_STOP = true,
+			UNIT_SPELLCAST_SUCCEEDED = true,
+			UNIT_SPELLCAST_FAILED = true,
+			UNIT_SPELLCAST_INTERRUPTED = true,
+			UNIT_SPELLCAST_FAILED_QUIET = true,
+			UNIT_SPELLCAST_CHANNEL_START = true,
+			UNIT_SPELLCAST_CHANNEL_UPDATE = true,
+			UNIT_SPELLCAST_CHANNEL_STOP = true,
+			UNIT_SPELLCAST_EMPOWER_START = true,
+			UNIT_SPELLCAST_EMPOWER_UPDATE = true,
+			UNIT_SPELLCAST_EMPOWER_STOP = true,
+		}
+
+		local function HandleEvent(event, unit, spellID)
+			if event == "PLAYER_TARGET_CHANGED" then
+				C_Timer.After(0, function() Update("target") end)
+			elseif event == "UPDATE_SHAPESHIFT_FORM" then
+				RefreshOverlay("player")
+			elseif event == "PLAYER_ENTERING_WORLD" or event == "PORTRAITS_UPDATED" then
+				C_Timer.After(0, function() UpdateAll() end)
+			elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" or event == "UNIT_CONNECTION" then
+				-- Reload the affected unit's portrait if we own an anchor for it.
+				-- UNIT_PORTRAIT_UPDATE drives 2D; UNIT_MODEL_CHANGED drives 3D.
+				local db = GetDB(unit)
+				if db and db.enable then RefreshPortrait(unit) end
+			elseif
+				event == "UNIT_SPELLCAST_START"
+				or event == "UNIT_SPELLCAST_CHANNEL_START"
+				or event == "UNIT_SPELLCAST_CHANNEL_UPDATE"
+				or event == "UNIT_SPELLCAST_EMPOWER_START"
+				or event == "UNIT_SPELLCAST_EMPOWER_UPDATE"
+			then
+				OnCastStart(unit, spellID)
+			else
+				OnCastEnd(unit)
+			end
+		end
+
 		ef:SetScript("OnEvent", function(_, event, unit, _, spellID)
-			local ok, err = pcall(function()
-				if event == "PLAYER_TARGET_CHANGED" then
-					C_Timer.After(0, function() Update("target") end)
-				elseif event == "UPDATE_SHAPESHIFT_FORM" then
-					RefreshOverlay("player")
-				elseif event == "PLAYER_ENTERING_WORLD" or event == "PORTRAITS_UPDATED" then
-					C_Timer.After(0, function() UpdateAll() end)
-				elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" or event == "UNIT_CONNECTION" then
-					-- Reload the affected unit's portrait if we own an anchor for it.
-					-- UNIT_PORTRAIT_UPDATE drives 2D; UNIT_MODEL_CHANGED drives 3D.
-					if unit and anchors[unit] then
-						local db = GetDB(unit)
-						if db and db.enable then RefreshPortrait(unit) end
-					end
-				elseif
-					event == "UNIT_SPELLCAST_START"
-					or event == "UNIT_SPELLCAST_CHANNEL_START"
-					or event == "UNIT_SPELLCAST_CHANNEL_UPDATE"
-					or event == "UNIT_SPELLCAST_EMPOWER_START"
-					or event == "UNIT_SPELLCAST_EMPOWER_UPDATE"
-				then
-					OnCastStart(unit, spellID)
-				else
-					OnCastEnd(unit)
-				end
-			end)
+			if UNIT_EVENTS[event] and (unit == nil or issecretvalue(unit) or not anchors[unit]) then return end
+			local ok, err = pcall(HandleEvent, event, unit, spellID)
 			if not ok then pcall(E.Print, E, "|cffff0000VT DetachedPortraits:|r " .. tostring(err)) end
 		end)
 	end,

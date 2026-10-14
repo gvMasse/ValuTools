@@ -9,7 +9,7 @@ local UnitStagger = UnitStagger
 local UnitHealthMax = UnitHealthMax
 local GetRuneCooldown = GetRuneCooldown
 local GetShapeshiftForm = GetShapeshiftForm
-local GetSpecialization = GetSpecialization
+local GetSpecialization = VT.API.GetSpecialization
 local GetTime = GetTime
 local GetPowerRegenForPowerType = GetPowerRegenForPowerType
 local max = math.max
@@ -305,7 +305,7 @@ local function GetCurrentResourceKey()
 	local base = PowerMap[E.myclass]
 	if not base then return nil end
 	if base.specMap then
-		local spec = GetSpecialization and GetSpecialization()
+		local spec = GetSpecialization()
 		local info = spec and base.specMap[spec]
 		return info and info.resourceKey
 	end
@@ -316,7 +316,7 @@ local function GetCurrentPowerType()
 	local base = PowerMap[E.myclass]
 	if not base then return nil end
 	if base.specMap then
-		local spec = GetSpecialization and GetSpecialization()
+		local spec = GetSpecialization()
 		local info = spec and base.specMap[spec]
 		return info and info.powerType
 	end
@@ -1196,12 +1196,12 @@ local function RegisterEvents()
 	if def and def.isRunes then
 		eventFrame:RegisterEvent("RUNE_POWER_UPDATE")
 	elseif def and def.isStagger then
-		eventFrame:RegisterEvent("UNIT_MAXHEALTH") -- still cache max HP for UpdateBarPower fallback
+		eventFrame:RegisterUnitEvent("UNIT_MAXHEALTH", "player") -- still cache max HP for UpdateBarPower fallback
 	elseif def and def.isMaelstrom then
-		eventFrame:RegisterEvent("UNIT_AURA")
+		eventFrame:RegisterUnitEvent("UNIT_AURA", "player")
 	elseif key then
-		eventFrame:RegisterEvent("UNIT_POWER_FREQUENT")
-		eventFrame:RegisterEvent("UNIT_MAXPOWER")
+		eventFrame:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
+		eventFrame:RegisterUnitEvent("UNIT_MAXPOWER", "player")
 	end
 end
 

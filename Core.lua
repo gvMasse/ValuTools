@@ -61,6 +61,39 @@ function VT:DebugPrint(moduleKey, msg)
 end
 
 ----------------------------------------------------------------
+-- Native API aliases
+----------------------------------------------------------------
+-- Blizzard moved these out of the global namespace in 11.x/12.x. The old globals
+-- only exist while Blizzard_Deprecated* is loaded (CVar loadDeprecationFallbacks,
+-- "removed at the next expansion"), and GetSpellCooldown is already gone for good.
+-- ElvUI 16 dropped its own fallbacks to them, so modules take the native function
+-- from here instead of probing for a global.
+local SpellBank = Enum.SpellBookSpellBank
+
+-- GetTemporaryEnchantmentInfo arrived with 12.1.0's GetWeaponEnchantInfo deprecation. A client
+-- without it still has the old call, so rebuild the same TemporaryItemEnchantInfo from that.
+local function LegacyTemporaryEnchantmentInfo(slot)
+	local hasMain, mainMs, mainCharges, mainID, hasOff, offMs, offCharges, offID = _G.GetWeaponEnchantInfo()
+	if slot == INVSLOT_MAINHAND and hasMain then return { enchantID = mainID, remainingTimeMs = mainMs, chargesRemaining = mainCharges } end
+	if slot == INVSLOT_OFFHAND and hasOff then return { enchantID = offID, remainingTimeMs = offMs, chargesRemaining = offCharges } end
+end
+
+-- This table is built at file load: a nil here would take the whole addon down, so the two
+-- functions that are newest (and absent from ElvUI's own Retail code paths) keep a fallback.
+VT.API = {
+	-- Same result as the removed IsSpellKnown(spellID, isPet): a spellbook entry, no overrides.
+	IsSpellKnown = function(spellID, isPet) return C_SpellBook.IsSpellInSpellBook(spellID, isPet and SpellBank.Pet or SpellBank.Player, false) end,
+	-- Same result as the removed IsPlayerSpell(spellID): known, including spells not in the book.
+	IsPlayerSpell = function(spellID) return C_SpellBook.IsSpellKnown(spellID, SpellBank.Player) end,
+	GetSpecialization = C_SpecializationInfo.GetSpecialization,
+	GetSpecializationInfo = C_SpecializationInfo.GetSpecializationInfo,
+	GetItemCount = C_Item.GetItemCount,
+	IsEncounterInProgress = (C_InstanceEncounter and C_InstanceEncounter.IsEncounterInProgress) or _G.IsEncounterInProgress,
+	-- Replaces GetWeaponEnchantInfo (deprecated 12.1.0): TemporaryItemEnchantInfo or nil per inventory slot.
+	GetTemporaryEnchantmentInfo = C_PaperDollInfo.GetTemporaryEnchantmentInfo or LegacyTemporaryEnchantmentInfo,
+}
+
+----------------------------------------------------------------
 -- Options helpers
 ----------------------------------------------------------------
 -- Every module's options() function has always hand-written full AceConfig
