@@ -650,9 +650,8 @@ VT:RegisterSubModule({
 		-- that is currently casting (UnitCastingInfo / UnitChannelInfo ~= nil)
 		-- is shown at full opacity and dims again when the cast finishes.
 		--
-		-- Root cause of previous failure: ElvUI UIFrameFade_OnUpdate continuously
-		-- calls plate.unitFrame:SetAlpha(endAlpha) for ~1s on NAME_PLATE_UNIT_ADDED.
-		-- Fix: hook NP:PlateFade and patch FadeObject.endAlpha before convergence.
+		-- ElvUI 16 removed NP:PlateFade (the ~1s fade-in on NAME_PLATE_UNIT_ADDED
+		-- that used to overwrite our alpha), so a plain SetAlpha after the add sticks.
 		-- Frame-reference equality avoids all tainted-value comparisons.
 		-- Cast ~= nil checks use the safe "existence only" form.
 		do
@@ -717,27 +716,6 @@ VT:RegisterSubModule({
 			VT._NPUpdateAlpha = UpdateAllNameplates
 			VT._NPResetAlpha = ResetAllNameplates
 
-			-- Hook ElvUI's PlateFade so the fade-in animation converges to our alpha.
-			C_Timer.After(3, function()
-				local ok, NP = pcall(E.GetModule, E, "NamePlates", true) -- luacheck: ignore 113
-				if not ok or not (NP and NP.PlateFade) then return end
-				hooksecurefunc(NP, "PlateFade", function(_, nameplate, _, _, endAlpha)
-					local db = GetDB()
-					if not (db and db.nameplateNTEnable) then return end
-					if endAlpha ~= 1 then return end
-					if not (nameplate and nameplate.FadeObject) then return end
-					local targetUF = GetTargetUF()
-					if not targetUF or nameplate ~= targetUF then
-						-- Respect the casting exception even during fade-in
-						if not IsUnitCasting(nameplate.unit) then
-							local alpha = db.nameplateNTAlpha or 0.6
-							nameplate.FadeObject.endAlpha = alpha
-							nameplate.FadeObject.diffAlpha = alpha - (nameplate.FadeObject.startAlpha or 0)
-						end
-					end
-				end)
-			end)
-
 			local npEventFrame = CreateFrame("Frame")
 			npEventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 			npEventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
@@ -788,26 +766,13 @@ VT:RegisterSubModule({
 		-- statusbar texture so it stands out. Cosmetic only — a status-bar
 		-- texture never reads the (secret) health value, so no taint.
 		--
-		-- REWRITTEN (2026-09-06) to add target support (previously focus-only)
-		-- and to stop hooking the same TRIGGERING events ElvUI itself reacts to
-		-- (PLAYER_FOCUS_CHANGED, NAME_PLATE_UNIT_ADDED/REMOVED) in favor of
-		-- hooking ElvUI's OWN update functions directly. The old design relied
-		-- on our independent listener running AFTER ElvUI's own native
-		-- texture-set call within the same event's dispatch order - the exact
-		-- "hook the event, hope for favorable ordering" mistake already fixed
-		-- elsewhere in this codebase for a real, confirmed bug (LossOfControl's
-		-- font race, CastColors' color caching) by hooking the SETTER instead.
-		-- hooksecurefunc on ElvUI's own NamePlates functions means our write
-		-- always happens strictly after whatever ElvUI itself just did,
-		-- regardless of registration order - not confirmed this was ever
-		-- actually glitching in practice (no live report), but the same latent
-		-- risk class, closed the same already-proven way. Confirmed the three
-		-- hooked functions exist with this signature/behavior in our own
-		-- actually-installed ElvUI (Game/Shared/Modules/Nameplates/
-		-- Nameplates.lua), not assumed:
-		--   NP:Update_StatusBars()                  -- whole-module texture refresh
-		--   NP:PostUpdateAllElements(event)          -- per-plate, on NAME_PLATE_UNIT_ADDED
-		--   NP:NAME_PLATE_UNIT_REMOVED(event, unit)  -- per-plate cleanup
+		-- REWRITTEN (2026-09-06) to add target support (previously focus-only).
+		-- NP:Update_StatusBars is the only ElvUI call that re-sets every plate's
+		-- health texture after construction, so it is hooked (our write lands
+		-- strictly after it). ElvUI 16 removed NP:PostUpdateAllElements and its
+		-- oUF nameplate driver captures NP.NAME_PLATE_UNIT_ADDED/REMOVED by value
+		-- (SetAddedCallback), so hooksecurefunc on those is a no-op/error - the
+		-- per-plate refresh is driven by our own NAME_PLATE_UNIT_* listener below.
 		-- Design (including the target-priority rule) cross-referenced against
 		-- LuckyoneUI, a separate ElvUI-plugin addon the user downloaded to
 		-- compare implementations - verified against our own ElvUI source
@@ -927,30 +892,35 @@ VT:RegisterSubModule({
 					wipe(styledPlates)
 					ApplyAllTextures()
 				end)
-				hooksecurefunc(NP, "PostUpdateAllElements", function(_, event)
-					if event ~= "NAME_PLATE_UNIT_ADDED" then return end
-					ApplyAllTextures()
-				end)
-				hooksecurefunc(NP, "NAME_PLATE_UNIT_REMOVED", function(nameplate)
-					if styledPlates[nameplate] then
-						SetUFTexture(nameplate, GetElvNPTexture())
-						styledPlates[nameplate] = nil
-					end
-				end)
 				return true
 			end
 
-			-- PostUpdateAllElements only fires for NAME_PLATE_UNIT_ADDED - it does
-			-- NOT fire when an EXISTING plate becomes/stops being your target/focus
-			-- without being re-added, so target/focus selection changes still need
-			-- their own direct listeners calling ApplyAllTextures ourselves (not a
-			-- race with ElvUI here - it never resets the statusbar texture just
-			-- because selection changed, only on an actual new plate/refresh).
+			-- ElvUI only sets a plate's health texture at construction and in
+			-- Update_StatusBars, never on add/remove/selection, so our own listeners
+			-- can't race it. Add/remove is deferred one frame so GetNamePlateForUnit
+			-- and the "target"/"focus" tokens have settled; the reconcile in
+			-- ApplyAllTextures restores any pooled plate that stopped being special.
+			local applyQueued = false
+			local function QueueApplyAllTextures()
+				if applyQueued then return end
+				applyQueued = true
+				C_Timer.After(0, function()
+					applyQueued = false
+					ApplyAllTextures()
+				end)
+			end
+
 			local ev = CreateFrame("Frame")
 			ev:RegisterEvent("PLAYER_TARGET_CHANGED")
 			ev:RegisterEvent("PLAYER_FOCUS_CHANGED")
 			ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+			ev:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+			ev:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 			ev:SetScript("OnEvent", function(_, event)
+				if event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
+					QueueApplyAllTextures()
+					return
+				end
 				-- NamePlates module may not exist yet at our init(); retry the hook
 				-- install on PLAYER_ENTERING_WORLD too, matching this addon's
 				-- established pattern for "global not there yet" races.
