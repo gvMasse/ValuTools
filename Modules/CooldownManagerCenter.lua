@@ -50,6 +50,7 @@ end
 
 P.ValuTools.cooldownCenter = {
 	enable = false,
+	hidePandemicGlow = true,
 	essential = CopyTable(ICON_DEFAULTS),
 	utility = CopyTable(ICON_DEFAULTS),
 	buffIcon = CopyTable(ICON_DEFAULTS),
@@ -97,6 +98,11 @@ local ANCHORS9 = {
 local function IsEnabled()
 	local db = E.db.ValuTools and E.db.ValuTools.cooldownCenter
 	return db and db.enable
+end
+
+local function ShouldHidePandemicGlow()
+	local db = E.db.ValuTools and E.db.ValuTools.cooldownCenter
+	return db and db.hidePandemicGlow
 end
 
 local function GetViewerDB(dbKey)
@@ -1867,6 +1873,16 @@ VT:RegisterSubModule({
 				viewerAnchors[def.name] = anchor
 			end
 
+			for _, def in ipairs(VIEWER_DEFS) do
+				local v = _G[def.name]
+				if v and v.AnchorPandemicStateFrame then
+					hooksecurefunc(v, "AnchorPandemicStateFrame", function(_, frame)
+						if not frame or not ShouldHidePandemicGlow() then return end
+						pcall(frame.SetParent, frame, E.HiddenFrame)
+					end)
+				end
+			end
+
 			-- Hook per-viewer icon layout refresh
 			for _, def in ipairs(VIEWER_DEFS) do
 				if not def.isBar then
@@ -1974,6 +1990,16 @@ VT:RegisterSubModule({
 								SetBarOnUpdate(v)
 								if v then RefreshAll() end
 							end,
+						},
+						hidePandemicGlow = {
+							order = 3,
+							type = "toggle",
+							width = "full",
+							name = "Hide expiring (pandemic) glow",
+							desc = "Hides Blizzard's red glow on buff and debuff icons and bars when they enter their refresh window.\n"
+								.. "Applies to the next glow shown, and works even if the skinning above is off.",
+							get = function() return E.db.ValuTools.cooldownCenter.hidePandemicGlow end,
+							set = function(_, v) E.db.ValuTools.cooldownCenter.hidePandemicGlow = v end,
 						},
 					},
 				},
