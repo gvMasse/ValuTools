@@ -212,6 +212,16 @@ read_globals = {
     "GetMerchantNumItems",
     "GetMerchantItemCostInfo",
     "GetMerchantItemCostItem",
+    "GetMerchantItemLink",
+    "GetMerchantItemMaxStack",
+    "BuyMerchantItem",
+    "C_CurrencyInfo",
+    "GetMoney",
+    "GetCoinTextureString",
+    "IsShiftKeyDown",
+    "IsControlKeyDown",
+    "IsAltKeyDown",
+    "CANCEL",
 
     -- Toy box
     "C_ToyBox",

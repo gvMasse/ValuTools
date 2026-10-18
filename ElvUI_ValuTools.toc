@@ -32,5 +32,6 @@ Modules/BonusRollConfirm.lua
 Modules/AlertFrameDirection.lua
 Modules/ReleaseGuard.lua
 Modules/PingIndicator.lua
+Modules/VendorQuickBuy.lua
 Modules/Tags.lua
 
