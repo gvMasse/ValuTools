@@ -23,7 +23,7 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Buff Reminders** | Icon reminders for missing raid buffs and personal consumables with per-spec filtering and combat gating |
 | **Friendly Nameplates** | Name-only nameplates for friendly players and NPCs; configurable font, class colors, and instance context |
 | **Private Auras** | Reposition private aura icons to a freely placed ElvUI mover with configurable size, direction, and display options; supports player and tank sections |
-| **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; reanchor unit frame info panel; dim non-targeted enemy nameplates; block the loot roll window from auto-opening (open it manually with `/vtloot` or a chat `[Loot]` link) |
+| **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; reanchor unit frame info panel; dim non-targeted enemy nameplates; block the loot roll window from auto-opening (open it manually from a chat `[View Loot Rolls]` link; `/vtloot` prints Blizzard's own command for it) |
 | **Boss Mod Tweaks** | Hide the BigWigs "Who Has a Key?" frame; suppress BigWigs message overlays; hide BigWigs dungeon-name labels in the Mythic+ weekly panel |
 | **Auto Logger** | Automatically start combat logging at the beginning of a raid pull timer or M+ countdown and stop when the encounter or run ends |
 
