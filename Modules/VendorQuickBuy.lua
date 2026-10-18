@@ -34,7 +34,6 @@ local MODIFIER_NAMES = {
 	["CTRL-SHIFT"] = "Ctrl + Shift",
 }
 local MODIFIER_SORT = { "NONE", "ALT", "CTRL", "SHIFT", "CTRL-ALT", "SHIFT-ALT", "CTRL-SHIFT" }
-local TINT = { QUICK = { 0.2, 0.9, 0.3, 0.3 }, QUANTITY = { 0.3, 0.6, 1, 0.3 } }
 
 local overlays = {} -- [item button] = overlay
 local merchantOpen = false
@@ -339,8 +338,6 @@ local function BuildOverlays()
 			overlay:SetFrameLevel(button:GetFrameLevel() + 10)
 			overlay:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			if overlay.SetPropagateMouseMotion then overlay:SetPropagateMouseMotion(true) end
-			overlay.tint = overlay:CreateTexture(nil, "OVERLAY")
-			overlay.tint:SetAllPoints()
 			overlay:SetScript("OnClick", OnOverlayClick)
 			overlay:Hide()
 			overlays[button] = overlay
@@ -349,15 +346,9 @@ local function BuildOverlays()
 end
 
 local function UpdateOverlays()
-	local mode = merchantOpen and _G.MerchantFrame.selectedTab == 1 and CurrentMode() or nil
-	local tint = mode and TINT[mode]
+	local active = merchantOpen and _G.MerchantFrame.selectedTab == 1 and CurrentMode() ~= nil
 	for _, overlay in pairs(overlays) do
-		if tint then
-			overlay.tint:SetColorTexture(tint[1], tint[2], tint[3], tint[4])
-			overlay:Show()
-		else
-			overlay:Hide()
-		end
+		overlay:SetShown(active)
 	end
 end
 
@@ -419,9 +410,9 @@ VT:RegisterSubModule({
 			args = {
 				header = VT:OptHeader("Vendor Quick Buy", 0),
 				desc = VT:OptDesc(
-					"Skip the vendor's purchase confirmation. While a modifier below is held, items in the vendor window "
-						.. "light up: |cff33e64dgreen|r buys one right away with no confirmation popup, |cff4d99ffblue|r opens a small "
-						.. "window to pick how many to buy (more than one stack is fine) and buys them all with a single click. "
+					"Skip the vendor's purchase confirmation. Hold the first modifier below and click an item to buy "
+						.. "it right away with no confirmation popup. Hold the second one and click an item to open a small "
+						.. "window where you pick how many to buy (more than one stack is fine) and buy them all with a single click. "
 						.. "The quantity is capped by what you can afford. Items bought with a limited currency keep Blizzard's "
 						.. "own delayed confirmation.\n\n"
 						.. "While the modifier is held the click is handled here instead of by the vendor window, so "
