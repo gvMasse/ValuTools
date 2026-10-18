@@ -847,6 +847,37 @@ DIFFERENT angle:
 -- old plain SetValue(stagger) if the enum isn't present on some build.
 ```
 
+#### Paladin Holy Power: Divine Purpose proc color (2026-10-18)
+
+```lua
+-- User request: recolor the Holy Power bar while Divine Purpose (the class-tree talent whose
+-- proc makes the next spender free) is up. Generic mechanism, data-driven from the resource
+-- def: ResourceDefs HOLYPOWER carries procAuras = { 223819, 408458 } + procLabel. Both IDs are
+-- the 12s "Divine Purpose" BUFF (Wowhead: 223819 = Holy/Prot version, 15%, WoG/SotR/Light of
+-- Dawn/Eternal Flame; 408458 = Retribution version, 10%, Divine Storm/Templar's Verdict/
+-- WoG). The talent IDs are 223817 (Holy/Prot) and 408459 (Ret) - NOT what we query. Either
+-- buff present = proc up, so no spec branching is needed.
+--
+-- Mechanism: UNIT_AURA ("player", RegisterUnitEvent, only registered for defs with procAuras)
+-- re-queries C_UnitAuras.GetPlayerAuraBySpellID per ID (pcall) and caches the boolean in the
+-- file-local procActive; UpdateSepPower/UpdateBarPower read the cache through ApplyProcColor.
+-- The power path (UNIT_POWER_FREQUENT) never touches auras. UpdatePower only re-runs when the
+-- cached state actually changed. Update() re-reads it on spec change/login. Options: a toggle
+-- (procEnable, default on) + colorProcR/G/B (default 0.35/0.65/1.0), added to the standard
+-- color group for any def with procAuras; lazy-migrated in GetResourceDB for HOLYPOWER.
+--
+-- The proc color REPLACES Default/NearMax/Max for every filled segment while up. Empty
+-- segments don't exist visually, so at 0 Holy Power (free spender usable) nothing is visible.
+--
+-- NOT YET LIVE-CONFIRMED, and the one real unknown is secrecy: whether these two buffs are
+-- readable in combat is a property of the spell ID (see "C_UnitAuras in Combat"). ReadProcActive
+-- probes C_Secrets.ShouldSpellAuraBeSecret(id) first and, if flagged, skips the read and prints
+-- (Debug Mode + "Class Resources" checked, rate-limited 30s) "aura <id> is currently flagged
+-- secret". Debug Mode also prints "Divine Purpose proc up/gone" on each edge. If the bar never
+-- recolors in combat and that secret note prints, a UNIT_AURA-based read is structurally
+-- impossible for that ID - do NOT add a second guess; look for a non-secret proxy instead.
+```
+
 ### VehicleBar
 
 **Purpose:** custom action bar for vehicle/override bar states.
@@ -3082,6 +3113,61 @@ always grow up or always grow down. Default Automatic = ElvUI's own behavior, no
 -- NOT YET LIVE-CONFIRMED. Test with ElvUI's own alert tests (see the comment block at the
 -- bottom of AlertFrame.lua, e.g. /run MoneyWonAlertSystem:AddAlert(81500)) with the mover
 -- both above and below the screen middle, and a loot roll if lootRoll is enabled.
+```
+
+### VendorQuickBuy (new 2026-10-18)
+
+**Purpose:** Misc > QoL > "Vendor Quick Buy" - hold a modifier and click a vendor item to buy it with
+no confirmation popup (green tint), or hold a second one to pick a quantity in a small window and buy
+that many with one click (blue tint), including more than one stack.
+
+```lua
+-- User request: right-click buying items that carry a confirm popup is two clicks per item, and
+-- Blizzard's shift-click stack split is capped at one stack per confirmation.
+--
+-- Blizzard facts (MerchantFrame.lua / GameDialogDefs.lua, Gethe/wow-ui-source `live`):
+--   * CONFIRM_PURCHASE_TOKEN_ITEM, CONFIRM_PURCHASE_NONREFUNDABLE_ITEM, CONFIRM_HIGH_COST_ITEM
+--     (and CONFIRM_PURCHASE_ITEM_DELAYED) all do ONE thing on Yes:
+--       BuyMerchantItem(MerchantFrame.itemIndex, MerchantFrame.count)
+--     The confirmation is purely client UI; BuyMerchantItem is not protected.
+--   * The item button XML OnClick sends ANY click with IsModifiedClick() true (Shift link/split,
+--     Ctrl dress-up, ...) to MerchantItemButton_OnModifiedClick instead of OnClick, so a
+--     post-hook on MerchantFrame_ConfirmExtendedItemCost would silently never fire for most
+--     modifiers. Do not rebuild this as hooks on Blizzard's click/confirm functions.
+--
+-- Design: nothing in Blizzard's click path or StaticPopup system is hooked, wrapped or touched
+-- (that is what caused every taint saga above). While a configured modifier is held
+-- (MODIFIER_STATE_CHANGED, only acted on while a merchant is open) a transparent Button is shown
+-- as a CHILD of each MerchantItem<N>ItemButton, SetAllPoints'd, with SetPropagateMouseMotion(true)
+-- so Blizzard's own hover tooltip keeps working while the overlay swallows the click. The click
+-- calls BuyMerchantItem itself (quick: BuyMerchantItem(index) = one purchase unit of stackCount
+-- items, same as Blizzard's right-click; quantity: our own window -> StartJob).
+-- Modifier specs are "NONE" | "ALT" | "CTRL" | "SHIFT" | "CTRL-ALT" | ... ; when both specs are
+-- down the one with more keys wins (default quick = ALT, quantity = CTRL-ALT, so Shift-link and
+-- Ctrl-dress-up are untouched).
+--
+-- StartJob: BuyMerchantItem takes at most one max stack per call (GetMerchantItemMaxStack,
+-- rounded down to a multiple of info.stackCount), so N items run as a C_Timer.NewTicker(0.15)
+-- loop. Before every step the job checks GetMerchantItemLink(index) is still the item it started
+-- with (limited-stock items reshuffle the list when they sell out) and that the merchant is open.
+-- The affordable cap is computed ONCE up front (money / info.price, item costs via
+-- VT.API.GetItemCount, currency costs via C_CurrencyInfo.GetCurrencyInfoFromLink(link).quantity,
+-- numAvailable) - not per tick, because the server's money/item update lags the next tick.
+-- Quantities are in ITEMS and multiples of info.stackCount, like Blizzard's split frame.
+-- Items whose single cost is a limited-currency ITEM (C_Item.GetLimitedCurrencyItemInfo) are NOT
+-- bypassed: Blizzard gives those a 5s accept delay on purpose; the click prints a hint instead.
+--
+-- Escape closes the quantity window only via the focused EditBox's OnEscapePressed: it is
+-- deliberately NOT added to UISpecialFrames (that table is read by secure CloseSpecialWindows).
+--
+-- NOT YET LIVE-CONFIRMED. Three things only a client can answer:
+--   1. SetPropagateMouseMotion(true) on a child Button really forwards OnEnter to the item button
+--      (if not: tint and click work, only the hover tooltip is missing while the modifier is held).
+--   2. BuyMerchantItem repeated at 0.15s intervals is accepted without a hardware event each time
+--      (it is not protected; BuyEmAll-style addons loop it from timers).
+--   3. info.numAvailable is "remaining purchases" (assumed) rather than remaining items; only
+--      matters for limited-stock items sold in bundles.
+-- Debug Mode + "Vendor Quick Buy" prints every BuyMerchantItem call it makes.
 ```
 
 ### ReleaseGuard
