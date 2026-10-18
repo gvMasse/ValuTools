@@ -4811,11 +4811,13 @@ end
 -- fixable here. If tooltips ever break again with Debug-free, ValuTools-free stacks, wrap
 -- THAT addon's own entry method in pcall (e.g. Immersion's), never a Blizzard global.
 -- Other places in this addon that replace a Blizzard global/method called by secure code
--- (LootRollHistory's SetItemRef/ToggleLootHistoryFrame/SetLootHistoryFrameToEncounter wraps,
--- BlizzardTweaks' ChallengeModeCompleteBanner_OnChallengeModeCompleted wrap, AddonTweaks'
--- _G.print filter) have the same theoretical exposure; none is implicated by any trace so
--- far - look there first if a new "tainted by 'ElvUI_ValuTools'" appears. NOT live-confirmed
--- (no client access): after a /reload the ValuTools-attributed widget errors should be gone.
+-- (BlizzardTweaks' ChallengeModeCompleteBanner_OnChallengeModeCompleted wrap, AddonTweaks'
+-- _G.print filter) have the same theoretical exposure; neither is implicated by any trace so
+-- far - look there first if a new "tainted by 'ElvUI_ValuTools'" appears. The same list used
+-- to include LootRollHistory's SetItemRef/ToggleLootHistoryFrame/SetLootHistoryFrameToEncounter
+-- wraps - those WERE implicated by a trace (36x/176x loot history tooltip errors) and are
+-- gone, see the LootRollHistory section. NOT live-confirmed (no client access): after a
+-- /reload the ValuTools-attributed widget errors should be gone.
 ```
 
 #### FIX (REMOVED 2026-10-14, see above): GameTooltip_ClearWidgetSet — Blizzard-side secret-number bug caused "no tooltips" after M+ runs
@@ -5446,6 +5448,32 @@ end
 -- GameTooltip_AddWidgetSet -> UpdateWidgetLayout -> LayoutFrame chain. WindTools'
 -- own tooltip-skinning code appears to do something in that same family; that's a
 -- WindTools bug to report upstream, not something ValuTools can fix from outside.
+--
+-- RE-CHECKED 2026-10-18, after the ValuTools tooltip/widget wrappers were removed (see
+-- "REMOVED (2026-10-14)" above): a fresh BugSack paste is attributed ENTIRELY to
+-- 'ElvUI_WindTools' (687x LayoutFrame.lua:493 via GameTooltip_OnHide ->
+-- GameTooltip_ClearWidgetSet with an OPie ring tooltip in the stack, 5x/3x/1x
+-- UIWidgetTemplateTextWithState:35 / TemplateBase:1638 / :1694, 4x GameTooltip.lua:768
+-- EmbeddedItemTooltip_UpdateSize from a world-map TaskPOI_OnEnter, 1x
+-- ADDON_ACTION_BLOCKED Button:SetPassThroughButtons). Zero ElvUI_ValuTools frames or
+-- attributions - which is the confirmation the removals worked.
+--
+-- WindTools code that puts itself in those paths (all read from the installed source):
+--   * Modules/Skins/Blizzard/UIWidget.lua  - SecureHooks the StatusBar/UnitPowerBar/CaptureBar
+--     mixins (Setup, InitPartitions), hooksecurefunc's each skinned FontString's SetText, and
+--     hooksecurefunc(container, "ProcessWidget") on the TopCenter/BelowMinimap containers;
+--     ES.SkinTextWithStateWidget is REPLACED with E.noop (an ElvUI-owned table slot).
+--     Gate: E.private.WT.skins.blizzard.uiWidget
+--   * Modules/Skins/Blizzard/Tooltips.lua + Skins/Core.lua S:ReskinCustomGameTooltips -
+--     skins GameTooltip/EmbeddedItemTooltip, ET:SetStyle(tt), HandleIcon on
+--     tt.ItemTooltip.Icon, S:SecureHook(tt, "Show", ...), hooksecurefunc("GameTooltip_AddWidgetSet").
+--     Gate: E.private.WT.skins.blizzard.tooltips
+--   (both default ON and the user's profile does not override them)
+-- Same mechanism as the ValuTools wrappers (addon-written slot/field read by secure code
+-- -> Blizzard runs tainted -> secret-number arithmetic throws), so there is NO taint-free
+-- ValuTools tweak that could mask it: a wrapper/pcall would just become the next culprit.
+-- Stopgap for the user: WindTools > Skins > Blizzard > untick "Tooltips" and "UI Widget"
+-- (needs /reload). Real fix = report upstream to WindTools with the stacks.
 ```
 
 #### BUG (fixed): Loss of Control font fix "worked sometimes, not others"
@@ -5951,10 +5979,63 @@ end
 -- because the frame was already there regardless. Removed the dead lazy-load
 -- code entirely.
 --
--- VT.OpenLootHistory() shows it regardless of block state (for /vtloot).
--- Block on show: HookScript("OnShow") → self:Hide() unless allowShow was armed.
 -- Options live under the blizzardTweaks group (loads earlier in the TOC).
+--
+-- CURRENT DESIGN (REWRITTEN 2026-10-14, supersedes every entry below it): the only thing
+-- the module does is UnregisterEvent("LOOT_HISTORY_GO_TO_ENCOUNTER") on the frame (the
+-- single automatic opener in Blizzard's source; Toggle/SetLootHistoryFrameToEncounter are
+-- manual). No SetItemRef / ToggleLootHistoryFrame / SetLootHistoryFrameToEncounter wraps,
+-- no OnShow gate, no forced Show(). /vtloot (VT.OpenLootHistory) no longer opens the frame
+-- itself - it prints Blizzard's own slash (SLASH_OPEN_LOOT_HISTORY1) and only falls back to
+-- frame:Show() if that string doesn't exist.
 ```
+
+#### BUG (fixed 2026-10-14, the module's own design): 36x SharedTooltipTemplates.lua:213 and 176x FrameUtil.lua:223 "tainted by 'ElvUI_ValuTools'" when hovering loot roll rows
+
+```lua
+-- Trace (BugSack): LootHistory.lua:26 OnEnter -> SetTooltip (:71) -> Init -> LayoutFrame:
+-- Layout -> GetUnscaledFrameRect "attempt to perform arithmetic on local 'frameLeft' (a
+-- secret number value, while execution tainted by 'ElvUI_ValuTools')", and SetTooltip (:72)
+-- -> GameTooltip_InsertFrame comparing a secret frameWidth. No ValuTools frame in either
+-- stack - the OnEnter itself is Blizzard's.
+--
+-- ROOT CAUSE: taint is sticky on DATA, not just on the call. Every path that opened the
+-- window went through addon code: wrapped globals (SetItemRef/ToggleLootHistoryFrame/
+-- SetLootHistoryFrameToEncounter are read by Blizzard's secure chat-link code, so the
+-- execution is tainted the moment it reads our replacement), our forced
+-- pcall(frame.Show, frame), and /vtloot's frame:Show(). OnShow -> OpenToEncounterInternal ->
+-- DoFullRefresh then ran tainted and stored the roll tables (self.encounterInfo, each
+-- element's self.dropInfo with its rollInfos) as tainted fields. Later, the mouse-driven
+-- OnEnter is secure code that READS dropInfo, which taints it by us, and SetTooltip then
+-- compares/does arithmetic on secret roll widths -> throws, every hover. Same mechanism as
+-- the AddonTweaks GameTooltip widget-set wrappers (REMOVED the same day, see that section).
+--
+-- WHY THE OLD DESIGN EXISTED: the OnShow gate needed to know "manual click vs auto-open",
+-- which is only possible by wrapping the globals before Blizzard's Show() (a post-hook runs
+-- too late - see the SetItemRef entry below). Once LOOT_HISTORY_GO_TO_ENCOUNTER is
+-- unregistered there is no auto-open left to tell apart. The "already selected: true,
+-- found: false" corner case was self-inflicted: the gate's Hide() ran during the event
+-- handler's Show(), OnHide reset selectedEncounterID = nil, then the handler's
+-- OpenToEncounter() re-set it on a HIDDEN frame, so the next link click hit Blizzard's
+-- early return. A frame that was never auto-opened never gets there.
+--
+-- Do NOT reintroduce a wrapper, HookScript-that-Hide()s or a forced Show() here. Anything
+-- that opens this window from addon code taints its roll tooltips. If a future change needs
+-- to open it programmatically, the only clean route is a Blizzard-initiated one (their slash
+-- command / chat link), not our own call. The entries below are history.
+--
+-- NOT YET LIVE-CONFIRMED. The old wrap-based design was confirmed live (2026-08-31); the
+-- new one relies on the event unregister ALONE, which shipped 2026-09-06 only as a
+-- supplement. Check after a /reload: (1) kill a boss with Block Auto-Open on - the window
+-- must NOT open; (2) click the chat "[View Loot Rolls]" link - it opens; (3) hover roll
+-- rows - no "tainted by 'ElvUI_ValuTools'" errors. If (1) fails, the cause is another
+-- opener, not a missing gate: find it in LootHistory.lua before adding anything - a
+-- HookScript OnShow gate that Hide()s is itself a taint source (its OnHide writes nil
+-- into selectedEncounterID from our execution, which the next link click then reads).
+```
+
+#### HISTORY (superseded 2026-10-14, see above): the wrap-based design
+
 
 #### BUG (fixed): hooksecurefunc on SetItemRef always ran too late
 
@@ -6929,7 +7010,8 @@ local myVar = 42                       -- captured too late!
 
 ```
 /vt           — open ValuTools config panel
-/vtloot       — open loot history (VT.OpenLootHistory) — real feature
+/vtloot       — prints Blizzard's own loot history slash command (VT.OpenLootHistory); opening
+                the frame from addon code taints its roll tooltips, see LootRollHistory
 /vtbufftest   — toggle BuffReminders Test Mode (VT.ToggleBuffRemindersTestMode) —
                 real feature (mirrors the options-panel toggle)
 /vtlogger     — force-start Auto Logger's combat logging right now — real feature.
@@ -6981,5 +7063,5 @@ becoming one more command to remember and later forget to remove.
 | RCLootCouncil | Loot frame reference |
 | MythicDungeonTools | Dungeon route / timeline reference |
 | HandyNotes suite | Map integration reference |
-| BugSack + !BugGrabber | Error capture for in-game testing |
+| BugSack + !BugGrabber | Error capture for in-game testing. **The error log IS persisted**: `WTF/Account/<ACCT>/SavedVariables/!BugGrabber.lua` (`BugGrabberDB.errors[]`: message/time/session/counter/stack/locals, flushed on /reload or logout, deduped by message+stack with a counter; BugSack.lua next to it holds only settings - an older note here claiming errors aren't persisted was wrong). Read it instead of asking for a paste: `awk '/^\["message"\] = /{m=$0} /^\["time"\] = /{t=$0} /^},$/{print t, m}'` + sort, then `sed 's/\\n/\n/g'` on one entry to read its stack. Read-only - never write into WTF. |
 | AdvancedInterfaceOptions | CVar inspection |
