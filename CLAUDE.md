@@ -3118,8 +3118,9 @@ always grow up or always grow down. Default Automatic = ElvUI's own behavior, no
 ### VendorQuickBuy (new 2026-10-18)
 
 **Purpose:** Misc > QoL > "Vendor Quick Buy" - hold a modifier and click a vendor item to buy it with
-no confirmation popup (green tint), or hold a second one to pick a quantity in a small window and buy
-that many with one click (blue tint), including more than one stack.
+no confirmation popup, or hold a second one to pick a quantity in a small window and buy that many
+with one click, including more than one stack. The overlays are fully invisible by request (a tint
+over every item while the key was held was tried and removed) - do not add visual feedback back.
 
 ```lua
 -- User request: right-click buying items that carry a confirm popup is two clicks per item, and
@@ -3162,7 +3163,7 @@ that many with one click (blue tint), including more than one stack.
 --
 -- NOT YET LIVE-CONFIRMED. Three things only a client can answer:
 --   1. SetPropagateMouseMotion(true) on a child Button really forwards OnEnter to the item button
---      (if not: tint and click work, only the hover tooltip is missing while the modifier is held).
+--      (if not: the click still works, only the hover tooltip is missing while the modifier is held).
 --   2. BuyMerchantItem repeated at 0.15s intervals is accepted without a hardware event each time
 --      (it is not protected; BuyEmAll-style addons loop it from timers).
 --   3. info.numAvailable is "remaining purchases" (assumed) rather than remaining items; only
