@@ -49,6 +49,46 @@ local function GetMaelstromStacks()
 	return 0
 end
 
+-- Proc recolor (Paladin: Divine Purpose). Cached by the UNIT_AURA handler so the
+-- frequent power-update path never queries auras itself.
+local procActive = false
+local lastProcSecretPrint = 0
+
+local function ReadProcActive(def)
+	if not (def and def.procAuras and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return false end
+	for _, id in ipairs(def.procAuras) do
+		local secretOk, isSecret = true, false
+		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret then
+			secretOk, isSecret = pcall(C_Secrets.ShouldSpellAuraBeSecret, id)
+		end
+		if secretOk and isSecret then
+			local now = GetTime()
+			if now - lastProcSecretPrint > 30 then
+				lastProcSecretPrint = now
+				VT:DebugPrint("classResources", def.procLabel .. " aura " .. id .. " is currently flagged secret - proc recolor cannot see it")
+			end
+		else
+			local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+			if ok and aura then return true end
+		end
+	end
+	return false
+end
+
+-- Returns true when the cached proc state changed.
+local function RefreshProcActive(def)
+	local now = ReadProcActive(def)
+	if now == procActive then return false end
+	procActive = now
+	VT:DebugPrint("classResources", (def and def.procLabel or "Proc") .. (now and " proc up" or " proc gone"))
+	return true
+end
+
+local function ApplyProcColor(def, rdb, r, g, b)
+	if procActive and def.procAuras and rdb.procEnable ~= false then return rdb.colorProcR or 0.35, rdb.colorProcG or 0.65, rdb.colorProcB or 1.0 end
+	return r, g, b
+end
+
 ----------------------------------------------------------------
 -- Resource definitions
 --   colorStyle: "standard" = 3 colours (default/nearMax/max)
@@ -82,7 +122,14 @@ local ResourceDefs = {
 		perMaxLabel = "Max Chi",
 		perMaxNoun = "chi",
 	},
-	{ key = "HOLYPOWER", count = 5, label = "Paladin: Holy Power", colorStyle = "standard" },
+	{
+		key = "HOLYPOWER",
+		count = 5,
+		label = "Paladin: Holy Power",
+		colorStyle = "standard",
+		procAuras = { 223819, 408458 }, -- Divine Purpose: Holy/Protection buff, Retribution buff
+		procLabel = "Divine Purpose",
+	},
 	{ key = "SOULSHARDS", count = 5, label = "Warlock: Soul Shards", colorStyle = "standard" },
 	{ key = "ARCANECHARGES", count = 4, label = "Mage: Arcane Charges", colorStyle = "standard" },
 	{
@@ -295,6 +342,12 @@ local function GetResourceDB(key)
 		entry.colorOver200B = 1.0
 	end
 	if key == "STAGGER" and entry.smoothBar == nil then entry.smoothBar = true end
+	if key == "HOLYPOWER" and entry.colorProcR == nil then
+		entry.procEnable = true
+		entry.colorProcR = 0.35
+		entry.colorProcG = 0.65
+		entry.colorProcB = 1.0
+	end
 	return entry
 end
 
@@ -903,7 +956,7 @@ local function UpdateSepPower(def, rdb)
 		if not pt then return end
 		local cur = UnitPower("player", pt)
 		local maxRes = max(1, UnitPowerMax("player", pt))
-		local r, g, b = GetStateColor(cur, maxRes, rdb)
+		local r, g, b = ApplyProcColor(def, rdb, GetStateColor(cur, maxRes, rdb))
 		for i = 1, #activeSegs do
 			local seg = activeSegs[i]
 			if seg then
@@ -1003,7 +1056,7 @@ local function UpdateBarPower(def, rdb)
 		local cur = UnitPower("player", pt)
 		local maxRes = max(1, UnitPowerMax("player", pt))
 		fillPct = maxRes > 0 and (cur / maxRes) or 0
-		r, g, b = GetStateColor(cur, maxRes, rdb)
+		r, g, b = ApplyProcColor(def, rdb, GetStateColor(cur, maxRes, rdb))
 		numDivisions = maxRes
 	end
 
@@ -1202,6 +1255,7 @@ local function RegisterEvents()
 	elseif key then
 		eventFrame:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
 		eventFrame:RegisterUnitEvent("UNIT_MAXPOWER", "player")
+		if def and def.procAuras then eventFrame:RegisterUnitEvent("UNIT_AURA", "player") end
 	end
 end
 
@@ -1221,6 +1275,11 @@ local function Update()
 
 	local key = GetCurrentResourceKey()
 	local def = key and DefByKey[key]
+	if def and def.procAuras then
+		RefreshProcActive(def)
+	else
+		procActive = false
+	end
 	-- Runes and stagger need OnUpdate polling — UnitStagger/GetRuneCooldown return
 	-- secret values when called from a UNIT_AURA event fired in tainted combat context.
 	-- Essence polls too so its recharging pip animates smoothly between power events.
@@ -1494,6 +1553,48 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder, isActive)
 				if isActive() then UpdatePower() end
 			end,
 		}
+		if def.procAuras then
+			o = o + 1
+			args.procEnable = {
+				order = o,
+				type = "toggle",
+				name = def.procLabel .. " Color",
+				desc = "Recolor the bar while the " .. def.procLabel .. " proc (your next spender is free) is up.",
+				disabled = isDisabled,
+				get = function()
+					local d = rdb_fn()
+					return d and d.procEnable ~= false
+				end,
+				set = function(_, v)
+					local d = rdb_fn()
+					if d then d.procEnable = v end
+					if isActive() then UpdatePower() end
+				end,
+			}
+			o = o + 1
+			args.colorProc = {
+				order = o,
+				type = "color",
+				name = def.procLabel .. " Proc",
+				desc = "Bar color while the " .. def.procLabel .. " proc is up. Overrides Default / Near Max / Max.",
+				disabled = function()
+					local d = rdb_fn()
+					return isDisabled() or not (d and d.procEnable ~= false)
+				end,
+				get = function()
+					local d = rdb_fn()
+					if not d then return 0.35, 0.65, 1.0 end
+					return d.colorProcR or 0.35, d.colorProcG or 0.65, d.colorProcB or 1.0
+				end,
+				set = function(_, r, g, b)
+					local d = rdb_fn()
+					if d then
+						d.colorProcR, d.colorProcG, d.colorProcB = r, g, b
+					end
+					if isActive() then UpdatePower() end
+				end,
+			}
+		end
 	end
 	return args
 end
@@ -1910,6 +2011,10 @@ VT:RegisterSubModule({
 						if hp and not (issecretvalue and issecretvalue(hp)) then -- luacheck: ignore 113
 							cachedMaxHP = (hp > 0) and hp or 1
 						end
+					end
+					if event == "UNIT_AURA" then
+						local procDef = DefByKey[activeBaseKey]
+						if procDef and procDef.procAuras and not RefreshProcActive(procDef) then return end
 					end
 					if ShouldShow() then
 						UpdatePower()
