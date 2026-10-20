@@ -869,13 +869,41 @@ DIFFERENT angle:
 -- The proc color REPLACES Default/NearMax/Max for every filled segment while up. Empty
 -- segments don't exist visually, so at 0 Holy Power (free spender usable) nothing is visible.
 --
--- NOT YET LIVE-CONFIRMED, and the one real unknown is secrecy: whether these two buffs are
--- readable in combat is a property of the spell ID (see "C_UnitAuras in Combat"). ReadProcActive
--- probes C_Secrets.ShouldSpellAuraBeSecret(id) first and, if flagged, skips the read and prints
--- (Debug Mode + "Class Resources" checked, rate-limited 30s) "aura <id> is currently flagged
--- secret". Debug Mode also prints "Divine Purpose proc up/gone" on each edge. If the bar never
--- recolors in combat and that secret note prints, a UNIT_AURA-based read is structurally
--- impossible for that ID - do NOT add a second guess; look for a non-secret proxy instead.
+-- FIRST VERSION DID NOT WORK LIVE (2026-10-20, "doesn't work at all, no errors"). It read the
+-- two ids through C_UnitAuras.GetPlayerAuraBySpellID only. The user had Debug Mode on, but
+-- E.db.ValuTools.debugModules.classResources was false (the Developer-tab checklist writes
+-- false for every module), so the "flagged secret" note was never shown - no error AND no
+-- diagnostic, indistinguishable from a wrong id. Cross-referenced
+-- D:\WoW_addons_dev_references\EllesmereUI-v9.1.6\EllesmereUIResourceBars (PlayerHasBuff,
+-- "Buff coloring for the class-resource bar"), which ships this exact feature and says:
+--   * combat procs are restriction-flagged: GetPlayerAuraBySpellID answers NOTHING for them
+--     ("an API answering 'nothing' for what it cannot see"), and that cannot be told apart
+--     from "not up". Its comment: "Secret rotational procs are invisible to both aura reads;
+--     fall back to Blizzard's Cooldown Viewer active state."
+--   * the applied aura's spellId often differs from the tooltip id, so it also matches by name.
+--
+-- CURRENT DETECTION (ReadProcActive, three layers, first hit wins; Debug Mode prints which):
+--   1. C_UnitAuras.GetPlayerAuraBySpellID per id (skipped for ids C_Secrets flags as secret)
+--   2. C_UnitAuras.GetAuraDataBySpellName("player", C_Spell.GetSpellName(id), "HELPFUL")
+--      (skipped when ids are flagged: a restricted query throws and building the error is costly)
+--   3. Blizzard's Cooldown Manager tracked-buff items (BuffIcon/BuffBar viewer itemFramePool):
+--      the item whose cooldownInfo spellID/overrideSpellID/linkedSpellIDs (or spell name) matches
+--      and whose own isActive field - or, when that is a secret boolean, IsShown() with
+--      hideWhenInactive - says the buff is up. Source: Blizzard_CooldownViewer/CooldownViewer.lua
+--      (ShouldBeShown/SetIsActive, itemFramePool). THIS ONLY WORKS FOR A BUFF THE USER TRACKS in
+--      Cooldown Manager > Tracked Buffs; there is no other in-combat signal for a flagged proc.
+-- When the ids are flagged and the buff is not tracked, ONE unconditional chat line per session
+-- tells the user to add it to Tracked Buffs (HintCooldownManager) - deliberately not behind Debug
+-- Mode, because this is a "feature cannot work" condition, not a trace.
+-- The viewer items update from their own UNIT_AURA handling, which may run after ours for the same
+-- event, so QueueProcRecheck repeats the read once 0.2s later (coalesced) and re-runs UpdatePower
+-- only if the state changed.
+--
+-- NOT YET LIVE-CONFIRMED after the rewrite. Needs Divine Purpose in Tracked Buffs to work in
+-- combat. If it still does nothing with it tracked: tick Class Resources in Developer > Modules
+-- to Debug and read the "proc up (via ...)" line on a real proc before changing anything;
+-- isActive / hideWhenInactive / cooldownInfo are Blizzard-internal item fields (EllesmereUI reads
+-- cooldownID, cooldownInfo and IsShown, not isActive), so check those first.
 ```
 
 ### VehicleBar
