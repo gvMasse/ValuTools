@@ -209,6 +209,7 @@ read_globals = {
 
     -- Merchant
     "C_MerchantFrame",
+    "C_CooldownViewer",
     "GetMerchantNumItems",
     "GetMerchantItemCostInfo",
     "GetMerchantItemCostItem",

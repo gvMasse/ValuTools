@@ -52,35 +52,137 @@ end
 -- Proc recolor (Paladin: Divine Purpose). Cached by the UNIT_AURA handler so the
 -- frequent power-update path never queries auras itself.
 local procActive = false
-local lastProcSecretPrint = 0
+local procHintShown = false
+local lastProcErrorPrint = 0
 
-local function ReadProcActive(def)
-	if not (def and def.procAuras and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return false end
-	for _, id in ipairs(def.procAuras) do
-		local secretOk, isSecret = true, false
-		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret then
-			secretOk, isSecret = pcall(C_Secrets.ShouldSpellAuraBeSecret, id)
-		end
-		if secretOk and isSecret then
-			local now = GetTime()
-			if now - lastProcSecretPrint > 30 then
-				lastProcSecretPrint = now
-				VT:DebugPrint("classResources", def.procLabel .. " aura " .. id .. " is currently flagged secret - proc recolor cannot see it")
-			end
-		else
-			local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
-			if ok and aura then return true end
+local BUFF_VIEWERS = { "BuffIconCooldownViewer", "BuffBarCooldownViewer" }
+
+local function ProcIDSet(def)
+	if not def.procSet then
+		def.procSet = {}
+		for _, id in ipairs(def.procAuras) do
+			def.procSet[id] = true
 		end
 	end
+	return def.procSet
+end
+
+local function ProcName(def)
+	if not def.procName then def.procName = C_Spell.GetSpellName(def.procAuras[1]) end
+	return def.procName
+end
+
+local function IDMatches(ids, id) return id ~= nil and not issecretvalue(id) and ids[id] == true end
+
+local function CooldownInfoMatches(info, ids, name)
+	if IDMatches(ids, info.spellID) or IDMatches(ids, info.overrideSpellID) then return true end
+	if info.linkedSpellIDs then
+		for _, id in ipairs(info.linkedSpellIDs) do
+			if IDMatches(ids, id) then return true end
+		end
+	end
+	local spellID = info.spellID
+	return name ~= nil and spellID ~= nil and not issecretvalue(spellID) and C_Spell.GetSpellName(spellID) == name
+end
+
+-- Blizzard's own tracked-buff item: isActive is set by its own (untainted) logic and can itself be a
+-- secret boolean in combat, in which case the item being shown is the stand-in, since viewers hide
+-- inactive buffs unless the user turned "hide when inactive" off.
+local function ViewerItemUp(frame)
+	local active = frame.isActive
+	if active ~= nil and not issecretvalue(active) then return active == true end
+	return frame.hideWhenInactive == true and frame:IsShown()
+end
+
+-- Returns (tracked, up): whether the Cooldown Manager tracks this buff at all, and whether it's up now.
+local function ScanCooldownViewers(def)
+	local ids, name = ProcIDSet(def), ProcName(def)
+	local tracked = false
+	for _, viewerName in ipairs(BUFF_VIEWERS) do
+		local viewer = _G[viewerName]
+		local pool = viewer and viewer.itemFramePool
+		if pool and pool.EnumerateActive then
+			for frame in pool:EnumerateActive() do
+				local info = frame.cooldownInfo
+				if not info then
+					local cooldownID = frame.cooldownID
+					if cooldownID and not issecretvalue(cooldownID) then info = C_CooldownViewer.GetCooldownViewerCooldownInfo(cooldownID) end
+				end
+				if info and CooldownInfoMatches(info, ids, name) then
+					tracked = true
+					if ViewerItemUp(frame) then return true, true end
+				end
+			end
+		end
+	end
+	return tracked, false
+end
+
+local function ReportProcError(err)
+	local now = GetTime()
+	if now - lastProcErrorPrint < 30 then return end
+	lastProcErrorPrint = now
+	E:Print("|cffff0000VT ClassResources:|r " .. tostring(err))
+end
+
+-- Combat procs are restriction-flagged: GetPlayerAuraBySpellID answers nothing for them, and nothing
+-- else an addon can query says whether they're up. Blizzard's Cooldown Manager is the one place that
+-- still knows, so it only works for buffs the user tracks there (Tracked Buffs).
+local function HintCooldownManager(def)
+	if procHintShown then return end
+	procHintShown = true
+	E:Print(
+		("ValuTools Class Resources: %s is hidden from addons in combat. To recolor the bar, add it to Cooldown Manager > Tracked Buffs."):format(
+			ProcName(def) or def.procLabel
+		)
+	)
+end
+
+-- Returns (active, source).
+local function ReadProcActive(def)
+	if not (def and def.procAuras) then return false end
+
+	local anyFlagged = false
+	if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+		for _, id in ipairs(def.procAuras) do
+			local flagged = false
+			if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret then
+				local ok, isSecret = pcall(C_Secrets.ShouldSpellAuraBeSecret, id)
+				flagged = ok and isSecret == true
+			end
+			if flagged then
+				anyFlagged = true
+			else
+				local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+				if ok and aura then return true, "aura id " .. id end
+			end
+		end
+
+		-- The applied aura's id can differ from the talent-tooltip id, so match by name too. Skipped when
+		-- the ids are flagged: a restricted query throws, and building that error is the expensive part.
+		local name = not anyFlagged and ProcName(def)
+		if name and C_UnitAuras.GetAuraDataBySpellName then
+			local ok, aura = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", name, "HELPFUL")
+			if ok and aura then return true, "aura name" end
+		end
+	end
+
+	local scanOk, tracked, up = pcall(ScanCooldownViewers, def)
+	if not scanOk then
+		ReportProcError(tracked)
+		return false
+	end
+	if up then return true, "cooldown manager" end
+	if anyFlagged and not tracked then HintCooldownManager(def) end
 	return false
 end
 
 -- Returns true when the cached proc state changed.
 local function RefreshProcActive(def)
-	local now = ReadProcActive(def)
+	local now, source = ReadProcActive(def)
 	if now == procActive then return false end
 	procActive = now
-	VT:DebugPrint("classResources", (def and def.procLabel or "Proc") .. (now and " proc up" or " proc gone"))
+	VT:DebugPrint("classResources", (def and def.procLabel or "Proc") .. (now and (" proc up (via " .. source .. ")") or " proc gone"))
 	return true
 end
 
@@ -1235,6 +1337,26 @@ end
 ----------------------------------------------------------------
 local eventFrame
 
+-- Blizzard's tracked-buff items update from their own UNIT_AURA handling, which may run after ours
+-- for the same event, so the Cooldown Manager read is repeated once shortly after.
+local procRecheckQueued = false
+
+local function QueueProcRecheck()
+	if procRecheckQueued then return end
+	procRecheckQueued = true
+	C_Timer.After(0.2, function()
+		procRecheckQueued = false
+		local def = DefByKey[activeBaseKey]
+		if not (def and def.procAuras and ShouldShow()) then return end
+		local ok, changed = pcall(RefreshProcActive, def)
+		if not ok then
+			ReportProcError(changed)
+		elseif changed then
+			UpdatePower()
+		end
+	end)
+end
+
 local function RegisterEvents()
 	if not eventFrame then return end
 	-- RegisterEvent is protected during combat lockdown in WoW 12.x.
@@ -2014,7 +2136,10 @@ VT:RegisterSubModule({
 					end
 					if event == "UNIT_AURA" then
 						local procDef = DefByKey[activeBaseKey]
-						if procDef and procDef.procAuras and not RefreshProcActive(procDef) then return end
+						if procDef and procDef.procAuras then
+							QueueProcRecheck()
+							if not RefreshProcActive(procDef) then return end
+						end
 					end
 					if ShouldShow() then
 						UpdatePower()
