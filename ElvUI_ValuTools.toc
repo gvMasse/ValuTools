@@ -33,5 +33,7 @@ Modules/AlertFrameDirection.lua
 Modules/ReleaseGuard.lua
 Modules/PingIndicator.lua
 Modules/VendorQuickBuy.lua
+Modules/GroupKicksData.lua
+Modules/GroupKicks.lua
 Modules/Tags.lua
 
