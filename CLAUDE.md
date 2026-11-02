@@ -3199,6 +3199,69 @@ over every item while the key was held was tried and removed) - do not add visua
 -- Debug Mode + "Vendor Quick Buy" prints every BuyMerchantItem call it makes.
 ```
 
+### GroupKicks (new 2026-11-02)
+
+**Purpose:** a list of the group's interrupts - one row per member (icon greyed with a timer while the
+kick is down, class-colored name on the left/right), working with ONLY ValuTools installed. Slim port of
+the idea in EllesmereUI's Mythic Timer kick engine (`EUI_MythicTimer_KickEngine.lua` / `_KickBars.lua`,
+reference copy in `D:\WoW_addons_dev_references`): no nameplate markers, no arena, no addon comms.
+Files: `Modules/GroupKicksData.lua` (pure data: `VT.KickData` - interrupt spell table, cooldown
+modifiers, `KickSpell(class, spec, role, talents, pet)`, `Cooldown(spell, spec, talents)`) and
+`Modules/GroupKicks.lua`. Options tab "Group Kicks"; mover `VTGroupKicksMover`; Debug Mode key `groupKicks`.
+"Show Player Interrupt" (default OFF) lists your own kick, driven by your own UNIT_SPELLCAST_SUCCEEDED.
+
+```lua
+-- WHY NO COMMS NEEDED: in instanced content no cast, aura or combat log line names who kicked, and
+-- other members' casts never reach the client. Blizzard's damage meter does see it:
+--   C_DamageMeter.GetCombatSessionSourceFromType(Enum.DamageMeterSessionType.Current,
+--       Enum.DamageMeterType.Interrupts, guid) -> { combatSpells = { ... }, totalAmount }
+--   * a source exists only AFTER that member interrupted something, and combatSpells (the enemy spells
+--     they kicked) is a plain-length list -> "source appeared" / "list grew" = a SURE kick;
+--   * totalAmount (the count) is SECRET in combat. It can still be handed to native sinks.
+--   Event: DAMAGE_METER_COMBAT_SESSION_UPDATED(type, sessionID), filtered on type == Interrupts;
+--   DAMAGE_METER_RESET and PLAYER_REGEN_DISABLED re-baseline (Rebase).
+--   A warlock's demon kick is credited to the PET's GUID source (SourceGUID).
+--
+-- GATE TRICK ("candidate" kicks whose list length did not move, count unknown to Lua): per candidate a
+-- hidden StatusBar (alpha 0) gets SetMinMaxValues(0, countAfter) / SetValue(countBefore) - secret values
+-- are allowed into StatusBar sinks. Its fill is whole when the count did not change. A clip Frame
+-- (SetClipsChildren) is anchored TOPLEFT/BOTTOMLEFT to the fill's TOPRIGHT/BOTTOMRIGHT and
+-- TOPRIGHT/BOTTOMRIGHT to the gate bar, and the gate is 100 x (icon+4) wide with its right edge 2px past
+-- the icon -> the clip is EMPTY when the count is unchanged and covers the whole icon when it rose.
+-- The greyed icon, swipe and timer live INSIDE the clip, so Lua never learns who kicked and never
+-- compares or reads a secret number. Do not "simplify" by reading totalAmount in Lua: it throws.
+-- Cap: MAX_LAYERS (12) layers per member, oldest dropped (a non-kicking member gets an invisible
+-- candidate layer on every Interrupts update).
+--
+-- The CVar damageMeterEnabled is deliberately NOT touched: it only gates Blizzard's own meter WINDOW
+-- (DamageMeter.lua ShouldBeShown); the data API is gated by C_DamageMeter.IsDamageMeterAvailable()
+-- (CheckAvailable prints its failureReason once, unconditionally, if false). EllesmereUI and Details read
+-- the data with the CVar at 0; LuckyoneUI flips the CVar with its own meter. If the list never reacts
+-- on a live client with the CVar at 0, try SetCVar("damageMeterEnabled", 1) FIRST (Debug Mode prints the
+-- CVar value on activation) before suspecting the gate - and then hide Blizzard's window without hooking it.
+--
+-- COOLDOWNS ARE A MODEL, not a measurement: base cooldown + the cooldown modifiers in MODS (talents read
+-- by inspect, Restoration Shaman passive), "landed" modifiers (Coldthirst, Light of the Sun) applied
+-- because every kick seen from others interrupted something. A kick that stops nothing is NOT seen for
+-- others (no source/list change). Healers have no kick except Restoration Shaman (spec assumed from the
+-- HEALER role). Unknown spec -> the class's `main` interrupt only. Spec/talents come from
+-- NotifyInspect/INSPECT_READY/C_Traits one member at a time, ONLY out of combat, not while a key runs
+-- (KeyRunning) and not while an inspect window is open (InspectWindowUp), 3 tries per member.
+-- GetInstanceInfo is cached (client crash history, see BuffReminders) and re-read only on
+-- PLAYER_ENTERING_WORLD / ZONE_CHANGED_NEW_AREA / PLAYER_DIFFICULTY_CHANGED.
+--
+-- Runs only in 5-man instances (Show In: Mythic+ only / Mythic and Mythic+ (default) / all dungeons).
+-- Activation (RegisterEvent) is deferred out of combat (pendingEvaluate -> PLAYER_REGEN_ENABLED).
+-- Known residual risks: a stale-high baseline after a delayed session restart with equal list lengths
+-- misses one gated kick; the meter's Current session semantics at combat start were read from source,
+-- not observed.
+--
+-- NOT YET LIVE-CONFIRMED. Needs a real M+ (or Mythic) run with a group: check that (1) a "sure" kick
+-- draws the icon grey + timer on the right member (Debug Mode + "Group Kicks" prints "kicked (sure)" /
+-- "candidate (gated)"), (2) a member who did NOT kick never shows a layer (gate stays empty), (3) a
+-- gated kick DOES show, (4) Toggle Preview lays rows out and the mover works in /moveui.
+```
+
 ### ReleaseGuard
 
 **Purpose:** while dead near a boss, disable the Release Spirit button and require
