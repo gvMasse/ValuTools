@@ -709,12 +709,16 @@ local function OnInterruptUpdate()
 			else
 				local dur = m.kick and (m.landedCd or m.cd)
 				local same = prev and prev.guid == guid
+				local list = ("list %s->%d"):format(tostring(prev and prev.n or "none"), n)
 				if dur and (prev == false or (same and n ~= prev.n)) then
-					VT:DebugPrint("groupKicks", ("%s kicked (sure), cooldown %.1fs"):format(unit, dur))
+					VT:DebugPrint("groupKicks", ("%s kicked (sure), %s, cooldown %.1fs"):format(unit, list, dur))
 					AddLayer(unit, false, nil, nil, now, dur)
 				elseif dur and same and amount ~= nil and prev.amount ~= nil then
-					VT:DebugPrint("groupKicks", ("%s candidate (gated), cooldown %.1fs"):format(unit, dur))
+					VT:DebugPrint("groupKicks", ("%s candidate (gated), %s, cooldown %.1fs"):format(unit, list, dur))
 					AddLayer(unit, true, prev.amount, amount, now, dur)
+				else
+					local why = (not dur and "no kick known") or (not same and "no baseline") or "count missing"
+					VT:DebugPrint("groupKicks", ("%s skipped (%s), %s"):format(unit, why, list))
 				end
 				base[unit] = { guid = guid, n = n, amount = amount }
 			end
