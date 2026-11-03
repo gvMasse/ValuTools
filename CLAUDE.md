@@ -3256,10 +3256,15 @@ modifiers, `KickSpell(class, spec, role, talents, pet)`, `Cooldown(spell, spec, 
 -- misses one gated kick; the meter's Current session semantics at combat start were read from source,
 -- not observed.
 --
--- NOT YET LIVE-CONFIRMED. Needs a real M+ (or Mythic) run with a group: check that (1) a "sure" kick
--- draws the icon grey + timer on the right member (Debug Mode + "Group Kicks" prints "kicked (sure)" /
--- "candidate (gated)"), (2) a member who did NOT kick never shows a layer (gate stays empty), (3) a
--- gated kick DOES show, (4) Toggle Preview lays rows out and the mover works in /moveui.
+-- PARTIALLY LIVE-CONFIRMED (2026-11-03, random-group dungeon, damageMeterEnabled=0): the module
+-- activates, the Interrupts session events fire with the CVar at 0 (no "unavailable" message), and the
+-- gated path draws a grey icon + timer when a kick happens - "at least one icon went grey and the kick was
+-- done" every time. NOT verified: that it is always the RIGHT member, and the absence of false positives.
+-- No "kicked (sure)" line had appeared in that run (the debug trace now prints `list a->b` sizes and a
+-- `skipped (reason)` line to show whether the plain lists ever change). Still to check: (1) a member who
+-- did NOT kick never lights (cheap test: kick something yourself with "Show Player Interrupt" off - no row
+-- may go grey), (2) a "sure" kick draws on the right member, (3) Toggle Preview lays rows out and the
+-- mover works in /moveui.
 ```
 
 ### ReleaseGuard
