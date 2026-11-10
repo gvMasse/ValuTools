@@ -3281,6 +3281,16 @@ modifiers, `KickSpell(class, spec, role, talents, pet)`, `Cooldown(spell, spec, 
 -- Re-test: pull with a group, one member kicks once - only that member's icon may go grey. If everyone
 -- still does, the next suspect is the clip/fill anchoring itself (a fill with a secret-derived size), not
 -- the zero count.
+--
+-- ACCEPTED LIMIT (2026-11-10): a kick that interrupts nothing is never seen for another member. The clearest
+-- case is the Balance druid's Solar Beam (78675), a ground silence that is cast whether or not anything is
+-- casting: it only moves the meter's Interrupts count when it actually stops a cast, so a "dry" Solar Beam
+-- leaves that druid's row showing the kick as ready. There is no other channel: another member's casts do not
+-- reach the client on a dungeon map (EllesmereUI's author hit the same wall, field 2026-10-21: an unfiltered
+-- UNIT_SPELLCAST_SUCCEEDED listener heard none; its engine registers the player's and pet's casts only), their
+-- cooldowns cannot be read, and Solar Beam has no cast bar. Do not re-investigate cast events for this. The
+-- only workable idea left, NOT built because the user chose to accept the limit, is a manual mark: left-click
+-- a member's icon to start their kick timer by hand, right-click to clear it.
 ```
 
 ### ReleaseGuard
