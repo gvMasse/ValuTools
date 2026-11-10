@@ -462,7 +462,8 @@ local function PlaceLayer(layer, row)
 		gate:SetSize(GATE_SPAN * (size + GATE_PAD), size + GATE_PAD)
 		gate:ClearAllPoints()
 		gate:SetPoint("RIGHT", icon, "RIGHT", GATE_EDGE, 0)
-		gate:SetMinMaxValues(0, layer.after)
+		-- min -1, not 0: a member with a zero count makes min == max, a degenerate bar whose fill can collapse
+		gate:SetMinMaxValues(-1, layer.after)
 		gate:SetValue(layer.before)
 		layer.clip:SetPoint("TOPLEFT", layer.fill, "TOPRIGHT", 0, 0)
 		layer.clip:SetPoint("BOTTOMLEFT", layer.fill, "BOTTOMRIGHT", 0, 0)
@@ -709,12 +710,20 @@ local function OnInterruptUpdate()
 			else
 				local dur = m.kick and (m.landedCd or m.cd)
 				local same = prev and prev.guid == guid
+				local plain = amount ~= nil and not issecretvalue(amount) and type(amount) == "number"
+				if same and prev.amount ~= nil and (issecretvalue(prev.amount) or type(prev.amount) ~= "number") then plain = false end
 				local list = ("list %s->%d"):format(tostring(prev and prev.n or "none"), n)
+				if plain and same and prev.amount ~= nil then list = ("%s, amount %s->%s"):format(list, tostring(prev.amount), tostring(amount)) end
 				if dur and (prev == false or (same and n ~= prev.n)) then
 					VT:DebugPrint("groupKicks", ("%s kicked (sure), %s, cooldown %.1fs"):format(unit, list, dur))
 					AddLayer(unit, false, nil, nil, now, dur)
+				elseif dur and same and plain and prev.amount ~= nil then
+					if amount > prev.amount then
+						VT:DebugPrint("groupKicks", ("%s kicked (exact), %s, cooldown %.1fs"):format(unit, list, dur))
+						AddLayer(unit, false, nil, nil, now, dur)
+					end
 				elseif dur and same and amount ~= nil and prev.amount ~= nil then
-					VT:DebugPrint("groupKicks", ("%s candidate (gated), %s, cooldown %.1fs"):format(unit, list, dur))
+					VT:DebugPrint("groupKicks", ("%s candidate (gated), %s, amount secret, cooldown %.1fs"):format(unit, list, dur))
 					AddLayer(unit, true, prev.amount, amount, now, dur)
 				else
 					local why = (not dur and "no kick known") or (not same and "no baseline") or "count missing"
