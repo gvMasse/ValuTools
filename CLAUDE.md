@@ -3265,6 +3265,22 @@ modifiers, `KickSpell(class, spec, role, talents, pet)`, `Cooldown(spell, spec, 
 -- did NOT kick never lights (cheap test: kick something yourself with "Show Player Interrupt" off - no row
 -- may go grey), (2) a "sure" kick draws on the right member, (3) Toggle Preview lays rows out and the
 -- mover works in /moveui.
+--
+-- FALSE POSITIVES REPORTED (2026-11-10, live): one kick put EVERY listed interrupt on cooldown, i.e. the
+-- gate opened for members who did not kick. Cause NOT confirmed. The first-run log fits this hypothesis:
+-- candidate lines printed for all three members from the very first event and no "sure" line ever did,
+-- so the meter probably returns an entry (count 0) even for members who never kicked, and my earlier
+-- assumption "a source exists only after the first kick" was wrong. A zero count feeds
+-- SetMinMaxValues(0, 0) - min == max, a degenerate bar whose fill can collapse to empty - which would open
+-- the clip for every such member. Mitigation shipped: the gate's minimum is -1 (fraction (b+1)/(a+1), 1
+-- whenever b == a, still well under the icon span for counts up to ~98).
+-- ALSO added: when both counts are PLAIN numbers (not secret) the comparison is done in Lua
+-- ("kicked (exact)", exact attribution, no gate), and the debug line prints `amount a->b` for plain counts.
+-- If a plain-amount trace shows counts moving while list sizes (`list a->b`) never do, combatSpells is not a
+-- usable "sure" signal and the "sure" path can be dropped.
+-- Re-test: pull with a group, one member kicks once - only that member's icon may go grey. If everyone
+-- still does, the next suspect is the clip/fill anchoring itself (a fill with a secret-derived size), not
+-- the zero count.
 ```
 
 ### ReleaseGuard
