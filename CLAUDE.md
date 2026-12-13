@@ -3369,6 +3369,17 @@ modifiers, `KickSpell(class, spec, role, talents, pet)`, `Cooldown(spell, spec, 
 -- still does, the next suspect is the clip/fill anchoring itself (a fill with a secret-derived size), not
 -- the zero count.
 --
+-- MOVER / SIZE FIX (2026-12-13, user report: "the mover does not align correctly with the rest of elvui
+-- movers"): (1) the container was created 180x100 and only got its real size in Layout, and ElvUI's mover
+-- follows SetSize only out of combat (Movers.lua SizeChanged) - Layout now runs before E:CreateMover and
+-- SyncMoverSize retries on PLAYER_REGEN_ENABLED (same bug class as BuffReminders' 2026-12-11 entry);
+-- (2) the container's origin point was LEFT, which ElvUI reuses to pin it to the mover, so a height mismatch
+-- shifted the list by half the difference - now TOPLEFT; (3) icon + gap + name width were E:Scale'd one by
+-- one, up to 2px narrower than an ElvUI frame of the same total width - now scaled once as a sum, the name
+-- takes the remainder. The mover box is the full row width x 4 rows (5 with Show Player Interrupt), so it
+-- includes the reserved Name Width. Size sliders step by 0.1; sizes still snap to whole pixels.
+-- NOT YET LIVE-CONFIRMED.
+--
 -- ACCEPTED LIMIT (2026-11-10): a kick that interrupts nothing is never seen for another member. The clearest
 -- case is the Balance druid's Solar Beam (78675), a ground silence that is cast whether or not anything is
 -- casting: it only moves the meter's Interrupts count when it actually stops a cast, so a "dry" Solar Beam
