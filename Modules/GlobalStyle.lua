@@ -13,6 +13,7 @@ P.ValuTools.globalStyle = {
 	bgB = 0,
 	bgA = 0.5,
 	applyBgToUnitFrames = false,
+	applyBgToAuraBars = true,
 	-- Font settings
 	fontName = "Expressway", -- LSM font name; "Expressway" = ElvUI default
 	fontOutline = "", -- "OUTLINE" | "THICKOUTLINE" | "" (none)
@@ -336,6 +337,89 @@ local function ApplyUFBackdrop()
 	ApplyUFBackdropColors()
 end
 
+-- ── Aura bars (Unitframes > <unit> > Aura Bars) ──────────────────────────────
+-- These are Blizzard AuraContainer buttons, not oUF status bars, so nothing above
+-- reaches them. ElvUI (Containers.lua, Auras_UpdateButton) builds each bar from:
+--   button.statusbar    the used-up time, filled from the far end in ElvUI's backdrop
+--                       color - this IS the visible background
+--   button.dispelBorder the debuff color, covering the WHOLE bar underneath it
+--   statusbar.backdrop  1px border plus a Center fill, also covering the whole bar
+-- So a see-through statusbar alone would only show a dimmed debuff color. The debuff
+-- color is cut off where the statusbar starts (the same anchoring ElvUI uses for
+-- button.border) and the Center fill is hidden, leaving one layer in our color.
+local AURA_BAR_FRAMES = { "ElvUF_Player", "ElvUF_Target", "ElvUF_Focus", "ElvUF_Pet" }
+local auraBarStyled = setmetatable({}, { __mode = "k" }) -- [button] = true while ours
+local lastAuraBarError = 0
+
+local function AuraBarBgEnabled()
+	local d = E.db.ValuTools and E.db.ValuTools.globalStyle
+	return d and d.applyBgToAuraBars
+end
+
+local function ReportAuraBarError(err)
+	local now = GetTime()
+	if now - lastAuraBarError < 10 then return end
+	lastAuraBarError = now
+	E:Print("|cffff0000VT Global Style (aura bars):|r " .. tostring(err))
+end
+
+local function StyleAuraBar(container, button)
+	local d = E.db.ValuTools.globalStyle
+	local bar, color = button.statusbar, button.dispelBorder
+	if not (bar and color) then return end
+
+	auraBarStyled[button] = true
+	bar:SetStatusBarColor(d.bgR or 0, d.bgG or 0, d.bgB or 0, d.bgA or 0.5)
+	if bar.backdrop and bar.backdrop.Center then bar.backdrop.Center:Hide() end
+
+	local near, far = "LEFT", "RIGHT"
+	if container.reverseFill then
+		near, far = far, near
+	end
+	color:ClearAllPoints()
+	color:SetPoint("TOP", button)
+	color:SetPoint("BOTTOM", button)
+	color:SetPoint(near, button)
+	color:SetPoint(far, bar:GetStatusBarTexture(), near)
+end
+
+-- ElvUI re-sets the statusbar color itself on every Auras_UpdateButton, but never
+-- touches these two again after creating the button.
+local function RestoreAuraBar(button)
+	auraBarStyled[button] = nil
+	local backdrop = button.statusbar.backdrop
+	if backdrop and backdrop.Center then backdrop.Center:Show() end
+	button.dispelBorder:ClearAllPoints()
+	button.dispelBorder:SetAllPoints()
+end
+
+-- Post-hook on E:Auras_UpdateButton. Runs inside Blizzard's button setup, so an error
+-- must not escape.
+local function OnAuraButtonUpdated(_, container, button)
+	if not container.isAuraBar or container.isTopAura then return end
+	local ok, err = true, nil
+	if AuraBarBgEnabled() then
+		ok, err = pcall(StyleAuraBar, container, button)
+	elseif auraBarStyled[button] then
+		ok, err = pcall(RestoreAuraBar, button)
+	end
+	if not ok then ReportAuraBarError(err) end
+end
+
+-- Goes through ElvUI's own refresh, which skips itself while auras are secret (the
+-- buttons can't be touched then). Bars created later are styled as they are built.
+local function RefreshAuraBars()
+	if not E.Auras_UpdateButtons then return end
+	for _, name in ipairs(AURA_BAR_FRAMES) do
+		local frame = _G[name]
+		local bars = frame and frame.AuraBars
+		if bars and bars.isAuraBar and bars.buttons then
+			local ok, err = pcall(E.Auras_UpdateButtons, E, bars)
+			if not ok then ReportAuraBarError(err) end
+		end
+	end
+end
+
 function VT:RefreshAllStyles()
 	-- Invalidate the backdrop cache so any texture changes take effect.
 	VT_BACKDROP = nil
@@ -350,6 +434,7 @@ function VT:RefreshAllStyles()
 	end
 
 	ApplyUFBackdrop()
+	RefreshAuraBars()
 end
 
 ----------------------------------------------------------------
@@ -359,6 +444,11 @@ VT:RegisterSubModule({
 	init = function()
 		-- Safety net: re-apply our colours if ElvUI does a media refresh.
 		if E.UpdateMedia then hooksecurefunc(E, "UpdateMedia", function() VT:RefreshAllStyles() end) end
+
+		if E.Auras_UpdateButton then
+			hooksecurefunc(E, "Auras_UpdateButton", OnAuraButtonUpdated)
+			RefreshAuraBars()
+		end
 
 		-- Bulk-refresh safety nets: call the FULL scan+paint (ApplyUFBackdrop),
 		-- not just the paint-only pass - target/focus/arena frame elements can
@@ -480,6 +570,18 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.globalStyle.applyBgToUnitFrames = v
 						ApplyUFBackdrop()
+					end,
+				},
+
+				applyBgToAuraBars = {
+					order = 6,
+					type = "toggle",
+					name = "Apply to Aura Bars",
+					desc = "Use the background color above behind ElvUI's unit frame Aura Bars (player, target, focus, pet).",
+					get = function() return E.db.ValuTools.globalStyle.applyBgToAuraBars end,
+					set = function(_, v)
+						E.db.ValuTools.globalStyle.applyBgToAuraBars = v
+						RefreshAuraBars()
 					end,
 				},
 

@@ -1026,9 +1026,40 @@ local function FixAuraLineSpacing(_, container)
 	if layout and layout.lineSpacing == nil then layout.lineSpacing = layout.elementSpacing end
 end
 
+-- Aura bars (Unitframes > <unit> > Aura Bars) lose their spacing for two other
+-- reasons, both in ElvUI (Elements/AuraBars.lua, Containers.lua):
+--   1. Configure_AuraBars uses `db.spacing - 1` when the bars are detached, so a
+--      Spacing of 1 is laid out as 0.
+--   2. Each bar is SIZED with E:Scale(height) but POSITIONED in steps of the raw
+--      height, and Blizzard's flow layout adds those steps up as they are. The step is
+--      then not a whole number of pixels, so the gap changes from bar to bar (or the
+--      bars overlap, when E:Scale rounds the height up).
+-- Laying out with the same scaled height the bars are drawn at, plus the configured
+-- spacing, gives the same gap everywhere.
+local function FixAuraBarLayout(_, container)
+	if not IsEnabled("auraLineSpacingFix") then return end
+	if not container.isAuraBar or container.isTopAura then return end
+	local layout, db = container.layout, container.db
+	if not (layout and db and db.spacing) then return end
+	if layout.elementHeight then layout.elementHeight = E:Scale(layout.elementHeight) end
+	layout.lineSpacing = E:Scale(db.spacing)
+end
+
 local function SetupAuraLineSpacingFix()
 	if not E.Auras_UpdateLayout then return end
 	hooksecurefunc(E, "Auras_UpdateLayout", FixAuraLineSpacing)
+	hooksecurefunc(E, "Auras_UpdateLayout", FixAuraBarLayout)
+end
+
+-- Bars built before our hook existed keep ElvUI's layout until something rebuilds them.
+-- Auras_SetContainer does nothing but flag a hidden container for a rebuild on show.
+local function RebuildAuraBarLayouts()
+	if not E.Auras_SetContainer then return end
+	for _, name in ipairs({ "ElvUF_Player", "ElvUF_Target", "ElvUF_Focus", "ElvUF_Pet" }) do
+		local frame = _G[name]
+		local bars = frame and frame.AuraBars
+		if bars and bars.isAuraBar and bars.db and bars.db.enable then pcall(E.Auras_SetContainer, E, bars) end
+	end
 end
 
 -- One-time rebuild so the fix applies immediately to the player's own Buffs/
@@ -1206,6 +1237,7 @@ VT:RegisterSubModule({
 		ApplySingleDebuffGroupFix()
 		SetupAuraLineSpacingFix()
 		RebuildPlayerAuraLayouts()
+		RebuildAuraBarLayouts()
 		SetupPowerPredictionAlphaFix()
 
 		-- Retry the two addon-loaded-gated setups above (both now idempotent) in
@@ -1372,7 +1404,9 @@ VT:RegisterSubModule({
 						.. "on the same row - the gap between wrapped rows has no fallback to it at all, so a "
 						.. "layout like '1 icon per row' (a single column) shows 0 gap no matter what Spacing is "
 						.. "set to. This completes ElvUI's own fallback so Spacing applies to both. Applies to "
-						.. "every Buffs/Debuffs display, not just the player frame.\n",
+						.. "every Buffs/Debuffs display, not just the player frame.\n\n"
+						.. "Also fixes Aura Bars: detached bars lose 1 from their Spacing, and the gap can change "
+						.. "from bar to bar because ElvUI positions them with an unrounded height.\n",
 				},
 				auraLineSpacingFix = {
 					order = 72,
@@ -1382,6 +1416,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.addonTweaks.auraLineSpacingFix = v
 						if v then RebuildPlayerAuraLayouts() end
+						RebuildAuraBarLayouts()
 					end,
 				},
 
