@@ -209,6 +209,17 @@ read_globals = {
     "C_InstanceEncounter",
     "C_LootHistory",
 
+    -- Group kicks (damage meter data, inspect)
+    "C_DamageMeter",
+    "C_ChallengeMode",
+    "C_Traits",
+    "Constants",
+    "InspectFrame",
+    "PlayerSpellsFrame",
+    "ClearInspectPlayer",
+    "CanInspect",
+    "NotifyInspect",
+
     -- Merchant
     "C_MerchantFrame",
     "C_CooldownViewer",
