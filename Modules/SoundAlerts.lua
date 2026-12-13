@@ -537,6 +537,91 @@ end
 ----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------
+----------------------------------------------------------------
+-- BigWigs queue timer (BigWigs/Tools/LFGTimer.lua)
+----------------------------------------------------------------
+-- BigWigs hangs its own 40s StatusBar under LFGDungeonReadyPopup on every queue pop
+-- and bakes its minimap icon into the countdown text (a NumericRuleFormatter local to
+-- that file, unreachable). It sends BigWigs_FrameCreated(frame, "QueueTimer") as its
+-- official skinning hook, once, from inside the first LFG_PROPOSAL_SHOW. We hide its
+-- text and drive our own plain countdown with the same C_DurationUtil binding it uses.
+-- When our own Alert Timer Bar already covers queue pops, the BigWigs bar is hidden
+-- entirely so only one bar shows. Everything touched here is BigWigs' frame, not
+-- Blizzard's popup.
+local BW_QUEUE_DURATION = 40
+local bwQueue -- { frame, duration, binding }
+
+local function IsOwnQueueBarActive()
+	local tdb = GetTimerDB()
+	return tdb and tdb.enable and tdb.showOnQueuePop ~= false
+end
+
+local function StartBWQueueText()
+	if not bwQueue then return end
+	bwQueue.frame:SetAlpha(IsOwnQueueBarActive() and 0 or 1)
+	bwQueue.duration:SetTimeFromStart(GetTime(), BW_QUEUE_DURATION)
+	bwQueue.binding:SetEnabled(true)
+	bwQueue.binding:UpdateFontString()
+end
+
+local function StopBWQueueText()
+	if not bwQueue then return end
+	bwQueue.binding:SetEnabled(false)
+	bwQueue.duration:Reset()
+	bwQueue.binding:UpdateFontString()
+end
+
+local function SkinBWQueueTimer(frame)
+	if bwQueue or not frame or not frame.text then return end
+	if not (C_DurationUtil and C_DurationUtil.CreateDuration and C_StringUtil and C_StringUtil.CreateNumericRuleFormatter) then return end
+	frame.text:SetAlpha(0)
+
+	local fs = frame:CreateFontString(nil, "OVERLAY")
+	fs:SetFont(VT_FONT, 11, "OUTLINE")
+	fs:SetPoint("CENTER", frame, "CENTER", 0, 0)
+	fs:SetJustifyH("CENTER")
+
+	local duration = C_DurationUtil.CreateDuration()
+	local binding = C_DurationUtil.CreateDurationTextBinding()
+	local formatter = C_StringUtil.CreateNumericRuleFormatter()
+	formatter:SetBreakpoints({ { threshold = 0, format = "%.1f" } })
+	binding:SetFormatter(formatter)
+	binding:SetFontString(fs)
+	binding:SetDuration(duration)
+	binding:SetExpiredText("0.0")
+	binding:SetZeroDurationText("")
+	binding:SetEnabled(false)
+
+	bwQueue = { frame = frame, duration = duration, binding = binding }
+	frame:HookScript("OnEvent", function(_, event)
+		local ok, err = pcall(function()
+			if event == "LFG_PROPOSAL_SHOW" then
+				if LFGDungeonReadyPopup and LFGDungeonReadyPopup:IsShown() then StartBWQueueText() end
+			else
+				StopBWQueueText()
+			end
+		end)
+		if not ok then VT:DebugPrint("soundAlerts", "|cffff0000VT SoundAlerts (BigWigs queue timer):|r " .. tostring(err)) end
+	end)
+	-- FrameCreated fires inside the first LFG_PROPOSAL_SHOW, before our hook exists.
+	StartBWQueueText()
+end
+
+do
+	local bwReceiver = {}
+	local f = CreateFrame("Frame")
+	f:RegisterEvent("PLAYER_LOGIN")
+	f:SetScript("OnEvent", function(self)
+		self:UnregisterEvent("PLAYER_LOGIN")
+		if not BigWigsLoader then return end
+		BigWigsLoader.RegisterMessage(bwReceiver, "BigWigs_FrameCreated", function(_, frame, name)
+			if name ~= "QueueTimer" then return end
+			local ok, err = pcall(SkinBWQueueTimer, frame)
+			if not ok then E:Print("|cffff0000VT SoundAlerts (BigWigs queue timer):|r " .. tostring(err)) end
+		end)
+	end)
+end
+
 VT:RegisterSubModule({
 	debugKey = "soundAlerts",
 	debugLabel = "Sound Alerts",
