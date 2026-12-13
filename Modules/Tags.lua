@@ -139,165 +139,282 @@ E:AddTag("vt:status", VT_HP_EVENTS, function(unit)
 	return nil
 end)
 
-----------------------------------------------------------------
--- [vt:name]
--- Uncapped, instance-safe equivalent of ElvUI's [name:abbrev].
+-- [vt:name] family and [vt:marker-name] family - instance-safe name tags.
 --
--- ElvUI's plain [name:abbrev] calls strfind(name, '%s') with NO secret guard.
--- In 12.x, UnitName() returns a SECRET value for enemy units during instance
--- encounters (this is why ElvUI registers INSTANCE_ENCOUNTER_ENGAGE_UNIT on the
--- name tags). strfind — like every Lua string op inside Abbrev (gsub/strmatch/
--- gmatch/utf8sub) — THROWS on a secret, so [name:abbrev] breaks in instances.
+-- In 12.x UnitName() returns a SECRET string for enemy units in protected content
+-- (instances, encounters). Every Lua string op on it THROWS: strfind/gsub/#/byte
+-- (ElvUI's Abbrev and E:ShortenString) and also `..` concatenation. Passing it to a
+-- C function is fine, and oUF hands a tag's return to SetFormattedText untouched
+-- (CreateTagFunc wraps a secret return with C_StringUtil.WrapString instead of
+-- format), so returning the raw secret name is always display-safe.
 --
--- Abbreviating a secret name is impossible (no C fn abbreviates a secret string).
--- Best achievable: abbreviate only when the name is plain; when it's secret,
--- return it raw so Blizzard's SetText renders the FULL name (no error, no blank).
--- ElvUI's [name:abbrev:short/medium/long] already do this but cap the length;
--- [vt:name] is the uncapped version.
-----------------------------------------------------------------
-local strfind = strfind
-local Abbrev = E.TagFunctions and E.TagFunctions.Abbrev
-E:AddTag("vt:name", "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT", function(unit)
-	local name = UnitName(unit)
-	if Abbrev and E:NotSecretValue(name) and name and strfind(name, "%s") then name = Abbrev(name) end
-	return name
-end)
-
-----------------------------------------------------------------
--- [vt:name:veryshort|short|medium|long]
--- Same as [vt:name] but truncates to a character budget and appends "..." when
--- clipped, so the text stays within a frame/nameplate.  Pick the bucket that fits
--- the frame width (this is how ElvUI fits names too — by length, not pixels;
--- true pixel-width fitting is impossible because a secret name can't be measured).
+-- 2026-11-25 rework (user report: "custom name tags don't work in instances"):
+--   * vt:marker-name* built "prefix .. name": with a secret name that `..` threw, so
+--     the whole tag broke in instances. The prefix now goes through
+--     C_StringUtil.WrapString(name, prefix, ""), the same secret-safe concat oUF and
+--     ElvUI's own Modern.lua tags use.
+--   * The truncating variants (:veryshort/:short/:medium/:long/:fit) returned a secret
+--     name in full, so long boss/mob names overflowed in instances. Lua can't measure
+--     or cut a secret string, but the renderer can: a FontString with an explicit
+--     width and word wrap off ellipsizes on its own ("Shadowfury Witc..."), secret or
+--     not. EllesmereUI truncates all its names this way for exactly this reason.
+--     Each truncating tag therefore gives its FontString a width box while the
+--     name is secret (chars x ~0.55 x font size for the fixed lengths, the frame's
+--     health-bar width for :fit) and removes it again when the name is plain, where
+--     the old Lua abbreviate + ShortenString path still runs unchanged. :fit keeps the
+--     box for plain names too - pixel-exact beats the 0.55 glyph estimate.
+--   * Abbreviation ("S. W. Doctor") of a secret name stays impossible - no C function
+--     does it. A secret name shows as "Shadowfury Witch Do..." instead.
 --
--- E:ShortenString uses #str/str:byte/strsub — all THROW on a secret — so we only
--- abbreviate/truncate when the name is plain; a secret name (enemy in an instance
--- encounter) is returned raw so Blizzard's SetText shows it in full without error.
--- Unlike ElvUI's name:abbrev:<len> (no dots), these add "..." on truncation.
+-- Finding the FontString: tag functions only receive the unit, and oUF sets
+-- _FRAME (the unit frame) but not the FontString. oUF's frame:Tag(fs, tagString)
+-- is a Lua method on its frame metatable's __index; a hooksecurefunc post-hook on it
+-- (installed from oUF's own init callback, the first time any frame is spawned -
+-- all of this is ElvUI_Libraries' Lua, nothing Blizzard-secure) records which
+-- FontStrings carry one of our truncating tags. Only a FontString whose tag string
+-- is ONLY that name tag (plus color tags like [classcolor]) gets a box: a box on
+-- "[level] [vt:name:short]" would also cut the level.
 ----------------------------------------------------------------
-local VT_NAME_LENGTHS = { veryshort = 5, short = 10, medium = 15, long = 20 }
-for suffix, length in pairs(VT_NAME_LENGTHS) do
-	local len = length
-	E:AddTag("vt:name:" .. suffix, "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT", function(unit)
-		local name = UnitName(unit)
-		if E:NotSecretValue(name) and name then
-			if Abbrev and strfind(name, "%s") then name = Abbrev(name) end
-			return E:ShortenString(name, len, true) -- true = append "..." when clipped
-		end
-		return name
-	end)
-end
-
-----------------------------------------------------------------
--- [vt:name:fit]
--- Auto-truncates to APPROXIMATELY the frame width, with "...". No fixed length:
--- the budget is derived per-frame, so the same tag fits a wide player frame and a
--- narrow nameplate differently.
---
--- oUF sets _ENV._FRAME to the unit frame before each tag call (our function is
--- setfenv'd into that env at registration, exactly like ElvUI's own tags), so we
--- can read _FRAME:GetWidth(). Budget = floor((width - pad) / pxPerChar); pxPerChar
--- is estimated from the name font size when we can find it (≈0.55×size, a typical
--- average glyph advance), else a constant. Deliberately approximate — exact pixel
--- fitting is impossible for a secret name and overkill otherwise.
---
--- Secret names (instance-encounter enemies) can't be measured or truncated, so
--- they're returned raw (full name) like the other vt:name tags.
-----------------------------------------------------------------
+local strfind, strmatch, gsub = strfind, strmatch, gsub
 local floor = math.floor
+local issecretvalue = issecretvalue
+local WrapString = C_StringUtil and C_StringUtil.WrapString
+local Abbrev = E.TagFunctions and E.TagFunctions.Abbrev
+
+local function IsSecret(v) return issecretvalue ~= nil and issecretvalue(v) end
+
+local VT_NAME_LENGTHS = { veryshort = 5, short = 10, medium = 15, long = 20 }
 local NAME_FIT_PAD = 6 -- px kept clear at the frame edges
 local NAME_FIT_PX_RATIO = 0.55 -- avg glyph advance as a fraction of font size
 local NAME_FIT_FALLBACK_SIZE = 12 -- font size assumed when we can't read one
-E:AddTag("vt:name:fit", "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT", function(unit)
-	local name = UnitName(unit)
-	if not (E:NotSecretValue(name) and name) then return name end
-	if Abbrev and strfind(name, "%s") then name = Abbrev(name) end
 
-	local frame = _FRAME -- luacheck: ignore 113 (oUF sets this in the tag env)
-	if not frame then return name end
-	local okW, width = pcall(frame.GetWidth, frame)
-	if not okW or not width or width <= 0 then return name end
+local boxSpec = setmetatable({}, { __mode = "k" }) -- fs -> { chars = n } | { fit = true }
+local boxState = setmetatable({}, { __mode = "k" }) -- fs -> saved/applied box state
 
-	local pxPerChar = NAME_FIT_FALLBACK_SIZE * NAME_FIT_PX_RATIO
-	local nameFS = frame.Name -- oUF Name element (present on nameplates/UFs); best-effort
-	if nameFS and nameFS.GetFont then
-		local okF, _, size = pcall(nameFS.GetFont, nameFS)
-		if okF and size and size > 0 then pxPerChar = size * NAME_FIT_PX_RATIO end
-	end
-
-	local budget = floor((width - NAME_FIT_PAD) / pxPerChar)
-	if budget < 1 then budget = 1 end
-	return E:ShortenString(name, budget, true)
-end)
-
-----------------------------------------------------------------
--- [vt:marker-name] and [vt:marker-name:veryshort|short|medium|long|fit]
--- Same as the matching vt:name tag above, but prepends the unit's raid target
--- marker icon (star/circle/diamond/triangle/moon/square/cross/skull) when one
--- is set - e.g. "{skull} Grellkin" for a marked add, plain "Grellkin"
--- otherwise. Every vt:name rule still applies (abbreviation, truncation,
--- secret-name fallback) - only the marker prefix is new.
---
--- GetRaidTargetIndex is a plain, never-secret Blizzard global - confirmed via
--- ElvUI's own nameplate RaidTargetIndicator element
--- (Nameplates/Elements/RaidTargetIndicator.lua), which reads it with no
--- issecretvalue() guard at all even in this exact nameplate/instance context.
--- The icon string is Blizzard's own standard inline-icon escape sequence,
--- confirmed via ElvUI's own Chat.lua (which pattern-matches this exact format
--- back into a {star}/{skull}/etc. chat token):
---   |TInterface\TargetingFrame\UI-RaidTargetingIcon_<1-8>:0|t
-----------------------------------------------------------------
-local format = format
-local GetRaidTargetIndex = GetRaidTargetIndex
-local RAID_TARGET_ICON_FMT = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_%d:0|t "
-
-local function MarkerPrefix(unit)
-	local index = GetRaidTargetIndex(unit)
-	return index and format(RAID_TARGET_ICON_FMT, index) or ""
+local function ParseBoxSpec(ts)
+	if type(ts) ~= "string" then return nil end
+	local spec, extra = nil, false
+	local rest = gsub(ts, "%b[]", function(bracket)
+		local inner = gsub(strmatch(bracket, "^%[(.*)%]$") or "", "{.-}", "")
+		local name = strmatch(inner, ">(.-)<") or strmatch(inner, ">(.*)$") or strmatch(inner, "^(.-)<") or inner
+		if strfind(name, "color", 1, true) then return "" end
+		local suffix = strmatch(name, "^vt:name:(%a+)$")
+		if suffix and (suffix == "fit" or VT_NAME_LENGTHS[suffix]) then
+			if spec then extra = true end
+			spec = suffix == "fit" and { fit = true } or { chars = VT_NAME_LENGTHS[suffix] }
+			return ""
+		end
+		extra = true
+		return ""
+	end)
+	if extra or not spec or strfind(rest, "%S") then return nil end
+	return spec
 end
 
-local VT_MARKER_NAME_EVENTS = "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT RAID_TARGET_UPDATE"
+local function ClearBox(fs)
+	local st = boxState[fs]
+	if not st then return end
+	boxState[fs] = nil
+	fs:SetWidth(0)
+	fs:SetJustifyH(st.justify)
+	fs:SetWordWrap(st.wrap)
+end
 
-E:AddTag("vt:marker-name", VT_MARKER_NAME_EVENTS, function(unit)
-	local name = UnitName(unit)
-	if Abbrev and E:NotSecretValue(name) and name and strfind(name, "%s") then name = Abbrev(name) end
-	if not name then return name end
-	return MarkerPrefix(unit) .. name
-end)
+local function FontSize(fs)
+	local ok, _, size = pcall(fs.GetFont, fs)
+	if ok and size and not IsSecret(size) and size > 0 then return size end
+	return NAME_FIT_FALLBACK_SIZE
+end
 
-for suffix, length in pairs(VT_NAME_LENGTHS) do
-	local len = length
-	E:AddTag("vt:marker-name:" .. suffix, VT_MARKER_NAME_EVENTS, function(unit)
-		local name = UnitName(unit)
-		if E:NotSecretValue(name) and name then
-			if Abbrev and strfind(name, "%s") then name = Abbrev(name) end
-			return MarkerPrefix(unit) .. E:ShortenString(name, len, true)
+local function PlainWidth(region)
+	if not region then return nil end
+	local ok, w = pcall(region.GetWidth, region)
+	if ok and w and not IsSecret(w) and w > 0 then return w end
+	return nil
+end
+
+local JUSTIFY_BY_POINT = { LEFT = "LEFT", TOPLEFT = "LEFT", BOTTOMLEFT = "LEFT", RIGHT = "RIGHT", TOPRIGHT = "RIGHT", BOTTOMRIGHT = "RIGHT" }
+
+local function ApplyBox(fs, frame, spec)
+	local size = FontSize(fs)
+	local width
+	if spec.fit then
+		width = PlainWidth(frame.Health) or PlainWidth(frame)
+		if not width then
+			ClearBox(fs)
+			return false
 		end
-		return name
+		width = width - NAME_FIT_PAD
+	else
+		width = spec.chars * size * NAME_FIT_PX_RATIO
+	end
+	width = floor(width)
+	if width < 1 then width = 1 end
+
+	local ok, point = pcall(fs.GetPoint, fs, 1)
+	local justify = (ok and point and not IsSecret(point) and JUSTIFY_BY_POINT[point]) or "CENTER"
+
+	local st = boxState[fs]
+	if not st then
+		st = { justify = fs:GetJustifyH(), wrap = fs:CanWordWrap() }
+		boxState[fs] = st
+		fs:SetWordWrap(false)
+	end
+	if st.width ~= width then
+		st.width = width
+		fs:SetWidth(width)
+	end
+	if st.applied ~= justify then
+		st.applied = justify
+		fs:SetJustifyH(justify)
+	end
+	return true
+end
+
+-- Returns true when a :fit box is active on this frame (the renderer then does the
+-- fitting, so the caller skips the Lua estimate).
+local function UpdateNameBoxes(frame, secret)
+	local tags = frame and frame.__tags
+	if not tags then return false end
+	local fitBoxed = false
+	for fs in next, tags do
+		local spec = boxSpec[fs]
+		if spec then
+			if spec.fit or secret then
+				if ApplyBox(fs, frame, spec) and spec.fit then fitBoxed = true end
+			else
+				ClearBox(fs)
+			end
+		end
+	end
+	return fitBoxed
+end
+
+local function OnTag(_, fs, ts)
+	if not fs then return end
+	local spec = ParseBoxSpec(ts)
+	boxSpec[fs] = spec
+	if not spec then ClearBox(fs) end
+end
+
+local function OnUntag(_, fs)
+	if not fs then return end
+	boxSpec[fs] = nil
+	ClearBox(fs)
+end
+
+if ElvUF and ElvUF.RegisterInitCallback then
+	local tagHooked = false
+	ElvUF:RegisterInitCallback(function(object)
+		if tagHooked then return end
+		local mt = getmetatable(object)
+		local methods = mt and mt.__index
+		if type(methods) ~= "table" or type(methods.Tag) ~= "function" then return end
+		tagHooked = true
+		hooksecurefunc(methods, "Tag", OnTag)
+		if type(methods.Untag) == "function" then hooksecurefunc(methods, "Untag", OnUntag) end
 	end)
 end
 
-E:AddTag("vt:marker-name:fit", VT_MARKER_NAME_EVENTS, function(unit)
+local function GetName(unit)
 	local name = UnitName(unit)
-	if not (E:NotSecretValue(name) and name) then return name end
+	if not name then return nil, false end
+	if IsSecret(name) then return name, true end
 	if Abbrev and strfind(name, "%s") then name = Abbrev(name) end
+	return name, false
+end
 
-	local frame = _FRAME -- luacheck: ignore 113 (oUF sets this in the tag env)
-	if not frame then return MarkerPrefix(unit) .. name end
-	local okW, width = pcall(frame.GetWidth, frame)
-	if not okW or not width or width <= 0 then return MarkerPrefix(unit) .. name end
-
+local function FitBudget(frame)
+	local width = PlainWidth(frame.Health) or PlainWidth(frame)
+	if not width then return nil end
 	local pxPerChar = NAME_FIT_FALLBACK_SIZE * NAME_FIT_PX_RATIO
 	local nameFS = frame.Name
-	if nameFS and nameFS.GetFont then
-		local okF, _, size = pcall(nameFS.GetFont, nameFS)
-		if okF and size and size > 0 then pxPerChar = size * NAME_FIT_PX_RATIO end
-	end
-
+	if nameFS and nameFS.GetFont then pxPerChar = FontSize(nameFS) * NAME_FIT_PX_RATIO end
 	local budget = floor((width - NAME_FIT_PAD) / pxPerChar)
-	if budget < 1 then budget = 1 end
-	return MarkerPrefix(unit) .. E:ShortenString(name, budget, true)
-end)
+	return budget < 1 and 1 or budget
+end
+
+-- GetRaidTargetIndex is SecretReturns (RaidMarkersDocumentation.lua): in instances the
+-- index of an enemy's marker is secret, so it can't be format()ed or used as a key. The
+-- icon escape is built entirely in C instead: TruncateWhenZero turns the (secret) index
+-- into its digit string and WrapString puts the |T...|t around it and the name after it;
+-- both are SecretArguments = "AllowedWhenTainted". The result is a secret string when any
+-- part was secret, which oUF's CreateTagFunc passes to SetFormattedText untouched.
+local GetRaidTargetIndex = GetRaidTargetIndex
+local RAID_ICON_PREFIX = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_"
+local RAID_ICON_SUFFIX = ":0|t"
+
+local function WithMarker(unit, name)
+	if not name then return nil end
+	local index = GetRaidTargetIndex(unit)
+	if index == nil then return name end
+	if not IsSecret(index) and not IsSecret(name) then return RAID_ICON_PREFIX .. index .. RAID_ICON_SUFFIX .. name end
+	if not (TruncateWhenZero and WrapString) then return name end
+	local icon = WrapString(TruncateWhenZero(index), RAID_ICON_PREFIX, RAID_ICON_SUFFIX)
+	return WrapString(name, icon, "")
+end
+
+-- vt:marker-name* mirror ElvUI's own [name] / [name:veryshort|short|medium|long]
+-- (Tags/Shared.lua): the full name, cut by E:ShortenString(name, len) without dots or
+-- abbreviation when it is plain, shown whole when it is secret - plus the marker.
+local function PlainName(unit)
+	local name = UnitName(unit)
+	return name, IsSecret(name)
+end
+
+local function MarkerLengthTag(len)
+	return function(unit)
+		local name, secret = PlainName(unit)
+		if name and not secret then name = E:ShortenString(name, len) end
+		return WithMarker(unit, name)
+	end
+end
+
+local function MarkerFitTag(unit)
+	local name, secret = PlainName(unit)
+	if name and not secret then
+		local frame = _FRAME -- luacheck: ignore 113 (oUF sets this in the tag env)
+		local budget = frame and FitBudget(frame)
+		if budget then name = E:ShortenString(name, budget) end
+	end
+	return WithMarker(unit, name)
+end
+
+local function NameTag(unit) return (GetName(unit)) end
+
+local function LengthTag(len)
+	return function(unit)
+		local name, secret = GetName(unit)
+		UpdateNameBoxes(_FRAME, secret) -- luacheck: ignore 113 (oUF sets this in the tag env)
+		if secret or not name then return name end
+		return E:ShortenString(name, len, true)
+	end
+end
+
+local function FitTag(unit)
+	local name, secret = GetName(unit)
+	local frame = _FRAME -- luacheck: ignore 113 (oUF sets this in the tag env)
+	if not frame then return name end
+	local boxed = UpdateNameBoxes(frame, secret)
+	if secret or boxed or not name then return name end
+	local budget = FitBudget(frame)
+	if not budget then return name end
+	return E:ShortenString(name, budget, true)
+end
+
+local VT_NAME_EVENTS = "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT"
+local VT_MARKER_NAME_EVENTS = "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT RAID_TARGET_UPDATE"
+
+E:AddTag("vt:name", VT_NAME_EVENTS, NameTag)
+E:AddTag("vt:marker-name", VT_MARKER_NAME_EVENTS, function(unit) return WithMarker(unit, (PlainName(unit))) end)
+
+for suffix, len in pairs(VT_NAME_LENGTHS) do
+	E:AddTag("vt:name:" .. suffix, VT_NAME_EVENTS, LengthTag(len))
+	E:AddTag("vt:marker-name:" .. suffix, VT_MARKER_NAME_EVENTS, MarkerLengthTag(len))
+end
+
+E:AddTag("vt:name:fit", VT_NAME_EVENTS, FitTag)
+E:AddTag("vt:marker-name:fit", VT_MARKER_NAME_EVENTS, MarkerFitTag)
 
 -- Register tag metadata so the tags appear in ElvUI's tag selector UI.
 if E.AddTagInfo then
@@ -311,12 +428,12 @@ if E.AddTagInfo then
 	E:AddTagInfo("vt:name:medium", "ValuTools", "vt:name truncated to ~15 chars with '...' (instance-safe).")
 	E:AddTagInfo("vt:name:long", "ValuTools", "vt:name truncated to ~20 chars with '...' (instance-safe).")
 	E:AddTagInfo("vt:name:fit", "ValuTools", "vt:name auto-truncated to ~the frame width with '...' (instance-safe).")
-	E:AddTagInfo("vt:marker-name", "ValuTools", "vt:name with the unit's raid target marker icon prepended when one is set.")
-	E:AddTagInfo("vt:marker-name:veryshort", "ValuTools", "vt:name:veryshort with the unit's raid target marker icon prepended when one is set.")
-	E:AddTagInfo("vt:marker-name:short", "ValuTools", "vt:name:short with the unit's raid target marker icon prepended when one is set.")
-	E:AddTagInfo("vt:marker-name:medium", "ValuTools", "vt:name:medium with the unit's raid target marker icon prepended when one is set.")
-	E:AddTagInfo("vt:marker-name:long", "ValuTools", "vt:name:long with the unit's raid target marker icon prepended when one is set.")
-	E:AddTagInfo("vt:marker-name:fit", "ValuTools", "vt:name:fit with the unit's raid target marker icon prepended when one is set.")
+	E:AddTagInfo("vt:marker-name", "ValuTools", "Unit name (like ElvUI [name]) with the raid target marker in front (instance-safe).")
+	E:AddTagInfo("vt:marker-name:veryshort", "ValuTools", "Like ElvUI [name:veryshort] with the raid target marker in front (instance-safe).")
+	E:AddTagInfo("vt:marker-name:short", "ValuTools", "Like ElvUI [name:short] with the raid target marker in front (instance-safe).")
+	E:AddTagInfo("vt:marker-name:medium", "ValuTools", "Like ElvUI [name:medium] with the raid target marker in front (instance-safe).")
+	E:AddTagInfo("vt:marker-name:long", "ValuTools", "Like ElvUI [name:long] with the raid target marker in front (instance-safe).")
+	E:AddTagInfo("vt:marker-name:fit", "ValuTools", "Name cut to ~the frame width (no dots, full name when secret) with the raid target marker icon in front.")
 elseif E.TagInfo then
 	E.TagInfo["vt:smart-power-nosign"] = {
 		category = "ValuTools",
@@ -347,16 +464,16 @@ elseif E.TagInfo then
 	}
 	E.TagInfo["vt:marker-name"] = {
 		category = "ValuTools",
-		description = "vt:name with the unit's raid target marker icon prepended when one is set.",
+		description = "Unit name (like ElvUI [name]) with the raid target marker in front (instance-safe).",
 	}
 	for suffix, chars in pairs({ veryshort = 5, short = 10, medium = 15, long = 20 }) do
 		E.TagInfo["vt:marker-name:" .. suffix] = {
 			category = "ValuTools",
-			description = "vt:name:" .. suffix .. " with the unit's raid target marker icon prepended when one is set.",
+			description = "Like ElvUI [name:" .. suffix .. "] with the raid target marker in front (instance-safe).",
 		}
 	end
 	E.TagInfo["vt:marker-name:fit"] = {
 		category = "ValuTools",
-		description = "vt:name:fit with the unit's raid target marker icon prepended when one is set.",
+		description = "Name cut to ~the frame width (no dots, full name when secret) with the raid target marker icon in front.",
 	}
 end
