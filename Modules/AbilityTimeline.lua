@@ -11,6 +11,7 @@ local HAS_API = C_EncounterTimeline ~= nil
 ----------------------------------------------------------------
 P.ValuTools.abilityTimeline = {
 	enable = false,
+	breakTimer = true, -- show DBM/BigWigs break timers on the track
 	-- Pull countdown (RAID_WARNING number detection)
 	countdown = {
 		enable = false,
@@ -525,6 +526,7 @@ local function AssignIcon(eventID)
 	f.SpellIcon:SetTexture(iconTex)
 	f.SpellName:SetText(info.overrideName or info.spellName or info.name or "")
 	f.Cooldown:SetText("")
+	f._vtCdText = ""
 	ApplyIconStyle(f)
 	activeIcons[eventID] = f
 	f:Show()
@@ -540,6 +542,7 @@ local function ReleaseIcon(eventID)
 	f.SpellIcon:SetTexture(nil)
 	f.SpellName:SetText("")
 	f.Cooldown:SetText("")
+	f._vtCdText = ""
 	for _, t in ipairs(f.supportTextures or {}) do
 		t:SetTexture(nil)
 		t:Hide()
@@ -598,17 +601,19 @@ local function OnUpdate(_, dt)
 	local showCD = db.showCooldown ~= false
 
 	for eventID, f in pairs(activeIcons) do
-		-- Update countdown text
+		-- Countdown text only changes once per second; the 20Hz tick re-sets it only
+		-- when the displayed value differs (SetText re-lays the FontString out).
+		local text = ""
 		if showCD then
 			local ok, remaining = pcall(C_EncounterTimeline.GetEventTimeRemaining, eventID)
 			if ok and remaining and remaining > 0 then
 				local secs = math.ceil(remaining)
-				f.Cooldown:SetText(secs >= 60 and string.format("%d:%02d", math.floor(secs / 60), secs % 60) or secs)
-			else
-				f.Cooldown:SetText("")
+				text = secs >= 60 and string.format("%d:%02d", math.floor(secs / 60), secs % 60) or secs
 			end
-		else
-			f.Cooldown:SetText("")
+		end
+		if f._vtCdText ~= text then
+			f._vtCdText = text
+			f.Cooldown:SetText(text)
 		end
 		-- Update sliding position (parked icons are handled below)
 		PositionIcon(f, eventID)
@@ -910,6 +915,65 @@ VT:RegisterSubModule({
 			end)
 		end
 
+		-- Break timers (DBM /dbm break, BigWigs /break) are plain addon bars: neither addon
+		-- puts them on Blizzard's encounter timeline, and this track only renders timeline
+		-- events. C_EncounterTimeline.AddScriptEvent is the API for exactly this (a custom,
+		-- addon-owned event; DBM's own GigaTimerTest uses it out of combat). Everything we
+		-- pass is plain, as SecretArguments = "NotAllowed" requires. BigWigs ignores script
+		-- events (Timeline.lua: source == 1 -> return); DBM mirrors them as a bar unless its
+		-- "don't show user timers" option is on.
+		do
+			local BREAK_ICON = 237538
+			local breakEventID, dbmBreakID
+			local function StopBreak()
+				if breakEventID then pcall(C_EncounterTimeline.CancelScriptEvent, breakEventID) end
+				breakEventID = nil
+			end
+			local function StartBreak(seconds)
+				StopBreak()
+				local db = GetDB()
+				if not (HAS_API and db and db.enable and db.breakTimer) then return end
+				seconds = tonumber(seconds)
+				if not seconds or seconds <= 0 or C_EncounterTimeline.AddScriptEvent == nil then return end
+				local ok, id = pcall(C_EncounterTimeline.AddScriptEvent, {
+					spellID = 0,
+					iconFileID = BREAK_ICON,
+					duration = seconds,
+					overrideName = "Break",
+				})
+				if ok then
+					breakEventID = id
+				else
+					VT:DebugPrint("abilityTimeline", "|cffff0000VT Timeline break:|r " .. tostring(id))
+				end
+			end
+
+			local breakFrame = CreateFrame("Frame")
+			breakFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+			breakFrame:SetScript("OnEvent", function(self)
+				self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+				C_Timer.After(2, function()
+					if BigWigsLoader then
+						BigWigsLoader.RegisterMessage(vtATBWReceiver, "BigWigs_StartBreak", function(_, _, seconds) StartBreak(seconds) end)
+						BigWigsLoader.RegisterMessage(vtATBWReceiver, "BigWigs_StopBreak", StopBreak)
+					end
+					if DBM and DBM.RegisterCallback then
+						DBM:RegisterCallback("DBM_TimerBegin", function(_, id, _, timer, _, _, _, _, modId)
+							if modId ~= "BreakTimerCountdownDummy" then return end
+							dbmBreakID = id
+							StartBreak(timer)
+						end)
+						DBM:RegisterCallback("DBM_TimerStop", function(_, id)
+							if id and id == dbmBreakID then
+								dbmBreakID = nil
+								StopBreak()
+							end
+						end)
+					end
+				end)
+			end)
+		end
+
 		UpdateVisibility()
 	end,
 
@@ -940,6 +1004,15 @@ VT:RegisterSubModule({
 						E.db.ValuTools.abilityTimeline.enable = v
 						UpdateVisibility()
 					end,
+				},
+				breakTimer = {
+					order = 3,
+					type = "toggle",
+					name = "Show Break Timers",
+					desc = "Show DBM / BigWigs break timers on the track.",
+					disabled = isDisabled,
+					get = function() return E.db.ValuTools.abilityTimeline.breakTimer end,
+					set = function(_, v) E.db.ValuTools.abilityTimeline.breakTimer = v end,
 				},
 
 				-- ── Track geometry ──────────────────────────────────────
