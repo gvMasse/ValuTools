@@ -25,6 +25,7 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Private Auras** | Reposition private aura icons to a freely placed ElvUI mover with configurable size, direction, and display options; supports player and tank sections |
 | **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; reanchor unit frame info panel; dim non-targeted enemy nameplates; block the loot roll window from auto-opening (open it manually from a chat `[View Loot Rolls]` link; `/vtloot` prints Blizzard's own command for it) |
 | **Vendor Quick Buy** | Hold a modifier to buy a vendor item without the confirmation popup, or hold another to choose a quantity (more than one stack) and buy it all with a single click |
+| **Group Kicks** | A list of your group's interrupts in Mythic dungeons: each member's kick as an icon (greyed with a timer while down) next to their class-colored name, read from Blizzard's damage meter data so nobody else needs any addon; optional own-interrupt row, mover, and full font/size/color options |
 | **Boss Mod Tweaks** | Hide the BigWigs "Who Has a Key?" frame; suppress BigWigs message overlays; hide BigWigs dungeon-name labels in the Mythic+ weekly panel |
 | **Auto Logger** | Automatically start combat logging at the beginning of a raid pull timer or M+ countdown and stop when the encounter or run ends |
 
