@@ -338,6 +338,23 @@ tex:SetPoint("CENTER", iconFrame, "TOPRIGHT", (i-1) * -(supSz + supGap), 0)
 iconFrame._eventID = eventID
 ```
 
+#### Break timers on the track (2026-12-11)
+
+```lua
+-- Neither DBM nor BigWigs puts break timers on Blizzard's encounter timeline (their
+-- break is a plain addon bar), so the track never saw them. On BigWigs_StartBreak
+-- (plugin, seconds) / DBM_TimerBegin with modId == "BreakTimerCountdownDummy" (DBM's
+-- UserTimers.lua break mod) we call C_EncounterTimeline.AddScriptEvent({ spellID = 0,
+-- iconFileID = 237538, duration, overrideName = "Break" }) and cancel it on
+-- BigWigs_StopBreak / the matching DBM_TimerStop id. One event at a time, so DBM +
+-- BigWigs both firing for the same break doesn't double it. Toggle: breakTimer
+-- (default on). Side effect: DBM mirrors script events as its own bar
+-- (EncounterEvents.lua) unless its "don't show user timers" option is on - a second
+-- "Break" bar in DBM; BigWigs ignores source == 1. NOT YET LIVE-CONFIRMED (in
+-- particular that AddScriptEvent accepts spellID = 0 outside an encounter - DBM's
+-- own test uses a fake 12345).
+```
+
 #### Pull Countdown
 
 - Listens to `START_PLAYER_COUNTDOWN` / `CANCEL_PLAYER_COUNTDOWN` (manual pull timers via C_PartyInfo.DoCountdown).
@@ -878,6 +895,27 @@ DIFFERENT angle:
 -- impossible for that ID - do NOT add a second guess; look for a non-secret proxy instead.
 ```
 
+#### Divine Purpose read from the Cooldown Manager (2026-11-25)
+
+```lua
+-- User report: the proc showed in Blizzard's CDM buff icons but the bar never recolored -
+-- GetPlayerAuraBySpellID returns nil in combat for this non-whitelisted proc (it was never
+-- flagged by ShouldSpellAuraBeSecret either, so the debug note above never printed).
+-- ReadProcActive now asks the CDM first (same signal EllesmereUI's bar glows use,
+-- EUI_CDM_HookViewers.lua): walk BuffIconCooldownViewer/BuffBarCooldownViewer
+-- itemFramePool:EnumerateActive(), match each item's cooldownID via
+-- C_CooldownViewer.GetCooldownViewerCooldownInfo (spellID/overrideSpellID/linkedSpellIDs,
+-- cached per cooldownID), and treat `frame.auraInstanceID ~= nil` (or a plain
+-- wasSetFromAura == true) as "proc up". procAuras now also lists the talent IDs
+-- (223817/408459) since the CDM entry may be keyed by the talent. If no CDM item tracks the
+-- proc, ReadProcFromCDM returns nil and the old aura-API read runs (so the recolor only
+-- works in combat when Divine Purpose is tracked in the CDM).
+-- Refresh: post-hooks on each viewer's Register/UnregisterAuraInstanceIDItemFrame plus our
+-- own UNIT_AURA both queue ONE re-read on the next frame (C_Timer.After(0)), because the
+-- CDM may set auraInstanceID after our UNIT_AURA handler ran. Read-only on Blizzard frames.
+-- NOT YET LIVE-CONFIRMED.
+```
+
 ### VehicleBar
 
 **Purpose:** custom action bar for vehicle/override bar states.
@@ -1096,7 +1134,8 @@ end)
 button.texture            -- Texture (lowercase) - set via button:SetIcon(button.texture)
 button.cooldown            -- Cooldown frame (lowercase)
 button.statusbar           -- StatusBar (aura-bar mode only)
-button.textFrame.time      -- FontString for duration text (was button.Cooldown.Text pre-12.1)
+button.cooldown.Text       -- FontString for duration text in ElvUI 16 (styled by E:CooldownText)
+button.textFrame.time      -- still created by E:Auras_CreateText but NEVER filled in ElvUI 16 - dead
 button.textFrame.count     -- FontString for stack count
 button.textFrame.nameText  -- FontString for spell name (aura-bar mode only)
 -- button.buttons/.indicators live on the CONTAINER, keyed by button -> container:
@@ -1359,8 +1398,11 @@ end
 ```lua
 -- The module's three dependencies were re-checked against the installed v16.00
 -- source after the major update: hooksecurefunc(E, "Auras_UpdateButton") still gets
--- (E, container, button) and the button fields it touches (textFrame.time, the
--- button itself for SetMouseMotionEnabled) are unchanged; the container spacing
+-- (E, container, button) and the button itself (SetMouseMotionEnabled) is unchanged.
+-- WRONG at the time, found 2026-11-25: the duration font override still targeted
+-- textFrame.time, which ElvUI 16 creates but never fills - the visible countdown is
+-- button.cooldown.Text (E:RegisterCooldown -> E:CooldownText -> FontTemplate). The
+-- override silently did nothing until it was pointed at cooldown.Text. The container spacing
 -- fields (elementSpacing/lineSpacing/groupSpacing) are still read straight off the
 -- container by E:Auras_UpdateLayout; UF:Configure_Auras(frame, "Debuffs") keeps its
 -- signature. What DID change is lifecycle - containers are created hidden and
@@ -1369,6 +1411,21 @@ end
 -- never reparents the container and only re-anchors it (our SetPoint hook still
 -- fires off Configure_Auras's auras:Point(...)). See the "ElvUI 16.0 audit" entry
 -- under BlizzardTweaks for the full list and for what still needs a live check.
+```
+
+#### Duration font still ignored after the cooldown.Text fix (2026-12-11): post-hook E:CooldownText
+
+```lua
+-- User report: the Duration Text Size override still didn't apply. ElvUI 16 re-styles
+-- the countdown in E:CooldownText -> text:FontTemplate(db.font, db.fontSize, ...) from
+-- E:CooldownUpdate, which E:Auras_UpdateButton triggers through E:RegisterCooldown on
+-- every update; FontTemplate also records the size in E.texts[fs], which
+-- E:UpdateFontTemplates later re-applies. Now: hooksecurefunc(E, "CooldownText") (main
+-- text only, secondary == false) for cooldowns whose parent button is in the player
+-- Debuffs container's .buttons, re-applying via text:FontTemplate(fontName, ourSize,
+-- fontStyle) so ElvUI's own record holds our size. The raw SetFont hook stays as a
+-- backstop. Errors print unconditionally (rate-limited 10s). Setting the slider back to
+-- 0 calls E:CooldownSettings("unitframe") to restore ElvUI's size. NOT YET LIVE-CONFIRMED.
 ```
 
 #### Debug
@@ -1387,6 +1444,20 @@ end
 ### SoundAlerts
 
 **Purpose:** custom sounds for ready checks, queue pops, Bloodlust, suppress raid warning audio.
+
+#### BigWigs queue-pop timer: icon removed, hidden when our bar covers queue pops (2026-12-11)
+
+```lua
+-- BigWigs/Tools/LFGTimer.lua hangs a 40s StatusBar under LFGDungeonReadyPopup and
+-- formats its text "|T...minimap_raid|t%.1f" through a file-local NumericRuleFormatter.
+-- It sends BigWigs_FrameCreated(frame, "QueueTimer") once (inside the first
+-- LFG_PROPOSAL_SHOW) as its official skin hook. We alpha its .text to 0, add our own
+-- FontString driven by our own C_DurationUtil Duration + DurationTextBinding ("%.1f"),
+-- start it right away (the hook arrives mid-event) and on later LFG_PROPOSAL_SHOW via
+-- HookScript("OnEvent") on BigWigs' frame. If our Alert Timer Bar is enabled with
+-- showOnQueuePop, the whole BigWigs bar is alpha 0 so only one bar shows.
+-- NOT YET LIVE-CONFIRMED.
+```
 
 #### Raid warning sound IDs (CRITICAL)
 
@@ -2072,6 +2143,20 @@ end
 -- defs (Earth Shield, Soulstone, etc.) are untouched - they still correctly
 -- ignore range, unaffected by this change since it lives in a different
 -- function now instead of the shared cache.
+```
+
+#### BUG (fixed 2026-12-11): position shifted after /reload, mover didn't match the icon size
+
+```lua
+-- The anchor was created 36x36 and only resized in LayoutVisible. ElvUI's mover is
+-- created at the anchor's size at that moment and follows later SetSize calls only
+-- through a hook that returns early in combat (Movers.lua SizeChanged). The saved
+-- point is "BOTTOM,..." and the anchor sits CENTER on the mover, so every size
+-- mismatch moved the icons by half the difference. Now: the anchor is sized from
+-- db.iconSize (E:Scale) BEFORE E:CreateMover, and SyncAnchorSize() sets the mover's
+-- size explicitly (deferred to PLAYER_REGEN_ENABLED in combat). The old comment that
+-- "movers are thin overlays that track their target frame's bounds" was only true
+-- out of combat. NOT YET LIVE-CONFIRMED - the user may need to re-drag it once.
 ```
 
 #### Test Mode — preview/position the whole layout without real missing buffs or a real healer
@@ -4057,7 +4142,7 @@ frame:SetAttribute("ping-receiver", true)
 -- separate E:AddTag call anyway, so a clean parallel family reads better than
 -- a combinatorial suffix scheme.
 --
--- GetRaidTargetIndex(unit) is a plain, never-secret Blizzard global - confirmed
+-- WRONG, see the 2026-12-11 entry below (it is SecretReturns). Original note: GetRaidTargetIndex(unit) is a plain, never-secret Blizzard global - confirmed
 -- via ElvUI's own nameplate RaidTargetIndicator element
 -- (Nameplates/Elements/RaidTargetIndicator.lua), which reads it with NO
 -- issecretvalue() guard at all even in this exact nameplate/instance context.
@@ -4070,6 +4155,50 @@ frame:SetAttribute("ping-receiver", true)
 -- ElvUI's own Chat.lua, which pattern-matches this exact format back into a
 -- {star}/{skull}/etc. chat token, rather than guessed from memory of the
 -- Blizzard icon-string convention.
+```
+
+#### REWORKED (2026-11-25): name tags in instances — WrapString for the marker, renderer-side truncation
+
+```lua
+-- User report: custom name tags broke in instances. Two causes, both from UnitName()
+-- being SECRET for enemies in protected content:
+--   1. vt:marker-name* did `prefix .. name` - `..` THROWS on a secret string (confirmed
+--      via EllesmereUI's own comment: "any Lua op on it (==, .., format) throws").
+--      Now C_StringUtil.WrapString(name, prefix, "") - the same C concat oUF's
+--      CreateTagFunc and ElvUI's Modern.lua tags use for secret tag returns.
+--   2. The truncating variants returned a secret name in full (Lua can't measure/cut it).
+--      Now the tag gives its FontString a width box + SetWordWrap(false) while the name
+--      is secret, so the RENDERER ellipsizes it (EllesmereUI's approach: "FontString
+--      width boxes ellipsize in the renderer, which also works on SECRET enemy names").
+--      Box = chars x 0.55 x font size (fixed lengths) or health-bar width (:fit; :fit
+--      keeps the box for plain names too). Plain names still use Abbrev+ShortenString.
+-- The FontString is found via a hooksecurefunc on oUF's frame-metatable Tag/Untag
+-- (installed from E.oUF:RegisterInitCallback on the first spawned frame), which records
+-- fs -> spec. Only a tag string that is JUST the vt name tag (+ *color* tags) gets a
+-- box; "[level] [vt:name:short]" keeps the old full-name behavior for secret names.
+-- JustifyH is derived from the fs's own anchor point (LEFT/RIGHT/CENTER) and the
+-- original justify/word-wrap are restored when the box is removed (SetWidth(0)).
+-- Abbreviating a secret name ("S. W. Doctor") remains impossible.
+-- NOT YET LIVE-CONFIRMED (no Lua interpreter on this machine either - ParseBoxSpec was
+-- only checked by reading). Check in a dungeon: a long enemy name on vt:name:short /
+-- :fit ends in "...", vt:marker-name shows the skull before a secret name, no errors.
+```
+
+#### BUG (fixed 2026-12-11): marker-name showed no marker in instances - GetRaidTargetIndex is SECRET there
+
+```lua
+-- User report: "in instances, the marker-name tags don't work". The 2026-09-14 claim above
+-- ("GetRaidTargetIndex is a plain, never-secret global") is WRONG: Blizzard's
+-- RaidMarkersDocumentation.lua marks it SecretReturns = true. In instances the index is
+-- secret, and WithMarker's `if IsSecret(index) then return name end` silently dropped the
+-- marker. Fix: build the icon in C - WrapString(TruncateWhenZero(index), "|T...Icon_",
+-- ":0|t") then WrapString(name, icon, "") (both AllowedWhenTainted); plain index + plain
+-- name still uses a plain `..`. Only `index == nil` is tested in Lua.
+-- Also, per the same request ("should work exactly as elvui name:short/veryshort/etc"),
+-- vt:marker-name* no longer reuse vt:name*: they mirror ElvUI's [name]/[name:<len>]
+-- (UnitName -> E:ShortenString(name, len), no Abbrev, no dots, full name when secret) and
+-- get no renderer width box (ParseBoxSpec only matches vt:name:*). vt:name* is unchanged.
+-- NOT YET LIVE-CONFIRMED.
 ```
 
 #### BUG (fixed, 2026-08-25): [vt:curhp]/[vt:perhp] showed a stale HP for disconnected group members
