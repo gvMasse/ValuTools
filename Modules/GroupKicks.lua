@@ -77,7 +77,7 @@ local freeLayers = {}
 local memberList = {}
 local readQueue, reading, readWaiting = {}, nil, false
 local container, engine, castFrame, petCastFrame, control, ticker
-local active, preview, pendingEvaluate = false, false, false
+local active, preview, pendingEvaluate, pendingMoverSize = false, false, false, false
 local lastUpdateT, rosterQueued, unavailablePrinted, errorPrintedAt = -1, false, false, 0
 local instanceType, instanceDiff
 
@@ -574,7 +574,7 @@ local function StyleRow(row, cfg, m, size, width)
 		row.name:SetPoint("LEFT", row.icon, "RIGHT", gap, 0)
 		row.name:SetJustifyH("LEFT")
 	end
-	row.name:SetWidth(E:Scale(cfg.nameWidth))
+	row.name:SetWidth(math.max(width - size - gap, 1))
 	VT:ApplyFontStyle(row.name, cfg.nameFontSize)
 	local color = cfg.classColorName and RAID_CLASS_COLORS[m.class]
 	if color then
@@ -606,6 +606,18 @@ local function Members()
 	return memberList
 end
 
+-- ElvUI resizes a mover with its frame only out of combat, and never retries what it skipped.
+local function SyncMoverSize()
+	local mover = container and container.mover
+	if not mover then return end
+	if InCombatLockdown() then
+		pendingMoverSize = true
+		return
+	end
+	pendingMoverSize = false
+	mover:SetSize(container:GetSize())
+end
+
 Layout = function()
 	local cfg = DB()
 	if not (container and cfg) then return end
@@ -613,9 +625,11 @@ Layout = function()
 	local size = E:Scale(cfg.iconSize)
 	local gapY = E:Scale(cfg.spacing)
 	local step = size + gapY
-	local width = size + E:Scale(cfg.nameGap) + E:Scale(cfg.nameWidth)
+	-- Rounded once, as a whole: an ElvUI frame set to the same total width gets the same pixel width.
+	local width = E:Scale(cfg.iconSize + cfg.nameGap + cfg.nameWidth)
 	local maxRows = cfg.showPlayer and 5 or 4
 	container:SetSize(width, size * maxRows + gapY * (maxRows - 1))
+	SyncMoverSize()
 	for _, row in pairs(rows) do
 		row.used = false
 	end
@@ -854,6 +868,7 @@ end
 
 local function OnControlEvent(_, event)
 	if event == "PLAYER_REGEN_ENABLED" then
+		if pendingMoverSize then SyncMoverSize() end
 		if pendingEvaluate then Refresh() end
 		return
 	end
@@ -891,8 +906,9 @@ VT:RegisterSubModule({
 	init = function()
 		container = CreateFrame("Frame", "VT_GroupKicksFrame", E.UIParent)
 		container:SetSize(180, 100)
-		container:SetPoint("LEFT", E.UIParent, "LEFT", 40, 60)
+		container:SetPoint("TOPLEFT", E.UIParent, "LEFT", 40, 110)
 		container:Hide()
+		Layout() -- real size before the mover copies it
 		E:CreateMover(container, "VTGroupKicksMover", "ValuTools: Group Kicks", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
 		engine = CreateFrame("Frame")
@@ -954,7 +970,7 @@ VT:RegisterSubModule({
 			order = 105,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Group Kicks", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Misc.tga"),
+			name = VT:TabIcon("Group Kicks", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Interrupt.tga"),
 			args = {
 				general = {
 					order = 1,
@@ -1014,10 +1030,10 @@ VT:RegisterSubModule({
 							set("nameSide"),
 							{ sorting = { "RIGHT", "LEFT" } }
 						),
-						iconSize = VT:OptSlider("Icon Size", nil, 3, 16, 64, 1, get("iconSize"), set("iconSize")),
-						spacing = VT:OptSlider("Row Spacing", nil, 4, 0, 20, 1, get("spacing"), set("spacing")),
-						nameGap = VT:OptSlider("Name Gap", "Space between the icon and the name.", 5, 0, 30, 1, get("nameGap"), set("nameGap")),
-						nameWidth = VT:OptSlider("Name Width", "Longer names are cut off.", 6, 40, 250, 1, get("nameWidth"), set("nameWidth")),
+						iconSize = VT:OptSlider("Icon Size", nil, 3, 16, 64, 0.1, get("iconSize"), set("iconSize")),
+						spacing = VT:OptSlider("Row Spacing", nil, 4, 0, 20, 0.1, get("spacing"), set("spacing")),
+						nameGap = VT:OptSlider("Name Gap", "Space between the icon and the name.", 5, 0, 30, 0.1, get("nameGap"), set("nameGap")),
+						nameWidth = VT:OptSlider("Name Width", "Longer names are cut off.", 6, 40, 250, 0.1, get("nameWidth"), set("nameWidth")),
 						nameFontSize = VT:OptSlider("Name Font Size", nil, 7, 8, 28, 1, get("nameFontSize"), set("nameFontSize")),
 						classColorName = VT:OptToggle("Class Color Name", nil, 8, get("classColorName"), set("classColorName")),
 						nameColor = VT:OptColor("Name Color", "Used when class color is off.", 9, getColor("nameColor"), setColor("nameColor"), {
