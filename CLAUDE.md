@@ -338,6 +338,23 @@ tex:SetPoint("CENTER", iconFrame, "TOPRIGHT", (i-1) * -(supSz + supGap), 0)
 iconFrame._eventID = eventID
 ```
 
+#### Break timers on the track (2026-12-11)
+
+```lua
+-- Neither DBM nor BigWigs puts break timers on Blizzard's encounter timeline (their
+-- break is a plain addon bar), so the track never saw them. On BigWigs_StartBreak
+-- (plugin, seconds) / DBM_TimerBegin with modId == "BreakTimerCountdownDummy" (DBM's
+-- UserTimers.lua break mod) we call C_EncounterTimeline.AddScriptEvent({ spellID = 0,
+-- iconFileID = 237538, duration, overrideName = "Break" }) and cancel it on
+-- BigWigs_StopBreak / the matching DBM_TimerStop id. One event at a time, so DBM +
+-- BigWigs both firing for the same break doesn't double it. Toggle: breakTimer
+-- (default on). Side effect: DBM mirrors script events as its own bar
+-- (EncounterEvents.lua) unless its "don't show user timers" option is on - a second
+-- "Break" bar in DBM; BigWigs ignores source == 1. NOT YET LIVE-CONFIRMED (in
+-- particular that AddScriptEvent accepts spellID = 0 outside an encounter - DBM's
+-- own test uses a fake 12345).
+```
+
 #### Pull Countdown
 
 - Listens to `START_PLAYER_COUNTDOWN` / `CANCEL_PLAYER_COUNTDOWN` (manual pull timers via C_PartyInfo.DoCountdown).
@@ -869,13 +886,64 @@ DIFFERENT angle:
 -- The proc color REPLACES Default/NearMax/Max for every filled segment while up. Empty
 -- segments don't exist visually, so at 0 Holy Power (free spender usable) nothing is visible.
 --
--- NOT YET LIVE-CONFIRMED, and the one real unknown is secrecy: whether these two buffs are
--- readable in combat is a property of the spell ID (see "C_UnitAuras in Combat"). ReadProcActive
--- probes C_Secrets.ShouldSpellAuraBeSecret(id) first and, if flagged, skips the read and prints
--- (Debug Mode + "Class Resources" checked, rate-limited 30s) "aura <id> is currently flagged
--- secret". Debug Mode also prints "Divine Purpose proc up/gone" on each edge. If the bar never
--- recolors in combat and that secret note prints, a UNIT_AURA-based read is structurally
--- impossible for that ID - do NOT add a second guess; look for a non-secret proxy instead.
+-- FIRST VERSION DID NOT WORK LIVE (2026-10-20, "doesn't work at all, no errors"). It read the
+-- two ids through C_UnitAuras.GetPlayerAuraBySpellID only. The user had Debug Mode on, but
+-- E.db.ValuTools.debugModules.classResources was false (the Developer-tab checklist writes
+-- false for every module), so the "flagged secret" note was never shown - no error AND no
+-- diagnostic, indistinguishable from a wrong id. Cross-referenced
+-- D:\WoW_addons_dev_references\EllesmereUI-v9.1.6\EllesmereUIResourceBars (PlayerHasBuff,
+-- "Buff coloring for the class-resource bar"), which ships this exact feature and says:
+--   * combat procs are restriction-flagged: GetPlayerAuraBySpellID answers NOTHING for them
+--     ("an API answering 'nothing' for what it cannot see"), and that cannot be told apart
+--     from "not up". Its comment: "Secret rotational procs are invisible to both aura reads;
+--     fall back to Blizzard's Cooldown Viewer active state."
+--   * the applied aura's spellId often differs from the tooltip id, so it also matches by name.
+--
+-- SUPERSEDED DETECTION (2026-10-20, feat/group-kicks branch; NOT in the code since the 2026-12-13
+-- merge kept the 2026-11-25 version described in the next section instead. Two things it had that
+-- the current one lacks: matching by spell name, and a chat hint when the buff isn't tracked):
+--   1. C_UnitAuras.GetPlayerAuraBySpellID per id (skipped for ids C_Secrets flags as secret)
+--   2. C_UnitAuras.GetAuraDataBySpellName("player", C_Spell.GetSpellName(id), "HELPFUL")
+--      (skipped when ids are flagged: a restricted query throws and building the error is costly)
+--   3. Blizzard's Cooldown Manager tracked-buff items (BuffIcon/BuffBar viewer itemFramePool):
+--      the item whose cooldownInfo spellID/overrideSpellID/linkedSpellIDs (or spell name) matches
+--      and whose own isActive field - or, when that is a secret boolean, IsShown() with
+--      hideWhenInactive - says the buff is up. Source: Blizzard_CooldownViewer/CooldownViewer.lua
+--      (ShouldBeShown/SetIsActive, itemFramePool). THIS ONLY WORKS FOR A BUFF THE USER TRACKS in
+--      Cooldown Manager > Tracked Buffs; there is no other in-combat signal for a flagged proc.
+-- When the ids are flagged and the buff is not tracked, ONE unconditional chat line per session
+-- tells the user to add it to Tracked Buffs (HintCooldownManager) - deliberately not behind Debug
+-- Mode, because this is a "feature cannot work" condition, not a trace.
+-- The viewer items update from their own UNIT_AURA handling, which may run after ours for the same
+-- event, so QueueProcRecheck repeats the read once 0.2s later (coalesced) and re-runs UpdatePower
+-- only if the state changed.
+--
+-- NOT YET LIVE-CONFIRMED after the rewrite. Needs Divine Purpose in Tracked Buffs to work in
+-- combat. If it still does nothing with it tracked: tick Class Resources in Developer > Modules
+-- to Debug and read the "proc up (via ...)" line on a real proc before changing anything;
+-- isActive / hideWhenInactive / cooldownInfo are Blizzard-internal item fields (EllesmereUI reads
+-- cooldownID, cooldownInfo and IsShown, not isActive), so check those first.
+```
+
+#### Divine Purpose read from the Cooldown Manager (2026-11-25)
+
+```lua
+-- User report: the proc showed in Blizzard's CDM buff icons but the bar never recolored -
+-- GetPlayerAuraBySpellID returns nil in combat for this non-whitelisted proc (it was never
+-- flagged by ShouldSpellAuraBeSecret either, so the debug note above never printed).
+-- ReadProcActive now asks the CDM first (same signal EllesmereUI's bar glows use,
+-- EUI_CDM_HookViewers.lua): walk BuffIconCooldownViewer/BuffBarCooldownViewer
+-- itemFramePool:EnumerateActive(), match each item's cooldownID via
+-- C_CooldownViewer.GetCooldownViewerCooldownInfo (spellID/overrideSpellID/linkedSpellIDs,
+-- cached per cooldownID), and treat `frame.auraInstanceID ~= nil` (or a plain
+-- wasSetFromAura == true) as "proc up". procAuras now also lists the talent IDs
+-- (223817/408459) since the CDM entry may be keyed by the talent. If no CDM item tracks the
+-- proc, ReadProcFromCDM returns nil and the old aura-API read runs (so the recolor only
+-- works in combat when Divine Purpose is tracked in the CDM).
+-- Refresh: post-hooks on each viewer's Register/UnregisterAuraInstanceIDItemFrame plus our
+-- own UNIT_AURA both queue ONE re-read on the next frame (C_Timer.After(0)), because the
+-- CDM may set auraInstanceID after our UNIT_AURA handler ran. Read-only on Blizzard frames.
+-- NOT YET LIVE-CONFIRMED.
 ```
 
 ### VehicleBar
@@ -1096,7 +1164,8 @@ end)
 button.texture            -- Texture (lowercase) - set via button:SetIcon(button.texture)
 button.cooldown            -- Cooldown frame (lowercase)
 button.statusbar           -- StatusBar (aura-bar mode only)
-button.textFrame.time      -- FontString for duration text (was button.Cooldown.Text pre-12.1)
+button.cooldown.Text       -- FontString for duration text in ElvUI 16 (styled by E:CooldownText)
+button.textFrame.time      -- still created by E:Auras_CreateText but NEVER filled in ElvUI 16 - dead
 button.textFrame.count     -- FontString for stack count
 button.textFrame.nameText  -- FontString for spell name (aura-bar mode only)
 -- button.buttons/.indicators live on the CONTAINER, keyed by button -> container:
@@ -1359,8 +1428,11 @@ end
 ```lua
 -- The module's three dependencies were re-checked against the installed v16.00
 -- source after the major update: hooksecurefunc(E, "Auras_UpdateButton") still gets
--- (E, container, button) and the button fields it touches (textFrame.time, the
--- button itself for SetMouseMotionEnabled) are unchanged; the container spacing
+-- (E, container, button) and the button itself (SetMouseMotionEnabled) is unchanged.
+-- WRONG at the time, found 2026-11-25: the duration font override still targeted
+-- textFrame.time, which ElvUI 16 creates but never fills - the visible countdown is
+-- button.cooldown.Text (E:RegisterCooldown -> E:CooldownText -> FontTemplate). The
+-- override silently did nothing until it was pointed at cooldown.Text. The container spacing
 -- fields (elementSpacing/lineSpacing/groupSpacing) are still read straight off the
 -- container by E:Auras_UpdateLayout; UF:Configure_Auras(frame, "Debuffs") keeps its
 -- signature. What DID change is lifecycle - containers are created hidden and
@@ -1369,6 +1441,21 @@ end
 -- never reparents the container and only re-anchors it (our SetPoint hook still
 -- fires off Configure_Auras's auras:Point(...)). See the "ElvUI 16.0 audit" entry
 -- under BlizzardTweaks for the full list and for what still needs a live check.
+```
+
+#### Duration font still ignored after the cooldown.Text fix (2026-12-11): post-hook E:CooldownText
+
+```lua
+-- User report: the Duration Text Size override still didn't apply. ElvUI 16 re-styles
+-- the countdown in E:CooldownText -> text:FontTemplate(db.font, db.fontSize, ...) from
+-- E:CooldownUpdate, which E:Auras_UpdateButton triggers through E:RegisterCooldown on
+-- every update; FontTemplate also records the size in E.texts[fs], which
+-- E:UpdateFontTemplates later re-applies. Now: hooksecurefunc(E, "CooldownText") (main
+-- text only, secondary == false) for cooldowns whose parent button is in the player
+-- Debuffs container's .buttons, re-applying via text:FontTemplate(fontName, ourSize,
+-- fontStyle) so ElvUI's own record holds our size. The raw SetFont hook stays as a
+-- backstop. Errors print unconditionally (rate-limited 10s). Setting the slider back to
+-- 0 calls E:CooldownSettings("unitframe") to restore ElvUI's size. NOT YET LIVE-CONFIRMED.
 ```
 
 #### Debug
@@ -1387,6 +1474,20 @@ end
 ### SoundAlerts
 
 **Purpose:** custom sounds for ready checks, queue pops, Bloodlust, suppress raid warning audio.
+
+#### BigWigs queue-pop timer: icon removed, hidden when our bar covers queue pops (2026-12-11)
+
+```lua
+-- BigWigs/Tools/LFGTimer.lua hangs a 40s StatusBar under LFGDungeonReadyPopup and
+-- formats its text "|T...minimap_raid|t%.1f" through a file-local NumericRuleFormatter.
+-- It sends BigWigs_FrameCreated(frame, "QueueTimer") once (inside the first
+-- LFG_PROPOSAL_SHOW) as its official skin hook. We alpha its .text to 0, add our own
+-- FontString driven by our own C_DurationUtil Duration + DurationTextBinding ("%.1f"),
+-- start it right away (the hook arrives mid-event) and on later LFG_PROPOSAL_SHOW via
+-- HookScript("OnEvent") on BigWigs' frame. If our Alert Timer Bar is enabled with
+-- showOnQueuePop, the whole BigWigs bar is alpha 0 so only one bar shows.
+-- NOT YET LIVE-CONFIRMED.
+```
 
 #### Raid warning sound IDs (CRITICAL)
 
@@ -2072,6 +2173,20 @@ end
 -- defs (Earth Shield, Soulstone, etc.) are untouched - they still correctly
 -- ignore range, unaffected by this change since it lives in a different
 -- function now instead of the shared cache.
+```
+
+#### BUG (fixed 2026-12-11): position shifted after /reload, mover didn't match the icon size
+
+```lua
+-- The anchor was created 36x36 and only resized in LayoutVisible. ElvUI's mover is
+-- created at the anchor's size at that moment and follows later SetSize calls only
+-- through a hook that returns early in combat (Movers.lua SizeChanged). The saved
+-- point is "BOTTOM,..." and the anchor sits CENTER on the mover, so every size
+-- mismatch moved the icons by half the difference. Now: the anchor is sized from
+-- db.iconSize (E:Scale) BEFORE E:CreateMover, and SyncAnchorSize() sets the mover's
+-- size explicitly (deferred to PLAYER_REGEN_ENABLED in combat). The old comment that
+-- "movers are thin overlays that track their target frame's bounds" was only true
+-- out of combat. NOT YET LIVE-CONFIRMED - the user may need to re-drag it once.
 ```
 
 #### Test Mode — preview/position the whole layout without real missing buffs or a real healer
@@ -3171,6 +3286,119 @@ over every item while the key was held was tried and removed) - do not add visua
 -- Debug Mode + "Vendor Quick Buy" prints every BuyMerchantItem call it makes.
 ```
 
+### GroupKicks (new 2026-11-02)
+
+**Purpose:** a list of the group's interrupts - one row per member (icon greyed with a timer while the
+kick is down, class-colored name on the left/right), working with ONLY ValuTools installed. Slim port of
+the idea in EllesmereUI's Mythic Timer kick engine (`EUI_MythicTimer_KickEngine.lua` / `_KickBars.lua`,
+reference copy in `D:\WoW_addons_dev_references`): no nameplate markers, no arena, no addon comms.
+Files: `Modules/GroupKicksData.lua` (pure data: `VT.KickData` - interrupt spell table, cooldown
+modifiers, `KickSpell(class, spec, role, talents, pet)`, `Cooldown(spell, spec, talents)`) and
+`Modules/GroupKicks.lua`. Options tab "Group Kicks"; mover `VTGroupKicksMover`; Debug Mode key `groupKicks`.
+"Show Player Interrupt" (default OFF) lists your own kick, driven by your own UNIT_SPELLCAST_SUCCEEDED.
+
+```lua
+-- WHY NO COMMS NEEDED: in instanced content no cast, aura or combat log line names who kicked, and
+-- other members' casts never reach the client. Blizzard's damage meter does see it:
+--   C_DamageMeter.GetCombatSessionSourceFromType(Enum.DamageMeterSessionType.Current,
+--       Enum.DamageMeterType.Interrupts, guid) -> { combatSpells = { ... }, totalAmount }
+--   * a source exists only AFTER that member interrupted something, and combatSpells (the enemy spells
+--     they kicked) is a plain-length list -> "source appeared" / "list grew" = a SURE kick;
+--   * totalAmount (the count) is SECRET in combat. It can still be handed to native sinks.
+--   Event: DAMAGE_METER_COMBAT_SESSION_UPDATED(type, sessionID), filtered on type == Interrupts;
+--   DAMAGE_METER_RESET and PLAYER_REGEN_DISABLED re-baseline (Rebase).
+--   A warlock's demon kick is credited to the PET's GUID source (SourceGUID).
+--
+-- GATE TRICK ("candidate" kicks whose list length did not move, count unknown to Lua): per candidate a
+-- hidden StatusBar (alpha 0) gets SetMinMaxValues(0, countAfter) / SetValue(countBefore) - secret values
+-- are allowed into StatusBar sinks. Its fill is whole when the count did not change. A clip Frame
+-- (SetClipsChildren) is anchored TOPLEFT/BOTTOMLEFT to the fill's TOPRIGHT/BOTTOMRIGHT and
+-- TOPRIGHT/BOTTOMRIGHT to the gate bar, and the gate is 100 x (icon+4) wide with its right edge 2px past
+-- the icon -> the clip is EMPTY when the count is unchanged and covers the whole icon when it rose.
+-- The greyed icon, swipe and timer live INSIDE the clip, so Lua never learns who kicked and never
+-- compares or reads a secret number. Do not "simplify" by reading totalAmount in Lua: it throws.
+-- Cap: MAX_LAYERS (12) layers per member, oldest dropped (a non-kicking member gets an invisible
+-- candidate layer on every Interrupts update).
+--
+-- The CVar damageMeterEnabled is deliberately NOT touched: it only gates Blizzard's own meter WINDOW
+-- (DamageMeter.lua ShouldBeShown); the data API is gated by C_DamageMeter.IsDamageMeterAvailable()
+-- (CheckAvailable prints its failureReason once, unconditionally, if false). EllesmereUI and Details read
+-- the data with the CVar at 0; LuckyoneUI flips the CVar with its own meter. If the list never reacts
+-- on a live client with the CVar at 0, try SetCVar("damageMeterEnabled", 1) FIRST (Debug Mode prints the
+-- CVar value on activation) before suspecting the gate - and then hide Blizzard's window without hooking it.
+--
+-- COOLDOWNS ARE A MODEL, not a measurement: base cooldown + the cooldown modifiers in MODS (talents read
+-- by inspect, Restoration Shaman passive), "landed" modifiers (Coldthirst, Light of the Sun) applied
+-- because every kick seen from others interrupted something. A kick that stops nothing is NOT seen for
+-- others (no source/list change). Healers have no kick except Restoration Shaman (spec assumed from the
+-- HEALER role). Unknown spec -> the class's `main` interrupt only. Spec/talents come from
+-- NotifyInspect/INSPECT_READY/C_Traits one member at a time, ONLY out of combat, not while a key runs
+-- (KeyRunning) and not while an inspect window is open (InspectWindowUp), 3 tries per member.
+-- GetInstanceInfo is cached (client crash history, see BuffReminders) and re-read only on
+-- PLAYER_ENTERING_WORLD / ZONE_CHANGED_NEW_AREA / PLAYER_DIFFICULTY_CHANGED.
+--
+-- Runs only in 5-man instances (Show In: Mythic+ only / Mythic and Mythic+ (default) / all dungeons).
+-- Activation (RegisterEvent) is deferred out of combat (pendingEvaluate -> PLAYER_REGEN_ENABLED).
+-- Known residual risks: a stale-high baseline after a delayed session restart with equal list lengths
+-- misses one gated kick; the meter's Current session semantics at combat start were read from source,
+-- not observed.
+--
+-- PARTIALLY LIVE-CONFIRMED (2026-11-03, random-group dungeon, damageMeterEnabled=0): the module
+-- activates, the Interrupts session events fire with the CVar at 0 (no "unavailable" message), and the
+-- gated path draws a grey icon + timer when a kick happens - "at least one icon went grey and the kick was
+-- done" every time. NOT verified: that it is always the RIGHT member, and the absence of false positives.
+-- No "kicked (sure)" line had appeared in that run (the debug trace now prints `list a->b` sizes and a
+-- `skipped (reason)` line to show whether the plain lists ever change). Still to check: (1) a member who
+-- did NOT kick never lights (cheap test: kick something yourself with "Show Player Interrupt" off - no row
+-- may go grey), (2) a "sure" kick draws on the right member, (3) Toggle Preview lays rows out and the
+-- mover works in /moveui.
+--
+-- FALSE POSITIVES REPORTED (2026-11-10, live): one kick put EVERY listed interrupt on cooldown, i.e. the
+-- gate opened for members who did not kick. Cause NOT confirmed. The first-run log fits this hypothesis:
+-- candidate lines printed for all three members from the very first event and no "sure" line ever did,
+-- so the meter probably returns an entry (count 0) even for members who never kicked, and my earlier
+-- assumption "a source exists only after the first kick" was wrong. A zero count feeds
+-- SetMinMaxValues(0, 0) - min == max, a degenerate bar whose fill can collapse to empty - which would open
+-- the clip for every such member. Mitigation shipped: the gate's minimum is -1 (fraction (b+1)/(a+1), 1
+-- whenever b == a, still well under the icon span for counts up to ~98).
+-- ALSO added: when both counts are PLAIN numbers (not secret) the comparison is done in Lua
+-- ("kicked (exact)", exact attribution, no gate), and the debug line prints `amount a->b` for plain counts.
+-- If a plain-amount trace shows counts moving while list sizes (`list a->b`) never do, combatSpells is not a
+-- usable "sure" signal and the "sure" path can be dropped.
+-- Re-test: pull with a group, one member kicks once - only that member's icon may go grey. If everyone
+-- still does, the next suspect is the clip/fill anchoring itself (a fill with a secret-derived size), not
+-- the zero count.
+--
+-- MOVER / SIZE FIX (2026-12-13, user report: "the mover does not align correctly with the rest of elvui
+-- movers"): (1) the container was created 180x100 and only got its real size in Layout, and ElvUI's mover
+-- follows SetSize only out of combat (Movers.lua SizeChanged) - Layout now runs before E:CreateMover and
+-- SyncMoverSize retries on PLAYER_REGEN_ENABLED (same bug class as BuffReminders' 2026-12-11 entry);
+-- (2) the container's origin point was LEFT, which ElvUI reuses to pin it to the mover, so a height mismatch
+-- shifted the list by half the difference - now TOPLEFT; (3) icon + gap + name width were E:Scale'd one by
+-- one, up to 2px narrower than an ElvUI frame of the same total width - now scaled once as a sum, the name
+-- takes the remainder. The mover box is the full row width x 4 rows (5 with Show Player Interrupt), so it
+-- includes the reserved Name Width. Size sliders step by 0.1; sizes still snap to whole pixels.
+-- NOT YET LIVE-CONFIRMED.
+--
+-- ACCEPTED LIMIT (2026-11-10): a kick that interrupts nothing is never seen for another member. The clearest
+-- case is the Balance druid's Solar Beam (78675), a ground silence that is cast whether or not anything is
+-- casting: it only moves the meter's Interrupts count when it actually stops a cast, so a "dry" Solar Beam
+-- leaves that druid's row showing the kick as ready. There is no other channel: another member's casts do not
+-- reach the client on a dungeon map (EllesmereUI's author hit the same wall, field 2026-10-21: an unfiltered
+-- UNIT_SPELLCAST_SUCCEEDED listener heard none; its engine registers the player's and pet's casts only).
+-- CONFIRMED against Blizzard's own API docs (Blizzard_APIDocumentationGenerated/UnitDocumentation.lua, `live`):
+-- UNIT_SPELLCAST_SUCCEEDED/START/... carry SecretWhenUnitSpellCastRestricted, defined in
+-- SecretPredicatesDocumentation.lua as "secret values if the unit being queried for cast information is not
+-- the player or their pet. Individual spells may be flagged as never or always secret, which takes priority".
+-- So a party member's spellID and castGUID are secret by rule, on any map. The only theoretical opening is a
+-- per-spell "never secret" flag, which Blizzard's Lua cannot list but the client can answer:
+-- /run print(C_Secrets.GetSpellCastSecrecy(78675), C_Secrets.ShouldUnitSpellCastBeSecret("party1", 78675))
+-- (expected: secret; only a "never" result would reopen this). Also, another member's
+-- cooldowns cannot be read, and Solar Beam has no cast bar. Do not re-investigate cast events for this. The
+-- only workable idea left, NOT built because the user chose to accept the limit, is a manual mark: left-click
+-- a member's icon to start their kick timer by hand, right-click to clear it.
+```
+
 ### ReleaseGuard
 
 **Purpose:** while dead near a boss, disable the Release Spirit button and require
@@ -4057,7 +4285,7 @@ frame:SetAttribute("ping-receiver", true)
 -- separate E:AddTag call anyway, so a clean parallel family reads better than
 -- a combinatorial suffix scheme.
 --
--- GetRaidTargetIndex(unit) is a plain, never-secret Blizzard global - confirmed
+-- WRONG, see the 2026-12-11 entry below (it is SecretReturns). Original note: GetRaidTargetIndex(unit) is a plain, never-secret Blizzard global - confirmed
 -- via ElvUI's own nameplate RaidTargetIndicator element
 -- (Nameplates/Elements/RaidTargetIndicator.lua), which reads it with NO
 -- issecretvalue() guard at all even in this exact nameplate/instance context.
@@ -4070,6 +4298,50 @@ frame:SetAttribute("ping-receiver", true)
 -- ElvUI's own Chat.lua, which pattern-matches this exact format back into a
 -- {star}/{skull}/etc. chat token, rather than guessed from memory of the
 -- Blizzard icon-string convention.
+```
+
+#### REWORKED (2026-11-25): name tags in instances — WrapString for the marker, renderer-side truncation
+
+```lua
+-- User report: custom name tags broke in instances. Two causes, both from UnitName()
+-- being SECRET for enemies in protected content:
+--   1. vt:marker-name* did `prefix .. name` - `..` THROWS on a secret string (confirmed
+--      via EllesmereUI's own comment: "any Lua op on it (==, .., format) throws").
+--      Now C_StringUtil.WrapString(name, prefix, "") - the same C concat oUF's
+--      CreateTagFunc and ElvUI's Modern.lua tags use for secret tag returns.
+--   2. The truncating variants returned a secret name in full (Lua can't measure/cut it).
+--      Now the tag gives its FontString a width box + SetWordWrap(false) while the name
+--      is secret, so the RENDERER ellipsizes it (EllesmereUI's approach: "FontString
+--      width boxes ellipsize in the renderer, which also works on SECRET enemy names").
+--      Box = chars x 0.55 x font size (fixed lengths) or health-bar width (:fit; :fit
+--      keeps the box for plain names too). Plain names still use Abbrev+ShortenString.
+-- The FontString is found via a hooksecurefunc on oUF's frame-metatable Tag/Untag
+-- (installed from E.oUF:RegisterInitCallback on the first spawned frame), which records
+-- fs -> spec. Only a tag string that is JUST the vt name tag (+ *color* tags) gets a
+-- box; "[level] [vt:name:short]" keeps the old full-name behavior for secret names.
+-- JustifyH is derived from the fs's own anchor point (LEFT/RIGHT/CENTER) and the
+-- original justify/word-wrap are restored when the box is removed (SetWidth(0)).
+-- Abbreviating a secret name ("S. W. Doctor") remains impossible.
+-- NOT YET LIVE-CONFIRMED (no Lua interpreter on this machine either - ParseBoxSpec was
+-- only checked by reading). Check in a dungeon: a long enemy name on vt:name:short /
+-- :fit ends in "...", vt:marker-name shows the skull before a secret name, no errors.
+```
+
+#### BUG (fixed 2026-12-11): marker-name showed no marker in instances - GetRaidTargetIndex is SECRET there
+
+```lua
+-- User report: "in instances, the marker-name tags don't work". The 2026-09-14 claim above
+-- ("GetRaidTargetIndex is a plain, never-secret global") is WRONG: Blizzard's
+-- RaidMarkersDocumentation.lua marks it SecretReturns = true. In instances the index is
+-- secret, and WithMarker's `if IsSecret(index) then return name end` silently dropped the
+-- marker. Fix: build the icon in C - WrapString(TruncateWhenZero(index), "|T...Icon_",
+-- ":0|t") then WrapString(name, icon, "") (both AllowedWhenTainted); plain index + plain
+-- name still uses a plain `..`. Only `index == nil` is tested in Lua.
+-- Also, per the same request ("should work exactly as elvui name:short/veryshort/etc"),
+-- vt:marker-name* no longer reuse vt:name*: they mirror ElvUI's [name]/[name:<len>]
+-- (UnitName -> E:ShortenString(name, len), no Abbrev, no dots, full name when secret) and
+-- get no renderer width box (ParseBoxSpec only matches vt:name:*). vt:name* is unchanged.
+-- NOT YET LIVE-CONFIRMED.
 ```
 
 #### BUG (fixed, 2026-08-25): [vt:curhp]/[vt:perhp] showed a stale HP for disconnected group members

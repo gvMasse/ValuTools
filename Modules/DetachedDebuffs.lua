@@ -129,7 +129,16 @@ local function OverrideDurationFont(button)
 	-- object" on button:IsShown()/button.texture:GetTexture(), tainted by this
 	-- addon. Guard the button before touching anything on it, not just its text.
 	if button and button.IsForbidden and button:IsForbidden() then return end
-	local text = button and button.textFrame and button.textFrame.time
+	-- ElvUI 16: the countdown is the Cooldown widget's own text (E:RegisterCooldown ->
+	-- E:CooldownText styles cooldown.Text via FontTemplate). textFrame.time is still
+	-- created but never filled, so resizing it changed nothing.
+	local cooldown = button and button.cooldown
+	if not cooldown or (cooldown.IsForbidden and cooldown:IsForbidden()) then return end
+	local text = cooldown.Text
+	if not text and cooldown.GetRegions then
+		local okR, region = pcall(cooldown.GetRegions, cooldown)
+		if okR then text = region end
+	end
 	if not text or not text.GetFont then return end
 	if text.IsForbidden and text:IsForbidden() then return end
 
@@ -139,8 +148,42 @@ local function OverrideDurationFont(button)
 	local fontSize = db and db.durationFontSize
 	if not fontSize or fontSize == 0 then return end
 
+	local data = E.texts and E.texts[text]
+	if data and text.FontTemplate then
+		text:FontTemplate(data.fontName, fontSize, data.fontStyle)
+		return
+	end
 	local ok, font, _, flags = pcall(text.GetFont, text)
 	if ok and font then text:SetFont(font, fontSize, flags) end
+end
+
+-- ElvUI 16 styles the countdown in E:CooldownText -> text:FontTemplate(db.font,
+-- db.fontSize, ...), re-run from E:CooldownUpdate on every RegisterCooldown call and on
+-- any Cooldown Text option change. Post-hooking it and re-applying through FontTemplate
+-- (which also records our size in E.texts, so E:UpdateFontTemplates keeps it) makes
+-- ElvUI's own pass end on our size instead of racing it.
+local cooldownTextHooked = false
+local lastFontErr = 0
+
+local function HookCooldownText()
+	if cooldownTextHooked or type(E.CooldownText) ~= "function" then return end
+	cooldownTextHooked = true
+	hooksecurefunc(E, "CooldownText", function(_, cooldown, secondary)
+		if secondary ~= false or not cooldown then return end
+		local ok, err = pcall(function()
+			local db = GetDB()
+			if not db or not db.enable or not db.durationFontSize or db.durationFontSize == 0 then return end
+			if cooldown.IsForbidden and cooldown:IsForbidden() then return end
+			local button = cooldown:GetParent()
+			local debuffs = GetPlayerDebuffs()
+			if not button or not debuffs or not debuffs.buttons or not debuffs.buttons[button] then return end
+			OverrideDurationFont(button)
+		end)
+		if not ok and GetTime() - lastFontErr > 10 then
+			lastFontErr = GetTime()
+			E:Print("|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err))
+		end
+	end)
 end
 
 local function ApplyDurationFontToAll()
@@ -273,6 +316,7 @@ local function Update()
 	-- unconditionally again, matching their original intent (independent of
 	-- whether debuffs are actually detached).
 	HookAurasUpdateButton()
+	HookCooldownText()
 	-- Just sets container.elementSpacing/lineSpacing/groupSpacing - by itself this does
 	-- NOT reach the native AuraContainer widget. ElvUI only pushes these fields to it
 	-- via container:SetAuraGroupLayout()/AddAuraGroup(), called from E:Auras_SetContainer,
@@ -407,6 +451,7 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						E.db.ValuTools.detachedDebuffs.durationFontSize = v
 						ApplyDurationFontToAll()
+						if v == 0 and E.CooldownSettings then E:CooldownSettings("unitframe") end
 					end,
 				},
 				spacingHeader = { order = 9, type = "header", name = "Icon Spacing" },

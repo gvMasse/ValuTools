@@ -36,6 +36,8 @@ read_globals = {
     "strtrim",
     "strsplit",
     "strfind",
+    "strmatch",
+    "gsub",
     "format",
 
     -- WoW core
@@ -207,8 +209,20 @@ read_globals = {
     "C_InstanceEncounter",
     "C_LootHistory",
 
+    -- Group kicks (damage meter data, inspect)
+    "C_DamageMeter",
+    "C_ChallengeMode",
+    "C_Traits",
+    "Constants",
+    "InspectFrame",
+    "PlayerSpellsFrame",
+    "ClearInspectPlayer",
+    "CanInspect",
+    "NotifyInspect",
+
     -- Merchant
     "C_MerchantFrame",
+    "C_CooldownViewer",
     "GetMerchantNumItems",
     "GetMerchantItemCostInfo",
     "GetMerchantItemCostItem",
@@ -310,6 +324,9 @@ read_globals = {
 
     -- BigWigs message bus (loaded as a separate addon)
     "BigWigsLoader",
+    "DBM",
+    "C_DurationUtil",
+    "LFGDungeonReadyPopup",
 }
 
 -- ── Writable globals (frames and tables our addon creates) ────────────────────
