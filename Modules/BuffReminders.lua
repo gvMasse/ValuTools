@@ -1770,6 +1770,37 @@ local function PlaceSlot(frame, sz, sp, fn, idx, oYBase)
 	end
 end
 
+-- ElvUI's mover only follows the anchor through a SetSize hook that bails out in combat
+-- (Movers.lua SizeChanged), and it is created at whatever size the anchor has at that
+-- moment. With a hard-coded 36x36 at creation the mover and the saved BOTTOM point were
+-- off from the real icon size after every reload until the first layout pass - and
+-- for good if that pass happened in combat. Size both explicitly, defer in combat.
+local pendingMoverSize
+local moverSizeFrame = CreateFrame("Frame")
+moverSizeFrame:SetScript("OnEvent", function(self)
+	self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+	local mover = anchorFrame and anchorFrame.mover
+	if mover and pendingMoverSize then mover:SetSize(pendingMoverSize, pendingMoverSize) end
+	pendingMoverSize = nil
+end)
+
+local function SyncAnchorSize(sz)
+	if anchorFrame._vtSize ~= sz then
+		anchorFrame._vtSize = sz
+		anchorFrame:SetSize(sz, sz)
+	end
+	local mover = anchorFrame.mover
+	if not mover then return end
+	local mw, mh = mover:GetSize()
+	if mw == sz and mh == sz then return end
+	if InCombatLockdown() then
+		pendingMoverSize = sz
+		moverSizeFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+	else
+		mover:SetSize(sz, sz)
+	end
+end
+
 local function LayoutVisible(slots, extraOY)
 	local db = GetDB()
 	if not db or not anchorFrame then return end
@@ -1782,10 +1813,7 @@ local function LayoutVisible(slots, extraOY)
 	-- the real icon's rendered edge no matter how precisely it's dragged. Movers
 	-- are thin overlays that track their target frame's actual bounds, so
 	-- resizing anchorFrame itself here is enough to fix the mover's highlight too.
-	if anchorFrame._vtSize ~= sz then
-		anchorFrame._vtSize = sz
-		anchorFrame:SetSize(sz, sz)
-	end
+	SyncAnchorSize(sz)
 	local dir = db.growDirection or "RIGHT"
 	local fn = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
 	local oYBase = extraOY or 0
@@ -2308,7 +2336,10 @@ VT:RegisterSubModule({
 	debugLabel = "Buff Reminders",
 	init = function()
 		anchorFrame = CreateFrame("Frame", "VT_BuffRemindersAnchor", E.UIParent)
-		anchorFrame:SetSize(36, 36)
+		local initDB = GetDB()
+		local initSz = E:Scale(initDB and initDB.iconSize or 36)
+		anchorFrame:SetSize(initSz, initSz)
+		anchorFrame._vtSize = initSz
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 		anchorFrame:Hide()
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover", "ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
