@@ -54,8 +54,81 @@ end
 local procActive = false
 local lastProcSecretPrint = 0
 
+-- In combat GetPlayerAuraBySpellID returns nil for non-whitelisted procs (Divine
+-- Purpose), but Blizzard's Cooldown Manager still tracks them: a buff-viewer item
+-- holding an auraInstanceID is an active aura. Same signal EllesmereUI's bar glows
+-- use (EUI_CDM_HookViewers.lua active cache). Returns nil when no CDM item tracks
+-- the proc, so the aura API fallback below still covers that case.
+local CDM_BUFF_VIEWERS = { "BuffIconCooldownViewer", "BuffBarCooldownViewer" }
+local cdmMatchCache = {}
+local cdmHookedViewers = {}
+local procRefreshQueued = false
+local OnCdmAuraChanged
+
+local function IsSecret(v)
+	return issecretvalue and issecretvalue(v) -- luacheck: ignore 113
+end
+
+local function CdmInfoMatches(info, ids)
+	for _, id in ipairs(ids) do
+		if info.spellID == id or info.overrideSpellID == id then return true end
+		local linked = info.linkedSpellIDs
+		if linked then
+			for i = 1, #linked do
+				if linked[i] == id then return true end
+			end
+		end
+	end
+	return false
+end
+
+local function CdmItemMatches(cdID, ids)
+	local cached = cdmMatchCache[cdID]
+	if cached ~= nil then return cached end
+	local ok, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, cdID)
+	local match = ok and info and CdmInfoMatches(info, ids) or false
+	cdmMatchCache[cdID] = match
+	return match
+end
+
+local function HookCdmViewer(viewer)
+	if cdmHookedViewers[viewer] then return end
+	if type(viewer.RegisterAuraInstanceIDItemFrame) ~= "function" then return end
+	cdmHookedViewers[viewer] = true
+	hooksecurefunc(viewer, "RegisterAuraInstanceIDItemFrame", function() OnCdmAuraChanged() end)
+	if type(viewer.UnregisterAuraInstanceIDItemFrame) == "function" then
+		hooksecurefunc(viewer, "UnregisterAuraInstanceIDItemFrame", function() OnCdmAuraChanged() end)
+	end
+end
+
+local function ReadProcFromCDM(ids)
+	if not (C_CooldownViewer and C_CooldownViewer.GetCooldownViewerCooldownInfo) then return nil end
+	local tracked = false
+	for _, name in ipairs(CDM_BUFF_VIEWERS) do
+		local viewer = _G[name]
+		local pool = viewer and viewer.itemFramePool
+		if pool and pool.EnumerateActive then
+			HookCdmViewer(viewer)
+			for frame in pool:EnumerateActive() do
+				local cdID = frame.cooldownID
+				if cdID and not IsSecret(cdID) and CdmItemMatches(cdID, ids) then
+					tracked = true
+					if frame.auraInstanceID ~= nil then return true end
+					local fromAura = frame.wasSetFromAura
+					if fromAura ~= nil and not IsSecret(fromAura) and fromAura == true then return true end
+				end
+			end
+		end
+	end
+	if tracked then return false end
+	return nil
+end
+
 local function ReadProcActive(def)
-	if not (def and def.procAuras and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return false end
+	if not (def and def.procAuras) then return false end
+	local fromCdm = ReadProcFromCDM(def.procAuras)
+	if fromCdm ~= nil then return fromCdm end
+	if not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return false end
 	for _, id in ipairs(def.procAuras) do
 		local secretOk, isSecret = true, false
 		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret then
@@ -127,7 +200,8 @@ local ResourceDefs = {
 		count = 5,
 		label = "Paladin: Holy Power",
 		colorStyle = "standard",
-		procAuras = { 223819, 408458 }, -- Divine Purpose: Holy/Protection buff, Retribution buff
+		-- Divine Purpose buffs (Holy/Prot, Ret), then the talents: a CDM entry may be keyed by either.
+		procAuras = { 223819, 408458, 223817, 408459 },
 		procLabel = "Divine Purpose",
 	},
 	{ key = "SOULSHARDS", count = 5, label = "Warlock: Soul Shards", colorStyle = "standard" },
@@ -1269,6 +1343,23 @@ end
 -- untouched - this only changes how OFTEN it's invoked, not what it does.
 local RESOURCE_POLL_INTERVAL = 0.05
 
+-- The CDM sets/clears an item's auraInstanceID from its own UNIT_AURA handling, which
+-- may run after ours; its Register/UnregisterAuraInstanceIDItemFrame hooks re-read on
+-- the next frame, outside Blizzard's call chain.
+OnCdmAuraChanged = function()
+	if procRefreshQueued then return end
+	procRefreshQueued = true
+	C_Timer.After(0, function()
+		procRefreshQueued = false
+		local ok, err = pcall(function()
+			local def = DefByKey[activeBaseKey]
+			if not (def and def.procAuras) then return end
+			if RefreshProcActive(def) and ShouldShow() then UpdatePower() end
+		end)
+		if not ok then VT:DebugPrint("classResources", "|cffff0000VT ClassResources:|r " .. tostring(err)) end
+	end)
+end
+
 local function Update()
 	if not container then return end
 	RegisterEvents()
@@ -2014,7 +2105,10 @@ VT:RegisterSubModule({
 					end
 					if event == "UNIT_AURA" then
 						local procDef = DefByKey[activeBaseKey]
-						if procDef and procDef.procAuras and not RefreshProcActive(procDef) then return end
+						if procDef and procDef.procAuras and not RefreshProcActive(procDef) then
+							OnCdmAuraChanged()
+							return
+						end
 					end
 					if ShouldShow() then
 						UpdatePower()
