@@ -299,6 +299,35 @@ local path = lsm:Fetch("font", name)
 -- in GlobalStyle.lua.
 ```
 
+#### Aura Bars: our background color + even spacing (2026-12-13)
+
+```lua
+-- User request: target Aura Bars (spacing 1, detached) sometimes touch/overlap, and their
+-- background should be our transparent one. Read from ElvUI 16 + Blizzard's AuraContainer
+-- source (`live`). User, 2026-12-13: "seems to work fine".
+--
+-- SPACING (AddonTweaks.lua FixAuraBarLayout, same auraLineSpacingFix toggle), two causes:
+--   1. UF:Configure_AuraBars: bars.spacing = db.spacing - (detached and 1 or 0) -> 1 becomes 0.
+--   2. E:Auras_UpdateButton sizes the bar with E:Scale(height), but E:Auras_UpdateLayout gives
+--      Blizzard the RAW height, and AnchorUtil.ApplyFlowLayout steps by elementHeight +
+--      lineSpacing with no rounding. Height 17 at 4K / UI scale 0.533 (mult 0.667) = 25.5px
+--      steps for 25px bars, so the gap alternates 0/1px; where mult > 1 E:Scale rounds UP and
+--      the bars really overlap.
+--   Fix: post-hook Auras_UpdateLayout, elementHeight = E:Scale(it), lineSpacing =
+--   E:Scale(db.spacing). Normal aura ICONS have the same raw-vs-scaled mismatch (elementWidth/
+--   elementHeight), untouched here - a likely cause of DetachedDebuffs' old "inconsistent gap
+--   between icons" bug, check that first if it comes back.
+--
+-- BACKGROUND (GlobalStyle.lua StyleAuraBar, "Apply to Aura Bars", default on). The bar is drawn
+-- inside out: button.statusbar is the USED-UP time in the backdrop color, over
+-- button.dispelBorder, which is the debuff color across the whole bar. So the statusbar gets our
+-- color, dispelBorder is re-anchored to stop at the statusbar texture's edge, and
+-- statusbar.backdrop.Center (a second dark layer) is hidden. If the colored part now looks
+-- brighter than before, that hidden Center was tinting it.
+-- Buttons are DenyTaintedAccessWhenAurasAreSecret: never touch them outside
+-- E:Auras_UpdateButton(s), which skips itself when E:IsRestrictedAuras().
+```
+
 ### AbilityTimeline
 
 **Purpose:** ElvUI-styled encounter ability timeline + pull-countdown overlay.
@@ -943,7 +972,7 @@ DIFFERENT angle:
 -- Refresh: post-hooks on each viewer's Register/UnregisterAuraInstanceIDItemFrame plus our
 -- own UNIT_AURA both queue ONE re-read on the next frame (C_Timer.After(0)), because the
 -- CDM may set auraInstanceID after our UNIT_AURA handler ran. Read-only on Blizzard frames.
--- NOT YET LIVE-CONFIRMED.
+-- Reported working by the user (2026-12-13, from earlier use on the MacBook; not re-tested since the merge).
 ```
 
 ### VehicleBar
@@ -3378,7 +3407,10 @@ modifiers, `KickSpell(class, spec, role, talents, pet)`, `Cooldown(spell, spec, 
 -- one, up to 2px narrower than an ElvUI frame of the same total width - now scaled once as a sum, the name
 -- takes the remainder. The mover box is the full row width x 4 rows (5 with Show Player Interrupt), so it
 -- includes the reserved Name Width. Size sliders step by 0.1; sizes still snap to whole pixels.
--- NOT YET LIVE-CONFIRMED.
+-- CONFIRMED live by the user (2026-12-13): the mover lines up. Kick attribution and cooldowns still untested.
+--
+-- NAME LENGTH (2026-12-13): nameChars 0 = full name cut at Name Width, 5/10 = E:ShortenString like the name
+-- tags. No 15/20: player names are 12 characters at most.
 --
 -- ACCEPTED LIMIT (2026-11-10): a kick that interrupts nothing is never seen for another member. The clearest
 -- case is the Balance druid's Solar Beam (78675), a ground silence that is cast whether or not anything is

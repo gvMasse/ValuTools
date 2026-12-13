@@ -30,6 +30,7 @@ P.ValuTools.groupKicks = {
 	spacing = 3,
 	nameGap = 6,
 	nameWidth = 110,
+	nameChars = 0, -- 0: whole name, cut at nameWidth
 	nameFontSize = 13,
 	classColorName = true,
 	nameColorR = 1,
@@ -574,7 +575,9 @@ local function StyleRow(row, cfg, m, size, width)
 		row.name:SetPoint("LEFT", row.icon, "RIGHT", gap, 0)
 		row.name:SetJustifyH("LEFT")
 	end
-	row.name:SetWidth(math.max(width - size - gap, 1))
+	-- Cut by character count, the name sizes itself (width 0) so the pixel width can't cut it again.
+	local chars = cfg.nameChars
+	row.name:SetWidth(chars > 0 and 0 or math.max(width - size - gap, 1))
 	VT:ApplyFontStyle(row.name, cfg.nameFontSize)
 	local color = cfg.classColorName and RAID_CLASS_COLORS[m.class]
 	if color then
@@ -582,7 +585,8 @@ local function StyleRow(row, cfg, m, size, width)
 	else
 		row.name:SetTextColor(cfg.nameColorR, cfg.nameColorG, cfg.nameColorB)
 	end
-	row.name:SetText(m.name or m.class or "")
+	local name = m.name or m.class or "" -- always plain, see PlainString in SyncRoster
+	row.name:SetText(chars > 0 and E:ShortenString(name, chars) or name)
 	row.textureID = C_Spell.GetSpellTexture(m.kick) or 134400
 	row.tex:SetTexture(row.textureID)
 	row.tex:ClearAllPoints()
@@ -1033,7 +1037,25 @@ VT:RegisterSubModule({
 						iconSize = VT:OptSlider("Icon Size", nil, 3, 16, 64, 0.1, get("iconSize"), set("iconSize")),
 						spacing = VT:OptSlider("Row Spacing", nil, 4, 0, 20, 0.1, get("spacing"), set("spacing")),
 						nameGap = VT:OptSlider("Name Gap", "Space between the icon and the name.", 5, 0, 30, 0.1, get("nameGap"), set("nameGap")),
-						nameWidth = VT:OptSlider("Name Width", "Longer names are cut off.", 6, 40, 250, 0.1, get("nameWidth"), set("nameWidth")),
+						nameChars = VT:OptSelect(
+							"Name Length",
+							"How many characters of the name to show, like the name tags. Full Name shows all of it, cut off at Name Width.",
+							5.5,
+							{ [0] = "Full Name", [5] = "5 characters", [10] = "10 characters" },
+							get("nameChars"),
+							set("nameChars"),
+							{ sorting = { 0, 5, 10 } }
+						),
+						nameWidth = VT:OptSlider(
+							"Name Width",
+							"Space kept for the name, which sets the width of the list and its mover. Only cuts names off when Name Length is Full Name.",
+							6,
+							40,
+							250,
+							0.1,
+							get("nameWidth"),
+							set("nameWidth")
+						),
 						nameFontSize = VT:OptSlider("Name Font Size", nil, 7, 8, 28, 1, get("nameFontSize"), set("nameFontSize")),
 						classColorName = VT:OptToggle("Class Color Name", nil, 8, get("classColorName"), set("classColorName")),
 						nameColor = VT:OptColor("Name Color", "Used when class color is off.", 9, getColor("nameColor"), setColor("nameColor"), {
