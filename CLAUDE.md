@@ -2218,6 +2218,28 @@ end
 -- out of combat. NOT YET LIVE-CONFIRMED - the user may need to re-drag it once.
 ```
 
+#### Placement rewritten (2026-12-14): constant top edge + half-pixel movers
+
+```lua
+-- User report: icons aligned under the group frames; when the Healer Mana Bar (ABOVE) shows, the gap
+-- to the group frames grows. Also sizes/gaps "a little off" when placing with the mover.
+-- 1. Bar top was E:Scale(half - barH) + E:Scale(barH), icon top was E:Scale(iconSize) / 2. With the
+--    user's values (31 / 9, E.mult 0.667) that is 22px vs 23px. Everything now hangs off one TOPLEFT
+--    corner, sizes/gaps are scaled once and offsets are plain sums (no re-scaling), so the block's top
+--    is the same corner with or without the bar.
+-- 2. ElvUI movers save whole UI units (Movers.lua GetPoint: %d + E:Round). At 4K / 0.533 one unit is
+--    1.5px, so odd values put the frame on a half pixel and each edge rounds on its own. `content`
+--    (child of anchorFrame, parent of the icons) is moved onto the pixel grid by AlignContent, run from
+--    a post-hook on our mover's SetPoint and from every layout. A drag also leaves the mover at a
+--    fractional offset until reload; AlignContent uses the rounded value at once.
+-- 3. Because the mover steps 1.5px, some pixels can't be reached: "Fine Position X/Y" (nudgeX/nudgeY)
+--    adds whole screen pixels.
+-- Also: icon border lines were a raw 1 unit (1.5px), now E:Scale(1). 0.1 slider steps still floor to
+-- whole pixels like ElvUI (1 px = 0.667 units here), so several steps look identical.
+-- Replaces the CENTER-based offsets described in the pixel-perfect entry below.
+-- NOT YET LIVE-CONFIRMED. Group Kicks and other VT movers still sit on ElvUI's whole units.
+```
+
 #### Test Mode — preview/position the whole layout without real missing buffs or a real healer
 
 ```lua
@@ -3257,6 +3279,31 @@ always grow up or always grow down. Default Automatic = ElvUI's own behavior, no
 -- NOT YET LIVE-CONFIRMED. Test with ElvUI's own alert tests (see the comment block at the
 -- bottom of AlertFrame.lua, e.g. /run MoneyWonAlertSystem:AddAlert(81500)) with the mover
 -- both above and below the screen middle, and a loot roll if lootRoll is enabled.
+```
+
+### GroupFinderCounts (new 2026-12-13)
+
+**Purpose:** Misc > QoL > "Group Finder" - keep the tank/healer/damage numbers of your own listing right.
+
+```lua
+-- User report: LFGList.lua:1796 "compare a secret number" / :1741 "boolean test on 'censored'", both
+-- "tainted by 'TalentTreeTweaks'", plus role counts not updating (or very slowly) while recruiting a raid.
+-- NOT a TalentTreeTweaks bug as such: it has no group finder code, and BugGrabber holds the same errors
+-- attributed to ElvUI, ElvUI_WindTools and Details. C_LFGList.GetActiveEntryInfo is
+-- SecretInChatMessagingLockdown, so any tainted run of LFGListApplicationViewer_UpdateInfo throws there.
+-- LIKELY taint route (not proven): an addon opens/closes a panel through ShowUIPanel, Blizzard's
+-- FramePositionDelegate stores tainted left/center/right fields, and the next PVEFrame open reads them,
+-- so LFGListFrame.activePanel ends up tainted too and later events run tainted. Not fixable from here.
+--
+-- Link to the counts (read from source): LFGListApplicationViewer_OnShow calls UpdateInfo BEFORE
+-- UpdateGroupData, so the throw skips the counts on every open. On GROUP_ROSTER_UPDATE the counts come
+-- first, so that path should be fine: if they are still late with this module on, look at late roles.
+--
+-- The module is a child frame of ApplicationViewer that calls GetGroupMemberCountsForDisplay (plain) and
+-- SetText on RoleCount's three texts, on show / roster / roles, and once more 1s later. No hook, no
+-- wrapper, no field written on Blizzard's tables (see the GameTooltip widget-set lesson in AddonTweaks).
+-- The errors themselves still show. Dungeon listings (one icon per player) are not covered.
+-- NOT YET LIVE-CONFIRMED.
 ```
 
 ### VendorQuickBuy (new 2026-10-18)
