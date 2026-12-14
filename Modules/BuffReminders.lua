@@ -671,6 +671,8 @@ P.ValuTools.buffReminders = {
 	iconSize = 36,
 	growDirection = "RIGHT",
 	iconSpacing = 4,
+	nudgeX = 0, -- screen pixels, on top of the mover position
+	nudgeY = 0,
 	stackAnchor = "BOTTOMRIGHT",
 	stackOffsetX = -1,
 	stackOffsetY = 1,
@@ -1594,7 +1596,8 @@ local GROW_OFFSETS = {
 ----------------------------------------------------------------
 -- Module state
 ----------------------------------------------------------------
-local anchorFrame
+local anchorFrame -- what ElvUI's mover drags
+local content -- pixel-aligned copy of it; icons and mana bar hang off this one
 local iconSlots = {}
 local manaBarFrame
 local manaBar
@@ -1616,20 +1619,21 @@ local function SkinIcon(frame)
 			t:SetColorTexture(0, 0, 0, 1)
 			return t
 		end
+		local px = E:Scale(1)
 		local bTop = MakeLine(frame)
-		bTop:SetHeight(1)
+		bTop:SetHeight(px)
 		bTop:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
 		bTop:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
 		local bBot = MakeLine(frame)
-		bBot:SetHeight(1)
+		bBot:SetHeight(px)
 		bBot:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
 		bBot:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
 		local bL = MakeLine(frame)
-		bL:SetWidth(1)
+		bL:SetWidth(px)
 		bL:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
 		bL:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
 		local bR = MakeLine(frame)
-		bR:SetWidth(1)
+		bR:SetWidth(px)
 		bR:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
 		bR:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
 		frame._vtBorderDone = true
@@ -1746,19 +1750,14 @@ end
 ----------------------------------------------------------------
 -- Layout
 --
--- BUG (fixed): same 1px-off-ElvUI-edges issue as PositionManaBar - sz/sp and the
--- offsets derived from them were raw arithmetic, never run through E:Scale().
--- Scale sz/sp ONCE up front so SetSize and the spacing math both agree on the
--- same pixel-perfect icon size (mismatched raw vs. scaled size here would cause
--- icons to overlap or gap inconsistently as more of them line up), then scale
--- the final per-icon offset again right before SetPoint, same reasoning as
--- PositionManaBar: E:Scale() is a floor/modulo snap, not linear, so summing
--- already-scaled per-step deltas across a growing index isn't guaranteed to
--- stay clean.
+-- Sizes and gaps go through E:Scale() once (whole screen pixels, floored like
+-- ElvUI's own frames). Offsets are then plain sums of those numbers, all measured
+-- from content's TOPLEFT corner: rounding each edge separately is what used to put
+-- the mana bar's top 1px below where the icons' top was.
 ----------------------------------------------------------------
 local function PlaceSlot(frame, sz, sp, fn, idx, oYBase)
-	local ox, oy = fn(sz, sp, idx)
-	local x, y = E:Scale(ox), E:Scale(oy + oYBase)
+	local x, y = fn(sz, sp, idx)
+	y = y + oYBase
 	if frame._vtSize ~= sz then
 		frame._vtSize = sz
 		frame:SetSize(sz, sz)
@@ -1766,8 +1765,42 @@ local function PlaceSlot(frame, sz, sp, fn, idx, oYBase)
 	if frame._vtX ~= x or frame._vtY ~= y then
 		frame._vtX, frame._vtY = x, y
 		frame:ClearAllPoints()
-		frame:SetPoint("CENTER", anchorFrame, "CENTER", x, y)
+		frame:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
 	end
+end
+
+-- Offset that moves an edge at v (UI units) onto the nearest screen pixel. Exact halves
+-- always go down, so float noise can't flip them between refreshes.
+local function PixelOffset(v)
+	local m = E.mult
+	return floor(v / m + 0.499) * m - v
+end
+
+-- ElvUI movers store whole UI units, which fall between screen pixels on most UI scales
+-- (1 unit = 1.5px at 4K / 0.533): every edge then rounds on its own and sizes/gaps come
+-- out a pixel off. content sits at the same place, moved onto the pixel grid, plus the
+-- user's own nudge (the only way to reach the pixels the mover skips).
+local function AlignContent()
+	local db = GetDB()
+	local left, top = anchorFrame:GetLeft(), anchorFrame:GetTop()
+	if not db or not left or not top then return end
+
+	-- A drag leaves the mover at a fractional offset but saves the rounded one: use the
+	-- saved one right away, so nothing moves at the next reload.
+	local dx, dy = 0, 0
+	if anchorFrame.mover then
+		local _, _, _, mx, my = anchorFrame.mover:GetPoint()
+		if mx and my then
+			dx, dy = E:Round(mx) - mx, E:Round(my) - my
+		end
+	end
+	dx = dx + PixelOffset(left + dx) + (db.nudgeX or 0) * E.mult
+	dy = dy + PixelOffset(top + dy) + (db.nudgeY or 0) * E.mult
+
+	if content._vtX == dx and content._vtY == dy then return end
+	content._vtX, content._vtY = dx, dy
+	content:ClearAllPoints()
+	content:SetPoint("TOPLEFT", anchorFrame, "TOPLEFT", dx, dy)
 end
 
 -- ElvUI's mover only follows the anchor through a SetSize hook that bails out in combat
@@ -1814,6 +1847,11 @@ local function LayoutVisible(slots, extraOY)
 	-- are thin overlays that track their target frame's actual bounds, so
 	-- resizing anchorFrame itself here is enough to fix the mover's highlight too.
 	SyncAnchorSize(sz)
+	if content._vtSize ~= sz then
+		content._vtSize = sz
+		content:SetSize(sz, sz)
+	end
+	AlignContent()
 	local dir = db.growDirection or "RIGHT"
 	local fn = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
 	local oYBase = extraOY or 0
@@ -1843,72 +1881,41 @@ local function LayoutVisible(slots, extraOY)
 end
 
 ----------------------------------------------------------------
--- PositionManaBar — anchor the bar relative to the first icon slot.
--- The first icon center = anchorFrame center, so we offset from CENTER
--- by half the icon size to land on the icon strip edge.
---
--- BUG (fixed): consistent 1px misalignment against ElvUI-drawn edges (e.g. the
--- unit frame border/health bar the user aligns this against). Every offset here
--- was raw arithmetic - never run through E:Scale(), ElvUI's own pixel-perfect
--- snapping function (PixelPerfect.lua) that every ElvUI-drawn frame's own
--- position/size goes through. E:Scale() floors to the nearest real device pixel
--- (not nearest, always toward one side), so comparing an unscaled ValuTools
--- offset against a scaled ElvUI one produces a fixed, one-directional bias, not
--- random jitter - matches the reported "always 1px off to the left" exactly.
--- iconSize/barWidth/barHeight/barGap can also carry a fractional .1 component
--- now (their sliders were changed to step=0.1 this same session, to match the
--- rest of this module's sliders), which E:Scale() also cleans up.
---
--- Scale the FINAL combined offset passed to SetPoint, not each raw component
--- separately - E:Scale() is a floor/modulo snap, not a linear function, so
--- E:Scale(a) + E:Scale(b) is not guaranteed to equal E:Scale(a + b).
+-- Mana bar placement, relative to the first icon slot.
+-- ABOVE: the bar takes over the icons' top edge and the icons move down by
+-- barH + gap (UpdateAllIcons), so the block's top never moves.
+-- BELOW: the bar sits gap under the icons.
+-- Growing LEFT/RIGHT lines the bar up with the first icon's outer edge, UP/DOWN
+-- centers it.
 ----------------------------------------------------------------
+local function GetManaBarSize(mdb) return E:Scale(mdb.barWidth or 150), E:Scale(mdb.barHeight or 8), E:Scale(mdb.barGap or 4) end
+
 local manaPos = {} -- last values PositionManaBar applied
 local function PositionManaBar()
 	local db = GetDB()
 	local mdb = GetHealerManaDB()
-	if not mdb or not manaBarFrame or not anchorFrame then return end
-	local barW = mdb.barWidth or 150
-	local barH = mdb.barHeight or 8
-	local gap = mdb.barGap or 4
-	local iconSz = db.iconSize or 36
+	if not mdb or not manaBarFrame or not content then return end
+	local w, h, gap = GetManaBarSize(mdb)
+	local sz = E:Scale(db.iconSize or 36)
 	local dir = db.growDirection or "RIGHT"
-	local pos = mdb.position or "ABOVE"
+
+	local x = 0
+	if dir == "LEFT" then
+		x = sz - w
+	elseif dir ~= "RIGHT" then
+		x = (sz - w) / 2
+		x = x + PixelOffset(x)
+	end
+	local y = (mdb.position or "ABOVE") == "ABOVE" and 0 or -(sz + gap)
 
 	-- Nothing about the placement changed (the common case on every aura refresh).
 	local last = manaPos
-	if last.barW == barW and last.barH == barH and last.gap == gap and last.iconSz == iconSz and last.dir == dir and last.pos == pos then return end
-	last.barW, last.barH, last.gap, last.iconSz, last.dir, last.pos = barW, barH, gap, iconSz, dir, pos
+	if last.w == w and last.h == h and last.x == x and last.y == y then return end
+	last.w, last.h, last.x, last.y = w, h, x, y
 
-	local half = iconSz / 2
-
-	manaBarFrame:SetSize(E:Scale(barW), E:Scale(barH))
+	manaBarFrame:SetSize(w, h)
 	manaBarFrame:ClearAllPoints()
-
-	-- Align the bar's "start" edge with the first icon's outer edge.
-	-- Growing LEFT: first icon is rightmost → bar right = anchor center + half
-	-- Growing RIGHT: first icon is leftmost → bar left = anchor center - half
-	-- Growing UP/DOWN: center the bar horizontally
-	-- ABOVE: bar bottom aligns with the original icon-strip top edge (anchorFrame.Y + half).
-	-- Icons are shifted down by barH+gap in LayoutVisible so the gap is preserved.
-	-- BELOW: bar top sits gap pixels below the icon-strip bottom edge.
-	if pos == "ABOVE" then
-		if dir == "LEFT" then
-			manaBarFrame:SetPoint("BOTTOMRIGHT", anchorFrame, "CENTER", E:Scale(half), E:Scale(half - barH))
-		elseif dir == "RIGHT" then
-			manaBarFrame:SetPoint("BOTTOMLEFT", anchorFrame, "CENTER", E:Scale(-half), E:Scale(half - barH))
-		else
-			manaBarFrame:SetPoint("BOTTOM", anchorFrame, "CENTER", 0, E:Scale(half - barH))
-		end
-	else
-		if dir == "LEFT" then
-			manaBarFrame:SetPoint("TOPRIGHT", anchorFrame, "CENTER", E:Scale(half), E:Scale(-(half + gap)))
-		elseif dir == "RIGHT" then
-			manaBarFrame:SetPoint("TOPLEFT", anchorFrame, "CENTER", E:Scale(-half), E:Scale(-(half + gap)))
-		else
-			manaBarFrame:SetPoint("TOP", anchorFrame, "CENTER", 0, E:Scale(-(half + gap)))
-		end
-	end
+	manaBarFrame:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
 end
 
 ----------------------------------------------------------------
@@ -2202,7 +2209,10 @@ local function UpdateAllIcons()
 	-- combined widget sits coherently under the mover anchor.
 	local extraOY = 0
 	local mdb = GetHealerManaDB()
-	if mdb and manaBarFrame and manaBarFrame:IsShown() and (mdb.position or "ABOVE") == "ABOVE" then extraOY = -((mdb.barHeight or 8) + (mdb.barGap or 4)) end
+	if mdb and manaBarFrame and manaBarFrame:IsShown() and (mdb.position or "ABOVE") == "ABOVE" then
+		local _, h, gap = GetManaBarSize(mdb)
+		extraOY = -(h + gap)
+	end
 
 	LayoutVisible(iconSlots, extraOY)
 	if not anyVisible then anchorFrame:Hide() end
@@ -2344,6 +2354,13 @@ VT:RegisterSubModule({
 		anchorFrame:Hide()
 		E:CreateMover(anchorFrame, "VTBuffRemindersMover", "ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
+		content = CreateFrame("Frame", nil, anchorFrame)
+		content:SetSize(initSz, initSz)
+		content:SetPoint("TOPLEFT", anchorFrame, "TOPLEFT", 0, 0)
+		AlignContent()
+		-- Dragging, nudging, resets and profile changes all end in mover:SetPoint.
+		if anchorFrame.mover then hooksecurefunc(anchorFrame.mover, "SetPoint", AlignContent) end
+
 		-- Healer mana bar
 		-- BUG (fixed): same unscaled-pixel issue as GlobalStyle's VT_BACKDROP and
 		-- the icon/mana-bar layout offsets fixed earlier this session - edgeSize
@@ -2383,17 +2400,17 @@ VT:RegisterSubModule({
 
 		-- One slot per buff def
 		for _, def in ipairs(BUFF_DEFS) do
-			local slot = { key = def.key, frame = CreateIconFrame(anchorFrame) }
+			local slot = { key = def.key, frame = CreateIconFrame(content) }
 			slot.frame:Hide()
 			iconSlots[#iconSlots + 1] = slot
 		end
 
 		-- BR slot last so it appears at the end of the icon row, not first
-		local brSlot = { isBR = true, frame = CreateIconFrame(anchorFrame) }
+		local brSlot = { isBR = true, frame = CreateIconFrame(content) }
 		brSlot.frame:Hide()
 		iconSlots[#iconSlots + 1] = brSlot
 
-		local lustSlot = { isBloodlust = true, frame = CreateIconFrame(anchorFrame) }
+		local lustSlot = { isBloodlust = true, frame = CreateIconFrame(content) }
 		lustSlot.frame:Hide()
 		iconSlots[#iconSlots + 1] = lustSlot
 
@@ -2583,6 +2600,44 @@ VT:RegisterSubModule({
 							set = function(_, v)
 								local d = GetDB()
 								if d then d.growDirection = v end
+								RefreshAll()
+							end,
+						},
+						nudgeX = {
+							order = 6,
+							type = "range",
+							name = "Fine Position X",
+							desc = "Moves the icons and the healer mana bar by exact screen pixels, on top of the mover position.",
+							min = -10,
+							max = 10,
+							step = 1,
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.nudgeX or 0
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.nudgeX = v end
+								RefreshAll()
+							end,
+						},
+						nudgeY = {
+							order = 7,
+							type = "range",
+							name = "Fine Position Y",
+							desc = "Moves the icons and the healer mana bar by exact screen pixels, on top of the mover position.",
+							min = -10,
+							max = 10,
+							step = 1,
+							disabled = isOff,
+							get = function()
+								local d = GetDB()
+								return d and d.nudgeY or 0
+							end,
+							set = function(_, v)
+								local d = GetDB()
+								if d then d.nudgeY = v end
 								RefreshAll()
 							end,
 						},
@@ -2902,7 +2957,7 @@ VT:RegisterSubModule({
 							set = function(_, v)
 								local d = GetHealerManaDB()
 								if d then d.position = v end
-								UpdateManaBar()
+								RefreshAll()
 							end,
 						},
 						healerManaBarWidth = {
@@ -2938,7 +2993,7 @@ VT:RegisterSubModule({
 							set = function(_, v)
 								local d = GetHealerManaDB()
 								if d then d.barHeight = v end
-								UpdateManaBar()
+								RefreshAll()
 							end,
 						},
 						healerManaBarGap = {
@@ -2956,7 +3011,7 @@ VT:RegisterSubModule({
 							set = function(_, v)
 								local d = GetHealerManaDB()
 								if d then d.barGap = v end
-								UpdateManaBar()
+								RefreshAll()
 							end,
 						},
 						healerManaBarColor = {
