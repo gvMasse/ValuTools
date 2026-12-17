@@ -513,6 +513,12 @@ function RC:EndLeadSession()
 	SendMain("group", "session_end")
 end
 
+-- Raider: loot we got that we can (or can not) trade, like RCLootCouncil reports it to its lead.
+function RC:ReportTradeable(link, tradeable, guid)
+	if not (state.lead and state.mldb) or RC:IsPlayerLead() then return end
+	SendMain("group", tradeable and "tradable" or "n_t", link, guid)
+end
+
 function RC:OnTradeComplete(link, recipient)
 	if IsInGroup() then SendMain("group", "trade_complete", link, recipient, LC:PlayerName()) end
 end

@@ -256,6 +256,9 @@ local function ApplyConfig(config)
 	end
 	if type(config.vote) == "table" then shared.vote = config.vote end
 	if type(config.noteMax) == "number" then shared.noteMax = config.noteMax end
+	shared.startRequests = config.startRequests == true
+	shared.councilMayStartRuns = config.councilMayStartRuns == true
+	shared.councilBags = config.councilBags == true
 	if config.lootMaster ~= nil then state.promote = type(config.lootMaster) == "string" and LC:NameFromGUID(config.lootMaster) or nil end
 	state.shared = shared
 end
@@ -276,9 +279,9 @@ local function BroadcastCouncil(target)
 		responses = responses,
 		vote = { selfVote = db.selfVote, multiVote = db.multiVote, hideVotes = db.hideVotes },
 		noteMax = db.noteMaxLength,
-		startRequests = false,
-		councilMayStartRuns = false,
-		councilBags = false,
+		startRequests = db.councilQueue ~= "off",
+		councilMayStartRuns = db.councilQueue == "start",
+		councilBags = db.shareCouncilBags and true or false,
 		lootMaster = false,
 	}
 	Send("council", { guids = guids, config = config }, target)
@@ -343,7 +346,16 @@ local function ToItems(list, offset)
 		local index = tonumber(key)
 		if index and type(entry) == "table" and type(entry.link) == "string" then
 			index = index + (offset or 0)
-			items[index] = { session = index, link = entry.link, owner = entry.owner, boss = entry.boss, slcId = entry.id, rows = entry.candidates }
+			items[index] = {
+				session = index,
+				link = entry.link,
+				owner = entry.owner,
+				boss = entry.boss,
+				slcId = entry.id,
+				rows = entry.candidates,
+				awarded = type(entry.awarded) == "string" and entry.awarded or nil,
+				delivered = entry.delivered == true or nil,
+			}
 		end
 	end
 	return items
@@ -382,8 +394,10 @@ local function Prepare(items, done)
 	end)
 end
 
-local function OnRunStart(args, sender)
-	if not IsLead(sender) or type(args) ~= "table" then return end
+local OnRunStartFrom -- below
+
+local function OnRunStart(args, sender, viaPeer)
+	if not (IsLead(sender) or viaPeer) or type(args) ~= "table" then return end
 	if args.dl ~= nil then
 		-- A delta against a saved copy we don't keep: ask for the whole run.
 		Send("run_request", {}, sender)
@@ -400,6 +414,11 @@ local function OnRunStart(args, sender)
 	if not state.shared then Send("council_sync_request", {}) end
 	local items = ToItems(args.items)
 	Prepare(items, function() LC:StartSession(SLC, items) end)
+end
+
+OnRunStartFrom = function(args, leadName, peer)
+	VT:DebugPrint("lootCouncil", ("SLC run copy from %s (lead %s)"):format(tostring(peer), tostring(leadName)))
+	OnRunStart(args, leadName, true)
 end
 
 local function OnItemsAdd(args, sender)
@@ -461,12 +480,170 @@ end
 ---------------------------------------------------------------------------
 -- Lead side (Session:Start / Award / End)
 ---------------------------------------------------------------------------
+local ScheduleSweep, SaveLeadRun -- below
+
 local function NextId()
 	lead.counter = lead.counter + 1
 	return ("%d-%d"):format(GetServerTime(), lead.counter)
 end
 
 local function ItemPayload(entry) return { id = entry.id, link = entry.link, owner = entry.owner, boss = entry.boss } end
+
+-- After the answer window opens, candidates who never answered are marked: "NOTHING" if they run a
+-- loot council addon we have heard from, "NO_ADDON" otherwise (SimpleLootCouncil "sweep").
+local function KnownAddon(name)
+	for _, list in pairs(LC.versions) do
+		if list[name] then return true end
+	end
+	return false
+end
+
+local function ApplySweep(indices, noAddon)
+	for _, index in ipairs(type(indices) == "table" and indices or {}) do
+		local item = SessionItem(index)
+		if item and not item.awarded then
+			for name, c in pairs(item.candidates) do
+				if c.response == "ANNOUNCED" then
+					local none
+					if noAddon then
+						none = noAddon[name]
+					else
+						none = not KnownAddon(name)
+					end
+					c.response = none and "NO_ADDON" or "NOTHING"
+				end
+			end
+		end
+	end
+	LC:Refresh()
+end
+
+ScheduleSweep = function(indices)
+	if #indices == 0 then return end
+	local runId = lead.runId
+	C_Timer.After(10 + 0.5 * #indices, function()
+		if lead.runId ~= runId or not SessionItem(indices[1]) then return end
+		local list, seen = {}, {}
+		for _, index in ipairs(indices) do
+			local item = SessionItem(index)
+			for name, c in pairs(item and item.candidates or {}) do
+				if c.response == "ANNOUNCED" and not seen[name] then
+					seen[name] = true
+					if not KnownAddon(name) then list[#list + 1] = name end
+				end
+			end
+		end
+		table.sort(list)
+		local none = {}
+		for _, name in ipairs(list) do
+			none[name] = true
+		end
+		Send("sweep", { s = indices, j = 1, na = #list > 0 and list or nil })
+		ApplySweep(indices, none)
+	end)
+end
+
+-- The whole run as SimpleLootCouncil's snapshot (run_start with snapshotVersion 1): every row for
+-- the council, only their own row for a raider.
+local function ItemString(link) return type(link) == "string" and link:match("item:[%d:-]+") or nil end
+
+local function Row(c)
+	local row = { voters = {}, note = c.note, gear1 = ItemString(c.gear1), gear2 = ItemString(c.gear2), diff = c.diff, ilvl = c.ilvl, roll = c.roll }
+	if type(c.response) == "number" then
+		row.status, row.response = "RESPONDED", c.response
+	elseif c.response == "PASS" or c.response == "AUTOPASS" then
+		row.status = "PASS"
+	elseif c.response == "NOTHING" or c.response == "NO_ADDON" then
+		row.status = c.response
+	else
+		row.status = "ANNOUNCED"
+	end
+	for voter in pairs(c.voters or {}) do
+		row.voters[voter] = true
+	end
+	return row
+end
+
+local function GroupKey()
+	local names = {}
+	for name in LC:GroupIterator() do
+		names[#names + 1] = name
+	end
+	table.sort(names)
+	return table.concat(names, "\0")
+end
+
+local function Snapshot(onlyName)
+	local items = {}
+	for i, entry in ipairs(lead.items) do
+		local item = LC.session and LC.session.items[i]
+		local rows = {}
+		for name, c in pairs(item and item.candidates or {}) do
+			if not onlyName or name == onlyName then rows[name] = Row(c) end
+		end
+		items[i] = {
+			id = entry.id,
+			link = entry.link,
+			owner = entry.owner,
+			boss = entry.boss,
+			awarded = entry.awarded,
+			delivered = entry.delivered or false,
+			awardSeq = entry.awardSeq,
+			candidates = rows,
+		}
+	end
+	return {
+		snapshotVersion = 1,
+		candidateOnly = onlyName,
+		runId = lead.runId,
+		items = items,
+		lootMaster = Me(),
+		groupKey = GroupKey(),
+		timer = state.duration,
+		expiresAt = lead.expiresAt,
+		savedAt = GetServerTime(),
+		coins = {},
+	}
+end
+
+-- Our own run as lead, kept across a reload (restored if we still lead within the hour).
+SaveLeadRun = function()
+	if not lead.runId then
+		LC:GlobalDB().slcRun = nil
+		return
+	end
+	local snap = Snapshot()
+	snap.counter, snap.seq = lead.counter, lead.seq
+	LC:GlobalDB().slcRun = snap
+end
+
+local function RestoreLeadRun()
+	local snap = LC:GlobalDB().slcRun
+	if type(snap) ~= "table" or lead.runId or not snap.runId then return end
+	if GetServerTime() - (snap.savedAt or 0) > 3600 or snap.lootMaster ~= Me() or not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+	lead.runId, lead.counter, lead.seq, lead.expiresAt = snap.runId, snap.counter or 0, snap.seq or 0, snap.expiresAt
+	lead.items = {}
+	for i, entry in ipairs(snap.items or {}) do
+		lead.items[i] = {
+			id = entry.id,
+			link = entry.link,
+			owner = entry.owner,
+			boss = entry.boss,
+			awarded = entry.awarded,
+			delivered = entry.delivered,
+			awardSeq = entry.awardSeq,
+		}
+	end
+	state.runId, state.duration = snap.runId, snap.timer
+	local list = ToItems(snap.items)
+	Prepare(list, function()
+		LC:StartSession(SLC, list)
+		LC:Print("Your SimpleLootCouncil session was restored after the reload.")
+		Send("run_state", { i = lead.runId })
+	end)
+end
+
+function SLC:RunId() return lead.runId or state.runId end
 
 function SLC:StartLeadSession(items)
 	local running = lead.runId and LC.session and LC.session.adapter == SLC and not LC.session.ended
@@ -485,6 +662,11 @@ function SLC:StartLeadSession(items)
 		Send("items_add", { items = added })
 		local list = ToItems(added)
 		Prepare(list, function() LC:AddItems(list) end)
+		local indices = {}
+		for index in pairs(added) do
+			indices[#indices + 1] = index
+		end
+		ScheduleSweep(indices)
 		return
 	end
 	-- SimpleLootCouncil takes 30 to 180 seconds, or no timer.
@@ -500,18 +682,81 @@ function SLC:StartLeadSession(items)
 	state.runId = lead.runId
 	state.duration = timer
 	state.deadline = timer and (GetTime() + timer) or nil
+	lead.expiresAt = timer and (GetServerTime() + timer) or nil
 	local list = ToItems(payload.items)
 	Prepare(list, function() LC:StartSession(SLC, list) end)
-	if first > 1 then return end
+	local indices = {}
+	for i = first, #lead.items do
+		indices[#indices + 1] = i
+	end
+	ScheduleSweep(indices)
+	SaveLeadRun()
 end
 
 function SLC:Award(item, winner, info, _, reasonText)
 	local entry = lead.items[item.session]
 	if entry then entry.awarded = winner end
 	lead.seq = lead.seq + 1
+	if entry then entry.awardSeq = lead.seq end
 	Send("award", { s = item.session, w = winner, r = reasonText, q = lead.seq })
+	SaveLeadRun()
 	if info and info.noLog then return end
-	LC:AddHistory(winner, LC:BuildHistoryEntry(item, winner, info, item.candidates[winner], reasonText ~= nil))
+	local history = LC:BuildHistoryEntry(item, winner, info, item.candidates[winner], reasonText ~= nil)
+	LC:AddHistory(winner, history)
+	if LC:LeadDB().sendHistory then SLC:ShareHistory(winner, history, item.session, reasonText) end
+end
+
+-- Our history entry (RCLootCouncil shape) as a SimpleLootCouncil history row, and back.
+function SLC:ShareHistory(winner, e, session, reasonText)
+	local c = type(e.color) == "table" and e.color or {}
+	Send("history", {
+		e = {
+			id = e.id,
+			link = e.lootWon,
+			winner = winner,
+			session = session,
+			runId = lead.runId,
+			owner = e.owner,
+			responseText = e.response,
+			responseID = e.responseID,
+			r = c[1],
+			g = c[2],
+			b = c[3],
+			date = e.date,
+			time = e.time,
+			epoch = GetServerTime(),
+			difficultyID = e.difficultyID,
+			boss = e.boss,
+			note = e.note,
+			votes = e.votes,
+			groupSize = e.groupSize,
+			reason = reasonText,
+			delivered = false,
+		},
+	})
+end
+
+local function FromSlcHistory(row)
+	if type(row) ~= "table" or type(row.link) ~= "string" or type(row.winner) ~= "string" or type(row.id) ~= "string" then return end
+	return row.winner,
+		{
+			lootWon = row.link,
+			date = row.date,
+			time = row.time,
+			instance = row.instance,
+			boss = row.boss or _G.UNKNOWN,
+			votes = row.votes,
+			response = row.coin and "Bonus Roll" or row.reason or row.responseText or "",
+			responseID = row.responseID or 0,
+			color = { row.r or 1, row.g or 1, row.b or 1, 1 },
+			class = LC:ClassOf(row.winner),
+			isAwardReason = row.reason ~= nil,
+			difficultyID = row.difficultyID,
+			groupSize = row.groupSize,
+			note = row.note,
+			id = row.id,
+			owner = row.owner or row.winner,
+		}
 end
 
 function SLC:SendHistory(winner, entry) LC:AddHistory(winner, entry) end
@@ -544,6 +789,7 @@ function SLC:EndLeadSession()
 	Send("run_end", {})
 	if id then Send("run_state", { x = id }) end
 	lead.runId = nil
+	SaveLeadRun()
 	EndRun()
 end
 
@@ -554,17 +800,337 @@ local function OnRunRequest(_, sender)
 		Send("run_state", {}, sender)
 		return
 	end
-	local payload = { runId = lead.runId, timer = state.duration, items = {} }
-	for i, entry in ipairs(lead.items) do
-		payload.items[i] = ItemPayload(entry)
-	end
-	Send("run_start", payload, sender)
+	Send("run_start", Snapshot(not state.council[sender] and sender or nil), sender)
 end
 
 ---------------------------------------------------------------------------
 -- Receiving
 ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+-- Raider side: tradeable loot, deliveries, bonus rolls, start requests, shared bags
+---------------------------------------------------------------------------
+function SLC:ReportTradeable(link, tradeable)
+	local leadName = SLC:Lead()
+	if not (tradeable and state.handling and leadName) or SLC:IsPlayerLead() then return end
+	Send("tradeable", { link = link }, leadName)
+end
+
+-- We traded an awarded item to its winner: tell the group it was delivered.
+function SLC:OnTradeComplete(link, winner, entry)
+	if not (entry and entry.runId and entry.ses) then return end
+	Send("delivered", { s = entry.ses, w = winner, l = link, i = entry.runId })
+	local item = SessionItem(entry.ses)
+	if item then item.delivered = true end
+	local saved = lead.items[entry.ses]
+	if saved then saved.delivered = true end
+end
+
+-- A council member may ask the lead to start a session with their items (lead setting "council queue").
+function SLC:CanRequestStart()
+	return state.shared and state.shared.startRequests and state.council[Me()] and not SLC:IsPlayerLead() and SLC:Lead() ~= nil or false
+end
+
+function SLC:RequestStart(items)
+	local list = {}
+	for i, item in ipairs(items) do
+		if i > 32 then break end
+		list[i] = { l = item.link, o = item.owner or Me(), b = item.boss }
+	end
+	Send("start_request", { items = list })
+	LC:Print(("Asked %s to start the session with %d item(s)."):format(LC:ShortName(SLC:Lead()), #list))
+end
+
+local function BonusRollResult(typeIdentifier, itemLink, quantity)
+	if typeIdentifier ~= "item" or not itemLink or issecretvalue(itemLink) or not IsInGroup() or not state.handling then return end
+	local str = itemLink:match("item:[%d:-]+")
+	if str then Send("coin", { l = str, t = GetServerTime(), b = LC.lastBoss, q = quantity }) end
+end
+
+-- Shared bags: what the lead and (if allowed) the council hold that can still be traded.
+LC.sharedBags = {} -- [owner] = { at = time(), items = { { link, secondsLeft, owed } } }
+local lastBagDigest
+
+local function SharingBags()
+	if not IsInGroup() then return false end
+	if SLC:IsPlayerLead() and LC:IsLead() then return true end
+	return state.shared and state.shared.councilBags and state.council[Me()] or false
+end
+
+local function PushBags(force, target)
+	if not SharingBags() then return end
+	local items, parts = {}, {}
+	for i, entry in ipairs(LC:TradeableItems()) do
+		local str = entry.link:match("item:[%d:-]+")
+		items[i] = { l = str, s = math.floor(entry.secondsLeft), e = true }
+		parts[i] = str
+	end
+	local digest = table.concat(parts, "\n")
+	if not force and not target and digest == lastBagDigest then return end
+	lastBagDigest = digest
+	Send("bags", { items = items }, target)
+	LC.sharedBags[Me()] = { at = time(), items = items }
+	LC:Refresh()
+end
+
+local bagPushQueued = false
+local function QueueBagPush()
+	if bagPushQueued then return end
+	bagPushQueued = true
+	C_Timer.After(2, function()
+		bagPushQueued = false
+		PushBags()
+	end)
+end
+
+-- Raider side of attendance: the lead sends who was there for each boss ("pull").
+function SLC:SendAttendance(entry, encounterID, success)
+	if not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+	local guids = {}
+	for _, member in ipairs(entry.members or {}) do
+		local unit = LC:UnitOf(member)
+		local guid = unit and LC:ShortGUID(unit)
+		if guid then guids[#guids + 1] = guid end
+	end
+	table.sort(guids)
+	lead.pullCounter = (lead.pullCounter or 0) + 1
+	Send(
+		"pull",
+		{ id = ("%d-%d"):format(GetServerTime(), lead.pullCounter), e = encounterID, n = entry.boss, d = entry.difficultyID, k = success and 1 or 0, p = guids }
+	)
+end
+
+-- Council list and buttons offered to someone (SimpleLootCouncil "config_offer").
+function SLC:SendConfigOffer(target)
+	local db = LC:LeadDB()
+	local members = {}
+	for key, value in pairs(db.council) do
+		local guid = type(value) == "string" and value or (key:find("^Player%-") and key)
+		local name = key:find("^Player%-") and LC:NameFromGUID(key) or key
+		members[#members + 1] = { n = name, g = guid and guid:gsub("^Player%-", "") or nil }
+	end
+	local ranks = {}
+	for i = 1, db.councilRank do
+		local rank = GuildControlGetRankName(i)
+		if rank then ranks[#ranks + 1] = rank end
+	end
+	local responses = {}
+	for i = 1, db.numButtons do
+		local r = db.responses[i]
+		responses[i] = { id = "CUSTOM" .. i, t = r.text, r = r.color[1], g = r.color[2], b = r.color[3] }
+	end
+	Send("config_offer", { c = { m = members, rk = ranks, gd = GetGuildInfo("player") }, rs = responses }, target)
+	LC:Print(("Sent your council and buttons to %s (SimpleLootCouncil)."):format(LC:ShortName(target)))
+end
+
+local function ApplyConfigOffer(offer)
+	local db = LC:LeadDB()
+	if type(offer.c) == "table" and type(offer.c.m) == "table" then
+		db.council = {}
+		for _, m in ipairs(offer.c.m) do
+			local name = type(m) == "table" and type(m.n) == "string" and LC:NormalizeName(m.n)
+			if name then db.council[name] = type(m.g) == "string" and ("Player-" .. m.g) or true end
+		end
+		if type(offer.c.rk) == "table" and offer.c.gd == GetGuildInfo("player") then
+			local highest = 0
+			for i = 1, GuildControlGetNumRanks() do
+				if tContains(offer.c.rk, GuildControlGetRankName(i)) then highest = i end
+			end
+			db.councilRank = highest
+		end
+	end
+	if type(offer.rs) == "table" and #offer.rs > 0 then
+		db.numButtons = math.min(LC.MAX_BUTTONS, #offer.rs)
+		for i = 1, db.numButtons do
+			local r = offer.rs[i]
+			if type(r) == "table" and type(r.t) == "string" then
+				db.buttons[i].text, db.responses[i].text = r.t, r.t
+				db.responses[i].color = { tonumber(r.r) or 1, tonumber(r.g) or 1, tonumber(r.b) or 1, 1 }
+			end
+		end
+	end
+	for _, adapter in pairs(LC.adapters) do
+		if adapter.OnLeadSettingsChanged then adapter:OnLeadSettingsChanged() end
+	end
+	LC:Print("Council and buttons updated from the offer.")
+end
+
+E.PopupDialogs.VT_LOOTCOUNCIL_SLC_CONFIG = {
+	text = "%s sends you their loot council list and answer buttons (SimpleLootCouncil). Use them for your Lead settings?",
+	button1 = _G.ACCEPT,
+	button2 = _G.DECLINE,
+	OnAccept = function(_, data) ApplyConfigOffer(data) end,
+	timeout = 60,
+	whileDead = 1,
+	hideOnEscape = 1,
+}
+
+-- Start requests from the council, when the lead asks to approve them.
+local pendingStart
+
+E.PopupDialogs.VT_LOOTCOUNCIL_START_REQUEST = {
+	text = "%s asks you to start the loot session with %s item(s). Start it?",
+	button1 = _G.ACCEPT,
+	button2 = _G.DECLINE,
+	OnAccept = function(_, data)
+		if pendingStart ~= data then return end
+		pendingStart = nil
+		for _, item in ipairs(data.items) do
+			LC:AddLeadItem(item.link, item.owner, true)
+		end
+		LC:StartLeadSession()
+		Send("start_ack", { ok = LC.session ~= nil and not LC.session.ended or nil, why = nil }, data.who)
+	end,
+	OnCancel = function(_, data)
+		if pendingStart ~= data then return end
+		pendingStart = nil
+		Send("start_ack", { ok = false, why = "declined" }, data.who)
+	end,
+	timeout = 120,
+	whileDead = 1,
+	hideOnEscape = 1,
+}
+
+local function OnStartRequest(args, sender)
+	if not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+	local mode = LC:LeadDB().councilQueue
+	local function Reply(ok, why) Send("start_ack", { ok = ok, why = why }, sender) end
+	if mode == "off" then return Reply(false, "disabled") end
+	if not state.council[sender] then return Reply(false, "not_council") end
+	if LC:LeadsSession() then return Reply(false, "running") end
+	if pendingStart then return Reply(false, "busy") end
+	local items = {}
+	for i, entry in ipairs(type(args.items) == "table" and args.items or {}) do
+		if i > 32 then break end
+		if type(entry) == "table" and type(entry.l) == "string" and entry.l:find("|Hitem:", 1, true) then
+			local owner = type(entry.o) == "string" and entry.o or sender
+			if owner == sender or LC:UnitOf(owner) then
+				items[#items + 1] = { link = entry.l, owner = owner, boss = type(entry.b) == "string" and entry.b or nil }
+			end
+		end
+	end
+	if #items == 0 and #LC.leadItems == 0 then return Reply(false, "empty") end
+	if mode == "start" then
+		for _, item in ipairs(items) do
+			LC:AddLeadItem(item.link, item.owner, true)
+		end
+		LC:StartLeadSession()
+		return Reply(LC:LeadsSession() and true or false, not LC:LeadsSession() and "not_started" or nil)
+	end
+	pendingStart = { who = sender, items = items }
+	E:StaticPopup_Show("VT_LOOTCOUNCIL_START_REQUEST", LC:ShortName(sender), #items, pendingStart)
+end
+
+local START_DECLINED = {
+	disabled = "the lead hasn't turned on start requests",
+	not_council = "you aren't on the council",
+	running = "a session is already running",
+	busy = "another request is waiting",
+	empty = "there is nothing to hand out",
+	declined = "the lead declined",
+	expired = "the request expired",
+	not_started = "the session couldn't start",
+}
+
 local handlers = {
+	sweep = function(args, sender)
+		if not IsLead(sender) then return end
+		local none
+		if args.j then
+			none = {}
+			for _, name in ipairs(type(args.na) == "table" and args.na or {}) do
+				if type(name) == "string" then none[name] = true end
+			end
+		end
+		ApplySweep(args.s, none)
+	end,
+	coin = function(args, sender)
+		if type(args.l) ~= "string" then return end
+		local link = select(2, C_Item.GetItemInfo(args.l)) or args.l
+		if SLC:IsPlayerLead() and LC:IsLead() then
+			local entry = LC:BuildHistoryEntry(
+				{ link = link, boss = type(args.b) == "string" and args.b or nil },
+				sender,
+				{ text = "Bonus Roll", color = { 1, 0.8, 0, 1 } },
+				nil,
+				true
+			)
+			LC:AddHistory(sender, entry)
+			if LC:LeadDB().sendHistory then SLC:ShareHistory(sender, entry, nil, "Bonus Roll") end
+			LC:Print(("%s won %s with a bonus roll."):format(LC:ClassColoredName(sender), link))
+		end
+	end,
+	delivered = function(args)
+		local item = SessionItem(args.s)
+		if item then
+			item.delivered = true
+			LC:Refresh()
+		end
+		local saved = lead.items[args.s]
+		if saved then saved.delivered = true end
+	end,
+	undelivered = function(args, sender)
+		if SLC:IsPlayerLead() and type(args.l) == "string" then
+			LC:Print(("%s couldn't hand %s to %s."):format(LC:ClassColoredName(sender), args.l, LC:ShortName(args.w or "?")))
+		end
+	end,
+	tradeable = function(args, sender)
+		if not (SLC:IsPlayerLead() and LC:IsLead()) or type(args.link) ~= "string" then return end
+		if LC:TakeLeadLoot(args.link, sender) then return end
+		LC:AddLeadItem(args.link, sender, true)
+		LC:Print(("%s can trade %s: added to the loot list."):format(LC:ClassColoredName(sender), args.link))
+	end,
+	start_request = OnStartRequest,
+	start_ack = function(args, sender)
+		if not IsLead(sender) then return end
+		if args.ok then
+			wipe(LC.leadItems)
+			LC:Print("The lead started the session.")
+		else
+			LC:Print("Start request declined: " .. (START_DECLINED[args.why] or tostring(args.why or "no reason given")) .. ".")
+		end
+		LC:Refresh()
+	end,
+	bags = function(args, sender)
+		if not (IsLead(sender) or (state.shared and state.shared.councilBags and state.council[sender])) then return end
+		if type(args.items) ~= "table" then return end
+		LC.sharedBags[sender] = { at = time(), items = args.items }
+		LC:Refresh()
+	end,
+	bags_request = function(_, sender)
+		if SharingBags() then PushBags(true, sender) end
+	end,
+	history = function(args, sender)
+		if not IsLead(sender) then return end
+		local winner, entry = FromSlcHistory(args.e)
+		if winner then LC:AddHistory(winner, entry) end
+	end,
+	pull = function(args, sender)
+		if not IsLead(sender) or not LC:DB().recordAttendance or type(args.p) ~= "table" then return end
+		local log = LC:GlobalDB().attendance
+		for _, old in ipairs(log) do
+			if old.slcId == args.id then return end
+		end
+		local members = {}
+		for _, guid in ipairs(args.p) do
+			local name = type(guid) == "string" and LC:NameFromGUID("Player-" .. guid)
+			if name then members[#members + 1] = name end
+		end
+		log[#log + 1] = { boss = args.n, difficultyID = args.d, date = date("%Y/%m/%d %H:%M"), members = members, slcId = args.id }
+	end,
+	config_offer = function(args, sender)
+		if type(args.to) == "table" and not tContains(args.to, LC:ShortGUID("player")) then return end
+		if not LC:DB().allowSync then return end
+		E:StaticPopup_Show("VT_LOOTCOUNCIL_SLC_CONFIG", LC:ShortName(sender), nil, args)
+	end,
+	-- Another raider's copy of the run, when the lead couldn't answer (only a full copy is used).
+	run_reply = function(args, sender)
+		if type(args) ~= "table" or args.p or args.snapshotVersion ~= 1 then return end
+		if LC.session and LC.session.adapter == SLC and not LC.session.ended then return end
+		if args.lootMaster and args.lootMaster ~= SLC:Lead() then return end
+		args.dl = nil
+		local lead0 = SLC:Lead()
+		if lead0 then OnRunStartFrom(args, lead0, sender) end
+	end,
 	hello = function(args, sender)
 		if type(args.v) == "string" then LC:RecordVersion("slc", sender, args.v) end
 	end,
@@ -607,7 +1173,9 @@ local handlers = {
 		if IsLead(sender) then EndRun() end
 	end,
 	run_state = function(args, sender)
-		if IsLead(sender) and type(args.x) == "string" and args.x == state.runId then EndRun() end
+		if not IsLead(sender) then return end
+		if type(args.x) == "string" and args.x == state.runId then return EndRun() end
+		if type(args.i) == "string" and args.i ~= state.runId and not state.ended[args.i] then Send("run_request", {}, sender) end
 	end,
 	response = function(args, sender)
 		local c = SessionItem(args.s) and LC:Candidate(args.s, sender)
@@ -821,6 +1389,7 @@ local function UpdateLeader()
 	if SLC:IsPlayerLead() and not wasLead and LC:IsLead() then
 		C_Timer.After(2, function()
 			if not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+			RestoreLeadRun()
 			LC:Print("You lead the loot council for this group (SimpleLootCouncil protocol). Items you loot go to the window's Lead tab.")
 			BroadcastCouncil()
 			SendHandling()
@@ -861,6 +1430,10 @@ events:SetScript("OnEvent", function(_, event, ...)
 		OnStartLootRoll(...)
 	elseif event == "CHAT_MSG_SYSTEM" then
 		OnSystemMessage(...)
+	elseif event == "BONUS_ROLL_RESULT" then
+		BonusRollResult(...)
+	elseif event == "BAG_UPDATE_DELAYED" then
+		if SharingBags() then QueueBagPush() end
 	else
 		UpdateLeader()
 		if IsInGroup() and not joined then
@@ -871,6 +1444,7 @@ events:SetScript("OnEvent", function(_, event, ...)
 				if not SLC:IsPlayerLead() then
 					Send("council_sync_request", {})
 					Send("run_request", {})
+					Send("bags_request", {})
 				end
 			end)
 		elseif not IsInGroup() then
@@ -884,7 +1458,16 @@ function SLC:Init()
 		C_ChatInfo.RegisterAddonMessagePrefix(prefix)
 	end
 	LC:WhenUnrestricted(FlushQueue)
-	for _, event in ipairs({ "CHAT_MSG_ADDON", "GROUP_ROSTER_UPDATE", "PARTY_LEADER_CHANGED", "PLAYER_ENTERING_WORLD", "START_LOOT_ROLL", "CHAT_MSG_SYSTEM" }) do
+	for _, event in ipairs({
+		"CHAT_MSG_ADDON",
+		"GROUP_ROSTER_UPDATE",
+		"PARTY_LEADER_CHANGED",
+		"PLAYER_ENTERING_WORLD",
+		"START_LOOT_ROLL",
+		"CHAT_MSG_SYSTEM",
+		"BONUS_ROLL_RESULT",
+		"BAG_UPDATE_DELAYED",
+	}) do
 		events:RegisterEvent(event)
 	end
 end

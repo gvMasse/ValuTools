@@ -149,6 +149,32 @@ Built in Modules/LootCouncilExtras.lua (plus hooks in Core / adapters / window),
 - Settings sync carries all of the above in RCLC's key names (awardText as RCLC's 2-channel table,
   autoAwardTo as a name list).
 
-Still not done: RCLC skins (the window is ElvUI-styled instead), RCLC "more info raids" filter, SLC
-council queue / start requests, shared council bags, SLC's own history / config_offer sync, sweep
-(no-answer marking), BonusRoll tracking and saved-run recovery deltas.
+## SimpleLootCouncil extras (fourth pass, 2026-12-17)
+
+Formats read from SLC 1.4.11 (Session.lua, StartRequest.lua, BagShare.lua, History.lua, BonusRoll.lua,
+ConfigShare.lua, Attendance.lua, Trade.lua); code is ours.
+- sweep: the lead sends `{s = indices, j = 1, na = names without addon}` 10 + 0.5 x items seconds after
+  run_start / items_add; ANNOUNCED rows become NOTHING or NO_ADDON. Raiders apply it.
+- tradeable: raiders whisper `{link}` to the lead for loot they can trade (RCLC: `tradable` / `n_t`
+  to the group); the lead adds it to the loot list. Trade time is read from the bag tooltip
+  (BIND_TRADE_TIME_REMAINING).
+- start_request / start_ack: lead option councilQueue (off / request / start), sent in the council
+  config as startRequests / councilMayStartRuns. A council member's Start Session sends the request.
+- bags / bags_request: lead option shareCouncilBags (config councilBags). Tradeable bag items are pushed
+  on BAG_UPDATE_DELAYED (digest-checked), others' bags show on the Lead tab.
+- history `{e = row}`: our RCLC-shape entry converted both ways (sent when sendHistory is on).
+- coin: our BONUS_ROLL_RESULT is sent; the lead logs everyone's coins as "Bonus Roll" history.
+- delivered / undelivered: sent after we trade an award (trade queue entries keep ses + runId).
+- pull: attendance per boss sent by the lead (short GUIDs), stored by raiders with recordAttendance.
+- config_offer: "Offer Settings" on the Lead tab sends council (members, ranks, guild) + buttons to the
+  target; a received offer asks before replacing the Lead council and buttons.
+- Recovery: run_request is answered with a snapshot (snapshotVersion 1, own row only for non-council);
+  our own lead run is saved in E.global (slcRun) and restored within an hour; run_reply full copies
+  from other raiders are used when nothing else came; run_state with an unknown id triggers run_request.
+  Not done: delta answers (run_start dl), run_help / run_fill split recovery, item_gone, award_retract,
+  owed_again, queue_drop (all optional for a client that never holds a split run).
+
+Test Window: the TestAdapter is `isTest`: LC:LeadsSession is true and LC:Award marks the item and
+prints, so the award menu and "Awarded" display can be checked without sending anything.
+
+Still not done: RCLC skins (the user keeps the ElvUI style), RCLC "more info raids" filter.

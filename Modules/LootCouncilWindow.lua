@@ -603,11 +603,22 @@ function W:BuildLead()
 
 	pane.status = Font(pane:CreateFontString(nil, "OVERLAY"), 11, "LEFT")
 	pane.status:SetPoint("TOPLEFT", 10, -40 - LEAD_ROWS * 26 - 6)
-	pane.status:SetWidth(WIDTH - 220)
+	pane.status:SetWidth(WIDTH - 330)
 	pane.start = Button(pane, "Start Session", 110, 22, function() LC:StartLeadSession() end)
 	pane.start:SetPoint("TOPRIGHT", -10, -40 - LEAD_ROWS * 26 - 4)
 	pane.stop = Button(pane, "End Session", 90, 22, function() LC:EndLeadSession() end)
 	pane.stop:SetPoint("RIGHT", pane.start, "LEFT", -4, 0)
+	-- Send your council list and answer buttons to your target (SimpleLootCouncil "config_offer").
+	pane.offer = Button(pane, "Offer Settings", 100, 22, function()
+		local slc = LC.adapters.slc
+		local name = UnitExists("target") and UnitIsPlayer("target") and LC:NormalizeName(GetUnitName("target", true))
+		if not (slc and name) or name == LC:PlayerName() then
+			LC:Print("Target a group member first: they get your council list and answer buttons (SimpleLootCouncil).")
+			return
+		end
+		slc:SendConfigOffer(name)
+	end)
+	pane.offer:SetPoint("RIGHT", pane.start, "LEFT", -98, 0)
 
 	pane.trade = Font(pane:CreateFontString(nil, "OVERLAY"), 11, "LEFT")
 	pane.trade:SetPoint("TOPLEFT", 10, -40 - LEAD_ROWS * 26 - 34)
@@ -638,7 +649,10 @@ local function RefreshLead()
 	end
 	local isLead = LC:IsLead()
 	local adapter = LC:LeadAdapter()
-	if isLead then
+	local requester = not isLead and LC:StartRequestAdapter()
+	if requester then
+		pane.status:SetText("|cffffd100You are on the council:|r Start Session asks the lead to start it with these items.")
+	elseif isLead then
 		pane.status:SetText(
 			("|cff40ff40You lead (%s).|r %d item(s) on the list%s"):format(
 				adapter.label,
@@ -649,7 +663,9 @@ local function RefreshLead()
 	else
 		pane.status:SetText("|cff999999You aren't the loot master of this group (see Options > Loot Council > Lead).|r")
 	end
-	pane.start:SetEnabled(isLead and #LC.leadItems > 0)
+	pane.start:SetEnabled((isLead or requester) and #LC.leadItems > 0 and true or false)
+	local slc = LC.adapters.slc
+	pane.offer:SetShown(slc ~= nil and LC:IsSourceEnabled("slc") and (isLead or slc:IsCouncil()) and true or false)
 	pane.start:SetText(LC:LeadsSession() and "Add to Session" or "Start Session")
 	pane.stop:SetShown(LC:LeadsSession() and true or false)
 	local lines = {}
@@ -657,8 +673,27 @@ local function RefreshLead()
 		local left = math.max(0, 7200 - (time() - entry.time))
 		lines[#lines + 1] = ("%s  ->  %s  |cff999999(%dm left to trade)|r"):format(entry.link, LC:ClassColoredName(entry.winner), left / 60)
 	end
-	pane.trade:SetText(#lines > 0 and ("|cffffd100To trade|r (open a trade with the winner)\n" .. table.concat(lines, "\n")) or "")
-	frame:SetHeight(38 + 40 + LEAD_ROWS * 26 + 40 + math.max(0, #lines + 1) * 13 + 10)
+	local text = #lines > 0 and ("|cffffd100To trade|r (open a trade with the winner)\n" .. table.concat(lines, "\n")) or ""
+	local textLines = #lines > 0 and (#lines + 1) or 0
+	-- What the lead and council can still trade (SimpleLootCouncil shared bags).
+	local bagLines = {}
+	for owner, bag in pairs(LC.sharedBags or {}) do
+		if owner ~= LC:PlayerName() and time() - bag.at < 7200 then
+			for _, entry in ipairs(bag.items) do
+				local link = type(entry) == "table" and type(entry.l) == "string" and (select(2, C_Item.GetItemInfo(entry.l)) or entry.l)
+				if link then
+					local left = math.max(0, (tonumber(entry.s) or 0) - (time() - bag.at))
+					bagLines[#bagLines + 1] = ("%s  |cff999999%s, %dm left|r"):format(link, LC:ClassColoredName(owner), left / 60)
+				end
+			end
+		end
+	end
+	if #bagLines > 0 then
+		text = text .. (textLines > 0 and "\n\n" or "") .. "|cffffd100Tradeable in the council bags|r\n" .. table.concat(bagLines, "\n")
+		textLines = textLines + (textLines > 0 and 2 or 1) + #bagLines
+	end
+	pane.trade:SetText(text)
+	frame:SetHeight(38 + 40 + LEAD_ROWS * 26 + 40 + textLines * 13 + 10)
 end
 
 function W:AwardMenu(owner, ses, name)
@@ -782,7 +817,11 @@ function W:Refresh(newItems)
 	local adapter = session and session.adapter
 	local isCouncil = adapter and adapter:IsCouncil()
 	if newItems and isCouncil and #LC:PendingItems() == 0 then tab = "council" end
-	local showLead = LC:IsLead() or #LC.leadItems > 0 or #LC:TradeQueue() > 0 or #LC:LaterList() > 0
+	local othersBags = false
+	for owner in pairs(LC.sharedBags or {}) do
+		if owner ~= LC:PlayerName() then othersBags = true end
+	end
+	local showLead = LC:IsLead() or #LC.leadItems > 0 or #LC:TradeQueue() > 0 or #LC:LaterList() > 0 or othersBags or LC:StartRequestAdapter() ~= nil
 	frame.councilTab:SetShown(isCouncil and true or false)
 	frame.leadTab:SetShown(showLead and true or false)
 	if tab == "council" and not isCouncil then tab = "loot" end
@@ -836,6 +875,10 @@ end
 local TestAdapter = {
 	source = "test",
 	label = "Test",
+	isTest = true, -- LC:LeadsSession / LC:Award: you lead the test, awards are shown but never sent
+	IsPlayerLead = function() return true end,
+	Award = function() end,
+	EndLeadSession = function() LC:EndSession() end,
 	GetButtons = function() return { { text = _G.NEED }, { text = _G.GREED }, { text = "Minor Upgrade", requireNotes = true } } end,
 	GetResponseInfo = function(_, _, response)
 		local info = {

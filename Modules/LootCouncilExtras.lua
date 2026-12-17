@@ -554,7 +554,11 @@ local function RecordAttendance(boss)
 	end
 	local instance, _, difficultyID = GetInstanceInfo()
 	local log = LC:GlobalDB().attendance
-	log[#log + 1] = { boss = boss, instance = instance, difficultyID = difficultyID, date = date("%Y/%m/%d %H:%M"), members = members }
+	local entry = { boss = boss, instance = instance, difficultyID = difficultyID, date = date("%Y/%m/%d %H:%M"), members = members }
+	log[#log + 1] = entry
+	for _, adapter in pairs(LC.adapters) do
+		if adapter.SendAttendance then adapter:SendAttendance(entry, nil, true) end
+	end
 end
 
 -- Attendance count per player over the log, and the number of kills recorded.

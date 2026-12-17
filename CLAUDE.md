@@ -3318,6 +3318,9 @@ Neither addon needs to be installed. Plan, wire formats and phases: `docs/loot-c
 --   * Messages wait in a queue during encounter / challenge mode restrictions (bits 0x6 of
 --     ADDON_RESTRICTION_STATE_CHANGED, like RCLC).
 --   * The window is NOT in UISpecialFrames (secure CloseSpecialWindows reads it, see VendorQuickBuy).
+--   * SLC extras (sweep, tradeable, start requests, shared bags, history, coins, attendance pull,
+--     config_offer, run snapshots / restore) are listed with their formats in the plan doc,
+--     "SimpleLootCouncil extras". The Test Window's adapter is isTest: awards are shown, never sent.
 -- NOT YET LIVE-TESTED: needs a lead or raiders running RCLC / SLC (a friend, or a second account).
 -- The options' Test Window only checks the UI, it sends nothing.
 ```

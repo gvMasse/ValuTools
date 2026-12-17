@@ -131,6 +131,8 @@ P.ValuTools.lootCouncil = {
 		announceAward = true,
 		awardText = "&p was awarded with &i for &r!",
 		sendHistory = true,
+		councilQueue = "off", -- SimpleLootCouncil start requests: "off", "request" (ask me) or "start"
+		shareCouncilBags = true, -- SimpleLootCouncil: council members share their tradeable loot
 		autoTrade = false,
 		usage = "ask", -- "always" | "ask" | "never": use the loot council when leading a raid
 		-- Buttons per item group (RCLootCouncil enabledButtons): [code] = true, with
@@ -731,7 +733,16 @@ function LC:IsLead() return self:IsLeadCandidate() and (not self.LeadAllowed or 
 -- Whether the running session is one we lead.
 function LC:LeadsSession()
 	local session = self.session
-	return session and not session.ended and session.adapter.IsPlayerLead and session.adapter:IsPlayerLead() and session.adapter == self:LeadAdapter()
+	if not session or session.ended then return false end
+	if session.adapter.isTest then return true end -- the Test Window: award for show, nothing is sent
+	return session.adapter.IsPlayerLead and session.adapter:IsPlayerLead() and session.adapter == self:LeadAdapter()
+end
+
+-- A council member who may ask the lead to start a session with their own items (SLC start requests).
+function LC:StartRequestAdapter()
+	for _, adapter in pairs(self.adapters) do
+		if adapter.CanRequestStart and self:IsSourceEnabled(adapter.source) and adapter:CanRequestStart() then return adapter end
+	end
 end
 
 function LC:AddLeadItem(link, owner, quiet)
@@ -750,6 +761,11 @@ end
 
 function LC:StartLeadSession()
 	if not self:IsLead() then
+		local requester = self:StartRequestAdapter()
+		if requester and #self.leadItems > 0 then
+			requester:RequestStart(self.leadItems)
+			return
+		end
 		self:Print("You aren't the loot master of this group.")
 		return
 	end
@@ -800,11 +816,16 @@ function LC:Award(ses, winner, reasonIndex)
 	local info = reason and { text = reason.text, color = reason.color, noLog = reason.log == false } or adapter:GetResponseInfo(item, c and c.response)
 	adapter:Award(item, winner, info, c, reason and reason.text)
 	item.awarded = winner
+	if adapter.isTest then
+		self:Print(("Test: %s awarded to %s (%s). Nothing was sent."):format(item.link or "?", self:ClassColoredName(winner), info and info.text or "?"))
+		self:Refresh()
+		return
+	end
 	if item.link then self:AnnounceAward(winner, item.link, info and info.text, ses, c and c.note, c and c.roll, item.owner) end
 	-- The item is in our bags (or someone else's if it has an owner): queue it for the trade.
 	if (not item.owner or item.owner == self:PlayerName()) and winner ~= self:PlayerName() then
 		local trade = self:GlobalDB().trade
-		trade[#trade + 1] = { link = item.link, winner = winner, time = time() }
+		trade[#trade + 1] = { link = item.link, winner = winner, time = time(), ses = ses, runId = adapter.RunId and adapter:RunId() }
 	end
 	self:Refresh()
 	local allDone = true
@@ -824,11 +845,22 @@ for _, key in ipairs({ "LOOT_ITEM_SELF", "LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_SEL
 	if s then LOOT_PATTERNS[#LOOT_PATTERNS + 1] = "^" .. s:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "%%d+") .. "$" end
 end
 
+local ReportTradeable -- below, with the bag helpers
+
 local function OnLootMessage(msg)
 	local lead = LC:LeadDB()
-	if not lead.autoAddLoot or not msg or issecretvalue(msg) or not LC:IsLead() then return end
+	if not msg or issecretvalue(msg) then return end
 	local _, instanceType = IsInInstance()
 	if instanceType ~= "raid" then return end
+	if not LC:IsLead() then
+		-- Raider: tell the lead about loot we can trade (both addons do this for personal loot).
+		for _, pattern in ipairs(LOOT_PATTERNS) do
+			local link = msg:match(pattern)
+			if link then return ReportTradeable(link:match("|c.-|h|r") or link) end
+		end
+		return
+	end
+	if not lead.autoAddLoot then return end
 	for _, pattern in ipairs(LOOT_PATTERNS) do
 		local link = msg:match(pattern)
 		if link then
@@ -881,6 +913,63 @@ local function FindInBags(link)
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local bagLink = C_Container.GetContainerItemLink(bag, slot)
 			if bagLink and ItemID(bagLink) == id then return bag, slot end
+		end
+	end
+end
+
+-- Seconds left to trade a bag item (0 if it can't be traded), read from its tooltip.
+local TRADE_PATTERN = _G.BIND_TRADE_TIME_REMAINING and _G.BIND_TRADE_TIME_REMAINING:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)")
+
+local function DurationSeconds(text)
+	local total = 0
+	for amount, unit in text:gmatch("(%d+)%s*(%a+)") do
+		unit = unit:lower()
+		local mult = unit:find("^h") and 3600 or unit:find("^m") and 60 or unit:find("^s") and 1 or unit:find("^d") and 86400 or 60
+		total = total + tonumber(amount) * mult
+	end
+	return total
+end
+
+function LC:TradeTimeLeft(bag, slot)
+	if not TRADE_PATTERN or not C_TooltipInfo then return 0 end
+	local data = C_TooltipInfo.GetBagItem(bag, slot)
+	for _, line in ipairs(data and data.lines or {}) do
+		local text = line.leftText
+		local left = text and not issecretvalue(text) and text:match(TRADE_PATTERN)
+		if left then return DurationSeconds(left) end
+	end
+	return 0
+end
+
+-- Tradeable items in our bags: { link, secondsLeft } (equippable, rare or better).
+function LC:TradeableItems()
+	local list = {}
+	for bag = 0, NUM_BAG_SLOTS do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			local link = info and info.hyperlink
+			if link and (info.quality or 0) >= 3 and C_Item.IsEquippableItem(link) then
+				local left = self:TradeTimeLeft(bag, slot)
+				if left > 0 then list[#list + 1] = { link = link, secondsLeft = left } end
+			end
+		end
+	end
+	return list
+end
+
+ReportTradeable = function(link, tries)
+	tries = tries or 0
+	local bag, slot = FindInBags(link)
+	if not bag then
+		if tries < 5 then C_Timer.After(1, function() ReportTradeable(link, tries + 1) end) end
+		return
+	end
+	local left = LC:TradeTimeLeft(bag, slot)
+	for _, adapter in pairs(LC.adapters) do
+		if adapter.ReportTradeable and LC:IsSourceEnabled(adapter.source) then
+			local location = ItemLocation and ItemLocation:CreateFromBagAndSlot(bag, slot)
+			local guid = location and C_Item.DoesItemExist(location) and C_Item.GetItemGUID(location) or nil
+			adapter:ReportTradeable(link, left > 0, guid)
 		end
 	end
 end
@@ -942,10 +1031,10 @@ local function OnTradeComplete()
 	for _, link in ipairs(tradeLinks) do
 		for i = #trade, 1, -1 do
 			if trade[i].winner == tradeTarget and ItemID(trade[i].link) == ItemID(link) then
-				tremove(trade, i)
+				local entry = tremove(trade, i)
 				if LC:LeadDB().printCompletedTrades then LC:Print(("Traded %s to %s."):format(link, LC:ClassColoredName(tradeTarget))) end
 				for _, adapter in pairs(LC.adapters) do
-					if adapter.OnTradeComplete then adapter:OnTradeComplete(link, tradeTarget) end
+					if adapter.OnTradeComplete then adapter:OnTradeComplete(link, tradeTarget, entry) end
 				end
 				break
 			end
@@ -1270,6 +1359,21 @@ local function LeadOptions(get, set)
 			43,
 			lget("sendHistory"),
 			lset("sendHistory")
+		),
+		councilQueue = VT:OptSelect(
+			"Council Start Requests",
+			"Council members may ask you to start a session with their own tradeable items (SimpleLootCouncil only).",
+			44,
+			{ off = "Off", request = "Ask me first", start = "Start right away" },
+			lget("councilQueue"),
+			lset("councilQueue")
+		),
+		shareCouncilBags = VT:OptToggle(
+			"Council Shares Bags",
+			"Council members show their tradeable loot to the council (SimpleLootCouncil only).",
+			45,
+			lget("shareCouncilBags"),
+			lset("shareCouncilBags")
 		),
 		buttonsHeader = VT:OptHeader("Answer Buttons", 50),
 		numButtons = VT:OptSlider("Buttons", nil, 51, 1, MAX_BUTTONS, 1, lget("numButtons"), lset("numButtons")),
