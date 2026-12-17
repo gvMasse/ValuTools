@@ -337,7 +337,7 @@ function VT:InsertOptions()
 				order = 120,
 				type = "group",
 				childGroups = "tab",
-				name = VT:TabIcon("Misc", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Tweaks.png"),
+				name = VT:TabIcon("Misc", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Wrench.tga"),
 				args = {
 					-- Quality-of-life sub-tab: small, "set and forget" gameplay safety
 					-- nets that don't warrant their own top-level tab. Created here so
@@ -358,14 +358,14 @@ function VT:InsertOptions()
 				order = 20,
 				type = "group",
 				childGroups = "tab",
-				name = VT:TabIcon("Appearance", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Appearance.png"),
+				name = VT:TabIcon("Appearance", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Palette.tga"),
 				args = {},
 			},
 			developer = {
 				order = 80,
 				type = "group",
 				childGroups = "tab",
-				name = VT:TabIcon("Developer", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Developer.png"),
+				name = VT:TabIcon("Developer", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Code.tga"),
 				args = {
 					debugMode = {
 						order = 1,

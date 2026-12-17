@@ -983,7 +983,7 @@ VT:RegisterSubModule({
 		args.abilityTimeline = {
 			order = 10,
 			type = "group",
-			name = VT:TabIcon("Ability Timeline", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Information.tga"),
+			name = VT:TabIcon("Ability Timeline", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Clock.tga"),
 			args = {
 				header = { order = 0, type = "header", name = "Ability Timeline" },
 				desc = {

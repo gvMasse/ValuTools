@@ -2498,7 +2498,7 @@ VT:RegisterSubModule({
 			order = 30,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Buff Reminders", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Item.tga"),
+			name = VT:TabIcon("Buff Reminders", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Bell.tga"),
 			args = {
 				-- Restructured into tabs (2026-09-08, options revamp): General
 				-- (shared display/stack settings), Battle Resurrection,

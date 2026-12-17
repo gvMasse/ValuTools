@@ -2130,7 +2130,7 @@ VT:RegisterSubModule({
 			order = 60,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Class Resources", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\UnitFrames.tga"),
+			name = VT:TabIcon("Class Resources", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Orbs.tga"),
 			args = {
 				-- Restructured into tabs (2026-09-08, options revamp): a General
 				-- tab for the shared enable/form-restriction settings, then one

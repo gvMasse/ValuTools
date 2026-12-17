@@ -807,7 +807,7 @@ VT:RegisterSubModule({
 			order = 150,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Sound Alerts", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Announcement.tga"),
+			name = VT:TabIcon("Sound Alerts", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Speaker.tga"),
 			args = {
 				-- Restructured into tabs (2026-09-08, options revamp): General
 				-- (raid-warning suppression + the shared Accept Timer Bar), then
