@@ -3281,6 +3281,54 @@ always grow up or always grow down. Default Automatic = ElvUI's own behavior, no
 -- both above and below the screen middle, and a loot roll if lootRoll is enabled.
 ```
 
+### LootCouncil (new 2026-12-17)
+
+**Purpose:** a personal loot council client: answer for your loot, and see answers and vote when on
+the council, and lead a session yourself. RCLootCouncil 3.26.3 and SimpleLootCouncil 1.4.11.
+Neither addon needs to be installed. Plan, wire formats and phases: `docs/loot-council-plan.md`.
+
+```lua
+-- Files: LootCouncilCore.lua (settings, session model, gear/auto-pass, restrictions, lead side:
+-- loot list / award / trade help, loot history, version log, options), LootCouncilRCLC.lua (RCLC
+-- adapter + RCLCs sync), LootCouncilSLC.lua (SLC adapter, own framing over C_EncodingUtil CBOR +
+-- Deflate), LootCouncilExtras.lua (the options past the basics: button sets per item group, whisper
+-- answers, award reasons, auto award, award later, rolls, usage prompt, history export/prune,
+-- attendance, and LC.LayoutOptions), LootCouncilWindow.lua (My Loot / Council / Lead / History panes).
+-- An adapter implements GetButtons/GetResponseInfo/Respond/Vote/IsCouncil/CanVote/VoteRules/
+-- Timeout/Lead/IsPlayerLead/IsNewer and, to lead, StartLeadSession/Award/EndLeadSession.
+-- Lead settings use RCLC profile key names on purpose (settings sync maps 1:1). History lives in
+-- E.global.ValuTools.lootCouncil.history in RCLC lootDB shape; the trade queue next to it.
+-- SimpleLootCouncil is All Rights Reserved: formats only, never its code.
+-- The lead never passes group loot (both adapters check); the core rolls Need for it.
+-- Option parity with both addons (what is done, what is left): docs/loot-council-plan.md "Option parity".
+-- Options layout: LC.LayoutOptions turns each header into a boxed inline group and each numbered
+-- button / reason into its own box, every option full width (user: alignment broke with panel width).
+-- Libs/AceSerializer-3.0 and Libs/LibDeflate are embedded (ElvUI ships AceComm only); both are
+-- excluded from luacheck/stylua.
+--
+-- Rules that matter:
+--   * Off when RCLootCouncil / SimpleLootCouncil / EllesmereUISimpleLootCouncil is loaded (the lead
+--     would get two answers).
+--   * The lead's mldb carries ONLY values that differ from RCLC's defaults, so DEFAULT_BUTTONS /
+--     DEFAULT_RESPONSES in LootCouncilRCLC.lua must match the targeted RCLC version's Defaults.lua.
+--   * Version replies claim RC.targetVersion so the lead sees us up to date; any newer version seen
+--     on RCLCv prints one warning per session (Options > Loot Council > Versions lists them).
+--   * Raiders auto-pass Blizzard group loot rolls when the lead's mldb.autoGroupLoot and handleLoot are
+--     on (RCLC Utils/GroupLoot.lua does the same; without it a raider can win items meant for the lead).
+--   * Messages wait in a queue during encounter / challenge mode restrictions (bits 0x6 of
+--     ADDON_RESTRICTION_STATE_CHANGED, like RCLC).
+--   * The window is NOT in UISpecialFrames (secure CloseSpecialWindows reads it, see VendorQuickBuy).
+-- NOT YET LIVE-TESTED: needs a lead or raiders running RCLC / SLC (a friend, or a second account).
+-- The options' Test Window only checks the UI, it sends nothing.
+```
+
+### Tab icons (redrawn 2026-12-17)
+
+Every module tab icon is a 32x32 TGA drawn by `tools/generate-icons.js` (`node tools/generate-icons.js
+Media/Icons`): one colored shape, 2px white outline, white details, a different color and picture per
+module (user request: the old mix of white glyphs and colored icons looked messy). Interrupt.tga and
+LootCouncil.tga use the same style. A new module gets a new shape in that script, not a reused file.
+
 ### GroupFinderCounts (new 2026-12-13)
 
 **Purpose:** Misc > QoL > "Group Finder" - keep the tank/healer/damage numbers of your own listing right.

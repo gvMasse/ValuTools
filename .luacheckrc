@@ -29,6 +29,16 @@ ignore = {
 read_globals = {
     -- Lua extras available in WoW (not in lua51 std)
     "bit",
+    -- Loot Council
+    "C_Container", "C_EncodingUtil", "GetServerTime", "date", "NUM_BAG_SLOTS", "ClearCursor", "C_FriendList", "C_DateAndTime", "C_ChatInfo",
+    "SendChatMessage", "MenuUtil", "LE_GAME_ERR_TRADE_COMPLETE", "GetTradePlayerItemLink", "GetPlayerInfoByGUID",
+    "GetNumGuildMembers", "GetGuildRosterInfo", "GetCursorInfo", "ClickTradeButton",
+    "GetSpecializationInfoForClassID", "C_TransmogCollection", "UnitIsGroupAssistant", "CancelTrade",
+    "Ambiguate", "C_PartyInfo", "C_TooltipInfo", "GetAverageItemLevel", "GetGuildInfo", "GetInventoryItemLink",
+    "GetInventorySlotInfo", "GetLootRollItemInfo", "GetLootRollItemLink", "GetNormalizedRealmName",
+    "GetNumSubgroupMembers", "GetProfessionInfo", "GetProfessions", "HandleModifiedItemClick", "IsInGroup", "IsInGuild",
+    "IsModifiedClick", "LE_PARTY_CATEGORY_HOME", "LE_PARTY_CATEGORY_INSTANCE", "RandomRoll", "RollOnLoot",
+    "UnitIsGroupLeader", "time",
     "wipe",
     "tinsert",
     "tremove",
@@ -359,5 +369,7 @@ globals = {
 -- ── Exclude paths ─────────────────────────────────────────────────────────────
 exclude_files = {
     "node_modules/**",
+    "Libs/**",
+    "**/._*",
     ".release/**",
 }

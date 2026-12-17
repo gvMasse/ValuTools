@@ -6,6 +6,8 @@
 ## RequiredDeps: ElvUI
 ## DefaultState: enabled
 
+Libs/AceSerializer-3.0/AceSerializer-3.0.lua
+Libs/LibDeflate/LibDeflate.lua
 Core.lua
 Modules/GlobalStyle.lua
 Modules/DetachedDebuffs.lua
@@ -36,5 +38,10 @@ Modules/PingIndicator.lua
 Modules/VendorQuickBuy.lua
 Modules/GroupKicksData.lua
 Modules/GroupKicks.lua
+Modules/LootCouncilCore.lua
+Modules/LootCouncilExtras.lua
+Modules/LootCouncilRCLC.lua
+Modules/LootCouncilSLC.lua
+Modules/LootCouncilWindow.lua
 Modules/Tags.lua
 
