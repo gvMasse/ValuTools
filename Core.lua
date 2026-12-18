@@ -233,7 +233,19 @@ end
 -- Main slash command: /vt  →  open ValuTools config tab
 ----------------------------------------------------------------
 SLASH_VT1 = "/vt" -- luacheck: ignore 111
-SlashCmdList["VT"] = function()
+SlashCmdList["VT"] = function(msg)
+	-- /vt lc: bring back the Loot Council window (our own frame, fine in combat)
+	local arg = strtrim(msg or ""):lower()
+	if arg == "lc" or arg == "loot" or arg == "council" then
+		local LC = VT.LootCouncil
+		if not (LC and LC.window) then return end
+		if not LC:DB().enable then
+			E:Print("Loot Council is turned off (ValuTools > Loot Council).")
+			return
+		end
+		LC.window:Show()
+		return
+	end
 	if InCombatLockdown() then return end
 	E:ToggleOptions()
 	E.Libs["AceConfigDialog"]:SelectGroup("ElvUI", "ValuTools")

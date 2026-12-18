@@ -7527,6 +7527,7 @@ local myVar = 42                       -- captured too late!
 
 ```
 /vt           — open ValuTools config panel
+/vt lc        — show the Loot Council window again (also /vt loot, /vt council); works in combat
 /vtloot       — prints Blizzard's own loot history slash command (VT.OpenLootHistory); opening
                 the frame from addon code taints its roll tooltips, see LootRollHistory
 /vtbufftest   — toggle BuffReminders Test Mode (VT.ToggleBuffRemindersTestMode) —
