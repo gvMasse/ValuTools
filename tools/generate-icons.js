@@ -1,4 +1,4 @@
-// Regenerate: node tools/generate-icons.js Media/Icons (Interrupt.tga and LootCouncil.tga were drawn the same way, separately).
+// Regenerate: node tools/generate-icons.js Media/Icons (package.json says "type": "module": copy it to a .cjs file first). Interrupt.tga and LootCouncil.tga were drawn the same way, separately.
 // ValuTools tab icons: 32x32 uncompressed TGA, one colored shape with a 2px white outline and white
 // details, same style as Interrupt.tga / LootCouncil.tga. Usage: node icons.js <outDir>
 const fs = require("fs");
@@ -55,6 +55,16 @@ const ICONS = {
 	Keycap: { color: [150, 165, 195], shape: rbox(16, 16, 13.5, 13, 4), detail: poly([[10.5, 22], [10.5, 10.5], [16, 16.5], [21.5, 10.5], [21.5, 22]], 1.4) },
 	// Sound Alerts: speaker
 	Speaker: { color: [245, 140, 50], shape: any(rbox(7, 16, 4.5, 5.5, 1), tri([9, 10.5], [18, 3.5], [18, 28.5]), tri([9, 10.5], [9, 21.5], [18, 28.5]), ring(16, 16, 8.5, 15.5, -42, 42)), detail: none },
+	// Damage Meter: three meter bars of falling length
+	DamageMeter: { color: [230, 80, 70], shape: any(rbox(16, 6, 13.5, 4.4, 1.8), rbox(13, 16, 10.5, 4.4, 1.8), rbox(9.5, 26, 7, 4.4, 1.8)), detail: none },
+	// Damage Meter header: reset (circular arrow)
+	DMReset: { color: [240, 150, 60], shape: any(ring(16, 17, 6.5, 11.5, -180, 110), tri([1.5, 17], [12.5, 17], [7, 9])), detail: none },
+	// Damage Meter header: segments (a list)
+	DMSegments: { color: [60, 190, 200], shape: rbox(16, 16, 12.5, 13.5, 3), detail: any(capsule(9.5, 9.5, 22.5, 9.5, 1.3), capsule(9.5, 16, 22.5, 16, 1.3), capsule(9.5, 22.5, 18, 22.5, 1.3)) },
+	// Damage Meter header: settings (gear)
+	DMSettings: { color: [160, 170, 200], shape: minus(any(circle(16, 16, 9.5), ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => capsule(16, 16, 16 + Math.cos(k * Math.PI / 4) * 13, 16 + Math.sin(k * Math.PI / 4) * 13, 2.8))), circle(16, 16, 3.8)), detail: none },
+	// Damage Meter footer: addon compartment (four tiles)
+	DMAddons: { color: [200, 130, 235], shape: any(rbox(9, 9, 6.5, 6.5, 2), rbox(23, 9, 6.5, 6.5, 2), rbox(9, 23, 6.5, 6.5, 2), rbox(23, 23, 6.5, 6.5, 2)), detail: none },
 	// Vehicle Bar: car
 	Car: { color: [210, 160, 100], shape: any(rbox(16, 19.5, 14, 5.5, 2.5), rbox(15, 12.5, 8.5, 5.5, 3), circle(9, 25, 4.2), circle(23, 25, 4.2)), detail: any(rbox(15, 12.5, 5.5, 2.4, 1), circle(9, 25, 1.6), circle(23, 25, 1.6)) },
 };

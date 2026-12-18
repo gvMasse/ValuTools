@@ -3325,6 +3325,34 @@ Neither addon needs to be installed. Plan, wire formats and phases: `docs/loot-c
 -- The options' Test Window only checks the UI, it sends nothing.
 ```
 
+### DamageMeter (new 2026-12-18)
+
+**Purpose:** a Details-style meter window (to replace Details) over Blizzard's own `C_DamageMeter` data.
+Idea from LuckyoneUI's DamageMeter module (`D:\blizzard\World of Warcraft\addons_dev\LuckyoneUI`), own code.
+
+```lua
+-- Modules/DamageMeter.lua, one window, mover VTDamageMeterMover, options tab "Damage Meter".
+-- Data: GetCombatSessionFromType(sessionType, meterType) / FromID(sessionID, ...), sorted by Blizzard.
+-- 11 views (Enum.DamageMeterType). There is NO overhealing view in Blizzard's data.
+-- Secrets: in combat totalAmount / amountPerSecond / maxAmount (and often name, specIconID always)
+-- are secret. They only go to C sinks: StatusBar SetValue, AbbreviateNumbers, Ambiguate,
+-- SetText/SetFormattedText. Percent and the hover spell breakdown run only when issecretvalue says
+-- plain. specIconID is only tested with `~= nil`. classFilename / isLocalPlayer are NeverSecret.
+-- Numbers: AbbreviateNumbers with ElvUI's E.Abbreviate.short.config plus one extra rule below 1000
+-- (whole numbers) - the extra breakpoint's semantics are assumed from ElvUI's own table, not seen live.
+-- Header/footer datatexts are real ElvUI panels: DT:RegisterPanel + panel.db + DT:UpdatePanelInfo;
+-- the slot assignments live in E.db.datatexts.panels.VT_DamageMeterHeader/Footer (P defaults added),
+-- so ElvUI > DataTexts > Panels lists them too. `enable` there is driven by our slot count.
+-- "Hide Blizzard's Meter" sets damageMeterEnabled / damageMeterResetOnNewInstance to 0 and restores
+-- only what it turned off (blizzardWasOn flags). GroupKicks proved the data flows with the CVar at 0.
+-- Auto reset: own NONE/ASK/AUTO on a new party/raid/scenario instance ID (GetInstanceInfo on PEW only).
+-- Header/footer are separated from the bars by a 1px line in E.media.bordercolor (no gap).
+-- Footer "Addon Compartment" (LEFT/RIGHT) is OUR button + menu built from
+-- AddonCompartmentFrame.registeredAddons (same fields Blizzard's mixin uses); Blizzard's button is untouched.
+-- Icons: DamageMeter / DMReset / DMSegments / DMSettings / DMAddons in tools/generate-icons.js.
+-- NOT YET LIVE-TESTED.
+```
+
 ### Tab icons (redrawn 2026-12-17)
 
 Every module tab icon is a 32x32 TGA drawn by `tools/generate-icons.js` (`node tools/generate-icons.js

@@ -27,7 +27,7 @@ ignore = {
 
 -- ── Read-only globals (WoW API + Blizzard frame globals) ─────────────────────
 read_globals = {
-	"GuildControlGetRankName", "GuildControlGetNumRanks", "ItemLocation", "GetUnitName",
+	"GuildControlGetRankName", "GuildControlGetNumRanks", "ItemLocation", "GetUnitName", "SecondsToClock", "strcmputf8i", "C_Texture",
     -- Lua extras available in WoW (not in lua51 std)
     "bit",
     -- Loot Council

@@ -43,5 +43,6 @@ Modules/LootCouncilExtras.lua
 Modules/LootCouncilRCLC.lua
 Modules/LootCouncilSLC.lua
 Modules/LootCouncilWindow.lua
+Modules/DamageMeter.lua
 Modules/Tags.lua
 
