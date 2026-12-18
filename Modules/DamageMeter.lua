@@ -66,16 +66,22 @@ P.ValuTools.damageMeter = {
 		showSegments = true,
 		showSettings = true,
 		showTitle = true,
+		showTime = true,
+		titleColor = { r = 1, g = 1, b = 1 },
+		detailColor = { r = 0.6, g = 0.6, b = 0.6 }, -- the [time] and the segment (#3 / Overall)
 		dtJustify = "LEFT",
+		dtFontSize = 11,
+		dtColor = { r = 1, g = 1, b = 1 },
 	},
 	footer = {
 		enable = false,
 		height = 20,
 		dtSlots = 3,
 		dtJustify = "CENTER",
+		dtFontSize = 11,
+		dtColor = { r = 1, g = 1, b = 1 },
 		compartment = "NONE", -- NONE | LEFT | RIGHT: Blizzard's addon compartment menu as a footer button
 	},
-	dtFontSize = 11,
 }
 
 -- The slot assignments of our two datatext panels live in ElvUI's own profile, like every other panel.
@@ -122,6 +128,7 @@ end
 -- State
 ---------------------------------------------------------------------------
 local frame, header, footer, content
+local UpdateTitle -- defined with the render code, also used by Layout
 local bars = {}
 local sessionID -- a numbered segment; nil = db.sessionType (Current / Overall)
 local offset = 0
@@ -213,6 +220,30 @@ local function FetchSession()
 		ok, session = pcall(Meter.GetCombatSessionFromType, DB().sessionType, MeterType())
 	end
 	return ok and session or nil
+end
+
+-- Fight length in seconds, plain number or nil. Same sources as Blizzard's own meter: the session
+-- list for a numbered fight, GetSessionDurationSeconds for Current / Overall.
+local function SessionDuration()
+	if testMode then return 206 end
+	if not Meter then return nil end
+	local dur
+	if sessionID then
+		local ok, list = pcall(Meter.GetAvailableCombatSessions)
+		if ok and list then
+			for _, s in ipairs(list) do
+				if s.sessionID == sessionID then
+					dur = s.durationSeconds
+					break
+				end
+			end
+		end
+	else
+		local ok, d = pcall(Meter.GetSessionDurationSeconds, DB().sessionType)
+		if ok then dur = d end
+	end
+	if dur == nil or issecretvalue(dur) or dur <= 0 then return nil end
+	return dur
 end
 
 local function SessionLabel()
@@ -386,9 +417,124 @@ local function SyncMoverSize()
 	frame.mover:SetSize(frame:GetSize())
 end
 
+-- Plain, non-empty string or nil (fields here are cstrings that can be secret).
+local function PlainText(s)
+	if s == nil or issecretvalue(s) or s == "" then return nil end
+	return s
+end
+
+-- Label + icon for one breakdown line, named the way Blizzard's own meter does
+-- (DamageMeterSpellEntryMixin:GetNameText): "Spell (Pet)" for a pet's spell, "Spell (Unit)"
+-- when another unit is the subject, and the unit alone when there is no spell. Enemy Damage
+-- Taken lines are per attacker and often carry no spell at all - reading only the spell name
+-- turned every one of them into "Unknown".
+local function SpellLineLabel(s)
+	local spellID = s.spellID
+	local spellName, icon
+	if spellID and spellID ~= 0 then
+		spellName = PlainText(C_Spell.GetSpellName(spellID))
+		icon = C_Spell.GetSpellTexture(spellID)
+	end
+	local creature = PlainText(s.creatureName)
+	if creature and spellName then return ("%s (%s)"):format(spellName, creature), icon end
+
+	local details = s.combatSpellDetails
+	local unit = details and PlainText(details.unitName)
+	if unit then
+		unit = Ambiguate(unit, "short")
+		local class = details.unitClassFilename
+		local color = class and class ~= "" and RAID_CLASS_COLORS[class]
+		if color then unit = color:WrapTextInColorCode(unit) end
+		if spellName then return ("%s (%s)"):format(spellName, unit), icon end
+		if not icon and class and class ~= "" then
+			local atlas = GetClassAtlas and GetClassAtlas(class)
+			if atlas then return CreateAtlasMarkup(atlas, 14, 14) .. " " .. unit, nil end
+		end
+		return unit, icon
+	end
+
+	return spellName or creature or _G.UNKNOWN, icon
+end
+
+-- Death rows: the last hits from Blizzard's death recap (C_DeathRecap, events newest first, the
+-- killing blow at index 1), the way Blizzard's recap window reads them. Out of combat only, and
+-- every number is checked with issecretvalue before Lua touches it.
+local DEATH_RECAP_LINES = 8
+local function Plain(v)
+	if v == nil or issecretvalue(v) then return nil end
+	return v
+end
+
+local function DeathTooltip(bar, entry)
+	local recapID = entry.deathRecapID
+	if not recapID or recapID == 0 or not C_DeathRecap then return end
+	local ok, events = pcall(C_DeathRecap.GetRecapEvents, recapID)
+	if not ok or type(events) ~= "table" or #events == 0 then return end
+	local okMax, maxHealth = pcall(C_DeathRecap.GetRecapMaxHealth, recapID)
+	maxHealth = okMax and Plain(maxHealth) or nil
+	local deathTime = 0
+	for _, ev in ipairs(events) do
+		local ts = Plain(ev.timestamp)
+		if ts and ts > deathTime then deathTime = ts end
+	end
+
+	local who = Plain(entry.name)
+	GameTooltip:SetOwner(bar, "ANCHOR_LEFT")
+	GameTooltip:AddLine((who and Ambiguate(who, "short") or "") .. " - " .. (_G.DEATH_RECAP_TITLE or "Death Recap"), 1, 1, 1)
+	for i = 1, math.min(#events, DEATH_RECAP_LINES) do
+		local ev = events[i]
+		local spellID = Plain(ev.spellId)
+		local name = Plain(ev.spellName)
+		local event = Plain(ev.event)
+		if event == "SWING_DAMAGE" then
+			name = _G.ACTION_SWING or "Melee"
+		elseif event == "ENVIRONMENTAL_DAMAGE" then
+			local env = Plain(ev.environmentalType)
+			name = env and _G["ACTION_ENVIRONMENTAL_DAMAGE_" .. env:upper()] or env
+		end
+		name = name or (spellID and C_Spell.GetSpellName(spellID)) or _G.UNKNOWN
+		local icon = spellID and spellID ~= 0 and C_Spell.GetSpellTexture(spellID)
+		local caster = not Plain(ev.hideCaster) and Plain(ev.sourceName)
+		local left = icon and ("|T%s:14:14:0:0:64:64:5:59:5:59|t %s"):format(icon, name) or name
+		if caster and caster ~= "" then left = ("%s |cff999999(%s)|r"):format(left, Ambiguate(caster, "short")) end
+		if i == 1 then left = "|cffff5555x|r " .. left end
+
+		local amount, overkill = Plain(ev.amount), Plain(ev.overkill)
+		local right = amount and ("-" .. Num(amount)) or ""
+		if overkill and overkill > 0 then right = ("%s |cffff5555(%s overkill)|r"):format(right, Num(overkill)) end
+		local hp, ts = Plain(ev.currentHP), Plain(ev.timestamp)
+		if hp and maxHealth and maxHealth > 0 then right = ("%s |cffffd100%d%%|r"):format(right, math.floor(hp / maxHealth * 100)) end
+		if ts and deathTime > ts then right = ("%s |cff999999-%.1fs|r"):format(right, deathTime - ts) end
+		GameTooltip:AddDoubleLine(left, right, 1, 1, 1, 1, 1, 1)
+	end
+	GameTooltip:AddLine(" ")
+	GameTooltip:AddLine("Left-click: Death Recap link in chat", 0.6, 0.6, 0.6)
+	GameTooltip:Show()
+end
+
+-- Opening DeathRecapFrame from addon code would leave its data tainted (its own entry tooltips
+-- then throw on secret numbers, the LootRollHistory lesson). Printing Blizzard's own recap link
+-- lets the click go through Blizzard's link handler instead.
+local function PrintDeathRecapLink(entry)
+	local recapID = entry and entry.deathRecapID
+	if not recapID or recapID == 0 or not C_DeathRecap then return end
+	local okHas, has = pcall(C_DeathRecap.HasRecapEvents, recapID)
+	if not okHas or not Plain(has) then
+		E:Print("Damage Meter: no death recap for this death anymore.")
+		return
+	end
+	local ok, link = pcall(C_DeathRecap.GetRecapLink, recapID)
+	link = ok and Plain(link)
+	if link and link ~= "" then
+		local who = Plain(entry.name)
+		E:Print(("%s%s"):format(who and (Ambiguate(who, "short") .. ": ") or "", link))
+	end
+end
+
 local function BarTooltip(bar)
 	local entry = bar.entry
 	if not entry or testMode or InCombatLockdown() or not Meter then return end
+	if MeterType() == MT.Deaths then return DeathTooltip(bar, entry) end
 	local guid, creature = entry.sourceGUID, entry.sourceCreatureID
 	if issecretvalue(guid) or issecretvalue(creature) then return end
 	local ok, source
@@ -409,8 +555,7 @@ local function BarTooltip(bar)
 		local s = spells[i]
 		local amount = s.totalAmount
 		if issecretvalue(amount) or issecretvalue(s.spellID) then break end
-		local name = C_Spell.GetSpellName(s.spellID) or _G.UNKNOWN
-		local icon = C_Spell.GetSpellTexture(s.spellID)
+		local name, icon = SpellLineLabel(s)
 		local pct = total > 0 and amount / total * 100 or 0
 		GameTooltip:AddDoubleLine(
 			icon and ("|T%s:14:14:0:0:64:64:5:59:5:59|t %s"):format(icon, name) or name,
@@ -430,7 +575,11 @@ local function CreateBar(index)
 	local bar = CreateFrame("Button", nil, content)
 	bar:RegisterForClicks("AnyUp")
 	bar:SetScript("OnClick", function(self, button)
-		if button == "RightButton" then TypeMenu(self) end
+		if button == "RightButton" then
+			TypeMenu(self)
+		elseif button == "LeftButton" and MeterType() == MT.Deaths and not testMode then
+			PrintDeathRecapLink(self.entry)
+		end
 	end)
 	bar:SetScript("OnEnter", BarTooltip)
 	bar:SetScript("OnLeave", GameTooltip_Hide)
@@ -603,7 +752,16 @@ end
 ---------------------------------------------------------------------------
 -- Datatext panels
 ---------------------------------------------------------------------------
-local function UpdateDataPanel(panel, name, slots, justify)
+-- The datatext's own text color (its label). The value part is colored by ElvUI's global Value
+-- Color (General > Media), which every datatext writes into its text itself.
+local function ColorDataPanel(panel, color)
+	if not (panel and panel.dataPanels and color) then return end
+	for _, dt in ipairs(panel.dataPanels) do
+		if dt.text then dt.text:SetTextColor(color.r, color.g, color.b) end
+	end
+end
+
+local function UpdateDataPanel(panel, name, slots, justify, part)
 	local edb = E.db.datatexts.panels[name]
 	if not edb then return end
 	edb.enable = slots > 0
@@ -612,7 +770,7 @@ local function UpdateDataPanel(panel, name, slots, justify)
 	pdb.numPoints = math.max(slots, 1)
 	pdb.textJustify = justify or "CENTER"
 	pdb.fonts.font = cfg.font ~= "" and cfg.font or E.db.general.font
-	pdb.fonts.fontSize = cfg.dtFontSize
+	pdb.fonts.fontSize = part and cfg[part].dtFontSize or 11
 	pdb.fonts.fontOutline = cfg.fontOutline
 	panel.numPoints = pdb.numPoints
 	if slots > 0 then
@@ -687,20 +845,15 @@ local function Layout()
 		end
 	end
 	Font(header.text, hcfg.fontSize)
-	header.title:SetShown(hcfg.showTitle)
+	header.text:SetTextColor(hcfg.titleColor.r, hcfg.titleColor.g, hcfg.titleColor.b)
 	header.title:ClearAllPoints()
 	header.title:SetPoint("LEFT", E:Scale(cfg.textOffset), 0)
 	header.title:SetHeight(headerH)
-
-	header.dt:ClearAllPoints()
-	header.dt:SetPoint("TOP")
-	header.dt:SetPoint("BOTTOM")
-	if hcfg.showTitle then
-		header.dt:SetPoint("LEFT", header.title, "RIGHT", E:Scale(4), 0)
-	else
-		header.dt:SetPoint("LEFT", header, "LEFT", E:Scale(cfg.textOffset) - E:Scale(2), 0)
-	end
-	header.dt:SetPoint("RIGHT", lastButton or header, lastButton and "LEFT" or "RIGHT", -E:Scale(4), 0)
+	-- The title's text, visibility and the datatext anchors are set in UpdateTitle (the title
+	-- collapses whenever it has nothing to show).
+	header.lastButton = lastButton
+	header.titleAnchored = nil
+	UpdateTitle()
 
 	-- Footer: the addon compartment button on one side, datatexts fill the rest.
 	local side = fcfg.compartment
@@ -772,8 +925,10 @@ local function Layout()
 		bars[i]:Hide()
 	end
 
-	UpdateDataPanel(header.dt, HEADER_DT, hcfg.enable and hcfg.dtSlots or 0, hcfg.dtJustify)
-	UpdateDataPanel(footer.dt, FOOTER_DT, fcfg.enable and fcfg.dtSlots or 0, fcfg.dtJustify)
+	UpdateDataPanel(header.dt, HEADER_DT, hcfg.enable and hcfg.dtSlots or 0, hcfg.dtJustify, "header")
+	UpdateDataPanel(footer.dt, FOOTER_DT, fcfg.enable and fcfg.dtSlots or 0, fcfg.dtJustify, "footer")
+	ColorDataPanel(header.dt, hcfg.dtColor)
+	ColorDataPanel(footer.dt, fcfg.dtColor)
 end
 
 ---------------------------------------------------------------------------
@@ -865,16 +1020,66 @@ local function FindSelf(entries, n)
 	end
 end
 
+-- "[time] Title #id". The time is left out when there is none (no fight yet, or a secret value);
+-- with the title hidden too, the title area collapses and the datatexts move to the left edge.
+UpdateTitle = function()
+	if not header then return end
+	local hcfg = DB().header
+	local dc = hcfg.detailColor
+	local detail = E:RGBToHex(dc.r, dc.g, dc.b)
+	local text
+	if hcfg.showTitle then
+		text = TYPE_NAMES[MeterType()] or ""
+		local label = SessionLabel()
+		if label then text = ("%s %s%s|r"):format(text, detail, label) end
+	end
+	if hcfg.showTime then
+		local dur = SessionDuration()
+		if dur then
+			local clock = ("%s[%s]|r"):format(detail, SecondsToClock(dur))
+			text = text and (clock .. " " .. text) or clock
+		end
+	end
+	local shown = hcfg.enable and text ~= nil
+	header.text:SetText(text or "")
+	header.title:SetShown(shown)
+	if shown then header.title:SetWidth(math.max(header.text:GetStringWidth(), 10)) end
+	if header.titleAnchored ~= shown then
+		header.titleAnchored = shown
+		local cfg = DB()
+		header.dt:ClearAllPoints()
+		header.dt:SetPoint("TOP")
+		header.dt:SetPoint("BOTTOM")
+		if shown then
+			header.dt:SetPoint("LEFT", header.title, "RIGHT", E:Scale(4), 0)
+		else
+			header.dt:SetPoint("LEFT", header, "LEFT", E:Scale(cfg.textOffset) - E:Scale(2), 0)
+		end
+		local last = header.lastButton
+		header.dt:SetPoint("RIGHT", last or header, last and "LEFT" or "RIGHT", -E:Scale(4), 0)
+	end
+end
+
+-- In combat the title's timer keeps moving between meter updates (quiet moments of a fight).
+local timeTicker
+-- inCombat is passed by the REGEN events: InCombatLockdown is not yet true when
+-- PLAYER_REGEN_DISABLED fires.
+local function UpdateTimeTicker(inCombat)
+	if inCombat == nil then inCombat = UnitAffectingCombat("player") end
+	local h = DB().header
+	local want = DB().enable and h.enable and h.showTime and inCombat
+	if want and not timeTicker then
+		timeTicker = C_Timer.NewTicker(1, UpdateTitle)
+	elseif not want and timeTicker then
+		timeTicker:Cancel()
+		timeTicker = nil
+	end
+end
+
 local function Render()
 	local cfg = DB()
 	local meterType = MeterType()
-	local label = SessionLabel()
-	if label then
-		header.text:SetFormattedText("%s |cff999999%s|r", TYPE_NAMES[meterType] or "", label)
-	else
-		header.text:SetText(TYPE_NAMES[meterType] or "")
-	end
-	header.title:SetWidth(math.max(header.text:GetStringWidth(), 10))
+	UpdateTitle()
 
 	local session = FetchSession()
 	local entries = session and session.combatSources
@@ -993,6 +1198,7 @@ local function FullUpdate()
 	ApplyBlizzardMeter()
 	Layout()
 	Refresh()
+	UpdateTimeTicker()
 end
 
 VT.DamageMeter = { Update = FullUpdate }
@@ -1017,7 +1223,11 @@ events:SetScript("OnEvent", function(_, event, ...)
 		QueueRefresh()
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		if pendingMoverSize then SyncMoverSize() end
+		UpdateTimeTicker(false)
 		QueueRefresh() -- amounts stop being secret: percentages and tooltips come back
+	elseif event == "PLAYER_REGEN_DISABLED" then
+		UpdateTimeTicker(true)
+		QueueRefresh()
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local isLogin, isReload = ...
 		ApplyBlizzardMeter()
@@ -1076,6 +1286,20 @@ local function Options(args)
 			FullUpdate()
 		end
 	end
+	local function cget(part, key)
+		return function()
+			local c = DB()[part][key]
+			return c.r, c.g, c.b
+		end
+	end
+	local function cset(part, key)
+		return function(_, r, g, b)
+			local c = DB()[part][key]
+			c.r, c.g, c.b = r, g, b
+			FullUpdate()
+		end
+	end
+	local DT_COLOR_DESC = "The datatexts' own text (their labels). Their values use ElvUI's Value Color (General > Media)."
 	local function disabled() return not DB().enable end
 	local function slotArgs(part, panelName, order)
 		local t = {}
@@ -1295,7 +1519,7 @@ local function Options(args)
 					enable = VT:OptToggle("Show Header", nil, 1, hget("header", "enable"), hset("header", "enable")),
 					height = VT:OptSlider("Height", nil, 2, 12, 40, 0.1, hget("header", "height"), hset("header", "height")),
 					fontSize = VT:OptSlider("Title Font Size", nil, 3, 6, 30, 1, hget("header", "fontSize"), hset("header", "fontSize"), {
-						hidden = function() return not DB().header.showTitle end,
+						hidden = function() return not (DB().header.showTitle or DB().header.showTime) end,
 					}),
 					showTitle = VT:OptToggle(
 						"Show Title",
@@ -1303,6 +1527,24 @@ local function Options(args)
 						2.5,
 						hget("header", "showTitle"),
 						hset("header", "showTitle")
+					),
+					showTime = VT:OptToggle(
+						"Show Fight Time",
+						"The segment's combat time, as [MM:SS], before the title (or alone when the title is hidden).",
+						2.6,
+						hget("header", "showTime"),
+						hset("header", "showTime")
+					),
+					titleColor = VT:OptColor("Title Color", nil, 3.1, cget("header", "titleColor"), cset("header", "titleColor"), {
+						hidden = function() return not DB().header.showTitle end,
+					}),
+					detailColor = VT:OptColor(
+						"Time / Segment Color",
+						"The [time] and the segment name (#3, Overall).",
+						3.2,
+						cget("header", "detailColor"),
+						cset("header", "detailColor"),
+						{ hidden = function() return not (DB().header.showTitle or DB().header.showTime) end }
 					),
 					showReset = VT:OptToggle("Reset Button", nil, 4, hget("header", "showReset"), hset("header", "showReset")),
 					showSegments = VT:OptToggle("Segments Button", nil, 5, hget("header", "showSegments"), hset("header", "showSegments")),
@@ -1318,7 +1560,8 @@ local function Options(args)
 						hget("header", "dtJustify"),
 						hset("header", "dtJustify")
 					),
-					dtFontSize = VT:OptSlider("Datatext Font Size", "Shared by header and footer.", 13, 6, 30, 1, get("dtFontSize"), set("dtFontSize", true)),
+					dtFontSize = VT:OptSlider("Datatext Font Size", nil, 12.6, 6, 30, 1, hget("header", "dtFontSize"), hset("header", "dtFontSize")),
+					dtColor = VT:OptColor("Datatext Text Color", DT_COLOR_DESC, 12.7, cget("header", "dtColor"), cset("header", "dtColor")),
 				}, slotArgs("header", HEADER_DT, 13))),
 			},
 			footer = {
@@ -1346,15 +1589,39 @@ local function Options(args)
 						hget("footer", "dtJustify"),
 						hset("footer", "dtJustify")
 					),
+					dtFontSize = VT:OptSlider("Datatext Font Size", nil, 12.6, 6, 30, 1, hget("footer", "dtFontSize"), hset("footer", "dtFontSize")),
+					dtColor = VT:OptColor("Datatext Text Color", DT_COLOR_DESC, 12.7, cget("footer", "dtColor"), cset("footer", "dtColor")),
 				}, slotArgs("footer", FOOTER_DT, 13))),
 			},
 		},
 	}
 end
 
+-- Before the per-section datatext font sizes there was one shared dtFontSize: hand a changed
+-- value to both panels once, then drop it.
+local function MigrateSettings()
+	local cfg = DB()
+	local old = rawget(cfg, "dtFontSize")
+	if old ~= nil then
+		cfg.header.dtFontSize, cfg.footer.dtFontSize = old, old
+		cfg.dtFontSize = nil
+	end
+end
+
 VT:RegisterSubModule({
 	init = function()
 		if not (Meter and MT and ST) then return end
+		MigrateSettings()
+		-- ElvUI re-runs UpdatePanelInfo on its own (profile change, LoadDataTexts), which re-creates
+		-- the text with the default color: put ours back after it.
+		hooksecurefunc(DT, "UpdatePanelInfo", function(_, panelName)
+			if not frame or not DB().enable then return end
+			if panelName == HEADER_DT then
+				ColorDataPanel(header.dt, DB().header.dtColor)
+			elseif panelName == FOOTER_DT then
+				ColorDataPanel(footer.dt, DB().footer.dtColor)
+			end
+		end)
 		RegisterEvents()
 		FullUpdate()
 	end,

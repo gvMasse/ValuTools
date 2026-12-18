@@ -3350,6 +3350,20 @@ Idea from LuckyoneUI's DamageMeter module (`D:\blizzard\World of Warcraft\addons
 -- Footer "Addon Compartment" (LEFT/RIGHT) is OUR button + menu built from
 -- AddonCompartmentFrame.registeredAddons (same fields Blizzard's mixin uses); Blizzard's button is untouched.
 -- Icons: DamageMeter / DMReset / DMSegments / DMSettings / DMAddons in tools/generate-icons.js.
+-- Breakdown tooltip lines are named like Blizzard's DamageMeterSpellEntryMixin:GetNameText: spell, or
+-- "Spell (Pet)" (creatureName), "Spell (Unit)" / the unit alone (combatSpellDetails.unitName). Enemy
+-- Damage Taken lines are per attacker with no spell - reading only the spell name gave "Unknown".
+-- No damage-school coloring: neither the meter data nor C_Spell exposes a spell's school.
+-- Header title: "[time] Title #id". Time = GetSessionDurationSeconds(sessionType) for Current/Overall,
+-- the GetAvailableCombatSessions entry for a numbered fight (Blizzard's meter uses the same); left out
+-- when nil/secret. A 1s ticker runs only in combat. The title collapses when empty; UpdateTitle owns
+-- the header datatext anchors.
+-- Death rows: tooltip from C_DeathRecap.GetRecapEvents (newest first, index 1 = killing blow). Left-click
+-- PRINTS C_DeathRecap.GetRecapLink instead of calling OpenDeathRecapUI: opening the recap frame from
+-- addon code would taint its data (same lesson as LootRollHistory).
+-- Header/footer each have dtFontSize + dtColor (old shared dtFontSize migrated once). dtColor only
+-- colors the datatext label; values use ElvUI's global Value Color. A post-hook on DT.UpdatePanelInfo
+-- re-applies the color after ElvUI's own panel refreshes.
 -- NOT YET LIVE-TESTED.
 ```
 
