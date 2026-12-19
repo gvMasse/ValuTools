@@ -63,50 +63,42 @@ local function GetState()
 	return state
 end
 
+-- Blizzard's alert subsystems each lay out their frames by chaining them off the previous one
+-- (the returned frame is the next subsystem's anchor). In a forced direction every frame is placed
+-- the same way, with the values resolved in RefreshState, so one helper does it for all three kinds.
+local function PlaceAfter(frame, relativeTo, extraY)
+	local s = GetState()
+	frame:ClearAllPoints()
+	frame:Point(s.position, relativeTo, s.point, s.x, s.y + extraY)
+	return frame
+end
+
+-- Queued subsystems (alertFramePool): every active alert in turn; the first one also carries the
+-- base gap from the mover.
 local function AdjustQueuedAnchors(self, relativeAlert)
 	if not Forced() then return origAdjustQueued(self, relativeAlert) end
-
-	local s = GetState()
-	local base = s.base -- only the first alert gets the base offset
+	local extra = GetState().base
 	for alert in self.alertFramePool:EnumerateActive() do
-		alert:ClearAllPoints()
-		alert:Point(s.position, relativeAlert, s.point, s.x, base + s.y)
-
-		relativeAlert = alert
-		base = 0
+		relativeAlert = PlaceAfter(alert, relativeAlert, extra)
+		extra = 0
 	end
-
 	return relativeAlert
+end
+
+-- Single-frame subsystems: place it only while it is shown, otherwise pass the anchor through.
+local function PlaceIfShown(frame, relativeTo)
+	if frame and frame:IsShown() then return PlaceAfter(frame, relativeTo, 0) end
+	return relativeTo
 end
 
 local function AdjustAnchors(self, relativeAlert)
 	if not Forced() then return origAdjust(self, relativeAlert) end
-
-	local alert = self.alertFrame
-	if alert:IsShown() then
-		local s = GetState()
-		alert:ClearAllPoints()
-		alert:Point(s.position, relativeAlert, s.point, s.x, s.y)
-
-		return alert
-	end
-
-	return relativeAlert
+	return PlaceIfShown(self.alertFrame, relativeAlert)
 end
 
 local function AdjustAnchorsNonAlert(self, relativeAnchor)
 	if not Forced() then return origAdjustNonAlert(self, relativeAnchor) end
-
-	local anchor = self.anchorFrame
-	if anchor:IsShown() then
-		local s = GetState()
-		anchor:ClearAllPoints()
-		anchor:Point(s.position, relativeAnchor, s.point, s.x, s.y)
-
-		return anchor
-	end
-
-	return relativeAnchor
+	return PlaceIfShown(self.anchorFrame, relativeAnchor)
 end
 
 -- ElvUI sets "<mover name> (Grow Up|Down)" every time it recomputes its own direction (layout

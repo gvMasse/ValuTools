@@ -1,9 +1,8 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
--- Ported from a reference addon (BonusRollConfirm) the user tried, not installed as
--- its own addon - adapted to VT's own module conventions, then re-scoped after a
--- live report that it "hides the frame for bonus roll".
+-- Asks for confirmation before a bonus roll is spent. Re-scoped after a live report
+-- that it "hides the frame for bonus roll".
 --
 -- ROOT CAUSE (confirmed via Blizzard's actual client source,
 -- Blizzard_UIPanels_Game/Mainline/GroupLootFrame.lua, not a guess): the original
@@ -12,7 +11,7 @@ local VT = E:GetModule("ValuTools")
 -- too. Two problems with that:
 --   1. There is no "Pass" button at all in the current client - grepped the whole
 --      file for "pass" (any case), zero matches. Passing is just letting the timer
---      expire; the reference addon's Pass feature is stale/legacy.
+--      expire, so there is no Pass to confirm.
 --   2. BonusRollFrame DOES have other real buttons in its tree (e.g.
 --      PromptFrame.EncounterJournalLinkButton, which opens the Encounter Journal),
 --      and the recursive walk was wrapping those too - clicking one of those showed
@@ -67,15 +66,15 @@ local function HookRollButton()
 	local btn = BonusRollFrame.PromptFrame and BonusRollFrame.PromptFrame.RollButton -- luacheck: ignore 113
 	if not btn then return end
 
-	local originalOnClick = btn:GetScript("OnClick")
-	if not originalOnClick then return end
+	local blizzardRoll = btn:GetScript("OnClick")
+	if not blizzardRoll then return end
 
 	btn:SetScript("OnClick", function(self, button, down)
 		if not IsEnabled() then
-			originalOnClick(self, button, down)
+			blizzardRoll(self, button, down)
 			return
 		end
-		StaticPopupDialogs["VT_BONUS_ROLL_CONFIRM"].OnAccept = function() originalOnClick(self, button, down) end
+		StaticPopupDialogs["VT_BONUS_ROLL_CONFIRM"].OnAccept = function() blizzardRoll(self, button, down) end
 		StaticPopup_Show("VT_BONUS_ROLL_CONFIRM") -- luacheck: ignore 113
 	end)
 

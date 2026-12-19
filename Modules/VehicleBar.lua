@@ -4,7 +4,7 @@ local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"
 
 local CreateFrame = CreateFrame
 local RegisterStateDriver, UnregisterStateDriver = RegisterStateDriver, UnregisterStateDriver
-local format, pairs, ipairs, wipe = format, pairs, ipairs, wipe
+local pairs, ipairs, wipe = pairs, ipairs, wipe
 
 -- Bar index from C_ActionBar (the old Get*BarIndex globals only exist while
 -- Blizzard_DeprecatedActionBar is loaded). Returns the numeric index (> 0) or the
@@ -190,7 +190,7 @@ end
 ----------------------------------------------------------------
 -- Layout
 ----------------------------------------------------------------
-local function PositionAndSizeBar()
+local function LayoutButtons()
 	if not container then return end
 	local db = GetDB()
 	if not db then return end
@@ -249,46 +249,48 @@ VT:RegisterSubModule({
 		container:SetSize(260, 36)
 		container.buttons = {}
 
-		-- Page state driver is registered AFTER button creation so that all
-		-- button SetState() calls are done before the driver first fires.
-		local page = format("[overridebar] %d; [vehicleui][possessbar] %d; [bonusbar:5] 11; [shapeshift] %d;", overrideIdx, vehicleIdx, tempIdx)
+		-- Which action page to show, first matching rule wins (registered after the buttons below, so
+		-- every button has its states before the driver first fires). Bonus bar 5 is skyriding.
+		local pageRules = {
+			{ "[overridebar]", overrideIdx },
+			{ "[vehicleui][possessbar]", vehicleIdx },
+			{ "[bonusbar:5]", 11 },
+			{ "[shapeshift]", tempIdx },
+		}
+		local pageParts = {}
+		for _, rule in ipairs(pageRules) do
+			pageParts[#pageParts + 1] = rule[1] .. " " .. rule[2]
+		end
+		local page = table.concat(pageParts, "; ") .. ";" -- trailing ";": empty default, as before
 
-		-- Secure handler: refine page number when WoW can't express it as a simple
-		-- integer (e.g. 'possess'/'11' needs to query which bar is actually active).
-		-- Mirrors S&L vehicle.lua _onstate-page exactly.
+		-- The macro condition above can only say "possess" / "11" for some states; in that case the
+		-- secure handler asks the game which special bar is really up (12 = the plain main bar).
 		container:SetAttribute(
 			"_onstate-page",
 			[[
-			if newstate == 'possess' or newstate == '11' then
-				if HasVehicleActionBar() then
-					newstate = GetVehicleBarIndex()
-				elseif HasOverrideActionBar() then
-					newstate = GetOverrideBarIndex()
-				elseif HasTempShapeshiftActionBar() then
-					newstate = GetTempShapeshiftBarIndex()
-				elseif HasBonusActionBar() then
-					newstate = GetBonusBarIndex()
-				else
-					newstate = 12
-				end
+			local page = newstate
+			if page == "possess" or page == "11" then
+				page = (HasVehicleActionBar() and GetVehicleBarIndex())
+					or (HasOverrideActionBar() and GetOverrideBarIndex())
+					or (HasTempShapeshiftActionBar() and GetTempShapeshiftBarIndex())
+					or (HasBonusActionBar() and GetBonusBarIndex())
+					or 12
 			end
-			self:SetAttribute('state', newstate)
-			control:ChildUpdate('state', newstate)
+			self:SetAttribute("state", page)
+			control:ChildUpdate("state", page)
 		]]
 		)
 
-		-- Create LAB buttons (indices 1-6 for abilities, 12 for exit/dismount).
-		-- S&L reference: DVB:CreateBar() loop.
+		-- LAB buttons: slots 1-6 for the abilities, 12 for the exit / dismount button. A button shows
+		-- action slot (page - 1) * 12 + slot on page N, and its own slot on page 0 (the default).
 		for i = 1, NUM_BUTTONS do
 			local index = (i == NUM_BUTTONS) and 12 or i
-			local btn = E.Libs.LAB:CreateButton(index, format(container:GetName() .. "Button%d", index), container)
+			local btn = E.Libs.LAB:CreateButton(index, "VT_VehicleButton" .. index, container)
 			container.buttons[i] = btn
 
-			-- State 0 = default, states 1-18 = bar pages.
-			-- Mirrors S&L: button:SetState(0,'action',index) + k loop.
 			btn:SetState(0, "action", index)
-			for k = 1, 18 do
-				btn:SetState(k, "action", (k - 1) * 12 + index)
+			for pageNum = 1, 18 do
+				btn:SetState(pageNum, "action", index + (pageNum - 1) * 12)
 			end
 
 			-- Selective strip: clear WoW default button art, preserve btn.icon
@@ -387,7 +389,7 @@ VT:RegisterSubModule({
 		-- the wrong page if the driver fires before the buttons are created.
 		RegisterStateDriver(container, "page", page)
 
-		PositionAndSizeBar()
+		LayoutButtons()
 		RefreshButtonConfig()
 
 		-- Show/hide hooks fire when the state driver toggles the bar.
@@ -438,7 +440,7 @@ VT:RegisterSubModule({
 					get = function() return E.db.ValuTools.vehicleBar.buttonSize end,
 					set = function(_, v)
 						E.db.ValuTools.vehicleBar.buttonSize = v
-						PositionAndSizeBar()
+						LayoutButtons()
 					end,
 				},
 				buttonSpacing = {
@@ -452,7 +454,7 @@ VT:RegisterSubModule({
 					get = function() return E.db.ValuTools.vehicleBar.buttonSpacing end,
 					set = function(_, v)
 						E.db.ValuTools.vehicleBar.buttonSpacing = v
-						PositionAndSizeBar()
+						LayoutButtons()
 					end,
 				},
 

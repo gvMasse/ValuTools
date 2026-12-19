@@ -2,23 +2,23 @@ local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 local KD = VT.KickData
 
--- Group interrupt list: one row per group member with an interrupt - its icon (greyed with a timer
--- while down) and the member's name in class color. No addon communication: nobody else needs
--- anything installed.
+-- Group Kicks: one row per party member with an interrupt - its icon, greyed with a countdown while
+-- it is on cooldown - and the member's name. Works with ValuTools alone (no addon messages).
 --
--- In Mythic content no cast, aura or combat log line names who kicked, and another member's casts
--- never reach the client at all. What does is Blizzard's own damage meter: its Interrupts type keeps a
--- per-member source whose entry list (the enemy spells they kicked) is plain, while the count is
--- secret in combat. A kick therefore shows in one of two ways:
---   * "sure": a member's source appeared, or its entry list grew - they kicked, plainly.
---   * "gated": the count is handed to a hidden StatusBar as value (the count before the update) and
---     maximum (after). The fill is whole when the count did not move; a clip hung from the fill's
---     right edge only opens over the icon when it rose. Lua never learns who kicked, so nothing
---     here compares or reads those numbers - they are only ever passed to native sinks.
--- The cooldown is a model (base cooldown plus the talents read by inspect), not a measurement.
---
--- The damageMeterEnabled CVar only decides whether Blizzard's own meter WINDOW shows; the data API is
--- gated by C_DamageMeter.IsDamageMeterAvailable(), so the CVar is left alone.
+-- How a kick is seen. Other members' casts don't reach us in a dungeon, but Blizzard's damage meter
+-- does count interrupts per member (Interrupts type, Current session). Each member's meter source has
+-- a list of the enemy spells they stopped (its length is readable) and a count (readable out of
+-- combat, hidden - secret - in combat). After every meter update each member is compared with the
+-- previous reading:
+--   * the source just appeared or its list got longer: they kicked;
+--   * both counts readable: they kicked if the count went up;
+--   * counts hidden: the mark is drawn "unsure". A probe StatusBar (reverse fill, invisible) gets
+--     min -1, max = new count, value = old count, so its fill is full when nothing changed. A clip
+--     frame spans from the probe's left edge to the fill's left edge: empty when the count is the
+--     same, as wide as the icon (and more) when it rose. The greyed icon, swipe and countdown sit in
+--     that clip, so only the member who really kicked shows it, without Lua ever reading the count.
+-- Cooldowns come from GroupKicksData (base, spec and talents read by inspecting before the key).
+-- The meter's data API works with Blizzard's meter window hidden (damageMeterEnabled 0).
 
 P.ValuTools.groupKicks = {
 	enable = true,
@@ -45,726 +45,639 @@ P.ValuTools.groupKicks = {
 	showSwipe = true,
 }
 
-local DM = C_DamageMeter
-local INT = Enum.DamageMeterType and Enum.DamageMeterType.Interrupts
-local CUR = Enum.DamageMeterSessionType and Enum.DamageMeterSessionType.Current
-local INSPECT_CFG = Constants and Constants.TraitConsts and Constants.TraitConsts.INSPECT_TRAIT_CONFIG_ID or -1
+local Meter = C_DamageMeter
+local TYPE_INTERRUPTS = Enum.DamageMeterType and Enum.DamageMeterType.Interrupts
+local SESSION_CURRENT = Enum.DamageMeterSessionType and Enum.DamageMeterSessionType.Current
+local INSPECT_CONFIG = Constants and Constants.TraitConsts and Constants.TraitConsts.INSPECT_TRAIT_CONFIG_ID or -1
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
-local GATE_SPAN, GATE_EDGE, GATE_PAD = 100, 2, 4
-local MAX_LAYERS = 12
-local TICK = 0.1
-local INSPECT_WAIT, INSPECT_RETRY, INSPECT_TRIES = 3, 10, 3
-local MYTHIC_KEYSTONE, MYTHIC_DUNGEON = 8, 23
+local PARTY = { "party1", "party2", "party3", "party4" }
+local PET_OF = { player = "pet", party1 = "partypet1", party2 = "partypet2", party3 = "partypet3", party4 = "partypet4" }
+local DIFFICULTY_KEYSTONE, DIFFICULTY_MYTHIC = 8, 23
+local MARKS_PER_ROW = 12 -- unsure marks pile up on members who don't kick; the oldest go first
+local PROBE_ICONS = 100 -- probe length in icon widths: keeps a rise visible up to ~99 counted kicks
+local INSPECT_TIMEOUT, INSPECT_MAX_FAILS = 3, 3
 
-local GROUP_UNITS = { "player", "party1", "party2", "party3", "party4" }
-local PET_UNITS = { player = "pet", party1 = "partypet1", party2 = "partypet2", party3 = "partypet3", party4 = "partypet4" }
-local DEMON_BY_NPC = { [417] = "Felhunter", [17252] = "Felguard", [58965] = "Felguard", [110397] = "Felguard" }
-local DEMON_NO_KICK = { [416] = true, [1860] = true, [1863] = true, [184600] = true }
-
-local SAMPLE = {
-	{ unit = "preview1", name = "Tankington", class = "WARRIOR", kick = 6552, cd = 15 },
-	{ unit = "preview2", name = "Stabsworth", class = "ROGUE", kick = 1766, cd = 15, shown = 9 },
-	{ unit = "preview3", name = "Frostbolt", class = "MAGE", kick = 2139, cd = 20 },
-	{ unit = "preview4", name = "Windfury", class = "SHAMAN", kick = 57994, cd = 12, shown = 5 },
+local PREVIEW = {
+	{ unit = "preview1", name = "Tankington", class = "WARRIOR", spell = 6552, cd = 15 },
+	{ unit = "preview2", name = "Stabsworth", class = "ROGUE", spell = 1766, cd = 15, elapsed = 6 },
+	{ unit = "preview3", name = "Frostbolt", class = "MAGE", spell = 2139, cd = 20 },
+	{ unit = "preview4", name = "Windfury", class = "SHAMAN", spell = 57994, cd = 12, elapsed = 7 },
 }
 
-local roster = {}
-local base = {}
-local rows = {}
-local layersOf = {}
-local activeLayers = {}
-local freeLayers = {}
-local memberList = {}
-local readQueue, reading, readWaiting = {}, nil, false
-local container, engine, castFrame, petCastFrame, control, ticker
-local active, preview, pendingEvaluate, pendingMoverSize = false, false, false, false
-local lastUpdateT, rosterQueued, unavailablePrinted, errorPrintedAt = -1, false, false, 0
-local instanceType, instanceDiff
+local members = {} -- unit -> member (player + party)
+local lastRead = {} -- unit -> { guid, entries, count } from the previous meter reading
+local rows = {} -- unit -> row frame (rows[unit].marks = its live marks, newest last)
+local liveMarks, spareMarks = {}, {}
+local shownList = {}
 
-local Layout, NextInspect, BaseUnit
+local holder, meterEvents, selfCasts, petCasts, zoneEvents
+local paintTicker, inspectTicker, rosterTimer
+local running, previewing = false, false
+local startWhenOutOfCombat, resizeMoverOutOfCombat = false, false
+local inspecting -- { unit, guid, since }
+local zoneKind, zoneDifficulty
+local lastMeterUpdate = -1
+local warnedUnavailable, lastErrorAt = false, 0
+
+local Layout
 
 local function DB() return E.db.ValuTools and E.db.ValuTools.groupKicks end
 
-local function PlainString(v)
-	if type(v) == "string" and not issecretvalue(v) then return v end
+local function Plain(v)
+	if v ~= nil and not issecretvalue(v) then return v end
 	return nil
 end
 
-local function ReportError(err)
+local function Fail(err)
 	local now = GetTime()
-	if now - errorPrintedAt < 10 then return end
-	errorPrintedAt = now
+	if now - lastErrorAt < 10 then return end
+	lastErrorAt = now
 	E:Print("|cffff0000VT GroupKicks:|r " .. tostring(err))
 end
 
-----------------------------------------------------------------
--- Where it runs
-----------------------------------------------------------------
-local function InvalidateInstance()
-	instanceType, instanceDiff = nil, nil
+local function Trace(msg) VT:DebugPrint("groupKicks", msg) end
+
+---------------------------------------------------------------------------
+-- When it runs: 5-man instances of the chosen difficulty. GetInstanceInfo is only read on zone events
+-- (calling it often has crashed the client before, see BuffReminders).
+---------------------------------------------------------------------------
+local function ReadZone()
+	local _, kind, difficulty = GetInstanceInfo()
+	zoneKind, zoneDifficulty = kind or "none", difficulty or 0
 end
 
-local function GetInstance()
-	if instanceType == nil then
-		local _, itype, diff = GetInstanceInfo()
-		instanceType, instanceDiff = itype or "none", diff or 0
-	end
-	return instanceType, instanceDiff
-end
-
-local function Allowed()
+local function WantRunning()
 	local cfg = DB()
-	if not (cfg and cfg.enable and DM and INT and CUR) then return false end
-	local itype, diff = GetInstance()
-	if itype ~= "party" then return false end
+	if not (cfg and cfg.enable and Meter and TYPE_INTERRUPTS and SESSION_CURRENT) then return false end
+	if not zoneKind then ReadZone() end
+	if zoneKind ~= "party" then return false end
 	if cfg.where == "ALL" then return true end
-	if cfg.where == "MYTHICPLUS" then return diff == MYTHIC_KEYSTONE end
-	return diff == MYTHIC_KEYSTONE or diff == MYTHIC_DUNGEON
+	if cfg.where == "MYTHICPLUS" then return zoneDifficulty == DIFFICULTY_KEYSTONE end
+	return zoneDifficulty == DIFFICULTY_KEYSTONE or zoneDifficulty == DIFFICULTY_MYTHIC
 end
 
-local function KeyRunning()
-	if not (C_ChallengeMode and C_ChallengeMode.IsChallengeModeActive) then return false end
-	local ok, running = pcall(C_ChallengeMode.IsChallengeModeActive)
-	return ok and running == true
+local function KeystoneActive()
+	local ok, active = pcall(C_ChallengeMode.IsChallengeModeActive)
+	return ok and active == true
 end
 
-----------------------------------------------------------------
--- Roster
-----------------------------------------------------------------
-local function PetFamily(unit)
-	local pet = PET_UNITS[unit]
+---------------------------------------------------------------------------
+-- Members
+---------------------------------------------------------------------------
+local function NpcFromGUID(guid)
+	local id = select(6, strsplit("-", guid))
+	return tonumber(id)
+end
+
+-- nil: no pet out; 0: a pet we could not identify; else its NPC ID.
+local function PetNpc(unit)
+	local pet = PET_OF[unit]
 	if not (pet and UnitExists(pet)) then return nil end
-	local guid = PlainString(UnitGUID(pet))
-	local npc = guid and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
-	if npc and DEMON_BY_NPC[npc] then return DEMON_BY_NPC[npc] end
-	if npc and DEMON_NO_KICK[npc] then return "Other" end
-	return "Felhunter"
+	local guid = Plain(UnitGUID(pet))
+	return guid and NpcFromGUID(guid) or 0
 end
 
-local function IsPlayerUnit(unit)
-	local ok, v = pcall(UnitIsPlayer, unit)
-	return ok and not issecretvalue(v) and v == true
+local function IsRealPlayer(unit)
+	if unit == "player" then return true end
+	local ok, isPlayer = pcall(UnitIsPlayer, unit)
+	return ok and Plain(isPlayer) == true
 end
 
-local function ResolveKick(m)
-	local kick, spec
-	if m.class then
-		kick, spec = KD.KickSpell(m.class, m.specID, m.role, m.talents, m.pet)
+-- Recomputes the interrupt and its cooldowns; true when anything shown changed.
+local function Recompute(m)
+	local spell, spec = KD.ForMember(m.class, m.spec, m.role, m.talents, m.pet)
+	local cd, cdHit
+	if spell then
+		cd, cdHit = KD.Cooldowns(spell, spec, m.talents)
 	end
-	local cd, landed
-	if kick then
-		cd, landed = KD.Cooldown(kick, spec, m.talents)
-	end
-	local changed = m.kick ~= (kick or false) or m.cd ~= cd or m.landedCd ~= landed
-	m.kick, m.cd, m.landedCd = kick or false, cd, landed
-	return changed
+	if m.spell == spell and m.cd == cd and m.cdHit == cdHit then return false end
+	m.spell, m.cd, m.cdHit = spell, cd, cdHit
+	return true
 end
 
-local function RefreshPlayer()
-	local m = roster.player
-	if not (m and m.guid) then return false end
+local function ReadOwnBuild(m)
 	local index = VT.API.GetSpecialization()
-	local id = index and VT.API.GetSpecializationInfo(index)
-	m.specID = (type(id) == "number" and id > 0) and id or nil
-	local talents = m.talents or {}
-	wipe(talents)
-	for spellID in pairs(KD.WATCHED_TALENTS) do
-		if VT.API.IsPlayerSpell(spellID) then talents[spellID] = true end
+	local spec = index and VT.API.GetSpecializationInfo(index)
+	m.spec = (type(spec) == "number" and spec > 0) and spec or nil
+	m.talents = m.talents or {}
+	wipe(m.talents)
+	for spellID in pairs(KD.TALENTS) do
+		if VT.API.IsPlayerSpell(spellID) then m.talents[spellID] = true end
 	end
-	m.talents = talents
-	m.pet = PetFamily("player")
-	return ResolveKick(m)
+	m.inspected = true
 end
 
-local function AskInspect(unit)
-	if unit == "player" then return end
-	for i = 1, #readQueue do
-		if readQueue[i] == unit then return end
+-- Refreshes one group slot; true when its row needs redrawing.
+local function UpdateMember(unit)
+	local guid = UnitExists(unit) and IsRealPlayer(unit) and Plain(UnitGUID(unit)) or nil
+	local m = members[unit]
+	if not guid then
+		if not m then return false end
+		members[unit], lastRead[unit] = nil, nil
+		return true
 	end
-	readQueue[#readQueue + 1] = unit
-	NextInspect()
-end
-
-local function SyncRoster()
-	local changed = false
-	for _, unit in ipairs(GROUP_UNITS) do
-		local m = roster[unit]
-		if not m then
-			m = { unit = unit }
-			roster[unit] = m
-		end
-		if UnitExists(unit) and (unit == "player" or IsPlayerUnit(unit)) then
-			local guid = PlainString(UnitGUID(unit))
-			if guid ~= m.guid then
-				wipe(m)
-				m.unit, m.guid = unit, guid
-				changed = true
-				if guid then AskInspect(unit) end
-			end
-			local _, class, classID = UnitClass(unit)
-			class = PlainString(class)
-			if class then
-				m.class = class
-				if type(classID) == "number" and not issecretvalue(classID) then m.classID = classID end
-			end
-			local ok, role = pcall(UnitGroupRolesAssigned, unit)
-			role = ok and PlainString(role) or nil
-			if role then m.role = role end
-			m.name = PlainString((UnitName(unit))) or m.name
-			if m.class == "WARLOCK" then m.pet = PetFamily(unit) end
-			if unit == "player" then
-				if RefreshPlayer() then changed = true end
-			elseif ResolveKick(m) then
-				changed = true
-			end
-		elseif m.guid or m.class then
-			wipe(m)
-			m.unit = unit
-			changed = true
-		end
+	local fresh = not m or m.guid ~= guid
+	if fresh then
+		m = { unit = unit, guid = guid }
+		members[unit], lastRead[unit] = m, nil
 	end
-	return changed
+	local _, class = UnitClass(unit)
+	m.class = Plain(class) or m.class
+	local ok, role = pcall(UnitGroupRolesAssigned, unit)
+	if ok then m.role = Plain(role) or m.role end
+	m.name = Plain((UnitName(unit))) or m.name
+	m.pet = PetNpc(unit)
+	if unit == "player" then ReadOwnBuild(m) end
+	local changed = Recompute(m)
+	return fresh or changed
 end
 
-local function QueueRosterSync()
-	if rosterQueued then return end
-	rosterQueued = true
-	C_Timer.After(0.2, function()
-		rosterQueued = false
-		if not active then return end
-		SyncRoster()
-		for i = 2, #GROUP_UNITS do
-			if base[GROUP_UNITS[i]] == nil then BaseUnit(GROUP_UNITS[i]) end
-		end
-		Layout()
-	end)
-end
-
-----------------------------------------------------------------
--- Inspect: spec and talents of the other members, one at a time, out of combat and before a key runs
--- (a key locks that data).
-----------------------------------------------------------------
-local function InspectWindowUp()
-	if InspectFrame and InspectFrame:IsShown() then return true end
-	local spells = PlayerSpellsFrame
-	return (spells and spells.IsInspecting and spells:IsInspecting()) and true or false
-end
-
-local function ReadTree()
-	if not (C_Traits and C_Traits.HasValidInspectData and C_Traits.HasValidInspectData()) then return nil end
-	local info = C_Traits.GetConfigInfo(INSPECT_CFG)
-	local trees = info and info.treeIDs
-	if type(trees) ~= "table" then return nil end
-	local set, any = {}, false
-	for t = 1, #trees do
-		local nodes = C_Traits.GetTreeNodes(trees[t])
-		if type(nodes) == "table" then
-			for i = 1, #nodes do
-				local node = C_Traits.GetNodeInfo(INSPECT_CFG, nodes[i])
-				local entry = node and node.activeEntry
-				if entry and type(node.activeRank) == "number" and node.activeRank > 0 then
-					any = true
-					local entryInfo = C_Traits.GetEntryInfo(INSPECT_CFG, entry.entryID)
-					local defID = entryInfo and entryInfo.definitionID
-					local def = defID and C_Traits.GetDefinitionInfo(defID)
-					local spellID = def and def.spellID
-					if spellID and KD.WATCHED_TALENTS[spellID] then set[spellID] = true end
-				end
-			end
-		end
+---------------------------------------------------------------------------
+-- Meter readings
+---------------------------------------------------------------------------
+-- Demon interrupts are credited to the demon's own meter source.
+local function SourceOf(m)
+	if KD.IsPetInterrupt(m.spell) then
+		local pet = PET_OF[m.unit]
+		local guid = pet and UnitExists(pet) and Plain(UnitGUID(pet))
+		if guid then return guid end
 	end
-	return any and set or nil
+	return m.guid
 end
 
-local function InspectLater()
-	if readWaiting then return end
-	readWaiting = true
-	C_Timer.After(INSPECT_RETRY, function()
-		readWaiting = false
-		if active then NextInspect() end
-	end)
+-- Length of the kicked-spells list (nil when the meter has no source for this GUID yet) and the count.
+local function ReadSource(guid)
+	local ok, source = pcall(Meter.GetCombatSessionSourceFromType, SESSION_CURRENT, TYPE_INTERRUPTS, guid)
+	if not ok or type(source) ~= "table" or issecretvalue(source) then return nil end
+	local list = source.combatSpells
+	if type(list) ~= "table" or issecretvalue(list) then return nil end
+	return #list, source.totalAmount
 end
 
-local function FinishInspect()
-	reading = nil
-	if ClearInspectPlayer and not InspectWindowUp() then pcall(ClearInspectPlayer) end
-	NextInspect()
-end
-
-local function OnInspectReady(guid)
-	local r = reading
-	if not r or issecretvalue(guid) or guid ~= r.guid then return end
-	local m = roster[r.unit]
-	if m and m.guid == guid then
-		local ok, spec = pcall(C_SpecializationInfo.GetInspectSpecialization, r.unit)
-		if ok and type(spec) == "number" and not issecretvalue(spec) and spec > 0 then m.specID = spec end
-		local talents = ReadTree()
-		if talents then m.talents = talents end
-		m.readTries = nil
-		if ResolveKick(m) then Layout() end
-	end
-	FinishInspect()
-end
-
-local function InspectTimedOut(guid)
-	if not (reading and reading.guid == guid) then return end
-	local unit = reading.unit
-	local m = roster[unit]
-	if m then
-		m.readTries = (m.readTries or 0) + 1
-		if m.readTries < INSPECT_TRIES then readQueue[#readQueue + 1] = unit end
-	end
-	reading = nil
-	if ClearInspectPlayer and not InspectWindowUp() then pcall(ClearInspectPlayer) end
-	InspectLater()
-end
-
-NextInspect = function()
-	if not active or reading or #readQueue == 0 then return end
-	if InCombatLockdown() or KeyRunning() or InspectWindowUp() then
-		InspectLater()
+local function Remember(unit)
+	local m = members[unit]
+	if not m then
+		lastRead[unit] = nil
 		return
 	end
-	for i = 1, #readQueue do
-		local unit = readQueue[i]
-		local m = roster[unit]
-		if not (m and m.guid and UnitExists(unit)) then
-			table.remove(readQueue, i)
-			return NextInspect()
-		end
-		if CanInspect(unit) then
-			table.remove(readQueue, i)
-			reading = { unit = unit, guid = m.guid }
-			NotifyInspect(unit)
-			local guid = m.guid
-			C_Timer.After(INSPECT_WAIT, function() InspectTimedOut(guid) end)
-			return
-		end
-	end
-	InspectLater()
+	local guid = SourceOf(m)
+	local entries, count = ReadSource(guid)
+	lastRead[unit] = { guid = guid, entries = entries, count = count }
 end
 
-----------------------------------------------------------------
--- Layers: a kick over a member's icon - the greyed icon, the swipe and the timer
-----------------------------------------------------------------
-local function NewLayer()
-	local root = CreateFrame("Frame", nil, E.UIParent)
-	root:Hide()
-	local gate = CreateFrame("StatusBar", nil, root)
-	gate:SetStatusBarTexture(WHITE)
-	gate:SetAlpha(0)
-	local fill = gate:GetStatusBarTexture()
-	fill:SetVertexColor(0, 0, 0, 0)
-	if fill.SetSnapToPixelGrid then
-		fill:SetSnapToPixelGrid(false)
-		fill:SetTexelSnappingBias(0)
-	end
-	local clip = CreateFrame("Frame", nil, root)
-	clip:SetClipsChildren(true)
-	local tex = clip:CreateTexture(nil, "ARTWORK")
-	tex:SetTexCoord(unpack(E.TexCoords))
-	local swipe = CreateFrame("Cooldown", nil, clip, "CooldownFrameTemplate")
-	swipe:SetHideCountdownNumbers(true)
-	swipe:SetDrawEdge(false)
-	swipe:SetDrawBling(false)
-	swipe:SetSwipeColor(0, 0, 0, 0.65)
-	local top = CreateFrame("Frame", nil, clip)
-	local text = top:CreateFontString(nil, "OVERLAY")
-	text:SetPoint("CENTER", top, "CENTER", 0, 0)
-	return { root = root, gate = gate, fill = fill, clip = clip, tex = tex, swipe = swipe, top = top, text = text }
-end
-
-local function SetLayerLevel(layer, level)
-	layer.root:SetFrameLevel(level)
-	layer.gate:SetFrameLevel(level)
-	layer.clip:SetFrameLevel(level + 1)
-	layer.swipe:SetFrameLevel(level + 2)
-	layer.top:SetFrameLevel(level + 3)
-end
-
-local function RelevelUnit(unit)
-	local row, list = rows[unit], layersOf[unit]
-	if not (row and list) then return end
-	for i = 1, #list do
-		SetLayerLevel(list[i], row.icon:GetFrameLevel() + 1 + (i - 1) * 4)
+-- Start from the meter as it is now, with no kick drawn (combat start, reset, new zone).
+local function RememberAll()
+	wipe(lastRead)
+	for _, unit in ipairs(PARTY) do
+		Remember(unit)
 	end
 end
 
-local function RemoveFrom(list, item)
-	for i = 1, #list do
-		if list[i] == item then
+---------------------------------------------------------------------------
+-- Marks: what is drawn over a row's icon while its kick is down
+---------------------------------------------------------------------------
+local function CreateMark()
+	local mark = {}
+	mark.root = CreateFrame("Frame", nil, E.UIParent)
+	mark.root:Hide()
+	mark.probe = CreateFrame("StatusBar", nil, mark.root)
+	mark.probe:SetStatusBarTexture(E.media.blankTex)
+	mark.probe:SetReverseFill(true)
+	mark.probe:SetAlpha(0)
+	mark.edge = mark.probe:GetStatusBarTexture()
+	if mark.edge.SetSnapToPixelGrid then
+		mark.edge:SetSnapToPixelGrid(false)
+		mark.edge:SetTexelSnappingBias(0)
+	end
+	mark.window = CreateFrame("Frame", nil, mark.root)
+	mark.window:SetClipsChildren(true)
+	mark.art = mark.window:CreateTexture(nil, "ARTWORK")
+	mark.art:SetTexCoord(unpack(E.TexCoords))
+	mark.spin = CreateFrame("Cooldown", nil, mark.window, "CooldownFrameTemplate")
+	mark.spin:SetHideCountdownNumbers(true)
+	mark.spin:SetDrawEdge(false)
+	mark.spin:SetDrawBling(false)
+	mark.spin:SetSwipeColor(0, 0, 0, 0.65)
+	mark.textFrame = CreateFrame("Frame", nil, mark.window)
+	mark.text = mark.textFrame:CreateFontString(nil, "OVERLAY")
+	mark.text:SetPoint("CENTER")
+	return mark
+end
+
+-- Newest mark on top: every mark takes four frame levels above the icon.
+local function StackMarks(row)
+	local base = row.icon:GetFrameLevel() + 1
+	for i, mark in ipairs(row.marks) do
+		local level = base + (i - 1) * 4
+		mark.root:SetFrameLevel(level)
+		mark.probe:SetFrameLevel(level)
+		mark.window:SetFrameLevel(level + 1)
+		mark.spin:SetFrameLevel(level + 2)
+		mark.textFrame:SetFrameLevel(level + 3)
+	end
+end
+
+local function FitMark(mark, row)
+	local icon, inset = row.icon, E:Scale(1)
+	mark.root:SetParent(icon)
+	mark.root:ClearAllPoints()
+	mark.root:SetAllPoints(icon)
+	for _, region in ipairs({ mark.art, mark.spin }) do
+		region:ClearAllPoints()
+		region:SetPoint("TOPLEFT", icon, "TOPLEFT", inset, -inset)
+		region:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -inset, inset)
+	end
+	mark.textFrame:ClearAllPoints()
+	mark.textFrame:SetAllPoints(icon)
+	mark.window:ClearAllPoints()
+	if mark.unsure then
+		local extra = 4
+		local probe = mark.probe
+		probe:Show()
+		probe:ClearAllPoints()
+		probe:SetPoint("LEFT", icon, "LEFT", -extra / 2, 0)
+		probe:SetSize(PROBE_ICONS * (row.size + extra), row.size + extra)
+		-- min -1: a member whose count is 0 would otherwise get min == max, a bar with no defined fill
+		probe:SetMinMaxValues(-1, mark.countNow)
+		probe:SetValue(mark.countBefore)
+		mark.window:SetPoint("TOPLEFT", probe, "TOPLEFT")
+		mark.window:SetPoint("BOTTOMLEFT", probe, "BOTTOMLEFT")
+		mark.window:SetPoint("TOPRIGHT", mark.edge, "TOPLEFT")
+		mark.window:SetPoint("BOTTOMRIGHT", mark.edge, "BOTTOMLEFT")
+	else
+		mark.probe:Hide()
+		mark.window:SetAllPoints(icon)
+	end
+end
+
+local function PaintMark(mark, row, cfg)
+	mark.art:SetTexture(row.iconTexture)
+	mark.art:SetDesaturated(cfg.desaturate)
+	local shade = cfg.desaturate and 0.65 or 1
+	mark.art:SetVertexColor(shade, shade, shade)
+	mark.spin:SetShown(cfg.showSwipe)
+	VT:ApplyFontStyle(mark.text, cfg.timerFontSize)
+	mark.text:SetTextColor(cfg.timerColorR, cfg.timerColorG, cfg.timerColorB)
+end
+
+local function RemoveValue(list, value)
+	for i = #list, 1, -1 do
+		if list[i] == value then
 			table.remove(list, i)
 			return
 		end
 	end
 end
 
-local function FreeLayer(layer)
-	RemoveFrom(activeLayers, layer)
-	local list = layersOf[layer.unit]
-	if list then RemoveFrom(list, layer) end
-	layer.root:Hide()
-	layer.swipe:SetCooldown(0, 0)
-	layer.gate:SetMinMaxValues(0, 1)
-	layer.gate:SetValue(1)
-	local unit = layer.unit
-	layer.unit, layer.before, layer.after, layer.shown = nil, nil, nil, nil
-	freeLayers[#freeLayers + 1] = layer
-	RelevelUnit(unit)
+local function DropMark(mark)
+	local row = rows[mark.unit]
+	if row then RemoveValue(row.marks, mark) end
+	RemoveValue(liveMarks, mark)
+	mark.root:Hide()
+	mark.spin:SetCooldown(0, 0)
+	mark.probe:SetMinMaxValues(0, 1)
+	mark.probe:SetValue(1)
+	mark.unit, mark.countBefore, mark.countNow, mark.lastText = nil, nil, nil, nil
+	spareMarks[#spareMarks + 1] = mark
+	if row then StackMarks(row) end
 end
 
-local function FreeUnitLayers(unit)
-	local list = layersOf[unit]
-	if not list then return end
-	for i = #list, 1, -1 do
-		FreeLayer(list[i])
+local function DropRowMarks(unit)
+	local row = rows[unit]
+	if not row then return end
+	for i = #row.marks, 1, -1 do
+		DropMark(row.marks[i])
 	end
 end
 
-local function FreeAllLayers()
-	for i = #activeLayers, 1, -1 do
-		FreeLayer(activeLayers[i])
+local function DropAllMarks()
+	for i = #liveMarks, 1, -1 do
+		DropMark(liveMarks[i])
 	end
 end
 
-local function StyleLayer(layer, row, cfg)
-	layer.tex:SetTexture(row.textureID)
-	layer.tex:SetDesaturated(cfg.desaturate)
-	if cfg.desaturate then
-		layer.tex:SetVertexColor(0.65, 0.65, 0.65)
-	else
-		layer.tex:SetVertexColor(1, 1, 1)
-	end
-	layer.swipe:SetShown(cfg.showSwipe)
-	VT:ApplyFontStyle(layer.text, cfg.timerFontSize)
-	layer.text:SetTextColor(cfg.timerColorR, cfg.timerColorG, cfg.timerColorB)
+local function Countdown(left, tenths)
+	if left < 10 and tenths then return ("%.1f"):format(left) end
+	return tostring(math.ceil(left))
 end
 
--- The layer over a row's icon. A gated layer's clip hangs from the gate's fill: whole fill leaves it
--- empty, a fill shortened by a rise in the count opens it over the whole icon.
-local function PlaceLayer(layer, row)
-	local icon, size, px = row.icon, row.size, E:Scale(1)
-	layer.root:SetParent(icon)
-	layer.root:ClearAllPoints()
-	layer.root:SetAllPoints(icon)
-	layer.tex:ClearAllPoints()
-	layer.tex:SetPoint("TOPLEFT", icon, "TOPLEFT", px, -px)
-	layer.tex:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -px, px)
-	layer.swipe:ClearAllPoints()
-	layer.swipe:SetPoint("TOPLEFT", icon, "TOPLEFT", px, -px)
-	layer.swipe:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -px, px)
-	layer.top:ClearAllPoints()
-	layer.top:SetAllPoints(icon)
-	layer.clip:ClearAllPoints()
-	if layer.gated then
-		local gate = layer.gate
-		gate:Show()
-		gate:SetSize(GATE_SPAN * (size + GATE_PAD), size + GATE_PAD)
-		gate:ClearAllPoints()
-		gate:SetPoint("RIGHT", icon, "RIGHT", GATE_EDGE, 0)
-		-- min -1, not 0: a member with a zero count makes min == max, a degenerate bar whose fill can collapse
-		gate:SetMinMaxValues(-1, layer.after)
-		gate:SetValue(layer.before)
-		layer.clip:SetPoint("TOPLEFT", layer.fill, "TOPRIGHT", 0, 0)
-		layer.clip:SetPoint("BOTTOMLEFT", layer.fill, "BOTTOMRIGHT", 0, 0)
-		layer.clip:SetPoint("TOPRIGHT", gate, "TOPRIGHT", 0, 0)
-		layer.clip:SetPoint("BOTTOMRIGHT", gate, "BOTTOMRIGHT", 0, 0)
-	else
-		layer.gate:Hide()
-		layer.clip:SetAllPoints(icon)
-	end
-end
-
-local function FormatTime(remain, decimals)
-	if remain >= 10 or not decimals then return ("%d"):format(math.ceil(remain)) end
-	return ("%.1f"):format(remain)
-end
-
-local function StopTicker()
-	if ticker then
-		ticker:Cancel()
-		ticker = nil
-	end
-end
-
-local AddLayer
+local AddMark
 
 local function Paint()
-	local cfg = DB()
-	local now = GetTime()
-	if preview then
-		for _, sample in ipairs(SAMPLE) do
-			if sample.shown and rows[sample.unit] and not (layersOf[sample.unit] and #layersOf[sample.unit] > 0) then
-				AddLayer(sample.unit, false, nil, nil, now - (sample.cd - sample.shown), sample.cd)
-			end
+	local cfg, now = DB(), GetTime()
+	if previewing then
+		for _, sample in ipairs(PREVIEW) do
+			local row = rows[sample.unit]
+			if sample.elapsed and row and row.inUse and #row.marks == 0 then AddMark(sample.unit, now - sample.elapsed, sample.cd) end
 		end
 	end
-	for i = #activeLayers, 1, -1 do
-		local layer = activeLayers[i]
-		local remain = layer.start + layer.dur - now
-		if remain <= 0 then
-			FreeLayer(layer)
+	for i = #liveMarks, 1, -1 do
+		local mark = liveMarks[i]
+		local left = mark.ends - now
+		if left <= 0 then
+			DropMark(mark)
 		elseif cfg then
-			local text = FormatTime(remain, cfg.decimals)
-			if text ~= layer.shown then
-				layer.shown = text
-				layer.text:SetText(text)
+			local text = Countdown(left, cfg.decimals)
+			if text ~= mark.lastText then
+				mark.lastText = text
+				mark.text:SetText(text)
 			end
 		end
 	end
-	if #activeLayers == 0 and not preview then StopTicker() end
-end
-
-local function StartTicker()
-	if not ticker then ticker = C_Timer.NewTicker(TICK, Paint) end
-end
-
-AddLayer = function(unit, gated, before, after, start, dur)
-	local row, cfg = rows[unit], DB()
-	if not (row and row.used and cfg and dur) then return end
-	local list = layersOf[unit]
-	if not list then
-		list = {}
-		layersOf[unit] = list
+	if #liveMarks == 0 and not previewing and paintTicker then
+		paintTicker:Cancel()
+		paintTicker = nil
 	end
-	if #list >= MAX_LAYERS then FreeLayer(list[1]) end
-	local layer = table.remove(freeLayers) or NewLayer()
-	layer.unit, layer.gated, layer.before, layer.after = unit, gated, before, after
-	layer.start, layer.dur, layer.shown = start, dur, nil
-	list[#list + 1] = layer
-	activeLayers[#activeLayers + 1] = layer
-	PlaceLayer(layer, row)
-	StyleLayer(layer, row, cfg)
-	SetLayerLevel(layer, row.icon:GetFrameLevel() + 1 + (#list - 1) * 4)
-	layer.swipe:SetCooldown(start, dur)
-	layer.root:Show()
-	StartTicker()
 end
 
-----------------------------------------------------------------
--- Rows and layout
-----------------------------------------------------------------
-local function BuildRow(unit)
-	local row = CreateFrame("Frame", nil, container)
-	row.unit = unit
-	local icon = CreateFrame("Frame", nil, row, "BackdropTemplate")
-	VT:ApplySegmentStyle(icon)
-	row.icon = icon
-	row.tex = icon:CreateTexture(nil, "ARTWORK")
-	row.tex:SetTexCoord(unpack(E.TexCoords))
-	row.name = row:CreateFontString(nil, "OVERLAY")
-	row.name:SetWordWrap(false)
+-- countBefore/countNow are only given for an unsure kick (hidden counts, see the top of the file).
+AddMark = function(unit, start, duration, countBefore, countNow)
+	local row, cfg = rows[unit], DB()
+	if not (row and row.inUse and cfg and duration) then return end
+	if #row.marks >= MARKS_PER_ROW then DropMark(row.marks[1]) end
+	local mark = table.remove(spareMarks) or CreateMark()
+	mark.unit, mark.ends, mark.lastText = unit, start + duration, nil
+	mark.unsure = countBefore ~= nil
+	mark.countBefore, mark.countNow = countBefore, countNow
+	row.marks[#row.marks + 1] = mark
+	liveMarks[#liveMarks + 1] = mark
+	FitMark(mark, row)
+	PaintMark(mark, row, cfg)
+	StackMarks(row)
+	mark.spin:SetCooldown(start, duration)
+	mark.root:Show()
+	if not paintTicker then paintTicker = C_Timer.NewTicker(0.1, Paint) end
+end
+
+---------------------------------------------------------------------------
+-- Kick detection
+---------------------------------------------------------------------------
+local function IsNumber(v) return v ~= nil and not issecretvalue(v) and type(v) == "number" end
+
+local function CompareMember(unit, now)
+	local m = members[unit]
+	if not m then return end
+	local guid = SourceOf(m)
+	local entries, count = ReadSource(guid)
+	local before = lastRead[unit]
+	lastRead[unit] = { guid = guid, entries = entries, count = count }
+	if entries == nil then return end -- no meter source yet: nothing kicked
+
+	local duration = m.spell and (m.cdHit or m.cd)
+	local sameSource = before and before.guid == guid
+	local detail = ("list %s->%d"):format(tostring(before and before.entries or "none"), entries)
+	if not duration then
+		Trace(("%s skipped (no interrupt known), %s"):format(unit, detail))
+	elseif not sameSource then
+		Trace(("%s skipped (no earlier reading), %s"):format(unit, detail))
+	elseif before.entries == nil or entries > before.entries then
+		Trace(("%s kicked (list), %s, cooldown %.1fs"):format(unit, detail, duration))
+		AddMark(unit, now, duration)
+	elseif IsNumber(count) and IsNumber(before.count) then
+		if count > before.count then
+			Trace(("%s kicked (count %d->%d), cooldown %.1fs"):format(unit, before.count, count, duration))
+			AddMark(unit, now, duration)
+		end
+	elseif count ~= nil and before.count ~= nil then
+		Trace(("%s maybe kicked (count hidden), %s, cooldown %.1fs"):format(unit, detail, duration))
+		AddMark(unit, now, duration, before.count, count)
+	else
+		Trace(("%s skipped (no count), %s"):format(unit, detail))
+	end
+end
+
+local function OnMeterUpdate()
+	local now = GetTime()
+	if now == lastMeterUpdate then return end -- several events in one frame
+	lastMeterUpdate = now
+	for _, unit in ipairs(PARTY) do
+		CompareMember(unit, now)
+	end
+end
+
+-- Your own row comes from your own casts (exact, no meter needed).
+local function OnOwnCast(_, _, _, _, spellID)
+	if issecretvalue(spellID) or not KD.FromOwnCast(spellID) then return end
+	local cfg, me = DB(), members.player
+	if not (cfg and cfg.showPlayer and me and me.spell and me.cd) then return end
+	DropRowMarks("player")
+	AddMark("player", GetTime(), me.cd)
+end
+
+---------------------------------------------------------------------------
+-- Inspecting: spec and talents of the other members, read one at a time out of combat and outside
+-- a running key. A step every second sends the next request; a request unanswered after 3s counts
+-- as a failure, and a member is given up on after 3 failures.
+---------------------------------------------------------------------------
+local function UserInspecting()
+	if InspectFrame and InspectFrame:IsShown() then return true end
+	local talents = PlayerSpellsFrame
+	return talents ~= nil and talents.IsInspecting ~= nil and talents:IsInspecting() == true
+end
+
+local function ReleaseInspect()
+	inspecting = nil
+	if ClearInspectPlayer and not UserInspecting() then pcall(ClearInspectPlayer) end
+end
+
+-- Spell ID of a talent node's chosen entry, and whether the node has any points at all.
+local function NodeSpell(nodeID)
+	local node = C_Traits.GetNodeInfo(INSPECT_CONFIG, nodeID)
+	local rank = node and node.activeRank
+	if not (node and node.activeEntry and type(rank) == "number" and rank > 0) then return nil, false end
+	local entry = C_Traits.GetEntryInfo(INSPECT_CONFIG, node.activeEntry.entryID)
+	local definition = entry and entry.definitionID and C_Traits.GetDefinitionInfo(entry.definitionID)
+	return definition and definition.spellID, true
+end
+
+local function InspectedTalents()
+	if not (C_Traits and C_Traits.HasValidInspectData and C_Traits.HasValidInspectData()) then return nil end
+	local config = C_Traits.GetConfigInfo(INSPECT_CONFIG)
+	if not (config and type(config.treeIDs) == "table") then return nil end
+	local found, anyPoints = {}, false
+	for _, treeID in ipairs(config.treeIDs) do
+		for _, nodeID in ipairs(C_Traits.GetTreeNodes(treeID) or {}) do
+			local spellID, spent = NodeSpell(nodeID)
+			anyPoints = anyPoints or spent
+			if spellID and KD.TALENTS[spellID] then found[spellID] = true end
+		end
+	end
+	return anyPoints and found or nil
+end
+
+local function InspectStep()
+	if inspecting then
+		if GetTime() - inspecting.since < INSPECT_TIMEOUT then return end
+		local m = members[inspecting.unit]
+		if m and m.guid == inspecting.guid then m.inspectFails = (m.inspectFails or 0) + 1 end
+		ReleaseInspect()
+	end
+	if InCombatLockdown() or KeystoneActive() or UserInspecting() then return end
+	for _, unit in ipairs(PARTY) do
+		local m = members[unit]
+		if m and not m.inspected and (m.inspectFails or 0) < INSPECT_MAX_FAILS and CanInspect(unit) then
+			inspecting = { unit = unit, guid = m.guid, since = GetTime() }
+			NotifyInspect(unit)
+			return
+		end
+	end
+end
+
+local function OnInspectReady(guid)
+	if not (inspecting and Plain(guid) == inspecting.guid) then return end
+	local unit = inspecting.unit
+	local m = members[unit]
+	if m and m.guid == inspecting.guid then
+		local ok, spec = pcall(C_SpecializationInfo.GetInspectSpecialization, unit)
+		spec = ok and Plain(spec)
+		if type(spec) == "number" and spec > 0 then m.spec = spec end
+		m.talents = InspectedTalents() or m.talents
+		m.inspected = true
+		if Recompute(m) then Layout() end
+	end
+	ReleaseInspect()
+end
+
+---------------------------------------------------------------------------
+-- Rows
+---------------------------------------------------------------------------
+local function GetRow(unit)
+	local row = rows[unit]
+	if row then return row end
+	row = CreateFrame("Frame", nil, holder)
+	row.marks = {}
+	row.icon = CreateFrame("Frame", nil, row, "BackdropTemplate")
+	VT:ApplySegmentStyle(row.icon)
+	row.art = row.icon:CreateTexture(nil, "ARTWORK")
+	row.art:SetTexCoord(unpack(E.TexCoords))
+	row.label = row:CreateFontString(nil, "OVERLAY")
+	row.label:SetWordWrap(false)
 	rows[unit] = row
 	return row
 end
 
-local function StyleRow(row, cfg, m, size, width)
-	local px, gap = E:Scale(1), E:Scale(cfg.nameGap)
+local function DrawRow(row, entry, cfg, size, width)
+	local inset, gap = E:Scale(1), E:Scale(cfg.nameGap)
 	row.size = size
 	row:SetSize(width, size)
 	row.icon:SetSize(size, size)
 	row.icon:ClearAllPoints()
-	row.name:ClearAllPoints()
-	if cfg.nameSide == "LEFT" then
-		row.icon:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-		row.name:SetPoint("RIGHT", row.icon, "LEFT", -gap, 0)
-		row.name:SetJustifyH("RIGHT")
+	row.label:ClearAllPoints()
+	local nameLeft = cfg.nameSide == "LEFT"
+	row.icon:SetPoint(nameLeft and "RIGHT" or "LEFT", row, nameLeft and "RIGHT" or "LEFT")
+	row.label:SetPoint(nameLeft and "RIGHT" or "LEFT", row.icon, nameLeft and "LEFT" or "RIGHT", nameLeft and -gap or gap, 0)
+	row.label:SetJustifyH(nameLeft and "RIGHT" or "LEFT")
+	-- A name cut to N characters sizes itself; a full name is cut at the reserved width.
+	row.label:SetWidth(cfg.nameChars > 0 and 0 or math.max(width - size - gap, 1))
+	VT:ApplyFontStyle(row.label, cfg.nameFontSize)
+	local classColor = cfg.classColorName and RAID_CLASS_COLORS[entry.class]
+	if classColor then
+		row.label:SetTextColor(classColor.r, classColor.g, classColor.b)
 	else
-		row.icon:SetPoint("LEFT", row, "LEFT", 0, 0)
-		row.name:SetPoint("LEFT", row.icon, "RIGHT", gap, 0)
-		row.name:SetJustifyH("LEFT")
+		row.label:SetTextColor(cfg.nameColorR, cfg.nameColorG, cfg.nameColorB)
 	end
-	-- Cut by character count, the name sizes itself (width 0) so the pixel width can't cut it again.
-	local chars = cfg.nameChars
-	row.name:SetWidth(chars > 0 and 0 or math.max(width - size - gap, 1))
-	VT:ApplyFontStyle(row.name, cfg.nameFontSize)
-	local color = cfg.classColorName and RAID_CLASS_COLORS[m.class]
-	if color then
-		row.name:SetTextColor(color.r, color.g, color.b)
-	else
-		row.name:SetTextColor(cfg.nameColorR, cfg.nameColorG, cfg.nameColorB)
-	end
-	local name = m.name or m.class or "" -- always plain, see PlainString in SyncRoster
-	row.name:SetText(chars > 0 and E:ShortenString(name, chars) or name)
-	row.textureID = C_Spell.GetSpellTexture(m.kick) or 134400
-	row.tex:SetTexture(row.textureID)
-	row.tex:ClearAllPoints()
-	row.tex:SetPoint("TOPLEFT", row.icon, "TOPLEFT", px, -px)
-	row.tex:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", -px, px)
+	local name = entry.name or entry.class or ""
+	row.label:SetText(cfg.nameChars > 0 and E:ShortenString(name, cfg.nameChars) or name)
+	row.iconTexture = C_Spell.GetSpellTexture(entry.spell) or 134400
+	row.art:SetTexture(row.iconTexture)
+	row.art:ClearAllPoints()
+	row.art:SetPoint("TOPLEFT", row.icon, "TOPLEFT", inset, -inset)
+	row.art:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", -inset, inset)
 end
 
-local function Members()
-	wipe(memberList)
+local function Shown()
+	wipe(shownList)
 	local cfg = DB()
-	if preview then
-		for _, sample in ipairs(SAMPLE) do
-			memberList[#memberList + 1] = sample
+	if previewing then
+		for _, sample in ipairs(PREVIEW) do
+			shownList[#shownList + 1] = sample
 		end
-	elseif active and cfg then
-		for _, unit in ipairs(GROUP_UNITS) do
-			local m = roster[unit]
-			if m and m.guid and m.class and m.kick and (unit ~= "player" or cfg.showPlayer) then memberList[#memberList + 1] = m end
+	elseif running and cfg then
+		if cfg.showPlayer and members.player and members.player.spell then shownList[1] = members.player end
+		for _, unit in ipairs(PARTY) do
+			local m = members[unit]
+			if m and m.class and m.spell then shownList[#shownList + 1] = m end
 		end
 	end
-	return memberList
+	return shownList
 end
 
--- ElvUI resizes a mover with its frame only out of combat, and never retries what it skipped.
-local function SyncMoverSize()
-	local mover = container and container.mover
+-- ElvUI only resizes a mover with its frame out of combat, and doesn't retry later.
+local function ResizeMover()
+	local mover = holder and holder.mover
 	if not mover then return end
 	if InCombatLockdown() then
-		pendingMoverSize = true
+		resizeMoverOutOfCombat = true
 		return
 	end
-	pendingMoverSize = false
-	mover:SetSize(container:GetSize())
+	resizeMoverOutOfCombat = false
+	mover:SetSize(holder:GetSize())
 end
 
 Layout = function()
 	local cfg = DB()
-	if not (container and cfg) then return end
-	local list = Members()
+	if not (holder and cfg) then return end
 	local size = E:Scale(cfg.iconSize)
-	local gapY = E:Scale(cfg.spacing)
-	local step = size + gapY
-	-- Rounded once, as a whole: an ElvUI frame set to the same total width gets the same pixel width.
+	local gap = E:Scale(cfg.spacing)
+	-- The whole width is scaled once so it matches an ElvUI frame of the same total width.
 	local width = E:Scale(cfg.iconSize + cfg.nameGap + cfg.nameWidth)
-	local maxRows = cfg.showPlayer and 5 or 4
-	container:SetSize(width, size * maxRows + gapY * (maxRows - 1))
-	SyncMoverSize()
+	local slots = cfg.showPlayer and 5 or 4
+	holder:SetSize(width, slots * size + (slots - 1) * gap)
+	ResizeMover()
+
 	for _, row in pairs(rows) do
-		row.used = false
+		row.inUse = false
 	end
-	for i, m in ipairs(list) do
-		local row = rows[m.unit] or BuildRow(m.unit)
-		row.used = true
-		StyleRow(row, cfg, m, size, width)
+	local upward = cfg.growDirection == "UP"
+	for i, entry in ipairs(Shown()) do
+		local row = GetRow(entry.unit)
+		row.inUse = true
+		DrawRow(row, entry, cfg, size, width)
 		row:ClearAllPoints()
-		if cfg.growDirection == "UP" then
-			row:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", 0, (i - 1) * step)
+		local offset = (i - 1) * (size + gap)
+		if upward then
+			row:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, offset)
 		else
-			row:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -(i - 1) * step)
+			row:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -offset)
 		end
 		row:Show()
-		local layers = layersOf[m.unit]
-		if layers then
-			for j = 1, #layers do
-				PlaceLayer(layers[j], row)
-				StyleLayer(layers[j], row, cfg)
-			end
-			RelevelUnit(m.unit)
+		for _, mark in ipairs(row.marks) do
+			FitMark(mark, row)
+			PaintMark(mark, row, cfg)
 		end
+		StackMarks(row)
 	end
 	for unit, row in pairs(rows) do
-		if not row.used then
+		if not row.inUse then
 			row:Hide()
-			FreeUnitLayers(unit)
+			DropRowMarks(unit)
 		end
 	end
-	container:SetShown(active or preview)
-	if preview then StartTicker() end
+	holder:SetShown(running or previewing)
+	if previewing and not paintTicker then paintTicker = C_Timer.NewTicker(0.1, Paint) end
 end
 
-----------------------------------------------------------------
--- Kick detection
-----------------------------------------------------------------
-local function ReadSource(guid)
-	local ok, data = pcall(DM.GetCombatSessionSourceFromType, CUR, INT, guid)
-	if ok and type(data) == "table" and not issecretvalue(data) then
-		local spells = data.combatSpells
-		if type(spells) == "table" and not issecretvalue(spells) then return #spells, data.totalAmount end
+---------------------------------------------------------------------------
+-- Running
+---------------------------------------------------------------------------
+local function SyncGroup()
+	local changed = UpdateMember("player")
+	for _, unit in ipairs(PARTY) do
+		if UpdateMember(unit) then changed = true end
+		if members[unit] and not lastRead[unit] then Remember(unit) end
 	end
-	return nil, nil
+	return changed
 end
 
--- A warlock's interrupt is their demon's: the meter keeps the demon as a source of its own.
-local function SourceGUID(unit, m)
-	local k = m.kick and KD.INTERRUPTS[m.kick]
-	if k and k.pet then
-		local pet = PET_UNITS[unit]
-		if pet and UnitExists(pet) then
-			local guid = PlainString(UnitGUID(pet))
-			if guid then return guid end
-		end
-	end
-	return m.guid
+local function SyncGroupSoon()
+	if rosterTimer then return end
+	rosterTimer = C_Timer.NewTimer(0.2, function()
+		rosterTimer = nil
+		if running and SyncGroup() then Layout() end
+	end)
 end
 
--- One member's counts as they are now: false when the meter has no source for them yet.
-BaseUnit = function(unit)
-	local m = roster[unit]
-	local guid = m and m.guid and SourceGUID(unit, m)
-	if not guid then
-		base[unit] = nil
-		return
-	end
-	local n, amount = ReadSource(guid)
-	base[unit] = n and { guid = guid, n = n, amount = amount } or false
-end
-
--- The counts as they are now, with no kick drawn: a combat start, a reset, a new zone or group.
-local function Rebase()
-	wipe(base)
-	for i = 2, #GROUP_UNITS do
-		BaseUnit(GROUP_UNITS[i])
-	end
-end
-
-local function OnInterruptUpdate()
-	local now = GetTime()
-	if now == lastUpdateT then return end
-	lastUpdateT = now
-	for i = 2, #GROUP_UNITS do
-		local unit = GROUP_UNITS[i]
-		local m = roster[unit]
-		local guid = m and m.guid and SourceGUID(unit, m)
-		if guid then
-			local n, amount = ReadSource(guid)
-			local prev = base[unit]
-			if n == nil then
-				base[unit] = false
-			else
-				local dur = m.kick and (m.landedCd or m.cd)
-				local same = prev and prev.guid == guid
-				local plain = amount ~= nil and not issecretvalue(amount) and type(amount) == "number"
-				if same and prev.amount ~= nil and (issecretvalue(prev.amount) or type(prev.amount) ~= "number") then plain = false end
-				local list = ("list %s->%d"):format(tostring(prev and prev.n or "none"), n)
-				if plain and same and prev.amount ~= nil then list = ("%s, amount %s->%s"):format(list, tostring(prev.amount), tostring(amount)) end
-				if dur and (prev == false or (same and n ~= prev.n)) then
-					VT:DebugPrint("groupKicks", ("%s kicked (sure), %s, cooldown %.1fs"):format(unit, list, dur))
-					AddLayer(unit, false, nil, nil, now, dur)
-				elseif dur and same and plain and prev.amount ~= nil then
-					if amount > prev.amount then
-						VT:DebugPrint("groupKicks", ("%s kicked (exact), %s, cooldown %.1fs"):format(unit, list, dur))
-						AddLayer(unit, false, nil, nil, now, dur)
-					end
-				elseif dur and same and amount ~= nil and prev.amount ~= nil then
-					VT:DebugPrint("groupKicks", ("%s candidate (gated), %s, amount secret, cooldown %.1fs"):format(unit, list, dur))
-					AddLayer(unit, true, prev.amount, amount, now, dur)
-				else
-					local why = (not dur and "no kick known") or (not same and "no baseline") or "count missing"
-					VT:DebugPrint("groupKicks", ("%s skipped (%s), %s"):format(unit, why, list))
-				end
-				base[unit] = { guid = guid, n = n, amount = amount }
-			end
-		end
-	end
-end
-
-local function OnOwnCast(_, _, _, _, spellID)
-	if issecretvalue(spellID) then return end
-	local cfg, m = DB(), roster.player
-	if not (cfg and cfg.showPlayer and m and m.kick and m.cd and KD.CAST_IDS[spellID]) then return end
-	FreeUnitLayers("player")
-	AddLayer("player", false, nil, nil, GetTime(), m.cd)
-end
-
-----------------------------------------------------------------
--- Activation
-----------------------------------------------------------------
-local ENGINE_EVENTS = {
+local METER_EVENTS = {
 	"DAMAGE_METER_COMBAT_SESSION_UPDATED",
 	"DAMAGE_METER_RESET",
 	"GROUP_ROSTER_UPDATE",
@@ -772,177 +685,167 @@ local ENGINE_EVENTS = {
 	"TRAIT_CONFIG_UPDATED",
 	"INSPECT_READY",
 	"PLAYER_REGEN_DISABLED",
-	"PLAYER_REGEN_ENABLED",
 	"UNIT_PET",
 }
 
-local function OnEngineEvent(_, event, a1)
+local function OnMeterEvent(_, event, arg)
 	if event == "DAMAGE_METER_COMBAT_SESSION_UPDATED" then
-		if a1 == INT then OnInterruptUpdate() end
+		if arg == TYPE_INTERRUPTS then OnMeterUpdate() end
 	elseif event == "DAMAGE_METER_RESET" or event == "PLAYER_REGEN_DISABLED" then
-		Rebase()
+		RememberAll()
 	elseif event == "GROUP_ROSTER_UPDATE" then
-		QueueRosterSync()
-	elseif event == "TRAIT_CONFIG_UPDATED" then
-		if RefreshPlayer() then Layout() end
-	elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
-		if a1 == nil or a1 == "player" then
-			if RefreshPlayer() then Layout() end
-		else
-			local m = roster[a1]
-			if m and m.guid then
-				m.specID, m.talents = nil, nil
-				if ResolveKick(m) then Layout() end
-				AskInspect(a1)
-			end
-		end
+		SyncGroupSoon()
 	elseif event == "INSPECT_READY" then
-		OnInspectReady(a1)
-	elseif event == "PLAYER_REGEN_ENABLED" then
-		NextInspect()
+		OnInspectReady(arg)
+	elseif event == "TRAIT_CONFIG_UPDATED" then
+		if UpdateMember("player") then Layout() end
+	elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
+		local unit = arg or "player"
+		local m = members[unit]
+		if unit ~= "player" and m then
+			m.spec, m.talents, m.inspected, m.inspectFails = nil, nil, nil, nil -- read them again
+		end
+		if UpdateMember(unit) then Layout() end
 	elseif event == "UNIT_PET" then
-		local m = a1 and roster[a1]
+		local m = arg and members[arg]
 		if m and m.class == "WARLOCK" then
-			m.pet = PetFamily(a1)
-			if ResolveKick(m) then Layout() end
-			BaseUnit(a1)
+			if UpdateMember(arg) then Layout() end
+			if arg ~= "player" then Remember(arg) end
 		end
 	end
 end
 
-local function CheckAvailable()
-	if unavailablePrinted then return end
-	local ok, available, reason = pcall(DM.IsDamageMeterAvailable)
+local function WarnIfMeterUnavailable()
+	if warnedUnavailable then return end
+	local ok, available, why = pcall(Meter.IsDamageMeterAvailable)
 	if ok and available == false then
-		unavailablePrinted = true
-		E:Print("Group Kicks: Blizzard's damage meter data is unavailable (" .. tostring(reason) .. "), so other members' interrupts can't be tracked.")
+		warnedUnavailable = true
+		E:Print("Group Kicks: Blizzard's damage meter data is unavailable (" .. tostring(why) .. "), so other members' interrupts can't be tracked.")
 	end
 end
 
-local function Activate()
-	active = true
-	CheckAvailable()
-	for _, event in ipairs(ENGINE_EVENTS) do
-		local ok, err = pcall(engine.RegisterEvent, engine, event)
-		if not ok then ReportError(event .. ": " .. tostring(err)) end
+local function Start()
+	running = true
+	WarnIfMeterUnavailable()
+	for _, event in ipairs(METER_EVENTS) do
+		local ok, err = pcall(meterEvents.RegisterEvent, meterEvents, event)
+		if not ok then Fail(event .. ": " .. tostring(err)) end
 	end
-	VT:DebugPrint("groupKicks", ("damageMeterEnabled=%s"):format(tostring(GetCVar("damageMeterEnabled"))))
-	castFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-	if E.myclass == "WARLOCK" then petCastFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "pet") end
-	SyncRoster()
-	Rebase()
+	selfCasts:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+	if E.myclass == "WARLOCK" then petCasts:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "pet") end
+	SyncGroup()
+	RememberAll()
+	if not inspectTicker then inspectTicker = C_Timer.NewTicker(1, InspectStep) end
 	Layout()
-	NextInspect()
-	VT:DebugPrint("groupKicks", "active")
+	Trace(("started, damageMeterEnabled=%s"):format(tostring(GetCVar("damageMeterEnabled"))))
 end
 
-local function Deactivate()
-	active = false
-	engine:UnregisterAllEvents()
-	castFrame:UnregisterAllEvents()
-	petCastFrame:UnregisterAllEvents()
-	wipe(base)
-	wipe(readQueue)
-	reading = nil
-	FreeAllLayers()
+local function Stop()
+	running = false
+	meterEvents:UnregisterAllEvents()
+	selfCasts:UnregisterAllEvents()
+	petCasts:UnregisterAllEvents()
+	if inspectTicker then
+		inspectTicker:Cancel()
+		inspectTicker = nil
+	end
+	if inspecting then ReleaseInspect() end
+	wipe(lastRead)
+	DropAllMarks()
 	Layout()
-	VT:DebugPrint("groupKicks", "inactive")
+	Trace("stopped")
 end
 
-local function Evaluate()
-	if not engine then return end
-	local want = Allowed()
-	if want == active then return end
+-- Registering events is avoided in combat, so a change waits for the end of the fight.
+local function Decide()
+	if not meterEvents then return end
+	local want = WantRunning()
+	if want == running then return end
 	if InCombatLockdown() then
-		pendingEvaluate = true
+		startWhenOutOfCombat = true
 		return
 	end
-	pendingEvaluate = false
+	startWhenOutOfCombat = false
 	if want then
-		Activate()
+		Start()
 	else
-		Deactivate()
+		Stop()
 	end
 end
 
 local function Refresh()
-	Evaluate()
+	Decide()
 	Layout()
 end
 
-local function OnControlEvent(_, event)
+local function OnZoneEvent(_, event)
 	if event == "PLAYER_REGEN_ENABLED" then
-		if pendingMoverSize then SyncMoverSize() end
-		if pendingEvaluate then Refresh() end
+		if resizeMoverOutOfCombat then ResizeMover() end
+		if startWhenOutOfCombat then Refresh() end
 		return
 	end
-	InvalidateInstance()
+	ReadZone()
 	if event == "PLAYER_ENTERING_WORLD" then
-		FreeAllLayers()
-		wipe(readQueue)
-		reading = nil
+		DropAllMarks()
+		if inspecting then ReleaseInspect() end
 	end
-	Evaluate()
-	if active then
-		SyncRoster()
-		if event == "PLAYER_ENTERING_WORLD" then Rebase() end
+	Decide()
+	if running then
+		SyncGroup()
+		if event == "PLAYER_ENTERING_WORLD" then RememberAll() end
 		Layout()
 	end
 end
 
-local function SetPreview(on)
-	preview = on
-	if not on then
-		for unit in pairs(rows) do
-			if string.sub(unit, 1, 7) == "preview" then FreeUnitLayers(unit) end
+local function TogglePreview()
+	previewing = not previewing
+	if not previewing then
+		for _, sample in ipairs(PREVIEW) do
+			DropRowMarks(sample.unit)
 		end
 	end
 	Layout()
 end
 
-----------------------------------------------------------------
+local function Guarded(fn)
+	return function(...)
+		local ok, err = pcall(fn, ...)
+		if not ok then Fail(err) end
+	end
+end
+
+---------------------------------------------------------------------------
 -- Register
-----------------------------------------------------------------
+---------------------------------------------------------------------------
 VT:RegisterSubModule({
 	debugKey = "groupKicks",
 	debugLabel = "Group Kicks",
 
 	init = function()
-		container = CreateFrame("Frame", "VT_GroupKicksFrame", E.UIParent)
-		container:SetSize(180, 100)
-		container:SetPoint("TOPLEFT", E.UIParent, "LEFT", 40, 110)
-		container:Hide()
-		Layout() -- real size before the mover copies it
-		E:CreateMover(container, "VTGroupKicksMover", "ValuTools: Group Kicks", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		holder = CreateFrame("Frame", "VT_GroupKicksFrame", E.UIParent)
+		holder:SetPoint("TOPLEFT", E.UIParent, "LEFT", 40, 110)
+		holder:Hide()
+		Layout() -- the mover copies the frame's size when it is created
+		E:CreateMover(holder, "VTGroupKicksMover", "ValuTools: Group Kicks", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
 
-		engine = CreateFrame("Frame")
-		engine:SetScript("OnEvent", function(...)
-			local ok, err = pcall(OnEngineEvent, ...)
-			if not ok then ReportError(err) end
-		end)
-		local function onCast(...)
-			local ok, err = pcall(OnOwnCast, ...)
-			if not ok then ReportError(err) end
-		end
-		castFrame = CreateFrame("Frame")
-		castFrame:SetScript("OnEvent", onCast)
-		petCastFrame = CreateFrame("Frame")
-		petCastFrame:SetScript("OnEvent", onCast)
+		meterEvents = CreateFrame("Frame")
+		meterEvents:SetScript("OnEvent", Guarded(OnMeterEvent))
+		selfCasts = CreateFrame("Frame")
+		selfCasts:SetScript("OnEvent", Guarded(OnOwnCast))
+		petCasts = CreateFrame("Frame")
+		petCasts:SetScript("OnEvent", Guarded(OnOwnCast))
 
-		control = CreateFrame("Frame")
+		zoneEvents = CreateFrame("Frame")
 		for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_DIFFICULTY_CHANGED", "PLAYER_REGEN_ENABLED" }) do
-			control:RegisterEvent(event)
+			zoneEvents:RegisterEvent(event)
 		end
-		control:SetScript("OnEvent", function(...)
-			local ok, err = pcall(OnControlEvent, ...)
-			if not ok then ReportError(err) end
-		end)
+		zoneEvents:SetScript("OnEvent", Guarded(OnZoneEvent))
 
 		VT:RegisterStyleRefresh(Layout)
 	end,
 
 	update = function()
-		InvalidateInstance()
+		ReadZone()
 		Refresh()
 	end,
 
@@ -1003,12 +906,7 @@ VT:RegisterSubModule({
 							MYTHIC = "Mythic and Mythic+",
 							ALL = "All dungeons",
 						}, get("where"), set("where"), { sorting = { "MYTHICPLUS", "MYTHIC", "ALL" } }),
-						preview = VT:OptExecute(
-							"Toggle Preview",
-							"Show sample rows to position and style the list.",
-							5,
-							function() SetPreview(not preview) end
-						),
+						preview = VT:OptExecute("Toggle Preview", "Show sample rows to position and style the list.", 5, TogglePreview),
 					},
 				},
 				appearance = {
