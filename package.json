@@ -1,6 +1,6 @@
 {
   "name": "elvui-valutools",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Quality-of-life tools for ElvUI",
   "private": true,
   "type": "module",
