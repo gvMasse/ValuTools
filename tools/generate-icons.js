@@ -58,11 +58,8 @@ const ICONS = {
 	// Damage Meter: three meter bars of falling length
 	DamageMeter: { color: [230, 80, 70], shape: any(rbox(16, 6, 13.5, 4.4, 1.8), rbox(13, 16, 10.5, 4.4, 1.8), rbox(9.5, 26, 7, 4.4, 1.8)), detail: none },
 	// Damage Meter header: reset (circular arrow)
-	DMReset: { color: [240, 150, 60], shape: any(ring(16, 17, 6.5, 11.5, -180, 110), tri([1.5, 17], [12.5, 17], [7, 9])), detail: none },
 	// Damage Meter header: segments (a list)
-	DMSegments: { color: [60, 190, 200], shape: rbox(16, 16, 12.5, 13.5, 3), detail: any(capsule(9.5, 9.5, 22.5, 9.5, 1.3), capsule(9.5, 16, 22.5, 16, 1.3), capsule(9.5, 22.5, 18, 22.5, 1.3)) },
 	// Damage Meter header: settings (gear)
-	DMSettings: { color: [160, 170, 200], shape: minus(any(circle(16, 16, 9.5), ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => capsule(16, 16, 16 + Math.cos(k * Math.PI / 4) * 13, 16 + Math.sin(k * Math.PI / 4) * 13, 2.8))), circle(16, 16, 3.8)), detail: none },
 	// Damage Meter footer: addon compartment (four tiles)
 	DMAddons: { color: [200, 130, 235], shape: any(rbox(9, 9, 6.5, 6.5, 2), rbox(23, 9, 6.5, 6.5, 2), rbox(9, 23, 6.5, 6.5, 2), rbox(23, 23, 6.5, 6.5, 2)), detail: none },
 	// Mythic+ Timer: a keystone gem

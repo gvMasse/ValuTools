@@ -62,9 +62,6 @@ P.ValuTools.damageMeter = {
 		height = 20,
 		fontSize = 12,
 		dtSlots = 0,
-		showReset = true,
-		showSegments = true,
-		showSettings = true,
 		showTitle = true,
 		showTime = true,
 		titleColor = { r = 1, g = 1, b = 1 },
@@ -332,6 +329,8 @@ end
 ---------------------------------------------------------------------------
 -- Menus
 ---------------------------------------------------------------------------
+local TogglePicker -- defined with the frames (needs Font); right-click on the bars opens it
+
 local function SetMeterType(meterType)
 	DB().meterType = meterType
 	offset = 0
@@ -349,52 +348,45 @@ local function SetSession(kind, id)
 	Refresh()
 end
 
-local function TypeMenu(owner)
-	MenuUtil.CreateContextMenu(owner, function(_, root)
-		for i, cat in ipairs(CATEGORIES) do
-			if i > 1 then root:CreateDivider() end
-			root:CreateTitle(cat.name)
-			for _, t in ipairs(cat.types) do
-				root:CreateRadio(TYPE_NAMES[t], function() return MeterType() == t end, function() SetMeterType(t) end)
-			end
+local function AddSegments(root)
+	root:CreateRadio(
+		_G.DAMAGE_METER_CURRENT_SESSION or "Current",
+		function() return not sessionID and DB().sessionType == ST.Current end,
+		function() SetSession(ST.Current) end
+	)
+	root:CreateRadio(
+		_G.DAMAGE_METER_OVERALL_SESSION or "Overall",
+		function() return not sessionID and DB().sessionType == ST.Overall end,
+		function() SetSession(ST.Overall) end
+	)
+	local list = Meter and Meter.GetAvailableCombatSessions and Meter.GetAvailableCombatSessions()
+	if list and #list > 0 then
+		root:CreateDivider()
+		-- Blizzard has no per-fight delete and no "fights kept" setting: this only caps the list.
+		for i = #list, math.max(1, #list - DB().maxSegments + 1), -1 do
+			local s = list[i]
+			local id = s.sessionID
+			local name = s.name
+			if not name or issecretvalue(name) or name == "" then name = ("Combat %d"):format(id) end
+			local dur = s.durationSeconds
+			if dur and not issecretvalue(dur) then name = ("%s [%s]"):format(name, SecondsToClock(dur)) end
+			root:CreateRadio(name, function() return sessionID == id end, function() SetSession(nil, id) end)
 		end
-	end)
+	end
 end
 
-local function SegmentMenu(owner)
+-- Right-click on the header: Reset Data (confirmation popup, Shift skips it) and the segments.
+local function HeaderMenu(owner)
 	MenuUtil.CreateContextMenu(owner, function(_, root)
-		root:CreateTitle("Segments")
-		root:CreateRadio(
-			_G.DAMAGE_METER_CURRENT_SESSION or "Current",
-			function() return not sessionID and DB().sessionType == ST.Current end,
-			function() SetSession(ST.Current) end
-		)
-		root:CreateRadio(
-			_G.DAMAGE_METER_OVERALL_SESSION or "Overall",
-			function() return not sessionID and DB().sessionType == ST.Overall end,
-			function() SetSession(ST.Overall) end
-		)
-		local list = Meter and Meter.GetAvailableCombatSessions and Meter.GetAvailableCombatSessions()
-		if list and #list > 0 then
-			root:CreateDivider()
-			-- Blizzard has no per-fight delete and no "fights kept" setting: this only caps the list.
-			for i = #list, math.max(1, #list - DB().maxSegments + 1), -1 do
-				local s = list[i]
-				local id = s.sessionID
-				local name = s.name
-				if not name or issecretvalue(name) or name == "" then name = ("Combat %d"):format(id) end
-				local dur = s.durationSeconds
-				if dur and not issecretvalue(dur) then name = ("%s [%s]"):format(name, SecondsToClock(dur)) end
-				root:CreateRadio(name, function() return sessionID == id end, function() SetSession(nil, id) end)
+		root:CreateButton("Reset Data", function()
+			if IsShiftKeyDown() then
+				ResetData()
+			else
+				E:StaticPopup_Show("VT_DAMAGEMETER_RESET")
 			end
-		end
+		end)
+		AddSegments(root:CreateButton("Segments"))
 	end)
-end
-
-local function OpenSettings()
-	if InCombatLockdown() then return end
-	E:ToggleOptions()
-	E.Libs.AceConfigDialog:SelectGroup("ElvUI", "ValuTools", "damageMeter")
 end
 
 ---------------------------------------------------------------------------
@@ -404,6 +396,125 @@ local function Font(fs, size)
 	local cfg = DB()
 	fs:FontTemplate(cfg.font ~= "" and cfg.font or nil, size or cfg.fontSize, cfg.fontOutline)
 	return fs
+end
+
+-- Meter type picker (Details-style): right-click on the bars replaces them with every meter type in two
+-- columns (Damage on the left, Healing and Actions on the right); a left-click picks one, a right-click or a
+-- second right-click on the bars closes it. Rows are sized to fit the bars area.
+local picker
+local PICKER_COLUMNS = { { 1 }, { 2, 3 } } -- CATEGORIES indexes per column
+
+local function BuildPickerRows()
+	local rows = {}
+	for c, cats in ipairs(PICKER_COLUMNS) do
+		rows[c] = {}
+		for _, ci in ipairs(cats) do
+			local cat = CATEGORIES[ci]
+			if cat then
+				rows[c][#rows[c] + 1] = { title = cat.name }
+				for _, t in ipairs(cat.types) do
+					rows[c][#rows[c] + 1] = { type = t }
+				end
+			end
+		end
+	end
+	return rows
+end
+
+local function PickerButton()
+	local b = CreateFrame("Button", nil, picker)
+	b:RegisterForClicks("AnyUp")
+	b.hl = b:CreateTexture(nil, "BACKGROUND")
+	b.hl:SetAllPoints()
+	b.hl:SetColorTexture(1, 1, 1, 0.08)
+	b.hl:Hide()
+	b.sel = b:CreateTexture(nil, "BACKGROUND")
+	b.sel:SetAllPoints()
+	b.sel:Hide()
+	b.text = b:CreateFontString(nil, "OVERLAY")
+	b.text:SetPoint("LEFT", 4, 0)
+	b.text:SetPoint("RIGHT", -4, 0)
+	b.text:SetJustifyH("LEFT")
+	b.text:SetWordWrap(false)
+	b:SetScript("OnEnter", function(self)
+		if self.meterType then self.hl:Show() end
+	end)
+	b:SetScript("OnLeave", function(self) self.hl:Hide() end)
+	b:SetScript("OnClick", function(self, button)
+		picker:Hide()
+		if button == "LeftButton" and self.meterType then SetMeterType(self.meterType) end
+	end)
+	return b
+end
+
+local function LayoutPicker(force)
+	local cfg = DB()
+	local cw, ch = content:GetWidth(), content:GetHeight()
+	if not force and picker.w == cw and picker.h == ch and picker.cur == MeterType() then return end
+	picker.w, picker.h, picker.cur = cw, ch, MeterType()
+	local rows = BuildPickerRows()
+	local maxRows = 0
+	for _, col in ipairs(rows) do
+		maxRows = math.max(maxRows, #col)
+	end
+	local w, h = content:GetWidth(), content:GetHeight()
+	local rowH = math.max(8, math.min(cfg.fontSize + 6, math.floor(h / math.max(1, maxRows))))
+	local colW = math.floor(w / #rows)
+	local fontSize = math.min(cfg.fontSize, rowH - 2)
+	local accent = E:ClassColor(E.myclass) or { r = 1, g = 0.82, b = 0 }
+	local current = MeterType()
+	local n = 0
+	for c, col in ipairs(rows) do
+		for r, row in ipairs(col) do
+			n = n + 1
+			local b = picker.buttons[n] or PickerButton()
+			picker.buttons[n] = b
+			b:ClearAllPoints()
+			b:SetPoint("TOPLEFT", picker, "TOPLEFT", (c - 1) * colW, -(r - 1) * rowH)
+			b:SetSize(colW, rowH)
+			Font(b.text, fontSize)
+			b.meterType = row.type
+			if row.title then
+				b.text:SetText(row.title)
+				b.text:SetTextColor(1, 0.82, 0)
+				b.sel:Hide()
+			else
+				b.text:SetText(TYPE_NAMES[row.type] or "")
+				local on = row.type == current
+				b.text:SetTextColor(on and 1 or 0.85, on and 1 or 0.85, on and 1 or 0.85)
+				b.sel:SetColorTexture(accent.r, accent.g, accent.b, 0.35)
+				b.sel:SetShown(on)
+			end
+			b:Show()
+		end
+	end
+	for i = n + 1, #picker.buttons do
+		picker.buttons[i]:Hide()
+	end
+end
+
+TogglePicker = function()
+	if not content then return end
+	if not picker then
+		picker = CreateFrame("Frame", nil, content)
+		picker:SetAllPoints(content)
+		picker:SetFrameLevel(content:GetFrameLevel() + 20)
+		picker:EnableMouse(true)
+		picker.bg = picker:CreateTexture(nil, "BACKGROUND")
+		picker.bg:SetAllPoints()
+		picker.bg:SetColorTexture(0.05, 0.05, 0.05, 0.92)
+		picker:SetScript("OnMouseUp", function(self, button)
+			if button == "RightButton" then self:Hide() end
+		end)
+		picker.buttons = {}
+		picker:Hide()
+	end
+	if picker:IsShown() then
+		picker:Hide()
+	else
+		LayoutPicker(true)
+		picker:Show()
+	end
 end
 
 -- ElvUI resizes a mover with its frame only out of combat and never retries what it skipped.
@@ -576,7 +687,7 @@ local function CreateBar(index)
 	bar:RegisterForClicks("AnyUp")
 	bar:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then
-			TypeMenu(self)
+			TogglePicker()
 		elseif button == "LeftButton" and MeterType() == MT.Deaths and not testMode then
 			PrintDeathRecapLink(self.entry)
 		end
@@ -594,27 +705,6 @@ local function CreateBar(index)
 	bar.value:SetWordWrap(false)
 	bars[index] = bar
 	return bar
-end
-
-local function HeaderButton(icon, tooltip, onClick)
-	local b = CreateFrame("Button", nil, header)
-	b:RegisterForClicks("AnyUp")
-	b.tex = b:CreateTexture(nil, "ARTWORK")
-	b.tex:SetAllPoints()
-	b.tex:SetTexture(ICONS .. icon)
-	b.tex:SetAlpha(0.75)
-	b:SetScript("OnClick", onClick)
-	b:SetScript("OnEnter", function(self)
-		self.tex:SetAlpha(1)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:AddLine(tooltip, 1, 1, 1)
-		GameTooltip:Show()
-	end)
-	b:SetScript("OnLeave", function(self)
-		self.tex:SetAlpha(0.75)
-		GameTooltip:Hide()
-	end)
-	return b
 end
 
 local function DataPanel(parent, name)
@@ -682,8 +772,8 @@ local function Build()
 		offset = math.max(0, offset - delta)
 		Refresh()
 	end)
-	frame:SetScript("OnMouseUp", function(self, button)
-		if button == "RightButton" then TypeMenu(self) end
+	frame:SetScript("OnMouseUp", function(_, button)
+		if button == "RightButton" then TogglePicker() end
 	end)
 
 	header = CreateFrame("Frame", nil, frame)
@@ -698,24 +788,19 @@ local function Build()
 	header.title:RegisterForClicks("AnyUp")
 	header.title:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then
-			SegmentMenu(self)
+			HeaderMenu(self)
 		else
-			TypeMenu(self)
+			TogglePicker()
 		end
+	end)
+	header:EnableMouse(true)
+	header:SetScript("OnMouseUp", function(self, button)
+		if button == "RightButton" then HeaderMenu(self) end
 	end)
 	header.text = header.title:CreateFontString(nil, "OVERLAY")
 	header.text:SetPoint("LEFT")
 	header.text:SetWordWrap(false)
 
-	header.reset = HeaderButton("DMReset.tga", "Reset data (Shift: no confirmation)", function()
-		if IsShiftKeyDown() then
-			ResetData()
-		else
-			E:StaticPopup_Show("VT_DAMAGEMETER_RESET")
-		end
-	end)
-	header.segments = HeaderButton("DMSegments.tga", "Segments", function(self) SegmentMenu(self) end)
-	header.settings = HeaderButton("DMSettings.tga", "Settings", OpenSettings)
 	header.dt = DataPanel(header, HEADER_DT)
 
 	content = CreateFrame("Frame", nil, frame)
@@ -788,8 +873,6 @@ end
 ---------------------------------------------------------------------------
 -- Layout
 ---------------------------------------------------------------------------
-local HEADER_BUTTON_KEYS = { settings = "showSettings", segments = "showSegments", reset = "showReset" }
-
 local function Layout()
 	if not frame then return end
 	local cfg = DB()
@@ -825,25 +908,7 @@ local function Layout()
 	footer:SetPoint("BOTTOMRIGHT", -pad, pad)
 	footer:SetHeight(math.max(footerH, 1))
 
-	-- Header: title on the left, buttons on the right, datatexts in between.
-	local iconSize = math.max(headerH - E:Scale(6), E:Scale(8))
-	local right = -E:Scale(3)
-	local lastButton
-	for _, key in ipairs({ "settings", "segments", "reset" }) do
-		local b = header[key]
-		local shown = hcfg[HEADER_BUTTON_KEYS[key]]
-		b:SetShown(shown)
-		if shown then
-			b:SetSize(iconSize, iconSize)
-			b:ClearAllPoints()
-			if lastButton then
-				b:SetPoint("RIGHT", lastButton, "LEFT", -E:Scale(3), 0)
-			else
-				b:SetPoint("RIGHT", header, "RIGHT", right, 0)
-			end
-			lastButton = b
-		end
-	end
+	-- Header: title on the left, datatexts after it (reset / segments are in the right-click menu).
 	Font(header.text, hcfg.fontSize)
 	header.text:SetTextColor(hcfg.titleColor.r, hcfg.titleColor.g, hcfg.titleColor.b)
 	header.title:ClearAllPoints()
@@ -851,7 +916,6 @@ local function Layout()
 	header.title:SetHeight(headerH)
 	-- The title's text, visibility and the datatext anchors are set in UpdateTitle (the title
 	-- collapses whenever it has nothing to show).
-	header.lastButton = lastButton
 	header.titleAnchored = nil
 	UpdateTitle()
 
@@ -1055,8 +1119,7 @@ UpdateTitle = function()
 		else
 			header.dt:SetPoint("LEFT", header, "LEFT", E:Scale(cfg.textOffset) - E:Scale(2), 0)
 		end
-		local last = header.lastButton
-		header.dt:SetPoint("RIGHT", last or header, last and "LEFT" or "RIGHT", -E:Scale(4), 0)
+		header.dt:SetPoint("RIGHT", header, "RIGHT", -E:Scale(4), 0)
 	end
 end
 
@@ -1161,6 +1224,7 @@ Refresh = function()
 	local shown = ShouldShow()
 	frame:SetShown(shown)
 	if shown then Render() end
+	if picker and picker:IsShown() then LayoutPicker() end
 end
 
 local function QueueRefresh()
@@ -1546,9 +1610,6 @@ local function Options(args)
 						cset("header", "detailColor"),
 						{ hidden = function() return not (DB().header.showTitle or DB().header.showTime) end }
 					),
-					showReset = VT:OptToggle("Reset Button", nil, 4, hget("header", "showReset"), hset("header", "showReset")),
-					showSegments = VT:OptToggle("Segments Button", nil, 5, hget("header", "showSegments"), hset("header", "showSegments")),
-					showSettings = VT:OptToggle("Settings Button", nil, 6, hget("header", "showSettings"), hset("header", "showSettings")),
 					dtHeader = VT:OptHeader("Datatexts", 10),
 					dtDesc = VT:OptDesc("ElvUI datatexts between the title and the buttons. Also listed under ElvUI > DataTexts > Panels.", 11),
 					dtSlots = VT:OptSlider("Datatext Slots", nil, 12, 0, MAX_DT_SLOTS, 1, hget("header", "dtSlots"), hset("header", "dtSlots")),

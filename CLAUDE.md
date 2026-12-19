@@ -3349,7 +3349,9 @@ Idea from LuckyoneUI's DamageMeter module (`D:\blizzard\World of Warcraft\addons
 -- Header/footer are separated from the bars by a 1px line in E.media.bordercolor (no gap).
 -- Footer "Addon Compartment" (LEFT/RIGHT) is OUR button + menu built from
 -- AddonCompartmentFrame.registeredAddons (same fields Blizzard's mixin uses); Blizzard's button is untouched.
--- Icons: DamageMeter / DMReset / DMSegments / DMSettings / DMAddons in tools/generate-icons.js.
+-- Icons: DamageMeter / DMAddons in tools/generate-icons.js. Header buttons (reset/segments/settings) were
+-- removed 2026-12-19 (user request): right-click the header for Reset Data + Segments; left-click the title opens
+-- the type picker. Settings: /vt or /ec.
 -- Breakdown tooltip lines are named like Blizzard's DamageMeterSpellEntryMixin:GetNameText: spell, or
 -- "Spell (Pet)" (creatureName), "Spell (Unit)" / the unit alone (combatSpellDetails.unitName). Enemy
 -- Damage Taken lines are per attacker with no spell - reading only the spell name gave "Unknown".
@@ -3361,6 +3363,9 @@ Idea from LuckyoneUI's DamageMeter module (`D:\blizzard\World of Warcraft\addons
 -- Death rows: tooltip from C_DeathRecap.GetRecapEvents (newest first, index 1 = killing blow). Left-click
 -- PRINTS C_DeathRecap.GetRecapLink instead of calling OpenDeathRecapUI: opening the recap frame from
 -- addon code would taint its data (same lesson as LootRollHistory).
+-- Meter type picker (2026-12-19, user request, Details-style): right-click on the bars/window shows every type
+-- in two columns over the bars area (Damage | Healing + Actions, CATEGORIES); left-click picks, right-click closes.
+-- Left-click on the header title opens it too (TypeMenu dropdown removed). Re-laid out only when size or type changes.
 -- Header/footer each have dtFontSize + dtColor (old shared dtFontSize migrated once). dtColor only
 -- colors the datatext label; values use ElvUI's global Value Color. A post-hook on DT.UpdatePanelInfo
 -- re-applies the color after ElvUI's own panel refreshes.
