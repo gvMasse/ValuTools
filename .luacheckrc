@@ -213,7 +213,7 @@ read_globals = {
 
     -- Item / spell info
     "C_Item",
-    "C_Spell",
+    "C_Spell", "C_Scenario", "C_ScenarioInfo", "C_WeeklyRewards", "DifficultyUtil", "GetWorldElapsedTimers", "GetWorldElapsedTime", "GetNumSavedInstances", "GetSavedInstanceInfo", "GetSavedInstanceEncounterInfo", "RequestRaidInfo", "SecondsToTime", "UnitCanAttack",
     "C_DeathRecap",
     "C_SpellBook",
     "C_SpecializationInfo",

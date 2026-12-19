@@ -65,6 +65,10 @@ const ICONS = {
 	DMSettings: { color: [160, 170, 200], shape: minus(any(circle(16, 16, 9.5), ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => capsule(16, 16, 16 + Math.cos(k * Math.PI / 4) * 13, 16 + Math.sin(k * Math.PI / 4) * 13, 2.8))), circle(16, 16, 3.8)), detail: none },
 	// Damage Meter footer: addon compartment (four tiles)
 	DMAddons: { color: [200, 130, 235], shape: any(rbox(9, 9, 6.5, 6.5, 2), rbox(23, 9, 6.5, 6.5, 2), rbox(9, 23, 6.5, 6.5, 2), rbox(23, 23, 6.5, 6.5, 2)), detail: none },
+	// Mythic+ Timer: a keystone gem
+	Keystone: { color: [235, 180, 60], shape: any(tri([16, 2.5], [4, 16], [28, 16]), tri([4, 16], [28, 16], [16, 29.5])), detail: any(capsule(16, 6.5, 16, 25.5, 1.1), capsule(8.5, 16, 23.5, 16, 1.1)) },
+	// Lockouts: a padlock
+	Lockouts: { color: [90, 200, 120], shape: any(rbox(16, 21, 12, 9, 2.5), ring(16, 12.5, 5, 8.8, -180, 0), rbox(9, 13.5, 1.9, 3.5), rbox(23, 13.5, 1.9, 3.5)), detail: any(circle(16, 19.5, 2.4), capsule(16, 19.5, 16, 25, 1.2)) },
 	// Vehicle Bar: car
 	Car: { color: [210, 160, 100], shape: any(rbox(16, 19.5, 14, 5.5, 2.5), rbox(15, 12.5, 8.5, 5.5, 3), circle(9, 25, 4.2), circle(23, 25, 4.2)), detail: any(rbox(15, 12.5, 5.5, 2.4, 1), circle(9, 25, 1.6), circle(23, 25, 1.6)) },
 };

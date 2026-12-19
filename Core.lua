@@ -246,6 +246,11 @@ SlashCmdList["VT"] = function(msg)
 		LC.window:Show()
 		return
 	end
+	-- /vt saved: the per-character lockouts panel (our own frame, fine in combat)
+	if arg == "saved" or arg == "lockouts" or arg == "si" then
+		if VT.ToggleLockouts then VT.ToggleLockouts() end
+		return
+	end
 	if InCombatLockdown() then return end
 	E:ToggleOptions()
 	E.Libs["AceConfigDialog"]:SelectGroup("ElvUI", "ValuTools")

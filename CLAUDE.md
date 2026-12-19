@@ -3367,6 +3367,97 @@ Idea from LuckyoneUI's DamageMeter module (`D:\blizzard\World of Warcraft\addons
 -- NOT YET LIVE-TESTED.
 ```
 
+### MythicPlusTimer (new 2026-12-19)
+
+**Purpose:** a compact M+ timer to replace the MPlusTimer addon, without its history/comparison parts.
+
+```lua
+-- Modules/MythicPlusTimer.lua, mover VTMythicPlusTimerMover, options tab "Mythic+ Timer", debug key mplusTimer.
+-- Shows: +level and dungeon, affix icons, deaths (-time lost, tooltip), timer colored by the chest you are on
+-- pace for (+3 <= 60% of the limit, +2 <= 80%), a bar with ticks at 60/80%, time left for +3/+2, one line per
+-- boss (green + kill time once dead) and the enemy forces bar (green + time when done). On completion the timer
+-- shows GetChallengeCompletionInfo().time (ms) and +N / Depleted.
+-- Data (Blizzard API docs + ScenarioObjectiveTracker, live branch): GetWorldElapsedTimers/GetWorldElapsedTime
+-- (type Enum.WorldElapsedTimerTypes.ChallengeMode), C_ChallengeMode.GetActiveChallengeMapID/GetMapUIInfo/
+-- GetActiveKeystoneInfo/GetDeathCount, C_ScenarioInfo.GetCriteriaInfo. None secret: the scenario calls only
+-- restrict secret ARGUMENTS from tainted callers. criteria.elapsed = seconds since it was completed, so kill
+-- time = timer now - elapsed (survives /reload). Forces: quantityString = raw count + "%", totalQuantity = total.
+-- MPlusTimer is All Rights Reserved: only looked at for which elements it shows, no code taken.
+-- "Hide Blizzard's Tracker" = ObjectiveTrackerFrame:SetAlpha(0) while a key runs, never Hide() (container
+-- framework, see the BlizzardTweaks WQ popup history); its quest item buttons stay clickable.
+-- Fonts/backdrop are only re-applied when settings change (restyle flag); the 0.25s ticker only sets text/values.
+-- Layout (2026-12-19, user request): the frame is a vertical stack of blocks (BLOCKS: header, timer, deaths,
+-- bar, bosses, forces), each a Blocks.<key>(snap, y, inner, lineH, rowH) returning ONLY its own height; Render
+-- puts db.blockGap between any two blocks that drew something and db.padding (the PAD upvalue) around them, so
+-- the spacing is the same whatever the order (it was not: blocks used to add their own 2-3px). Deaths is its own
+-- block (always shown, 0 too, so nothing jumps on the first death); BlockOrder inserts a block missing from an
+-- old save right after its predecessor in BLOCKS. Order lives in db.order (BlockOrder() repairs old/partial
+-- saves, e.g. the dropped "chests" block). Layout tab: one inline group per block, ordered by a function (its
+-- current position), with a Show toggle (show<Block>) and up/down arrows (ElvUI's ArrowUp, the down one flipped
+-- with imageCoords) that swap neighbours and NotifyChange("ElvUI").
+-- Texts tab = where each text sits, independently: title + affix side, timer + deaths, boss name (L/C/R) + kill
+-- time (own column left/right, or INLINE "name [time]" / "[time] name"), forces text. A text on the same side as
+-- a neighbour (affixes, boss time column) is pushed past it; centered ones are narrowed on both sides.
+-- FontString gotcha (reported live: texts lagged / timer and forces text never moved): a changed SetJustifyH is
+-- not drawn until the text changes, and in Preview (or for the forces text) it never does. Justify()/SetText()
+-- mark the string stale and re-set it via SetText(""). Text/layout options call Render() only (no restyle).
+-- Edges (reported live: boss texts 1-2px inside the bars' edges): ElvUI's CreateBackdrop draws the border
+-- OUTSIDE the bar (SetOutside by E:Scale(E.Border)). PlaceBar() insets bars (and affix icons) by that border so
+-- its outer edge is the content edge, and counts it in the block height. Block heights use the measured text
+-- height (TextH = GetStringHeight), not the font size. Width changes also re-set the text (same redraw gotcha).
+-- Chest timers belong to the bar block: INSIDE = each right-aligned just before its tick (+1 before the bar end,
+-- bar grows to the text height); BELOW / ABOVE = a row under / over the bar, +3 and +2 centered on their ticks,
+-- +1 right-aligned at the end. Modes All / Only Relevant, labels and +1 optional. Tick color: colors.tick.
+-- Layering: a FontString draws at its parent's frame level, and the bars are child frames, so texts parented to
+-- `frame` were BEHIND the bars (reported: Inside chest timers under the fill). Chest texts now live on
+-- frame.textLayer (frame level + 10).
+-- Current pull (showPull/pullText, colors.pull with alpha): in combat, every hostile nameplate with
+-- UnitAffectingCombat is summed through C_ScenarioInfo.GetUnitCriteriaProgressValues(unit) (actualValue = raw
+-- count; the value Blizzard's unit tooltip shows in a key). Docs flag it SecretWhenUnitIdentityRestricted, but
+-- BigWigs (Tools/Keystones.lua) reads it in keys with nil checks only, so it is assumed plain there; a secret value
+-- is skipped and reported once under Debug Mode. Drawn as a texture (ARTWORK 7) anchored to the fill's right edge,
+-- width capped at what is left to 100%. Only nameplate-range units count; mobs fighting someone else count too.
+-- FIRST LIVE TEST: overlay never showed, no error (a secret value or a secret UnitAffectingCombat on the enemy were
+-- both skipped silently). Now: secret values are drawn as chained StatusBars (SetValue(secret), each anchored to the
+-- previous fill, clipped by forces.clip) with no text; the forces text moved to textLayer so those bars can't cover
+-- it. The first pull of each key prints its counts (plates / readable / hidden values / no value / hidden combat
+-- state / not in combat): unconditionally when nothing was usable, else under Debug Mode.
+-- CONFIRMED live (2026-12-19): in a key the values ARE secret ("0 readable, 2 hidden values"); combat state is
+-- plain; the chained bars show. A per-mob list in the text ("(+1.20% +0.82%)") was tried and dropped as too long.
+-- EllesmereUIMythicTimer (D:\blizzard\World of Warcraft\addons_dev\EUI) draws the same chained bars with NO text
+-- ("the pull total is never computed in Lua"), and notes that on 12.2 SetValue only takes TAGGED secrets and these
+-- are untagged, so the hidden segments may stop drawing on 12.2 - recheck then.
+-- Reading the segments' fill widths back (GetStatusBarTexture():GetWidth()) was tried: CONFIRMED SECRET live too.
+-- No pull number is reachable in a key (values, widths and unit identity all hidden), so the pull TEXT and its
+-- pullText option were removed (user: "keep overlay only for now"). Only the overlay remains.
+-- Boss names: the criteria description is "<Boss> Defeated" (localized, shown before the kill too); BossName()
+-- strips the suffix for en/fr/de/es/pt/it clients, other locales keep the full text.
+-- NOT YET LIVE-TESTED. The Preview toggle shows sample data for placing it.
+```
+
+### Lockouts (new 2026-12-19)
+
+**Purpose:** the parts of SavedInstances the user wants: one column per character, rows for keystone, Great
+Vault (raid / dungeons / world) and every instance at least one shown character is saved to.
+
+```lua
+-- Modules/Lockouts.lua, window VT_LockoutsWindow (draggable, position in E.global), /vt saved (also /vt lockouts,
+-- /vt si), datatext "ValuTools Lockouts" (registered at file load). Debug key lockouts.
+-- Storage: E.global.ValuTools.lockouts.chars["Name-Realm"], scanned by each character itself (login, BOSS_KILL,
+-- ENCOUNTER_END, UPDATE_INSTANCE_INFO, WEEKLY_REWARDS_UPDATE, BAG_UPDATE_DELAYED...). .display[key] = SHOW (column
+-- when it has data) | HIDE | ALWAYS (column even empty), set per character in the Characters options tab.
+-- Instance cells: raids "8/8H 4/8M" (L/N/H/M by difficulty ID), dungeons only the Mythic (23) lockout; hover lists
+-- bosses green (killed) / red. GetSavedInstanceInfo (14 returns) + GetSavedInstanceEncounterInfo (pcall'd; still
+-- on warcraft.wiki for 12.x, but no installed addon uses it - if it is gone, cells keep the counts and the
+-- tooltip loses the boss names).
+-- Week handling: weekEnd = now + GetSecondsUntilWeeklyReset at scan. Past it, key and vault progress are last
+-- week's and not shown; a vault with unlocked slots then marks the character "rewards waiting" (lockbox icon).
+-- Vault slot labels follow Blizzard_WeeklyRewards SetProgressText (raid difficulty, H / +level via
+-- GetDifficultyIDForActivityTier, world tier).
+-- Not in UISpecialFrames (secure CloseSpecialWindows), so Escape does not close it.
+-- NOT YET LIVE-TESTED.
+```
+
 ### Tab icons (redrawn 2026-12-17)
 
 Every module tab icon is a 32x32 TGA drawn by `tools/generate-icons.js` (`node tools/generate-icons.js
@@ -7542,6 +7633,7 @@ local myVar = 42                       -- captured too late!
 ```
 /vt           — open ValuTools config panel
 /vt lc        — show the Loot Council window again (also /vt loot, /vt council); works in combat
+/vt saved     — toggle the Lockouts panel (also /vt lockouts, /vt si)
 /vtloot       — prints Blizzard's own loot history slash command (VT.OpenLootHistory); opening
                 the frame from addon code taints its roll tooltips, see LootRollHistory
 /vtbufftest   — toggle BuffReminders Test Mode (VT.ToggleBuffRemindersTestMode) —
