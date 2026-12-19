@@ -2220,16 +2220,20 @@ end
 local function RefreshAll() UpdateAllIcons() end
 
 ----------------------------------------------------------------
--- Public: toggle Test Mode from /vtbufftest (Core.lua). Same DB flag and same
--- effect as the options-panel toggle above.
+-- /vt bufftest: same DB flag and same effect as the options-panel Test Mode toggle.
 ----------------------------------------------------------------
-function VT.ToggleBuffRemindersTestMode()
-	local db = GetDB()
-	if not db then return end
-	db.testMode = not db.testMode
-	RefreshAll()
-	return db.testMode
-end
+VT:RegisterCommand({
+	name = "bufftest",
+	desc = "toggle Buff Reminders test mode (shows every icon for placing)",
+	inCombat = true,
+	func = function()
+		local db = GetDB()
+		if not db then return end
+		db.testMode = not db.testMode
+		RefreshAll()
+		print("|cff52dccdValu|r|cffffd100Tools|r Buff Reminders test mode: " .. (db.testMode and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
+	end,
+})
 
 ----------------------------------------------------------------
 -- Encounter event frame — file-load time registration.
@@ -2535,7 +2539,7 @@ VT:RegisterSubModule({
 								.. "Battle Res charge, and a fake Healer Mana Bar — regardless of whether "
 								.. "anything is actually missing or you're in a real dungeon with a healer. "
 								.. "Use this to position everything with /moveui, then turn it back off. "
-								.. "Same toggle as /vtbufftest.",
+								.. "Same toggle as /vt bufftest.",
 							disabled = isOff,
 							get = function()
 								local d = GetDB()

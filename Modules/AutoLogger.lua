@@ -25,13 +25,7 @@ end
 ----------------------------------------------------------------
 local weStartedLogging = false
 
--- Verbose per-event tracing (instType/state on every fire, not just when it
--- acts) - silent by default. REWORKED 2026-09-17 (direct user request): this
--- module used to carry its OWN separate debug.enable field + a `/vtlogger
--- debug` toggle, the exact per-module-command proliferation the user asked
--- to stop everywhere. Now routes through the addon's general per-module
--- debug checklist (VT:DebugPrint("autoLogger", ...), Developer tab) like
--- every other module instead of its own bespoke mechanism.
+-- Per-event tracing (state on every fire, not just when it acts), under Debug Mode.
 local function DebugTrace(msg) VT:DebugPrint("autoLogger", "|cff52dccd[VT AutoLogger]|r " .. msg) end
 
 local function StartLogging(reason)
@@ -182,11 +176,9 @@ VT:RegisterSubModule({
 	end,
 })
 
-----------------------------------------------------------------
--- Real feature: force-start logging right now, regardless of any trigger.
--- The old verbose state dump + its own `/vtlogger debug` sub-command were
--- removed 2026-09-17 (direct user request) - diagnostic tracing now happens
--- automatically via DebugTrace above instead of on demand.
-----------------------------------------------------------------
-SLASH_VTLOGGER1 = "/vtlogger"
-SlashCmdList["VTLOGGER"] = function() StartLogging("manual /vtlogger") end
+VT:RegisterCommand({
+	name = "log",
+	desc = "start combat logging now",
+	inCombat = true,
+	func = function() StartLogging("manual /vt log") end,
+})

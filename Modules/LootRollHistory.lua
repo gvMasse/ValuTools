@@ -52,12 +52,12 @@ local function ApplyBlock()
 end
 
 ----------------------------------------------------------------
--- Public: used by /vtloot. Opening the frame from our own code would run Blizzard's
+-- /vt rolls. Opening the frame from our own code would run Blizzard's
 -- OnShow/DoFullRefresh tainted (see above), so point at Blizzard's own slash command,
 -- which opens it securely, and only fall back to a direct Show() when that command isn't
 -- available.
 ----------------------------------------------------------------
-function VT.OpenLootHistory()
+local function OpenLootHistory()
 	local slash = _G.SLASH_OPEN_LOOT_HISTORY1
 	if slash then
 		E:Print(
@@ -71,6 +71,8 @@ function VT.OpenLootHistory()
 	local frame = _G[HISTORY_FRAME]
 	if frame then pcall(frame.Show, frame) end
 end
+
+VT:RegisterCommand({ name = "rolls", desc = "show how to open Blizzard's loot roll window", inCombat = true, func = OpenLootHistory })
 
 ----------------------------------------------------------------
 -- Register
@@ -100,7 +102,7 @@ VT:RegisterSubModule({
 			name = "Stop the loot roll window — who rolled on what, and who won — from popping up "
 				.. "automatically after a boss kill.\n"
 				.. "You can still open it any time by clicking a |cff00ccff[View Loot Rolls]|r link in chat "
-				.. "or with Blizzard's own command (|cffffd100/vtloot|r tells you which).\n",
+				.. "or with Blizzard's own command (|cffffd100/vt rolls|r tells you which).\n",
 		}
 		bt.args.lootRollBlock = {
 			order = 42,

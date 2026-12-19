@@ -226,13 +226,69 @@ function VT:Initialize()
 end
 
 ----------------------------------------------------------------
--- Main slash command: /vt  →  open ValuTools config tab
+-- Slash commands: everything lives under /vt <command>.
+-- Modules add theirs with VT:RegisterCommand; /vt help lists them in that order.
+-- spec = { name, aliases = { ... }, desc, func(rest), inCombat = true if it is safe in combat }
 ----------------------------------------------------------------
+VT.commands = {}
+local commandIndex = {}
+
+function VT:RegisterCommand(spec)
+	VT.commands[#VT.commands + 1] = spec
+	commandIndex[spec.name] = spec
+	for _, alias in ipairs(spec.aliases or {}) do
+		commandIndex[alias] = spec
+	end
+end
+
+local function OpenConfig()
+	E:ToggleOptions()
+	E.Libs["AceConfigDialog"]:SelectGroup("ElvUI", "ValuTools")
+end
+
+local function PrintHelp()
+	print("|cff52dccdValu|r|cffffd100Tools|r commands:")
+	print("  |cffffd100/vt|r - open the ValuTools options")
+	for _, spec in ipairs(VT.commands) do
+		local line = "  |cffffd100/vt " .. spec.name .. "|r"
+		if spec.aliases and #spec.aliases > 0 then line = line .. " (also " .. table.concat(spec.aliases, ", ") .. ")" end
+		print(line .. " - " .. spec.desc)
+	end
+end
+
+VT:RegisterCommand({ name = "help", desc = "list these commands", inCombat = true, func = PrintHelp })
+
 SLASH_VT1 = "/vt" -- luacheck: ignore 111
 SlashCmdList["VT"] = function(msg)
-	-- /vt lc: bring back the Loot Council window (our own frame, fine in combat)
-	local arg = strtrim(msg or ""):lower()
-	if arg == "lc" or arg == "loot" or arg == "council" then
+	local cmd, rest = strtrim(msg or ""):match("^(%S*)%s*(.-)$")
+	cmd = (cmd or ""):lower()
+	if cmd == "" then
+		if InCombatLockdown() then
+			E:Print("The options can't open in combat.")
+			return
+		end
+		OpenConfig()
+		return
+	end
+	local spec = commandIndex[cmd]
+	if not spec then
+		E:Print("Unknown command |cffffd100/vt " .. cmd .. "|r. Type |cffffd100/vt help|r for the list.")
+		return
+	end
+	if InCombatLockdown() and not spec.inCombat then
+		E:Print("|cffffd100/vt " .. spec.name .. "|r can't be used in combat.")
+		return
+	end
+	spec.func(rest)
+end
+
+-- Commands for features that are not modules of their own.
+VT:RegisterCommand({
+	name = "lc",
+	aliases = { "loot", "council" },
+	desc = "show the Loot Council window",
+	inCombat = true,
+	func = function()
 		local LC = VT.LootCouncil
 		if not (LC and LC.window) then return end
 		if not LC:DB().enable then
@@ -240,52 +296,8 @@ SlashCmdList["VT"] = function(msg)
 			return
 		end
 		LC.window:Show()
-		return
-	end
-	-- /vt saved: the per-character lockouts panel (our own frame, fine in combat)
-	if arg == "saved" or arg == "lockouts" or arg == "si" then
-		if VT.ToggleLockouts then VT.ToggleLockouts() end
-		return
-	end
-	if InCombatLockdown() then return end
-	E:ToggleOptions()
-	E.Libs["AceConfigDialog"]:SelectGroup("ElvUI", "ValuTools")
-end
-
-----------------------------------------------------------------
--- Real-feature quick-access slash commands (2026-09-17: every PURE debug
--- one-shot probe/toggle that used to live below this point - /vtdebug,
--- /vtcdmextdef, /vtdebuffs, /vtpartydebuffs, /vtauraraw, plus /vtcastcolors
--- and /vtping in their own module files - was removed outright per direct
--- user request: "I DON'T WANT ANY /VTWHATEVER AS COMMANDS ANYMORE... every
--- /vt should be replaced by event triggered print... that shows without me
--- doing /vtping or /vtcastcolor or whatever." Debug Mode is now activated
--- ONLY from the Developer options tab (the checkbox already there), which
--- also carries the new per-module checklist (see VT.debugModules above) -
--- there is no slash-command equivalent left, by design. Live tracing that
--- used to require a manual command now happens automatically via
--- VT:DebugPrint the moment the relevant event fires, same as any other log.
--- The two commands below are genuine feature shortcuts (open a real window,
--- toggle a real preview mode), not diagnostics, and are unaffected by any of
--- this - see CLAUDE.md's PingIndicator/CastColors/CooldownManagerCenter
--- history for what each removed probe used to show, if a fresh one is ever
--- needed for a NEW investigation.
-----------------------------------------------------------------
-SLASH_VTLOOT1 = "/vtloot" -- luacheck: ignore 111
-SlashCmdList["VTLOOT"] = function()
-	if VT.OpenLootHistory then VT.OpenLootHistory() end
-end
-
--- Toggles BuffReminders' Test Mode: force-shows every enabled reminder icon,
--- a sample Battle Res charge, and a fake Healer Mana Bar, so the whole layout
--- can be positioned via /moveui without needing real missing buffs or a real
--- dungeon/healer. Real feature (options-panel toggle mirrors this), not debug.
-SLASH_VTBUFFTEST1 = "/vtbufftest" -- luacheck: ignore 111
-SlashCmdList["VTBUFFTEST"] = function()
-	if not VT.ToggleBuffRemindersTestMode then return end
-	local on = VT.ToggleBuffRemindersTestMode()
-	print("|cff52dccdValu|r|cffffd100Tools|r Buff Reminders test mode: " .. (on and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
-end
+	end,
+})
 
 ----------------------------------------------------------------
 -- Options (tabbed layout)

@@ -538,7 +538,13 @@ local function Toggle()
 		Layout()
 	end
 end
-VT.ToggleLockouts = Toggle
+VT:RegisterCommand({
+	name = "saved",
+	aliases = { "lockouts" },
+	desc = "toggle the Lockouts panel",
+	inCombat = true,
+	func = Toggle,
+})
 
 ---------------------------------------------------------------------------
 -- Events
