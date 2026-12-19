@@ -3,35 +3,31 @@
 ## Prerequisites
 
 - WoW 12.x retail client with ElvUI installed
-- Node.js 20+ with `npm install` run at repo root (sets up husky hooks)
+- Node.js 20+ (git hooks, commit linting, releases)
 - [luacheck](https://github.com/lunarmodules/luacheck) and [StyLua](https://github.com/JohnnyMorganz/StyLua)
-  - macOS: `brew install luacheck stylua`
-  - Windows: `winget install JohnnyMorganz.StyLua` for StyLua, and grab the standalone
-    `luacheck.exe` from the [luacheck releases](https://github.com/lunarmodules/luacheck/releases)
-    (drop it on your `PATH`) — this avoids installing Lua + LuaRocks + a C compiler.
+  - Windows: `winget install JohnnyMorganz.StyLua`, and the standalone `luacheck.exe` from the
+    [luacheck releases](https://github.com/lunarmodules/luacheck/releases) on your `PATH`
+  - macOS: `brew install luacheck stylua` (or `npm run setup`)
 
 ## Development setup
 
+The repository root is the addon folder itself. Clone it straight into AddOns (or clone it
+anywhere and symlink it there):
+
 ```bash
-git clone https://github.com/<you>/ElvUI_ValuTools
+cd "World of Warcraft/_retail_/Interface/AddOns"
+git clone https://github.com/gvMasse/ValuTools ElvUI_ValuTools
 cd ElvUI_ValuTools
-npm install
+npm install   # installs husky, commitlint, release-it and wires up the git hooks
 ```
 
-Symlink or copy the repo into your WoW AddOns directory:
+The folder must be named `ElvUI_ValuTools`. Read [CLAUDE.md](CLAUDE.md) before changing a module:
+it records how each one works, the WoW 12.x secret-value rules, and approaches already proven not to work.
 
-```
-_retail_/Interface/AddOns/ElvUI_ValuTools -> /path/to/repo
-```
+### Windows: commit from a shell that has `node` on PATH
 
-### Windows note: commit from a shell that has `node` on PATH
-
-The `commit-msg` hook runs commitlint via `node`. **Git Bash does not put a winget/MSI
-Node install on its `PATH`**, so committing from Git Bash makes the hook fail to find
-`node` and the commit is rejected. Commit from **PowerShell** (or Command Prompt) where
-`node` resolves — the same applies to running `node`/`npm`/`stylua`/`luacheck` directly.
-If a fresh shell still can't see a just-installed tool, open a new terminal so it picks up
-the updated `PATH`.
+The `commit-msg` hook runs commitlint through `node`. Git Bash may not see a winget/MSI Node install,
+and the commit is then rejected. Commit from PowerShell (or open a new terminal after installing tools).
 
 ## Branch naming
 
@@ -44,64 +40,57 @@ chore/short-description
 
 ## Commit format
 
-This project enforces [Conventional Commits](https://www.conventionalcommits.org/) via commitlint.
+[Conventional Commits](https://www.conventionalcommits.org/), enforced by commitlint:
 
 ```
 <type>(<optional-scope>): <description>
 
-feat(ability-timeline): add support icon column layout
-fix(cooldown-manager): correct swipe anchor on bar frames
-refactor(private-auras): simplify slot chain logic
+feat(damage-meter): add a header right-click menu
+fix(cast-colors): repaint ElvUI's color when the kick comes back
 chore: bump dependencies
 ```
 
-Allowed types: `feat`, `fix`, `refactor`, `perf`, `style`, `docs`, `chore`, `test`, `revert`
+Allowed types: `feat`, `fix`, `refactor`, `perf`, `style`, `docs`, `chore`, `test`, `revert`.
+No `Co-Authored-By` trailers.
 
-## Linting
+## Linting and formatting
 
 ```bash
-npm run lint        # run luacheck on all Lua files
+npm run lint          # luacheck .
+npm run format        # stylua .
+npm run format:check  # stylua --check . (what CI runs)
 ```
 
-The pre-commit hook runs luacheck automatically on staged `.lua` files.
+The pre-commit hook runs both on staged `.lua` files; the Lint workflow runs them on every push.
 
 ## Testing
 
-Test in-game after every change. Key diagnostics:
+There is no automated test suite: test in game after every change.
 
-| Command | What it checks |
-|---|---|
-| `/vttimeline` | Ability Timeline track + support icons |
-| `/vtnameplates` | Friendly Nameplates state |
-| `/vtvehicle` | Vehicle Bar button state |
+1. `/reload`, then check for Lua errors. BugSack shows them live; they are also saved in
+   `WTF/Account/<ACCOUNT>/SavedVariables/!BugGrabber.lua` after a reload or logout.
+2. Turn on **Debug Mode** in ValuTools → Developer, and tick the modules you are testing under
+   **Modules to Debug**. Diagnostics print to chat by themselves when something worth tracing happens.
+   There are no debug slash commands.
+3. Use the module's own preview where it has one: Buff Reminders `/vt bufftest`, the Mythic+ Timer and
+   Group Kicks Preview options, the Loot Council Test Window. Place frames with `/moveui`.
+4. Many features only show their real behavior in restricted content (Mythic+, raid encounters, combat),
+   where aura and unit data become secret. Test there before calling a change done.
+   `/console addonChallengeModeRestrictionsForced 1` simulates a Mythic+ restriction anywhere (resets on reload).
 
-Check for BugSack / Lua errors after loading and during gameplay.
+`/vt help` lists the slash commands.
 
 ## Releasing
 
-Releases are managed by maintainers via:
+Releases run from GitHub: **Actions → Release → Run workflow**, choosing `patch`, `minor` or `major`.
+The workflow:
 
-```bash
-npm run release:patch   # 0.2.0 → 0.2.1
-npm run release:minor   # 0.2.0 → 0.3.0
-npm run release:major   # 0.2.0 → 1.0.0
-```
+1. bumps `package.json` and the TOC `## Version`,
+2. writes the new section of `CHANGELOG.md` from the commits since the last tag, and copies it to
+   `CURRENT.md` (`scripts/sync-current.mjs`, which also removes a duplicated changelog header),
+3. commits, tags `vX.Y.Z` and creates the GitHub release,
+4. builds `ElvUI_ValuTools-X.Y.Z.zip` with the BigWigs packager (only the addon files, see `.pkgmeta`)
+   and attaches it to that release. That zip is what players download.
 
-This bumps `package.json`, updates `CHANGELOG.md`, updates the TOC version, commits, and tags.
-
-After releasing, copy the newest version section from `CHANGELOG.md` into `CURRENT.md`
-(replacing whatever was there) — `CURRENT.md` always describes exactly the one version
-you have installed; `CHANGELOG.md` keeps the full history. This isn't automated yet, so
-don't forget it as part of a release.
-
-### Windows quirk: check `CHANGELOG.md` for a duplicated header after releasing
-
-`@release-it/conventional-changelog` strips the old header from the existing file
-before prepending the new entry by doing a plain string match against `os.EOL` from
-the machine actually running the release. On Windows (`os.EOL` is `\r\n`) that match
-can silently fail against this repo's LF-only `CHANGELOG.md`, leaving the entire old
-`# Changelog\n\n...` header block duplicated partway down the file instead of stripped.
-Confirmed live on the v0.5.0 release (run from Windows) - check for a second `# Changelog`
-line (`grep -n "^# Changelog" CHANGELOG.md` should only ever print one match) after any
-release and delete the duplicate block if you find one, regardless of which machine ran
-the release.
+`npm run release:patch|minor|major` does steps 1–3 locally, without the zip. `npm run release:dry`
+shows what would happen.

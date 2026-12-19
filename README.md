@@ -22,11 +22,23 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Floating Combat Text** | Override `WorldTextScale_v2` and `WorldTextScreenY_v2` to control floating combat text size and vertical position |
 | **Buff Reminders** | Icon reminders for missing raid buffs and personal consumables with per-spec filtering and combat gating |
 | **Friendly Nameplates** | Name-only nameplates for friendly players and NPCs; configurable font, class colors, and instance context |
-| **Private Auras** | Reposition private aura icons to a freely placed ElvUI mover with configurable size, direction, and display options; supports player and tank sections |
-| **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; reanchor unit frame info panel; dim non-targeted enemy nameplates; block the loot roll window from auto-opening (open it manually from a chat `[View Loot Rolls]` link; `/vtloot` prints Blizzard's own command for it) |
+| **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; reanchor unit frame info panel; dim non-targeted enemy nameplates; block the loot roll window from auto-opening (open it manually from a chat `[View Loot Rolls]` link; `/vt rolls` prints Blizzard's own command for it) |
 | **Vendor Quick Buy** | Hold a modifier to buy a vendor item without the confirmation popup, or hold another to choose a quantity (more than one stack) and buy it all with a single click |
 | **Group Kicks** | A list of your group's interrupts in Mythic dungeons: each member's kick as an icon (greyed with a timer while down) next to their class-colored name, read from Blizzard's damage meter data so nobody else needs any addon; optional own-interrupt row, mover, and full font/size/color options |
 | **Boss Mod Tweaks** | Hide the BigWigs "Who Has a Key?" frame; suppress BigWigs message overlays; hide BigWigs dungeon-name labels in the Mythic+ weekly panel |
+| **Healer Layout** | While in a healer spec, show yourself in the party frames (solo too) and reduce the player frame to its power bar |
+| **Damage Meter** | A meter window over Blizzard's own damage meter data: 11 views, segments, fight time, death recap, ElvUI datatext header/footer, right-click type picker |
+| **Mythic+ Timer** | Compact key timer: chest pace colors and ticks, deaths, boss kill times, enemy forces with a current-pull overlay; every block can be reordered or hidden |
+| **Lockouts** | One column per character: keystone, Great Vault progress, raid and dungeon lockouts with killed bosses (`/vt saved` or a datatext) |
+| **Loot Council** | Answer and vote in RCLootCouncil or SimpleLootCouncil sessions, or lead one yourself, without either addon installed |
+| **Release Guard** | Near a boss, Release Spirit needs a modifier held for a moment, so a misclick can't waste a battle res |
+| **Bonus Roll Confirm** | Confirmation popup before a bonus roll is spent |
+| **Alert Frame Direction** | Force ElvUI's loot/alert frames to always grow up or down |
+| **Group Finder Counts** | Keeps the tank/healer/damage counts of your own group finder listing up to date |
+| **Macro Binds** | Bind keys straight to macro text, usable in combat |
+| **Ping Indicator** | Lets you ping a unit by clicking its ElvUI unit frame |
+| **Tags** | Extra ElvUI tags: instance-safe names, names with raid markers, health/power texts that hide at zero |
+| **Addon Tweaks** | Workarounds for bugs in other addons (Details, Immersion, TrueStatValues, WindTools) and in ElvUI's aura layout |
 | **Auto Logger** | Automatically start combat logging at the beginning of a raid pull timer or M+ countdown and stop when the encounter or run ends |
 
 ---
@@ -40,13 +52,13 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 
 ## Installation
 
-1. Download or clone this repository into your `Interface/AddOns/` folder:
-   ```
-   Interface/AddOns/ElvUI_ValuTools/
-   ```
-2. Ensure the folder is named exactly `ElvUI_ValuTools`.
-3. Reload the game (`/reload`) or restart the WoW client.
-4. Configure each module in **ElvUI → Plugins → ValuTools**.
+1. Download `ElvUI_ValuTools-<version>.zip` from the [latest release](https://github.com/gvMasse/ValuTools/releases/latest)
+   (not the "Source code" zip).
+2. Extract it into `World of Warcraft/_retail_/Interface/AddOns/`. It contains the `ElvUI_ValuTools`
+   folder, ready to use.
+3. Restart the game or `/reload`, then configure it in **ElvUI → Plugins → ValuTools** (or `/vt`).
+
+To update, delete the old `ElvUI_ValuTools` folder and extract the new zip.
 
 ---
 
@@ -61,62 +73,23 @@ All settings are accessible via the ElvUI options panel:
 Each module can be toggled independently. Frames that use the ElvUI mover system
 can be repositioned by unlocking ElvUI movers (`/moveui`).
 
+### Commands
+
+| Command | What it does |
+|---|---|
+| `/vt` | Open the ValuTools options |
+| `/vt help` | List every command |
+| `/vt lc` | Show the Loot Council window |
+| `/vt saved` | Toggle the Lockouts panel |
+| `/vt bufftest` | Toggle Buff Reminders test mode, to place the icons |
+| `/vt log` | Start combat logging now |
+| `/vt rolls` | Show how to open Blizzard's loot roll window |
+
 ---
 
 ## Development
 
-### Prerequisites
-
-- **Node.js** ≥ 18 (for git hooks and commit linting)
-- **luacheck** + **stylua** — install via Homebrew (macOS):
-  ```sh
-  brew install luacheck stylua
-  ```
-
-### Setup
-
-```sh
-npm install   # installs husky, commitlint, release-it and wires up git hooks
-npm run setup # installs luacheck + stylua via Homebrew (macOS only)
-```
-
-### Linting
-
-```sh
-npm run lint
-```
-
-Runs `luacheck` over all Lua files using the project's `.luacheckrc`.
-
-### Formatting
-
-```sh
-npm run format        # format all Lua files in-place
-npm run format:check  # check formatting without modifying files (used in CI)
-```
-
-Formatting is driven by `stylua.toml` (Lua 5.1 syntax, Unix line endings).
-
-### Commit format
-
-This project follows [Conventional Commits](https://www.conventionalcommits.org/):
-
-```
-<type>(<scope>): <short description>
-
-[optional body]
-```
-
-**Allowed types:** `feat` · `fix` · `refactor` · `perf` · `style` · `docs` · `chore` · `test` · `revert`
-
-**Examples:**
-```
-feat(ability-timeline): add support icons beside ability icon
-fix(cooldown-manager): skin bar viewer texts on frame acquire
-chore: update luacheck globals for C_UnitAuras
-```
-
-The `commit-msg` hook enforces this format on every commit.
+Setup, linting, commit format, testing and releasing are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

@@ -23,7 +23,8 @@
     "commitArgs": ["--no-verify"]
   },
   "hooks": {
-    "after:bump": "node scripts/sync-toc-version.mjs ${version}"
+    "after:bump": "node scripts/sync-toc-version.mjs ${version}",
+    "before:git:release": "node scripts/sync-current.mjs"
   },
   "github": {
     "release": true,

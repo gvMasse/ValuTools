@@ -12,11 +12,12 @@
 ## Testing
 
 - [ ] Tested in-game (WoW 12.x retail)
-- [ ] `luacheck` passes with no errors
+- [ ] `luacheck` and `stylua --check` pass
 - [ ] No BugSack / taint errors observed
-- [ ] Relevant slash command diagnostics checked (e.g. `/vttimeline`, `/vtnameplates`)
+- [ ] Debug Mode output checked for the touched modules (ValuTools → Developer)
+- [ ] Tested in restricted content (Mythic+ / raid / combat) if the change reads aura or unit data
 
 ## Checklist
 
 - [ ] Commits follow [Conventional Commits](https://www.conventionalcommits.org/) format
-- [ ] NOTES.md updated if behaviour changed
+- [ ] CLAUDE.md updated if behaviour changed

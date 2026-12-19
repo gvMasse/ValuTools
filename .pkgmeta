@@ -1,12 +1,31 @@
 package-as: ElvUI_ValuTools
 
+# Only the addon itself goes in the release zip (Core.lua, the .toc, Libs, Media, Modules).
 ignore:
+  - .claude
+  - .editorconfig
   - .gitattributes
-  - .github/*
+  - .github
   - .gitignore
+  - .husky
+  - .idea
   - .luacheckrc
-  - .pkgmeta
-  - node_modules/*
-  - stylua.toml
   - .luarc.json
-  - NOTES.md
+  - .pkgmeta
+  - .release-it.json
+  - .styluaignore
+  - CLAUDE.md
+  - CONTRIBUTING.md
+  - CURRENT.md
+  - commitlint.config.js
+  - docs
+  - node_modules
+  - package.json
+  - package-lock.json
+  - scripts
+  - stylua.toml
+  - tools
+
+manual-changelog:
+  filename: CURRENT.md
+  markup-type: markdown

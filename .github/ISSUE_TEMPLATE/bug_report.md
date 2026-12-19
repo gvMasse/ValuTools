@@ -31,4 +31,4 @@ labels: bug
 
 ## Additional context
 
-<!-- Screenshots, `/vt*` command output, etc. -->
+<!-- Screenshots, BugSack errors, Debug Mode chat output, etc. -->
