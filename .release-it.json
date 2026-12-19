@@ -24,7 +24,7 @@
   },
   "hooks": {
     "after:bump": "node scripts/sync-toc-version.mjs ${version}",
-    "before:git:release": "node scripts/sync-current.mjs"
+    "before:git:beforeRelease": "node scripts/sync-current.mjs"
   },
   "github": {
     "release": true,

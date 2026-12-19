@@ -1,4 +1,5 @@
-// Run by release-it right before the release commit (hook "before:git:release"):
+// Run by release-it right before the release commit (hook "before:git:beforeRelease": the git
+// plugin commits in beforeRelease, after the changelog plugin has written CHANGELOG.md):
 //   1. drops a duplicated "# Changelog" header block from CHANGELOG.md (the changelog plugin can
 //      leave one when the release runs on Windows: it matches the old header with os.EOL);
 //   2. writes CURRENT.md = the newest version section of CHANGELOG.md.
