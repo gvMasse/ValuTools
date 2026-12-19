@@ -7,7 +7,6 @@ local UF = E:GetModule("UnitFrames")
 ----------------------------------------------------------------
 P.ValuTools.addonTweaks = {
 	immersionFix = true,
-	waypointUITooltipFix = true,
 	trueStatValuesFix = true,
 	windToolsFix = true,
 	playerDebuffGroupingFix = true,
@@ -94,7 +93,7 @@ end
 -- off. hooksecurefunc can't suppress a call (only run something AFTER it), so
 -- the only way to stop this is to filter print() itself for this one exact
 -- message, the same "patch another addon from the outside" pattern already
--- used for Immersion/WaypointUI/WindTools above.
+-- used for Immersion/WindTools above.
 --
 -- Overriding _G.print (a plain global Lua convenience function, not a Blizzard
 -- secure/protected widget method - a fundamentally different, safe category
@@ -185,107 +184,6 @@ local function SetupImmersionFix()
 			savedGossipKit = nil
 		end
 	end)
-end
-
-----------------------------------------------------------------
--- WaypointUI: stop map pins from hiding a tooltip they don't own.
--- Its HideTooltip calls GameTooltip:Hide() unconditionally, so leaving a pin
--- closes a tooltip another frame (quest pin, NPC, etc.) just opened. Wrap
--- HideTooltip so it only fires while the pin still owns GameTooltip.
-----------------------------------------------------------------
-local WUI_MAIN_FRAMES = {
-	"WUIMapPinFrame",
-	"WUIMinimapPinFrame",
-	"WUIPathStepWaypointFrame",
-	"WUIPathStepWaypointMinimapFrame",
-}
-
-local function PatchWUIFrame(frame)
-	if not frame or frame.vtTooltipPatched then return end
-	if not frame.HideTooltip then return end
-	frame.vtTooltipPatched = true
-	local origHide = frame.HideTooltip
-	frame.HideTooltip = function(self)
-		if not IsEnabled("waypointUITooltipFix") then
-			origHide(self)
-			return
-		end
-		local ok, owner = pcall(GameTooltip.GetOwner, GameTooltip)
-		if ok and owner == self then origHide(self) end
-	end
-end
-
-local function ScanContainerForWUIFrames(container)
-	if not container then return end
-	for _, child in ipairs({ container:GetChildren() }) do
-		-- WUI pin frames have HideTooltip + ShowTooltip + priorityHitbox
-		if child.HideTooltip and child.ShowTooltip and child.priorityHitbox then PatchWUIFrame(child) end
-	end
-end
-
-local function PatchAllWUITooltips()
-	if not IsEnabled("waypointUITooltipFix") then return end
-	for _, name in ipairs(WUI_MAIN_FRAMES) do
-		PatchWUIFrame(_G[name])
-	end
-	-- Stored map-pin frames live inside WorldMapFrame's scroll container
-	if WorldMapFrame and WorldMapFrame.ScrollContainer then ScanContainerForWUIFrames(WorldMapFrame.ScrollContainer) end
-	-- Minimap pins are parented under Minimap
-	ScanContainerForWUIFrames(Minimap)
-end
-
--- BUG (fixed): tooltip-stealing pins created after the first ~5s of login were
--- never patched.
---
--- PatchAllWUITooltips used to run only twice, both near login (+3s off
--- PLAYER_ENTERING_WORLD, +5s fallback), then never again for the rest of the
--- session. Symptom reported: "tooltip not showing" (and, separately, an
--- ElvUI-side quest-selection bug the user already identified as unrelated -
--- confirmed the same two-bugs-on-one-patch-day pattern recurred at the start of
--- a previous patch too) that "works after reload, breaks at some random point."
---
--- ROOT CAUSE (confirmed via WaypointUI's current source, Code/MapPinFrame/
--- MapPinFrame.lua): pin frames come from a growing FramePool
--- (MapPinFrame.WorldPinPool / MinimapPinPool, both Pool.New(...)), with each
--- newly-built frame given a dynamically incremented name
--- ("WUIMapPinFrame"..numPins.."World") - never the literal "WUIMapPinFrame" our
--- WUI_MAIN_FRAMES list checks for by exact global name (that lookup was always a
--- no-op; real coverage only ever came from the ScanContainerForWUIFrames walk of
--- WorldMapFrame.ScrollContainer / Minimap's children AT SCAN TIME). Any pin the
--- pool creates fresh - which happens whenever more simultaneous pins are shown
--- than at any earlier point this session, e.g. a busier zone or a new map - is
--- never a child of those containers during the one-time login scan, so it keeps
--- WaypointUI's own unconditional `GameTooltip:Hide()` (still present, unchanged,
--- in WaypointUI's current MapPinFrameMixin:HideTooltip) unpatched, and it steals
--- tooltips from other frames the moment it's created. Matches "at some random
--- point" exactly - it's not random, it's "whenever pin-pool growth first
--- outgrows what existed at login."
---
--- MapPinFrame.WorldPinPool/MinimapPinPool are not reachable from outside
--- (MapPinFrame itself is `local MapPinFrame = env.modules:New(...)`, scoped to
--- WaypointUI's own internal module system, not a global) - hooking Acquire()
--- directly isn't an option. FIX: keep the login-time scans, but also re-run
--- PatchAllWUITooltips() on a cheap periodic ticker for the rest of the session -
--- PatchWUIFrame already short-circuits instantly on frame.vtTooltipPatched, so
--- repeating the container walk is nearly free and catches any newly-pooled pin
--- within one tick.
--- BUG (fixed): same one-shot IsAddOnLoaded gate as SetupImmersionFix above - if
--- WaypointUI hadn't finished loading YET at this exact init() moment, the whole
--- function (including the retry ticker set up below) never installed at all, no
--- error, no second chance. Made idempotent and retried alongside the addon-loaded
--- check itself, not just the pin-patching that follows it.
-local waypointUISetupDone = false
-local function SetupWaypointUIFix()
-	if waypointUISetupDone then return end
-	if not C_AddOns.IsAddOnLoaded("WaypointUI") then return end
-	waypointUISetupDone = true
-	-- WaypointUI creates pin frames in a Preload.AddonReady callback.
-	-- Delay past PLAYER_ENTERING_WORLD so that callback has fired.
-	local wuiEv = CreateFrame("Frame")
-	wuiEv:RegisterEvent("PLAYER_ENTERING_WORLD")
-	wuiEv:SetScript("OnEvent", function() C_Timer.After(3, PatchAllWUITooltips) end)
-	C_Timer.After(5, PatchAllWUITooltips) -- fallback for first login
-	C_Timer.NewTicker(3, PatchAllWUITooltips) -- ongoing: catches pins the pool creates later
 end
 
 ----------------------------------------------------------------
@@ -413,31 +311,15 @@ local function ApplyWindToolsFix()
 
 	local done = true
 
-	-- Fix 1: guard KeystoneInfo:UnitData against the secret-server GetUnitName throw.
-	local KI = W:GetModule("KeystoneInfo", true)
-	if KI then
-		if not KI._vtUnitDataGuarded and type(KI.UnitData) == "function" then
-			KI._vtUnitDataGuarded = true
-			local origUnitData = KI.UnitData
-			KI.UnitData = function(self, unit)
-				if not IsEnabled("windToolsFix") then return origUnitData(self, unit) end
-				local ok, data = pcall(origUnitData, self, unit)
-				if ok then return data end
-				return nil
-			end
-		end
-	else
-		done = false
-	end
-
-	-- Fix 2: stop MoveFrames from StartMoving a protected move target.
+	-- Fix 2: stop MoveFrames from StartMoving a protected move target in combat. WindTools
+	-- itself only checks the drag handle (`this`), not the frame it moves.
 	local MF = W:GetModule("MoveFrames", true)
 	if MF then
 		if not MF._vtStartMovingGuarded and type(MF.Frame_StartMoving) == "function" then
 			MF._vtStartMovingGuarded = true
 			local origStart = MF.Frame_StartMoving
 			MF.Frame_StartMoving = function(self, this, button)
-				if IsEnabled("windToolsFix") then
+				if IsEnabled("windToolsFix") and InCombatLockdown() then
 					-- GetMoveTarget is WindTools' own public getter (moveTargets[this]).
 					local mt = type(self.GetMoveTarget) == "function" and self:GetMoveTarget(this)
 					if mt then
@@ -446,26 +328,6 @@ local function ApplyWindToolsFix()
 					end
 				end
 				return origStart(self, this, button)
-			end
-		end
-	else
-		done = false
-	end
-
-	-- Fix 3: ChatText:INITIAL_CLUBS_LOADED iterates C_Club.GetClubMembers(), which
-	-- returns a secret table in 12.x, so ipairs() throws "table expected, got secret".
-	-- Wrap in pcall so the guild class-colour cache just stays empty instead of
-	-- erroring on login.  origClubs throws before it can UnregisterEvent itself, so
-	-- on failure we unregister to stop it re-firing (and re-erroring) each broadcast.
-	local CT = W:GetModule("ChatText", true)
-	if CT then
-		if not CT._vtClubsGuarded and type(CT.INITIAL_CLUBS_LOADED) == "function" then
-			CT._vtClubsGuarded = true
-			local origClubs = CT.INITIAL_CLUBS_LOADED
-			CT.INITIAL_CLUBS_LOADED = function(self, ...)
-				if not IsEnabled("windToolsFix") then return origClubs(self, ...) end
-				local ok = pcall(origClubs, self, ...)
-				if not ok then pcall(self.UnregisterEvent, self, "INITIAL_CLUBS_LOADED") end
 			end
 		end
 	else
@@ -1231,7 +1093,6 @@ VT:RegisterSubModule({
 	debugLabel = "Addon Tweaks",
 	init = function()
 		SetupImmersionFix()
-		SetupWaypointUIFix()
 		SetupTrueStatValuesFix()
 		SetupWindToolsFix()
 		ApplySingleDebuffGroupFix()
@@ -1240,21 +1101,15 @@ VT:RegisterSubModule({
 		RebuildAuraBarLayouts()
 		SetupPowerPredictionAlphaFix()
 
-		-- Retry the two addon-loaded-gated setups above (both now idempotent) in
-		-- case Immersion/WaypointUI hadn't finished loading at this exact moment -
+		-- Retry the addon-loaded-gated setup above (both now idempotent) in
+		-- case Immersion hadn't finished loading at this exact moment -
 		-- matches the retry pattern already established for LootRollHistory's
 		-- ToggleLootHistoryFrame wrap this same session, for the same reason.
 		local retryEv = CreateFrame("Frame")
 		retryEv:RegisterEvent("ADDON_LOADED")
-		retryEv:SetScript("OnEvent", function()
-			pcall(SetupImmersionFix)
-			pcall(SetupWaypointUIFix)
-		end)
+		retryEv:SetScript("OnEvent", function() pcall(SetupImmersionFix) end)
 		for _, delay in ipairs({ 1, 3, 5, 10, 15 }) do
-			C_Timer.After(delay, function()
-				pcall(SetupImmersionFix)
-				pcall(SetupWaypointUIFix)
-			end)
+			C_Timer.After(delay, function() pcall(SetupImmersionFix) end)
 		end
 	end,
 
@@ -1298,26 +1153,6 @@ VT:RegisterSubModule({
 					set = function(_, v) E.db.ValuTools.addonTweaks.immersionFix = v end,
 				},
 
-				-- ── WaypointUI ─────────────────────────────────────────
-				waypointUIHeader = { order = 20, type = "header", name = "WaypointUI" },
-				waypointUIDesc = {
-					order = 21,
-					type = "description",
-					name = "Fixes WaypointUI map pins closing GameTooltip when they don't own it. "
-						.. "Without this fix, leaving a WaypointUI pin hides any tooltip another "
-						.. "frame (quest pin, NPC, etc.) had just opened.\n",
-				},
-				waypointUITooltipFix = {
-					order = 22,
-					type = "toggle",
-					name = "Fix Tooltip Blocking",
-					get = function() return E.db.ValuTools.addonTweaks.waypointUITooltipFix end,
-					set = function(_, v)
-						E.db.ValuTools.addonTweaks.waypointUITooltipFix = v
-						if v then PatchAllWUITooltips() end
-					end,
-				},
-
 				-- ── TrueStatValues ─────────────────────────────────────
 				trueStatValuesHeader = { order = 30, type = "header", name = "TrueStatValues" },
 				trueStatValuesDesc = {
@@ -1345,12 +1180,8 @@ VT:RegisterSubModule({
 					order = 41,
 					type = "description",
 					name = "Fixes WoW 12.x compatibility bugs in ElvUI_WindTools:\n"
-						.. "  \u{2022} Keystone tooltip throws on inspected units whose realm is a secret string "
-						.. "(GetUnitName) — the keystone line is skipped for that unit instead of erroring.\n"
-						.. "  \u{2022} Dragging the protected PlayerSpellsFrame triggers ADDON_ACTION_BLOCKED — "
-						.. "WindTools no longer tries to move protected frames.\n"
-						.. "  \u{2022} Chat guild class-colours throw on login (C_Club member IDs are a secret table) — "
-						.. "the cache is skipped instead of erroring.\n"
+						.. "  \u{2022} Dragging a protected frame (e.g. PlayerSpellsFrame) in combat triggers "
+						.. "ADDON_ACTION_BLOCKED — WindTools no longer tries to move it until combat ends.\n"
 						.. "  \u{2022} Loss of Control icon shows a pixelated font — ElvUI's and WindTools' own skins "
 						.. "both fight over it; ValuTools' own font is now forced on top.\n"
 						.. "  \u{2022} Keystone announcement can spuriously re-fire on every loot (not just a real "

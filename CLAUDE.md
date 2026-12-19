@@ -3264,8 +3264,9 @@ always grow up or always grow down. Default Automatic = ElvUI's own behavior, no
 -- never duplicated. With the option on Automatic every replacement delegates to the
 -- original on its first line, and nothing is installed until a direction is forced.
 --
--- The three Adjust* bodies ARE copies of ElvUI's (a few lines each, over Blizzard's alert
--- subsystem API: alertFramePool:EnumerateActive / alertFrame / anchorFrame). If ElvUI
+-- The three Adjust* functions were copies of ElvUI's until 2026-12-19; rewritten then around one helper
+-- (PlaceAfter / PlaceIfShown) over Blizzard's alert subsystem API: alertFramePool:EnumerateActive / alertFrame /
+-- anchorFrame. Do not copy ElvUI code back in (its license reserves all rights). If ElvUI
 -- reshuffles any of the names Install() checks it prints one red line and leaves the option
 -- inert instead of half-installing.
 --
@@ -3554,59 +3555,36 @@ over every item while the key was held was tried and removed) - do not add visua
 ### GroupKicks (new 2026-11-02)
 
 **Purpose:** a list of the group's interrupts - one row per member (icon greyed with a timer while the
-kick is down, class-colored name on the left/right), working with ONLY ValuTools installed. Slim port of
-the idea in EllesmereUI's Mythic Timer kick engine (`EUI_MythicTimer_KickEngine.lua` / `_KickBars.lua`,
-reference copy in `D:\WoW_addons_dev_references`): no nameplate markers, no arena, no addon comms.
-Files: `Modules/GroupKicksData.lua` (pure data: `VT.KickData` - interrupt spell table, cooldown
-modifiers, `KickSpell(class, spec, role, talents, pet)`, `Cooldown(spell, spec, talents)`) and
-`Modules/GroupKicks.lua`. Options tab "Group Kicks"; mover `VTGroupKicksMover`; Debug Mode key `groupKicks`.
-"Show Player Interrupt" (default OFF) lists your own kick, driven by your own UNIT_SPELLCAST_SUCCEEDED.
+kick is down, class-colored name on the left/right), working with ONLY ValuTools installed (no addon comms).
+REWRITTEN from scratch 2026-12-19 (the first version followed EllesmereUI's kick engine too closely).
+Files: `Modules/GroupKicksData.lua` (`VT.KickData`: BASE_COOLDOWN per spell, CLASS_INTERRUPT per class /
+spec with a `fallback`, demon NPC -> interrupt, CHANGES list of talent/spec cooldown changes;
+`KD.ForMember`, `KD.Cooldowns` -> cd, cd after a landed kick, `KD.IsPetInterrupt`, `KD.FromOwnCast`,
+`KD.TALENTS`) and `Modules/GroupKicks.lua`. Setting keys, mover `VTGroupKicksMover` and Debug key
+`groupKicks` are unchanged. NOT LIVE-TESTED after the rewrite.
 
 ```lua
--- WHY NO COMMS NEEDED: in instanced content no cast, aura or combat log line names who kicked, and
--- other members' casts never reach the client. Blizzard's damage meter does see it:
---   C_DamageMeter.GetCombatSessionSourceFromType(Enum.DamageMeterSessionType.Current,
---       Enum.DamageMeterType.Interrupts, guid) -> { combatSpells = { ... }, totalAmount }
---   * a source exists only AFTER that member interrupted something, and combatSpells (the enemy spells
---     they kicked) is a plain-length list -> "source appeared" / "list grew" = a SURE kick;
---   * totalAmount (the count) is SECRET in combat. It can still be handed to native sinks.
---   Event: DAMAGE_METER_COMBAT_SESSION_UPDATED(type, sessionID), filtered on type == Interrupts;
---   DAMAGE_METER_RESET and PLAYER_REGEN_DISABLED re-baseline (Rebase).
---   A warlock's demon kick is credited to the PET's GUID source (SourceGUID).
---
--- GATE TRICK ("candidate" kicks whose list length did not move, count unknown to Lua): per candidate a
--- hidden StatusBar (alpha 0) gets SetMinMaxValues(0, countAfter) / SetValue(countBefore) - secret values
--- are allowed into StatusBar sinks. Its fill is whole when the count did not change. A clip Frame
--- (SetClipsChildren) is anchored TOPLEFT/BOTTOMLEFT to the fill's TOPRIGHT/BOTTOMRIGHT and
--- TOPRIGHT/BOTTOMRIGHT to the gate bar, and the gate is 100 x (icon+4) wide with its right edge 2px past
--- the icon -> the clip is EMPTY when the count is unchanged and covers the whole icon when it rose.
--- The greyed icon, swipe and timer live INSIDE the clip, so Lua never learns who kicked and never
--- compares or reads a secret number. Do not "simplify" by reading totalAmount in Lua: it throws.
--- Cap: MAX_LAYERS (12) layers per member, oldest dropped (a non-kicking member gets an invisible
--- candidate layer on every Interrupts update).
---
--- The CVar damageMeterEnabled is deliberately NOT touched: it only gates Blizzard's own meter WINDOW
--- (DamageMeter.lua ShouldBeShown); the data API is gated by C_DamageMeter.IsDamageMeterAvailable()
--- (CheckAvailable prints its failureReason once, unconditionally, if false). EllesmereUI and Details read
--- the data with the CVar at 0; LuckyoneUI flips the CVar with its own meter. If the list never reacts
--- on a live client with the CVar at 0, try SetCVar("damageMeterEnabled", 1) FIRST (Debug Mode prints the
--- CVar value on activation) before suspecting the gate - and then hide Blizzard's window without hooking it.
---
--- COOLDOWNS ARE A MODEL, not a measurement: base cooldown + the cooldown modifiers in MODS (talents read
--- by inspect, Restoration Shaman passive), "landed" modifiers (Coldthirst, Light of the Sun) applied
--- because every kick seen from others interrupted something. A kick that stops nothing is NOT seen for
--- others (no source/list change). Healers have no kick except Restoration Shaman (spec assumed from the
--- HEALER role). Unknown spec -> the class's `main` interrupt only. Spec/talents come from
--- NotifyInspect/INSPECT_READY/C_Traits one member at a time, ONLY out of combat, not while a key runs
--- (KeyRunning) and not while an inspect window is open (InspectWindowUp), 3 tries per member.
--- GetInstanceInfo is cached (client crash history, see BuffReminders) and re-read only on
--- PLAYER_ENTERING_WORLD / ZONE_CHANGED_NEW_AREA / PLAYER_DIFFICULTY_CHANGED.
---
--- Runs only in 5-man instances (Show In: Mythic+ only / Mythic and Mythic+ (default) / all dungeons).
--- Activation (RegisterEvent) is deferred out of combat (pendingEvaluate -> PLAYER_REGEN_ENABLED).
--- Known residual risks: a stale-high baseline after a delayed session restart with equal list lengths
--- misses one gated kick; the meter's Current session semantics at combat start were read from source,
--- not observed.
+-- Detection: Blizzard's damage meter, Interrupts type, Current session, one source per member (a demon's
+-- kick is on the pet's GUID). After each DAMAGE_METER_COMBAT_SESSION_UPDATED(Interrupts), CompareMember
+-- compares with lastRead[unit] = { guid, entries (#combatSpells, plain), count (totalAmount, secret in
+-- combat) }: source appeared / list longer -> kick; both counts plain -> kick if it rose; counts hidden ->
+-- an "unsure" mark. RememberAll re-baselines on DAMAGE_METER_RESET, PLAYER_REGEN_DISABLED, entering world.
+-- Unsure mark: a probe StatusBar (alpha 0, SetReverseFill) with min -1, max = new count, value = old count
+-- is full when nothing changed; the mark's clip window spans from the probe's left edge to the fill's left
+-- edge, so it is empty unless the count rose. Lua never reads the secret count. PROBE_ICONS (100 icon
+-- widths) keeps a rise visible up to ~99 kicks. MARKS_PER_ROW (12), oldest dropped, newest on top.
+-- Inspect: a 1s ticker (InspectStep) sends one NotifyInspect at a time, out of combat, outside a running
+-- key, not while the user inspects (UserInspecting); 3s timeout, 3 failures max. Talents read through
+-- C_Traits (InspectedTalents/NodeSpell), only those in KD.TALENTS.
+-- Start/Stop (event registration) wait for the end of combat; GetInstanceInfo only on zone events.
+-- The damageMeterEnabled CVar is not touched (it only controls Blizzard's meter window).
+```
+
+History below this point describes the FIRST version (function names like Rebase, KeyRunning,
+InspectWindowUp, SyncMoverSize, MAX_LAYERS no longer exist); the behavior findings still apply.
+
+```lua
+-- (first version notes)
 --
 -- PARTIALLY LIVE-CONFIRMED (2026-11-03, random-group dungeon, damageMeterEnabled=0): the module
 -- activates, the Interrupts session events fire with the CVar at 0 (no "unavailable" message), and the
@@ -5292,6 +5270,23 @@ end
 ElvUI_WindTools, Details!) plus, more recently, workarounds for ElvUI's OWN Retail-only
 regressions in player-frame Debuffs filtering — patched from the outside, without editing
 ElvUI (or any other addon's) files directly.
+
+#### Re-check against updated addons (2026-12-19)
+
+```lua
+-- REMOVED, fixed upstream: WaypointUI tooltip fix (1.7.7 HideTooltip checks GameTooltip:IsOwned(self)
+-- itself; the 3s rescan ticker went with it), WindTools Fix 1 (4.25 KI:UnitData skips a secret
+-- name/realm) and Fix 3 (CT:INITIAL_CLUBS_LOADED checks E:NotSecretValue(memberIds)), and the
+-- DetachedDebuffs click-through workaround (ElvUI 16.04 sets auras.noMouse = settings.clickThrough on
+-- Modern and Containers.lua applies SetMouseMotionEnabled).
+-- NARROWED: WindTools Fix 2 now only blocks in combat (WindTools checks the drag handle in combat, not
+-- the frame it moves; StartMoving a protected frame out of combat is allowed).
+-- STILL NEEDED (re-read in source): Details "(debug) auto swapping." print (class_instance.lua:1086),
+-- TrueStatValues HandleLabel s<=11 + unguarded item link in OnTooltip, WindTools Fix 4 (its own LOC
+-- font), Fix 6 (bag-scan keystone compare), Fix 8 (__windSkin), ElvUI lineSpacing fallback, aura bar
+-- spacing/height, power prediction alpha (UF:SetStatusBarColor), filterLists groups. The Immersion
+-- gossip rescue is a timing issue and can't be checked by reading code.
+```
 
 #### Details!: stray unconditional debug print, suppressed by filtering print() itself
 

@@ -201,15 +201,8 @@ end
 -- shared engine function rather than per-frame, since the container instance can be
 -- rebuilt (e.g. on profile change) while E persists for the addon's lifetime.
 --
--- PERF (2026-09-10): this used to be TWO separate hooksecurefunc registrations
--- (this one, plus HookClickThrough's own below) on the exact same function -
--- E:Auras_UpdateButton fires for every aura icon on every unit frame,
--- nameplate, and top-aura container in the whole UI, so during a busy pull
--- that's hundreds of calls/sec each redundantly re-doing its own `container ~=
--- GetPlayerDebuffs()` check and function-call overhead. Merged into ONE
--- hooksecurefunc that does the container check once, then runs both pieces of
--- logic - each still in its own pcall so a throw in one can't skip the other,
--- matching the original two-independent-hooks isolation exactly.
+-- One hooksecurefunc on E:Auras_UpdateButton (it fires for every aura icon in the UI), with the
+-- player-debuffs container check done once up front.
 local auraUpdateHooked = false
 
 -- pcall-wraps each piece of its body: this function runs inside Blizzard's own
@@ -229,16 +222,6 @@ local function HookAurasUpdateButton()
 			if db and db.enable then OverrideDurationFont(button) end
 		end)
 		if not ok then VT:DebugPrint("detachedDebuffs", "|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)) end
-
-		local ok2, err2 = pcall(function()
-			if not button or not button.SetMouseMotionEnabled then return end
-			if button.IsForbidden and button:IsForbidden() then return end
-
-			local settings = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player
-			local clickThrough = settings and settings.debuffs and settings.debuffs.clickThrough
-			button:SetMouseMotionEnabled(not clickThrough)
-		end)
-		if not ok2 then VT:DebugPrint("detachedDebuffs", "|cffff0000VT DetachedDebuffs (click-through):|r " .. tostring(err2)) end
 	end)
 end
 
@@ -295,26 +278,13 @@ local function ApplyIconSpacing()
 	debuffs.groupSpacing = (h and h > 0) and 0 or nil
 end
 
--- Click-through note (ElvUI's own regression: UF:Configure_Auras only maps
--- settings.clickThrough -> auras.noMouse on the non-Retail branch; the Retail
--- AuraContainer branch never sets it, so ElvUI's "Click Through" toggle under
--- Unitframes > Player > Debuffs silently does nothing on Retail). Enforced as
--- part of the merged HookAurasUpdateButton() above (see its own PERF comment
--- for why this was folded in rather than kept as its own hooksecurefunc).
-
 ----------------------------------------------------------------
 -- Update (called on PLAYER_ENTERING_WORLD and option changes)
 ----------------------------------------------------------------
 local function Update()
 	if not anchorFrame then return end
 
-	-- HookClickThrough/ApplyIconSpacing were briefly gated behind db.enable
-	-- (2026-08-15) to isolate this module as a suspect in a taint cascade. That
-	-- cascade was root-caused to an unrelated, pre-existing bug in
-	-- CooldownManagerCenter's External Defensives Update hook (see that module's
-	-- CLAUDE.md section) - this module was never the cause, so both run
-	-- unconditionally again, matching their original intent (independent of
-	-- whether debuffs are actually detached).
+	-- These run whether or not debuffs are detached (the font override checks db.enable itself).
 	HookAurasUpdateButton()
 	HookCooldownText()
 	-- Just sets container.elementSpacing/lineSpacing/groupSpacing - by itself this does
@@ -331,8 +301,7 @@ local function Update()
 	-- Investigated further (2026-08-24) after a user report of a real, non-preview
 	-- row-gap collapsing to zero on wrapped debuffs, via a dedicated debugger-agent
 	-- pass cross-referencing ElvUI's own source: a rebuild IS genuinely required for
-	-- these fields to reach the render - EllesmereUI's EUI_UnitFrames_AuraContainers.lua
-	-- and ElvUI's own Top Auras feature (Auras.lua's header.lineSpacing) both push
+	-- these fields to reach the render - ElvUI's own Top Auras feature (Auras.lua's header.lineSpacing) pushes
 	-- lineSpacing through this exact SetAuraGroupLayout/AddAuraGroup path successfully
 	-- for real (non-preview) rendering, so the native widget does honor it once actually
 	-- pushed - the reported symptom is consistent with stale layout data never getting
