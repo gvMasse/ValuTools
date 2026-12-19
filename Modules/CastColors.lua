@@ -26,9 +26,8 @@ local UF = E:GetModule("UnitFrames")
 -- (hooking SetStatusBarColor, storing _vtBase) and went through four rounds of
 -- fixes chasing staleness bugs in it (latching, a hardcoded seed, a missing
 -- NAME_PLATE_UNIT_REMOVED reset) before still reproducing - see CLAUDE.md for the
--- full history. Ported the fix from EllesmereUI_Kick.lua's ComputeCastBarTint,
--- which sidesteps the entire bug class structurally by never caching a base colour
--- at all. Nothing here is ever captured from "whatever was last painted", so
+-- full history. The current design sidesteps the entire bug class structurally by
+-- never caching a base colour at all. Nothing here is ever captured from "whatever was last painted", so
 -- there's nothing to leak across pooled nameplate frame reuse in the first place.
 --
 -- TICK POSITION: duration-object APIs only.

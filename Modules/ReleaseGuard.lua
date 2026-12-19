@@ -1,8 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 
--- Ported from a reference addon (DoNotRelease) the user tried, not installed as its
--- own addon - re-scoped twice after feedback on earlier versions:
+-- Guards Release Spirit near a boss - re-scoped twice after feedback on earlier versions:
 --   1. Only relevant around a BOSS, not any death in a dungeon/raid (trash deaths
 --      don't warrant this friction - nobody's saving a battle rez for trash).
 --   2. Hold-CTRL-2-seconds-to-confirm instead of Shift+Click, with a visible

@@ -10,11 +10,10 @@ local tinsert, tremove = tinsert, tremove
 ----------------------------------------------------------------
 -- Purpose: bind a key to run a macro (including protected spell casts).
 --
--- Pattern (same as BigWigs' pull-timer keybind, but with a SECURE button so the
--- macro can cast/use in combat):
+-- Pattern (a SECURE button, so the macro can cast/use in combat):
 --   * one hidden SecureActionButtonTemplate per bind, type="macro" + macrotext.
 --   * SetOverrideBindingClick(owner, true, key, buttonName) maps the key to a
---     secure "click" on that button — the canonical way OPie/Clique bind keys to
+--     secure "click" on that button — the standard way to bind keys to
 --     protected actions.  The hardware keypress drives the secure execution path,
 --     so casting works mid-combat.
 --   * Override bindings are TRANSIENT (reset every reload/relog) and both they and

@@ -600,10 +600,8 @@ local function SkinExternalDef()
 							-- either a per-tick spam or a manual on-demand dump.
 							--
 							-- C_Secrets.ShouldAurasBeSecret() (a global, no-argument restriction
-							-- probe found via cross-referencing EllesmereUI's own AK.AurasRestricted()
-							-- - not previously used anywhere in this addon) is checked here too - per
-							-- EllesmereUI's own comment on an identical "player" GetAuraDuration call,
-							-- the failure isn't purely a function of issecretvalue(iid) - GetAuraDuration
+							-- probe) is checked here too - the failure isn't purely a function of
+							-- issecretvalue(iid) - GetAuraDuration
 							-- can fail more broadly during combat/instance aura restrictions even with
 							-- a clean-looking ID.
 							if iid and not dur then

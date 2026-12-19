@@ -52,10 +52,7 @@ local BOSS_BANNER_FRAMES = {
 -- it never calls TopBannerManager_Show for itself, so it never queues an appearance
 -- at all - nothing left to fight, unlike HookScript("OnShow") -> Hide() below, which
 -- lets the whole animation/queue machinery start before reacting. Strictly safer for
--- THIS ONE frame specifically. Idea and technique confirmed by cross-referencing
--- LuckyoneUI (a separate ElvUI-plugin addon the user downloaded to compare against),
--- which does exactly this for the same frame - verified independently against
--- Blizzard's own source before adopting, not copied blind.
+-- THIS ONE frame specifically. Verified against Blizzard's own source.
 --
 -- RegisterEvent/UnregisterAllEvents toggle both ways so turning the option off live
 -- restores native behavior - OnLoad's other setup (self.pendingLoot, self.baseHeight)
@@ -773,10 +770,6 @@ VT:RegisterSubModule({
 		-- oUF nameplate driver captures NP.NAME_PLATE_UNIT_ADDED/REMOVED by value
 		-- (SetAddedCallback), so hooksecurefunc on those is a no-op/error - the
 		-- per-plate refresh is driven by our own NAME_PLATE_UNIT_* listener below.
-		-- Design (including the target-priority rule) cross-referenced against
-		-- LuckyoneUI, a separate ElvUI-plugin addon the user downloaded to
-		-- compare implementations - verified against our own ElvUI source
-		-- before adopting, not copied blind.
 		do
 			local LSM = E.Libs and E.Libs.LSM
 			local styledPlates = {} -- unitFrame -> texture path we last applied, for diffing

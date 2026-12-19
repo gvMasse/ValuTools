@@ -2,7 +2,7 @@ local E = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 local LC = VT.LootCouncil
 
--- SimpleLootCouncil protocol, written against SimpleLootCouncil 1.4.11 (and its EllesmereUI edition,
+-- SimpleLootCouncil protocol, written against SimpleLootCouncil 1.4.11 (and its bundled edition,
 -- which speaks the same messages): raider, council, and a basic lead side.
 -- SimpleLootCouncil is "All Rights Reserved": only its message formats were read, no code is taken.
 -- Wire format (Core/Comms.lua): three prefixes, SLCc (control), SLCb (bulk: history, config, run

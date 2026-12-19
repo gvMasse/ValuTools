@@ -105,14 +105,11 @@ VT.API = {
 -- options can switch to these, and the rest migrate over time rather than
 -- in one risky pass across every module at once.
 --
--- Modeled after LuckyoneUI's own internal options-helper library (a
--- separate ElvUI-plugin addon compared against this one for UI/options
--- conventions), but reimplemented against how THIS codebase actually
--- writes get/set - plain functions reading E.db.ValuTools.<module>.<key>
--- directly, matching every existing module - not LuckyoneUI's own
--- info[#info]-path-walking approach, which would require every option's
--- widget key to exactly match its DB key and isn't a safe blanket
--- assumption across this addon's existing, inconsistently-named options.
+-- Get/set are plain functions reading E.db.ValuTools.<module>.<key> directly,
+-- matching every existing module - not an info[#info]-path-walking approach,
+-- which would require every option's widget key to exactly match its DB key
+-- and isn't a safe blanket assumption across this addon's existing,
+-- inconsistently-named options.
 --
 -- `extra`, where present, is a plain table of additional AceConfig fields
 -- merged in as-is (width, disabled, dialogControl, values, hidden, etc.) -
@@ -142,9 +139,8 @@ function VT:OptSlider(name, desc, order, minV, maxV, step, getFn, setFn, extra)
 end
 
 -- Prefixes a module's top-level tab name with a small inline icon, so the
--- ValuTools tree reads as a designed panel (like ElvUI's own tree, or
--- LuckyoneUI's icon-prefixed groups - a separate ElvUI-plugin addon compared
--- against this one) instead of a flat list of plain-text module names. Uses
+-- ValuTools tree reads as a designed panel (like ElvUI's own tree) instead of
+-- a flat list of plain-text module names. Uses
 -- real, well-known Blizzard icon paths (no custom art shipped by this addon -
 -- ValuTools' own Media folder only has its logo) - a wrong/missing path just
 -- renders a blank/question-mark glyph, never a functional break, so this is
@@ -342,10 +338,8 @@ function VT:InsertOptions()
 			-- gameplay modules (BuffReminders, CastColors, GroupInterrupts, etc.) stay
 			-- at the top level, unchanged - this only consolidates the peripheral,
 			-- set-and-forget categories (fixes for other addons/Blizzard UI, pure
-			-- visual skinning, debug/utility tools), matching a real ElvUI-plugin
-			-- addon's own sidebar (LuckyoneUI, compared against this one) grouping
-			-- "Addon Profiles"/"Skins"/"Developer" the same way rather than listing
-			-- every single sub-feature flat.
+			-- visual skinning, debug/utility tools) into a few groups rather than
+			-- listing every single sub-feature flat.
 			-- Internal key stays "tweaks" (every sub-module already writes into
 			-- args.tweaks.args.* by that key) - only the user-facing label changed
 			-- to "Misc" per explicit request, to avoid a much larger, purely

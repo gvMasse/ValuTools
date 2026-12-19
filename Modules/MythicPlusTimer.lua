@@ -13,8 +13,7 @@ local LSM = E.Libs.LSM
 -- plain numbers). A criteria's `elapsed` is the time since it was completed, so a boss's kill time is
 -- (timer now - elapsed) and survives a /reload mid-key. Enemy forces: quantityString holds the raw
 -- count with a "%" suffix, totalQuantity the count needed.
--- Written from Blizzard's own ScenarioObjectiveTracker code and API docs; the MPlusTimer addon (All
--- Rights Reserved) was only looked at to see which elements it shows.
+-- Written from Blizzard's own ScenarioObjectiveTracker code and API docs.
 
 local MOVER = "VTMythicPlusTimerMover"
 local ICONS = "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\"
@@ -380,7 +379,7 @@ end
 
 -- Enemy forces the enemies you are fighting are worth: every hostile nameplate in combat, summed through
 -- C_ScenarioInfo.GetUnitCriteriaProgressValues (the same value Blizzard's tooltip shows in a key). The API is
--- SecretWhenUnitIdentityRestricted; BigWigs reads it in keys with nil checks only, so it should be plain there.
+-- SecretWhenUnitIdentityRestricted.
 -- First live test (2026-12-19): nothing showed and no error. Values can come back secret, which Lua cannot add:
 -- plain values are summed (bar + text), secret ones go to a chain of StatusBars (SetValue accepts a secret; each
 -- starts where the previous fill ends, same trick as GroupKicks) and get no text. If a key's first pull reads

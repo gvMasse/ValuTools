@@ -27,8 +27,7 @@ end
 -- C_VoiceChat.SpeakText(voiceID, text, rate, volume[, overlap]) is explicitly
 -- marked `SecretArguments = "AllowedWhenTainted"` in Blizzard's own docs, i.e.
 -- always safe to call from addon code (no combat-lockdown/taint concern at
--- all) - confirmed live-usable via a real, currently-installed addon
--- (Immersion/Display/Onload.lua calls this exact function the same way).
+-- all).
 -- Deliberately uses the player's OWN configured voice/rate/volume
 -- (C_TTSSettings, the same settings behind WoW's own Accessibility > Text to
 -- Speech options) rather than hardcoding values - respects whatever the user
@@ -287,7 +286,7 @@ end
 ----------------------------------------------------------------
 -- Raid warning sound suppression
 -- Uses MuteSoundFile/UnmuteSoundFile to persistently mute the beep sounds
--- while the toggle is on (same approach as BigWigs BossBlock).
+-- while the toggle is on.
 -- FileDataIDs: 567394 = RAID_BOSS_EMOTE_WARNING (soundkit 8459)
 --              876098 = UI_RAID_BOSS_WHISPER_WARNING
 -- RaidWarningFrame uses EventRegistry in WoW 12.x so GetScript("OnEvent")

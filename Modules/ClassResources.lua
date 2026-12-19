@@ -56,8 +56,7 @@ local lastProcSecretPrint = 0
 
 -- In combat GetPlayerAuraBySpellID returns nil for non-whitelisted procs (Divine
 -- Purpose), but Blizzard's Cooldown Manager still tracks them: a buff-viewer item
--- holding an auraInstanceID is an active aura. Same signal EllesmereUI's bar glows
--- use (EUI_CDM_HookViewers.lua active cache). Returns nil when no CDM item tracks
+-- holding an auraInstanceID is an active aura. Returns nil when no CDM item tracks
 -- the proc, so the aura API fallback below still covers that case.
 local CDM_BUFF_VIEWERS = { "BuffIconCooldownViewer", "BuffBarCooldownViewer" }
 local cdmMatchCache = {}

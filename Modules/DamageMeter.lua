@@ -3,7 +3,7 @@ local VT = E:GetModule("ValuTools")
 local DT = E:GetModule("DataTexts")
 local LSM = E.Libs.LSM
 
--- Damage Meter: a Details-style window over Blizzard's own C_DamageMeter data (the same data the
+-- Damage Meter: a meter window over Blizzard's own C_DamageMeter data (the same data the
 -- built-in meter shows). Nothing is parsed from the combat log; Blizzard aggregates it.
 --
 -- Secret values: in combat every amount (totalAmount, amountPerSecond, maxAmount) and often the name
@@ -398,7 +398,7 @@ local function Font(fs, size)
 	return fs
 end
 
--- Meter type picker (Details-style): right-click on the bars replaces them with every meter type in two
+-- Meter type picker: right-click on the bars replaces them with every meter type in two
 -- columns (Damage on the left, Healing and Actions on the right); a left-click picks one, a right-click or a
 -- second right-click on the bars closes it. Rows are sized to fit the bars area.
 local picker

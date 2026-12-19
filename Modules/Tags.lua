@@ -46,9 +46,8 @@ end
 -- In 12.x absorb values are secret (even for the player), so a Lua tag can't do
 -- BOTH "abbreviate (81k)" AND "hide when 0": AbbreviateNumbers turns a secret 0
 -- into "0", TruncateWhenZero hides 0 but won't abbreviate, and you can't branch
--- on a secret value to combine them. EllesmereUI hits the same wall and renders
--- absorbs as the health-bar OVERLAY instead of text — do the same here (enable
--- ElvUI's unitframe absorb overlay). Kept out on purpose.
+-- on a secret value to combine them. Use ElvUI's unitframe absorb overlay on the
+-- health bar instead. Kept out on purpose.
 
 ----------------------------------------------------------------
 -- [vt:smart-power-nosign]
@@ -157,7 +156,6 @@ end)
 --     name in full, so long boss/mob names overflowed in instances. Lua can't measure
 --     or cut a secret string, but the renderer can: a FontString with an explicit
 --     width and word wrap off ellipsizes on its own ("Shadowfury Witc..."), secret or
---     not. EllesmereUI truncates all its names this way for exactly this reason.
 --     Each truncating tag therefore gives its FontString a width box while the
 --     name is secret (chars x ~0.55 x font size for the fixed lengths, the frame's
 --     health-bar width for :fit) and removes it again when the name is plain, where

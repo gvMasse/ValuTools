@@ -634,11 +634,11 @@ for _, def in ipairs(BUFF_DEFS) do
 end
 
 ----------------------------------------------------------------
--- Battle Resurrection — BigWigs system
+-- Battle Resurrection
 -- C_Spell.GetSpellCharges(20484) tracks the shared raid charge pool.
 -- Icon: always Rebirth (20484) — shows whether any BR is available in the group.
 ----------------------------------------------------------------
--- Difficulties where the shared BR charge pool exists (BigWigs difficultiesWithBattleRes)
+-- Difficulties where the shared BR charge pool exists
 local BR_DIFFICULTIES = {
 	[14] = true, -- Normal (raid)
 	[15] = true, -- Heroic (raid)
@@ -791,7 +791,7 @@ local inReadyCheck = false
 local inCombat = false
 
 -- Spell IDs Blizzard whitelists for C_UnitAuras during combat/encounter lockdown.
--- Source: confirmed via in-game testing (mirrors reference BuffReminders addon).
+-- Source: confirmed via in-game testing.
 local COMBAT_SAFE_SPELLS = {
 	-- Raid buffs
 	[1126] = true,
@@ -1200,8 +1200,6 @@ end
 -- Group unit cache — rebuilt once per UpdateAllIcons call.
 -- Separates "who is in the group" from "does the buff scan" so that
 -- the caster-presence check is never short-circuited by the buff scan.
--- Mirrors BuildValidUnitCache / HasCasterForBuff / CountMissingBuff
--- from the reference BuffReminders addon's State.lua.
 ----------------------------------------------------------------
 -- Each entry: { unit = string, class = string }
 local currentValidUnits = {}
@@ -1213,10 +1211,8 @@ local classMaxLevels = {} -- class → max player level among group members
 -- falls outside it while pulling ahead in M+, silently dropping them from the cache
 -- entirely; every checkAny scan below then finds nobody to check and reports the
 -- buff "missing" forever, regardless of whether it's actually placed and active.
--- Confirmed via EllesmereUI's own equivalent (_unitOk/BuffExistsOnAnyGroupMember,
--- EllesmereUIAuraBuffReminders.lua) - it never gates aura reads on visibility, only
--- UnitExists/UnitIsConnected/alive; aura data syncs to the client regardless of
--- whether a unit is currently rendered. Git history shows UnitIsVisible was removed
+-- Aura reads only need UnitExists/UnitIsConnected/alive: aura data syncs to the
+-- client regardless of whether a unit is currently rendered. Git history shows UnitIsVisible was removed
 -- from the per-unit isCheckable filters elsewhere in this file in the same commit
 -- that added it here (07d1dd68) - the intent was clearly to stop gating on
 -- visibility, this one call site was just missed. Affected every checkAny def
@@ -1580,7 +1576,7 @@ end
 -- Battle Resurrection helpers
 ----------------------------------------------------------------
 -- Returns the shared-pool charge table from Rebirth (20484), which Blizzard
--- uses as the authoritative source for all BR charges — same as BigWigs.
+-- uses as the authoritative source for all BR charges.
 local function GetBRChargesInfo() return C_Spell.GetSpellCharges and C_Spell.GetSpellCharges(20484) or nil end
 
 ----------------------------------------------------------------
@@ -2082,7 +2078,7 @@ local function UpdateAllIcons()
 
 		if slot.isBR then
 			-- Show in raid/M+ difficulties for ALL classes — icon indicates whether
-			-- a battle res is available in the group (BigWigs difficultiesWithBattleRes).
+			-- a battle res is available in the group.
 			-- Also match any instanceType=="raid" to cover new Midnight difficulty IDs.
 			local inBRDiff = testMode
 			if not inBRDiff and brdb and brdb.enable then
@@ -2097,7 +2093,7 @@ local function UpdateAllIcons()
 				slot.frame:Show()
 				anyVisible = true
 
-				-- Cooldown shows the charge REGEN timer (BigWigs approach):
+				-- Cooldown shows the charge REGEN timer:
 				-- C_Spell.GetSpellCharges(20484) tracks the shared raid charge pool.
 				local chargesInfo = GetBRChargesInfo()
 				if testMode then
