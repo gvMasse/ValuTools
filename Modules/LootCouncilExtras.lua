@@ -451,15 +451,22 @@ end
 -- "Use the loot council?" prompt when you lead a raid (RCLC usage / SLC raid prompt)
 ---------------------------------------------------------------------------
 LC.leadChoice = nil -- true / false for this group, nil = not asked yet
+local promptChoices = {} -- protocol keys behind button1 and button3 of the prompt shown
 
+local function ChooseLead(key)
+	LC.leadChoice = true
+	LC.leadProtocol = key
+	LC:OnLeadAccepted()
+end
+
+-- One session runs in one protocol, so when both could be led the prompt asks which one:
+-- button1 is the Lead tab's default protocol, button3 the other, button2 is No.
 E.PopupDialogs.VT_LOOTCOUNCIL_USAGE = {
-	text = "You lead this group. Use the Loot Council to hand out loot (%s)?",
+	text = "",
 	button1 = _G.YES,
 	button2 = _G.NO,
-	OnAccept = function()
-		LC.leadChoice = true
-		LC:OnLeadAccepted()
-	end,
+	OnAccept = function() ChooseLead(promptChoices[1]) end,
+	OnAlt = function() ChooseLead(promptChoices[2]) end,
 	OnCancel = function() LC.leadChoice = false end,
 	timeout = 0,
 	whileDead = 1,
@@ -482,12 +489,25 @@ end
 
 local function CheckUsagePrompt()
 	if not IsInGroup() then
-		LC.leadChoice = nil
+		LC.leadChoice, LC.leadProtocol = nil, nil
 		return
 	end
-	if LC:LeadDB().usage ~= "ask" or LC.leadChoice ~= nil or not LC:IsLeadCandidate() then return end
+	if LC:LeadDB().usage ~= "ask" or LC.leadChoice ~= nil then return end
+	local keys = LC:LeadableAdapters()
+	if #keys == 0 then return end
 	LC.leadChoice = false -- until answered
-	E:StaticPopup_Show("VT_LOOTCOUNCIL_USAGE", LC:LeadAdapter().label)
+	local dialog = E.PopupDialogs.VT_LOOTCOUNCIL_USAGE
+	promptChoices[1], promptChoices[2] = keys[1], keys[2]
+	if keys[2] then
+		dialog.text = "You lead this group. Run the Loot Council? A session runs in one protocol: pick the addon your raiders use."
+		dialog.button1 = LC.adapters[keys[1]].label
+		dialog.button3 = LC.adapters[keys[2]].label
+	else
+		dialog.text = ("You lead this group. Use the Loot Council to hand out loot (%s)?"):format(LC.adapters[keys[1]].label)
+		dialog.button1 = _G.YES
+		dialog.button3 = nil
+	end
+	E:StaticPopup_Show("VT_LOOTCOUNCIL_USAGE")
 end
 
 ---------------------------------------------------------------------------

@@ -135,7 +135,8 @@ Built in Modules/LootCouncilExtras.lua (plus hooks in Core / adapters / window),
   primary stat), shields, unknown appearances kept (autoPassTransmog / autoPassTransmogSource), hide in
   combat (minimizeInCombat), block trades during a session (blockTradesInVoting, CancelTrade), recent
   awards on candidate hover (moreInfo).
-- Lead: usage always / ask / never (RCLC usage, SLC raid prompt), button sets per item group
+- Lead: usage always / ask / never (RCLC usage, SLC raid prompt; when both protocols could lead, Ask
+  picks the protocol for the group, `LC.leadProtocol`, default `lead.protocol` first), button sets per item group
   (enabledButtons + typeButtons / typeResponses, sent in the mldb and as lootTable typeCode), whisper
   words per button + whisper answers ("help", "items", "<n> <word> [links]"; RCLC change_response,
   SLC whisper), editable award reasons (numAwardReasons / awardReasons with log flag), auto award and

@@ -716,19 +716,48 @@ end
 LC.leadItems = {} -- { link, owner, boss }, before a session starts
 LC.lastBoss = nil
 
-function LC:LeadAdapter() return self.adapters[self:LeadDB().protocol] or self.adapters.rclc end
+-- A session runs in one protocol. `leadProtocol` is the one picked in the usage prompt for this
+-- group; without a pick, the Lead tab's default protocol applies.
+LC.leadProtocol = nil
 
--- True when we would lead the group in the protocol picked under Lead (before the usage prompt).
+function LC:LeadAdapter() return self.adapters[self.leadProtocol or self:LeadDB().protocol] or self.adapters.rclc end
+
+local function LeadSettingsAllow()
+	local db = LC:LeadDB()
+	if not (LC:DB().enable and db.enable) or LC.conflict then return false end
+	return not (db.raidOnly and not IsInRaid())
+end
+
+-- Protocols we could lead this group in (enabled, and they see us as the lead), the default first.
+function LC:LeadableAdapters()
+	local list = {}
+	if not LeadSettingsAllow() then return list end
+	local default = self:LeadDB().protocol
+	for key, adapter in pairs(self.adapters) do
+		if not adapter.isTest and adapter.IsPlayerLead and self:IsSourceEnabled(adapter.source) and adapter:IsPlayerLead() then
+			if key == default then
+				tinsert(list, 1, key)
+			else
+				list[#list + 1] = key
+			end
+		end
+	end
+	return list
+end
+
+-- True when we would lead the group in the current lead protocol (before the usage prompt).
 function LC:IsLeadCandidate()
-	local db = self:LeadDB()
-	if not (self:DB().enable and db.enable) or self.conflict then return false end
-	if db.raidOnly and not IsInRaid() then return false end
+	if not LeadSettingsAllow() then return false end
 	local adapter = self:LeadAdapter()
 	return adapter and self:IsSourceEnabled(adapter.source) and adapter:IsPlayerLead() or false
 end
 
 -- True when we lead: a candidate, and the "use when leading" setting (or its prompt) says yes.
-function LC:IsLead() return self:IsLeadCandidate() and (not self.LeadAllowed or self:LeadAllowed()) end
+-- With `adapter`, also that it is the lead protocol: only that one acts as the lead.
+function LC:IsLead(adapter)
+	if adapter and adapter ~= self:LeadAdapter() then return false end
+	return self:IsLeadCandidate() and (not self.LeadAllowed or self:LeadAllowed())
+end
 
 -- Whether the running session is one we lead.
 function LC:LeadsSession()
@@ -1261,12 +1290,17 @@ local function LeadOptions(get, set)
 		),
 		enable = VT:OptToggle("Run Sessions When I Lead", nil, 2, lget("enable"), lset("enable")),
 		protocol = VT:OptSelect(
-			"Protocol",
-			"Which addon your raiders use. They must run that addon (or this module) to answer.",
+			"Default Protocol",
+			"Which addon your raiders use. They must run that addon (or this module) to answer. A session runs in "
+				.. "one protocol: when both could be used, the Ask popup offers this one first. Changing it here also "
+				.. "switches the current group.",
 			3,
 			{ rclc = "RCLootCouncil", slc = "SimpleLootCouncil" },
 			lget("protocol"),
-			lset("protocol")
+			function(info, v)
+				LC.leadProtocol = nil
+				lset("protocol")(info, v)
+			end
 		),
 		raidOnly = VT:OptToggle("Only in Raids", nil, 4, lget("raidOnly"), lset("raidOnly")),
 		lootHeader = VT:OptHeader("Loot", 10),

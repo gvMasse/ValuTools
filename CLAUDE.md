@@ -361,6 +361,10 @@ vote, or lead. Neither addon needs to be installed; details in `docs/loot-counci
   lead would get two answers).
 - The lead's mldb carries only non-default values, so `DEFAULT_BUTTONS`/`DEFAULT_RESPONSES` must match the
   targeted RCLC `Defaults.lua`. Version replies claim `RC.targetVersion`; newer versions seen print once.
+- A raider answers whichever protocol the lead runs. A lead runs ONE protocol per group: the usage
+  prompt (Ask) offers both when both see us as lead (`LC:LeadableAdapters()`, default protocol first),
+  the pick lives in `LC.leadProtocol` until the group ends. Every lead-side check in an adapter is
+  `LC:IsLead(adapter)` so the protocol not chosen never acts as lead.
 - Raiders auto-pass group loot when the lead's mldb has autoGroupLoot + handleLoot. Messages queue during
   encounter/challenge restrictions (ADDON_RESTRICTION_STATE_CHANGED bits 0x6).
 - History in `E.global.ValuTools.lootCouncil.history` (RCLC lootDB shape). Window not in UISpecialFrames.

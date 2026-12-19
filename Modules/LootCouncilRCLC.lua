@@ -412,21 +412,21 @@ local function QueueLeadData()
 	resendPending = true
 	C_Timer.After(5, function()
 		resendPending = false
-		if RC:IsPlayerLead() and LC:IsLead() then SendLeadData("group") end
+		if LC:IsLead(RC) then SendLeadData("group") end
 	end)
 end
 
 function RC:OnLeadSettingsChanged() QueueLeadData() end
 
 function RC:OnLeadAccepted()
-	if RC:IsPlayerLead() and LC:IsLead() then
+	if LC:IsLead(RC) then
 		SendMain("group", "playerInfoRequest")
 		SendLeadData("group")
 	end
 end
 
 local function OnBecameLead()
-	if not (RC:IsPlayerLead() and LC:IsLead()) then return end
+	if not LC:IsLead(RC) then return end
 	LC:Print("You lead the loot council for this group (RCLootCouncil protocol). Items you loot go to the window's Lead tab.")
 	SendMain("group", "playerInfoRequest")
 	SendLeadData("group")
@@ -809,18 +809,18 @@ handlers[PREFIX] = {
 
 	-- Lead side: requests from raiders.
 	MLdb_request = function()
-		if RC:IsPlayerLead() and LC:IsLead() then SendMain("group", "mldb", ShortenKeys(BuildMLDB())) end
+		if LC:IsLead(RC) then SendMain("group", "mldb", ShortenKeys(BuildMLDB())) end
 	end,
 	council_request = function()
-		if RC:IsPlayerLead() and LC:IsLead() then SendMain("group", "council", CouncilForTransmit()) end
+		if LC:IsLead(RC) then SendMain("group", "council", CouncilForTransmit()) end
 	end,
 	reconnect = function(_, sender)
-		if not (RC:IsPlayerLead() and LC:IsLead()) or sender == LC:PlayerName() then return end
+		if not LC:IsLead(RC) or sender == LC:PlayerName() then return end
 		SendLeadData(sender)
 		if lead.running then C_Timer.After(4, function() SendMain(sender, "lootTable", LeadTableForTransmit()) end) end
 	end,
 	tradable = function(data, sender)
-		if not (RC:IsPlayerLead() and LC:IsLead()) or type(data[1]) ~= "string" then return end
+		if not LC:IsLead(RC) or type(data[1]) ~= "string" then return end
 		if LC:TakeLeadLoot(data[1], sender) then return end
 		LC:AddLeadItem(data[1], sender, true)
 		LC:Print(("%s can trade %s: added to the loot list."):format(LC:ClassColoredName(sender), data[1]))

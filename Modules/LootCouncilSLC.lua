@@ -300,7 +300,7 @@ function SLC:OnLeadSettingsChanged()
 	resendPending = true
 	C_Timer.After(5, function()
 		resendPending = false
-		if SLC:IsPlayerLead() and LC:IsLead() then
+		if LC:IsLead(SLC) then
 			BroadcastCouncil()
 			SendHandling()
 		end
@@ -620,7 +620,7 @@ end
 local function RestoreLeadRun()
 	local snap = LC:GlobalDB().slcRun
 	if type(snap) ~= "table" or lead.runId or not snap.runId then return end
-	if GetServerTime() - (snap.savedAt or 0) > 3600 or snap.lootMaster ~= Me() or not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+	if GetServerTime() - (snap.savedAt or 0) > 3600 or snap.lootMaster ~= Me() or not LC:IsLead(SLC) then return end
 	lead.runId, lead.counter, lead.seq, lead.expiresAt = snap.runId, snap.counter or 0, snap.seq or 0, snap.expiresAt
 	lead.items = {}
 	for i, entry in ipairs(snap.items or {}) do
@@ -778,7 +778,7 @@ function SLC:RequestRolls(item)
 end
 
 function SLC:OnLeadAccepted()
-	if SLC:IsPlayerLead() and LC:IsLead() then
+	if LC:IsLead(SLC) then
 		BroadcastCouncil()
 		SendHandling()
 	end
@@ -795,7 +795,7 @@ end
 
 -- A raider asks for the run (joined late or reloaded): send it to them.
 local function OnRunRequest(_, sender)
-	if not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+	if not LC:IsLead(SLC) then return end
 	if not (lead.runId and LC.session and LC.session.adapter == SLC and not LC.session.ended) then
 		Send("run_state", {}, sender)
 		return
@@ -852,7 +852,7 @@ local lastBagDigest
 
 local function SharingBags()
 	if not IsInGroup() then return false end
-	if SLC:IsPlayerLead() and LC:IsLead() then return true end
+	if LC:IsLead(SLC) then return true end
 	return state.shared and state.shared.councilBags and state.council[Me()] or false
 end
 
@@ -884,7 +884,7 @@ end
 
 -- Raider side of attendance: the lead sends who was there for each boss ("pull").
 function SLC:SendAttendance(entry, encounterID, success)
-	if not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+	if not LC:IsLead(SLC) then return end
 	local guids = {}
 	for _, member in ipairs(entry.members or {}) do
 		local unit = LC:UnitOf(member)
@@ -991,7 +991,7 @@ E.PopupDialogs.VT_LOOTCOUNCIL_START_REQUEST = {
 }
 
 local function OnStartRequest(args, sender)
-	if not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+	if not LC:IsLead(SLC) then return end
 	local mode = LC:LeadDB().councilQueue
 	local function Reply(ok, why) Send("start_ack", { ok = ok, why = why }, sender) end
 	if mode == "off" then return Reply(false, "disabled") end
@@ -1046,7 +1046,7 @@ local handlers = {
 	coin = function(args, sender)
 		if type(args.l) ~= "string" then return end
 		local link = select(2, C_Item.GetItemInfo(args.l)) or args.l
-		if SLC:IsPlayerLead() and LC:IsLead() then
+		if LC:IsLead(SLC) then
 			local entry = LC:BuildHistoryEntry(
 				{ link = link, boss = type(args.b) == "string" and args.b or nil },
 				sender,
@@ -1074,7 +1074,7 @@ local handlers = {
 		end
 	end,
 	tradeable = function(args, sender)
-		if not (SLC:IsPlayerLead() and LC:IsLead()) or type(args.link) ~= "string" then return end
+		if not LC:IsLead(SLC) or type(args.link) ~= "string" then return end
 		if LC:TakeLeadLoot(args.link, sender) then return end
 		LC:AddLeadItem(args.link, sender, true)
 		LC:Print(("%s can trade %s: added to the loot list."):format(LC:ClassColoredName(sender), args.link))
@@ -1158,13 +1158,13 @@ local handlers = {
 		LC:Refresh()
 	end,
 	council_sync_request = function(_, sender)
-		if SLC:IsPlayerLead() and LC:IsLead() then BroadcastCouncil(sender) end
+		if LC:IsLead(SLC) then BroadcastCouncil(sender) end
 	end,
 	handling = function(args, sender)
 		if IsLead(sender) then state.handling = args.on == true and args.funnel == true end
 	end,
 	handling_request = function(_, sender)
-		if SLC:IsPlayerLead() and LC:IsLead() then SendHandling(sender) end
+		if LC:IsLead(SLC) then SendHandling(sender) end
 	end,
 	run_start = OnRunStart,
 	run_request = OnRunRequest,
@@ -1386,16 +1386,16 @@ local function UpdateLeader()
 		state.promote, state.shared, state.handling = nil, nil, false
 		state.council = {}
 	end
-	if SLC:IsPlayerLead() and not wasLead and LC:IsLead() then
+	if LC:IsLead(SLC) and not wasLead then
 		C_Timer.After(2, function()
-			if not (SLC:IsPlayerLead() and LC:IsLead()) then return end
+			if not LC:IsLead(SLC) then return end
 			RestoreLeadRun()
 			LC:Print("You lead the loot council for this group (SimpleLootCouncil protocol). Items you loot go to the window's Lead tab.")
 			BroadcastCouncil()
 			SendHandling()
 			Send("version_request", {})
 		end)
-	elseif SLC:IsPlayerLead() and LC:IsLead() then
+	elseif LC:IsLead(SLC) then
 		SLC:OnLeadSettingsChanged()
 	end
 end
