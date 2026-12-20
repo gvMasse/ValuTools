@@ -154,7 +154,7 @@ C_EncounterTimeline.SetEventIconTextures(eventID, 126, dispelTextures)
 - Break timers: on `BigWigs_StartBreak` or DBM `DBM_TimerBegin` with modId `BreakTimerCountdownDummy`,
   add `C_EncounterTimeline.AddScriptEvent({ spellID = 0, iconFileID = 237538, duration, overrideName = "Break" })`,
   cancel on the matching stop; one event at a time. DBM mirrors script events as its own bar unless its
-  "don't show user timers" is on. NOT YET LIVE-CONFIRMED (spellID 0 outside an encounter).
+  "don't show user timers" is on.
 
 ### CooldownManagerCenter
 Skins and re-lays-out Blizzard's Cooldown Manager.
@@ -171,7 +171,7 @@ Skins and re-lays-out Blizzard's Cooldown Manager.
   `Show` and `SetShown` (hooksecurefunc binds one method name; each spelling needs its own hook).
 - Pandemic red glow (`hidePandemicGlow`, default on): post-hook each viewer's
   `AnchorPandemicStateFrame` and `SetParent(E.HiddenFrame)` the pooled frame. SetAlpha loses to its
-  AnimationGroups. NOT YET LIVE-CONFIRMED.
+  AnimationGroups.
 - **OPEN:** vtCooldown text missing IN COMBAT. Likely the aura instance becomes unreadable in combat
   (`C_Secrets.ShouldAurasBeSecret()` is the global probe for that). An automatic rate-limited
   DebugPrint ("Cooldown Manager" in the checklist) fires when an iid exists but no duration came back.
@@ -241,7 +241,7 @@ Detaches the player Debuffs container to a mover; duration font size; separate h
   exposed on a button, ever (the generator closure only gets the button).
 - Duration font: post-hook `E:CooldownText` for our buttons and re-apply via
   `text:FontTemplate(font, size, style)` so ElvUI's own record holds our size; `SetFont` hook as
-  backstop; size 0 calls `E:CooldownSettings("unitframe")`. NOT YET LIVE-CONFIRMED.
+  backstop; size 0 calls `E:CooldownSettings("unitframe")`.
 - Geometry, textures and visibility on these buttons can be secret, and the buttons/their FontStrings
   can become FORBIDDEN: check `IsForbidden()` before every touch, never `not button:IsShown()`, never
   index a table with `GetTexture()`. Gaps can only be judged by eye (GetPoint throws, sizes are secret).
@@ -261,15 +261,15 @@ Ready check, queue pop, Bloodlust, Blessing of Protection, raid-warning mute, Mo
   `PVPReadyDialog:IsShown()`.
 - BigWigs queue-pop timer bar: on `BigWigs_FrameCreated(frame, "QueueTimer")` hide its text and drive
   our own via `C_DurationUtil` + DurationTextBinding; hide the whole bar when our Alert Timer Bar covers
-  queue pops. NOT YET LIVE-CONFIRMED.
+  queue pops.
 - **Bloodlust:** the lust BUFF is secret in combat; read the Sated-class DEBUFF instead
   (57723, 57724, 80354, 95809, 160455, 264689, 390435 — 428628 was noise, removed). On UNIT_AURA query
   each id with `GetPlayerAuraBySpellID` and fire when `expirationTime - duration` is within 3s (`FRESHNESS_WINDOW`)
   of `GetTime()` (secret-guarded). No remembered baseline, so /reload and zoning can't misfire. Probe
-  `C_Secrets.ShouldSpellAuraBeSecret` and report flagged ids. NOT YET LIVE-CONFIRMED in its current form.
+  `C_Secrets.ShouldSpellAuraBeSecret` and report flagged ids.
   Never read spellId back off `updateInfo.addedAuras`; `updateInfo.isFullUpdate` is a secret boolean.
 - Blessing of Protection: rising edge on buff 1022, spoken with `C_VoiceChat.SpeakText` (AllowedWhenTainted;
-  voice/rate/volume from `C_TTSSettings`). Baseline deferred 1.5s after zoning. NOT YET LIVE-CONFIRMED.
+  voice/rate/volume from `C_TTSSettings`). Baseline deferred 1.5s after zoning.
 - Stagger battle text: `CombatText_OnEvent` wrapper, 300ms window on 124273/124274/124275; re-register
   the clue frame so it fires first.
 - **Impossible:** low-HP sound (player health % is secret in combat; nothing plays a sound from a secret).
@@ -298,7 +298,7 @@ Missing raid buff / consumable icons, Battle Res charges, Bloodlust availability
 - Placement: everything hangs off one TOPLEFT corner, sizes scaled once; `content` is snapped to the
   pixel grid from a post-hook on our mover's SetPoint (`AlignContent`); "Fine Position X/Y" adds whole
   pixels the 1.5px mover steps can't reach. Anchor is sized before CreateMover, mover re-synced after
-  combat. NOT YET LIVE-CONFIRMED.
+  combat.
 - Test Mode (option) shows every enabled icon, a sample BR and a fake mana bar.
 
 ### FriendlyNameplates
@@ -351,7 +351,7 @@ then re-run `BL:AdjustSubSystemPosition` on each subsystem. Our Adjust* are our 
 `PlaceAfter`/`PlaceIfShown` on Blizzard's subsystem API — don't copy ElvUI's back in. Positions are
 derived from ElvUI's own returns (flip point, negate offset); Trading Post perks pass through. The mover
 label hook (`SetFormattedText`) refreshes our cached direction. If an expected ElvUI name is missing,
-one red line prints and the option stays inert. NOT YET LIVE-CONFIRMED.
+one red line prints and the option stays inert.
 
 ### LootCouncil
 Personal loot council client for RCLootCouncil 3.26.3 and SimpleLootCouncil 1.4.11 sessions: answer,
@@ -383,7 +383,7 @@ Meter window over `C_DamageMeter` (mover `VTDamageMeterMover`).
   two-column type picker. Header shows `[time] Title #id` (`GetSessionDurationSeconds` or the session entry).
 - Breakdown names follow `DamageMeterSpellEntryMixin:GetNameText` (spell, "(Pet)", unit). Death rows
   tooltip from `C_DeathRecap.GetRecapEvents`; click prints `GetRecapLink` (opening the recap from addon
-  code would taint it).
+  code would taint it). NOT YET LIVE-CONFIRMED.
 - "Hide Blizzard's Meter" turns `damageMeterEnabled`/`damageMeterResetOnNewInstance` off and restores only
   what it changed. Data still flows with the CVar at 0. Auto-reset NONE/ASK/AUTO on a new instance ID.
 - Footer addon compartment button is ours, built from `AddonCompartmentFrame.registeredAddons`.
@@ -415,7 +415,7 @@ display SHOW/HIDE/ALWAYS; column order in `lockouts.order` (options arrows; char
 current first, then realm/name). Key cell "12 VA": initials of the localized name, one-word names whole.
 Raids "8/8H 4/8M", dungeons only Mythic (23). Boss names via
 `GetSavedInstanceEncounterInfo` (pcall). Past `weekEnd` key/vault data is last week's; unlocked vault
-slots mark "rewards waiting". Not in UISpecialFrames. NOT YET LIVE-TESTED.
+slots mark "rewards waiting". Not in UISpecialFrames.
 
 ### GroupKicks
 Group interrupts list (mover `VTGroupKicksMover`, debug key `groupKicks`), with only ValuTools installed.
@@ -434,7 +434,7 @@ changes, `KD.ForMember`/`KD.Cooldowns`/`KD.IsPetInterrupt`/`KD.FromOwnCast`) and
   member. Party members' cast events are secret by rule (SecretWhenUnitSpellCastRestricted). Don't
   re-investigate cast events; the only idea left is a manual click-to-start timer.
 - First version partly confirmed live (icons grey out on kicks; a false-positive report led to the −1
-  minimum). The rewrite is NOT LIVE-TESTED.
+  minimum). The rewrite is confirmed live too.
 
 ### ReleaseGuard
 Near a boss (encounter + 60s after), Release Spirit is disabled until the modifier (Ctrl/Shift/Alt) is
@@ -466,7 +466,6 @@ Tags.lua loads last; tag functions run tainted.
   string is only that tag; found through hooks on oUF's Tag/Untag.
 - `vt:marker-name*` mirror ElvUI's `[name:<len>]`. `GetRaidTargetIndex` is SecretReturns: build the icon
   with `C_StringUtil.WrapString(TruncateWhenZero(index), "|T...Icon_", ":0|t")` and wrap the name.
-  NOT YET LIVE-CONFIRMED.
 - No numeric absorb tag: can't both abbreviate and hide-at-zero a secret value; use ElvUI's overlay.
 
 ### FCT
@@ -498,13 +497,13 @@ Sets `WorldTextScale_v2` and `WorldTextScreenY_v2` each login.
 Blocks the loot roll window auto-opening by `UnregisterEvent("LOOT_HISTORY_GO_TO_ENCOUNTER")` on
 `GroupLootHistoryFrame` (base FrameXML, always loaded). Nothing else: no global wraps, no OnShow gate, no
 forced Show(). Anything that opens this window from addon code stores tainted roll data and makes every
-row tooltip throw. `/vt rolls` only prints Blizzard's own command. NOT YET LIVE-CONFIRMED in this form.
+row tooltip throw. `/vt rolls` only prints Blizzard's own command.
 
 ### GroupFinderCounts
 A child frame of `ApplicationViewer` re-fills the RoleCount texts from
 `GetGroupMemberCountsForDisplay` on show/roster/roles (+1s). No hooks, no fields on Blizzard tables.
 Blizzard's own UpdateInfo throws when it runs tainted by any addon and skips the counts on open; that
-error isn't ours to fix. Raid listings only. NOT YET LIVE-CONFIRMED.
+error isn't ours to fix. Raid listings only.
 
 ### VendorQuickBuy
 Modifier + click buys a vendor item without the popup; a second modifier opens our quantity window (more
@@ -512,7 +511,7 @@ than one stack). Invisible overlay Buttons as children of each item button while
 (`SetPropagateMouseMotion(true)` keeps the tooltip); they call `BuyMerchantItem` themselves. Never hook
 Blizzard's click or StaticPopup path (modified clicks bypass OnClick). Multi-stack jobs tick at 0.15s,
 re-check the item link each step, compute the affordable cap once. Limited-currency items keep Blizzard's
-delay. No visual feedback by request. NOT YET LIVE-CONFIRMED.
+delay. No visual feedback by request.
 
 ### MacroBinds
 One hidden `SecureActionButtonTemplate` per bind (type macro + macrotext), bound with
