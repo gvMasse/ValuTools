@@ -201,20 +201,57 @@ local function HasData(c)
 	return VaultWaiting(c)
 end
 
+-- Column order: the saved order (the arrows in the Characters options) first, then characters that
+-- aren't in it yet: the current one, then by realm and name.
+local function CharOrder()
+	local store = Store()
+	local list, seen = {}, {}
+	for _, key in ipairs(store.order or {}) do
+		if store.chars[key] and not seen[key] then
+			list[#list + 1] = key
+			seen[key] = true
+		end
+	end
+	local rest = {}
+	for key in pairs(store.chars) do
+		if not seen[key] then rest[#rest + 1] = key end
+	end
+	table.sort(rest, function(a, b)
+		if a == myKey then return true end
+		if b == myKey then return false end
+		local ca, cb = store.chars[a], store.chars[b]
+		if ca.realm ~= cb.realm then return (ca.realm or "") < (cb.realm or "") end
+		return (ca.name or "") < (cb.name or "")
+	end)
+	for _, key in ipairs(rest) do
+		list[#list + 1] = key
+	end
+	return list
+end
+
 local function VisibleChars()
 	local store = Store()
 	local list = {}
-	for key, c in pairs(store.chars) do
+	for _, key in ipairs(CharOrder()) do
+		local c = store.chars[key]
 		local mode = store.display[key] or "SHOW"
 		if mode == "ALWAYS" or (mode == "SHOW" and HasData(c)) then list[#list + 1] = { key = key, c = c } end
 	end
-	table.sort(list, function(a, b)
-		if a.key == myKey then return true end
-		if b.key == myKey then return false end
-		if a.c.realm ~= b.c.realm then return (a.c.realm or "") < (b.c.realm or "") end
-		return (a.c.name or "") < (b.c.name or "")
-	end)
 	return list
+end
+
+-- Short dungeon name for the key cell: the initials ("Voidscar Arena" -> "VA"), built from the
+-- localized name so it works in every language. Lower-case words ("of", "de") and "The" are skipped;
+-- hyphens split words. A one-word name (one initial) stays whole. The tooltip keeps the full name.
+local SKIP_WORDS = { The = true }
+local function ShortName(name)
+	local letters = {}
+	for word in name:gsub("%-", " "):gsub("%p", ""):gmatch("%S+") do
+		local first = not SKIP_WORDS[word] and not word:find("^%l") and word:match("^[%z\1-\127\194-\244][\128-\191]*")
+		if first then letters[#letters + 1] = first:upper() end
+		if #letters == 4 then break end
+	end
+	return #letters > 1 and table.concat(letters) or name
 end
 
 local function ClassHex(class)
@@ -386,7 +423,7 @@ local function Layout()
 			cell = function(c)
 				if not (c.key and ThisWeek(c)) then return "|cff555555-|r" end
 				local name = C_ChallengeMode.GetMapUIInfo(c.key.mapID) or "?"
-				return ("|cffffd100+%d|r %s"):format(c.key.level, name), function(tt) tt:AddLine(("%s +%d"):format(name, c.key.level), 1, 1, 1) end
+				return ("|cffffd100%d|r %s"):format(c.key.level, ShortName(name)), function(tt) tt:AddLine(("%s +%d"):format(name, c.key.level), 1, 1, 1) end
 			end,
 		}
 	end
@@ -637,24 +674,53 @@ local function Options(args)
 	local charArgs = {
 		desc = VT:OptDesc(
 			"Every character that logged in with this module on. Show: a column when it has a save, vault progress or a "
-				.. "key. Always Show: a column even with nothing. Hide: never.",
+				.. "key. Always Show: a column even with nothing. Hide: never. The arrows set the column order (1 = leftmost).",
 			0
 		),
 	}
-	local keys = {}
-	for key in pairs(Store().chars) do
-		keys[#keys + 1] = key
+	local Registry = LibStub("AceConfigRegistry-3.0")
+	local function position(key)
+		for pos, k in ipairs(CharOrder()) do
+			if k == key then return pos end
+		end
+		return 0
 	end
-	table.sort(keys)
-	for i, key in ipairs(keys) do
+	local function move(key, delta)
+		local order = CharOrder()
+		local cur = position(key)
+		local to = cur + delta
+		if to < 1 or to > #order then return end
+		order[cur], order[to] = order[to], order[cur]
+		Store().order = order
+		FullUpdate()
+		Registry:NotifyChange("ElvUI")
+	end
+	local arrow = E.Media.Textures.ArrowUp -- ElvUI ships only an up arrow; down is it flipped
+	for i, key in ipairs(CharOrder()) do
 		local c = Store().chars[key]
 		-- one inline group per character: always its own line, whatever the panel width
 		charArgs["char" .. i] = {
-			order = i,
+			order = function() return position(key) end,
 			type = "group",
 			inline = true,
-			name = ClassHex(c.class) .. (c.name or key) .. "|r - " .. (c.realm or ""),
+			name = function() return ("%d. %s%s|r - %s"):format(position(key), ClassHex(c.class), c.name or key, c.realm or "") end,
+			hidden = function() return Store().chars[key] == nil end,
 			args = {
+				up = VT:OptExecute("", "Move left (earlier column)", 3, function() move(key, -1) end, {
+					image = arrow,
+					imageWidth = 16,
+					imageHeight = 16,
+					width = 0.2,
+					disabled = function() return disabled() or position(key) <= 1 end,
+				}),
+				down = VT:OptExecute("", "Move right (later column)", 4, function() move(key, 1) end, {
+					image = arrow,
+					imageCoords = { 0, 1, 1, 0 },
+					imageWidth = 16,
+					imageHeight = 16,
+					width = 0.2,
+					disabled = function() return disabled() or position(key) == #CharOrder() end,
+				}),
 				mode = VT:OptSelect(
 					"",
 					nil,

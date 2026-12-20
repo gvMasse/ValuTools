@@ -411,7 +411,9 @@ Compact key timer (mover `VTMythicPlusTimerMover`, debug key `mplusTimer`).
 ### Lockouts
 Per-character columns: keystone, Great Vault, saved instances (`/vt saved`, datatext "ValuTools Lockouts").
 Data in `E.global.ValuTools.lockouts.chars["Name-Realm"]`, scanned by each character. Per-character
-display SHOW/HIDE/ALWAYS. Raids "8/8H 4/8M", dungeons only Mythic (23). Boss names via
+display SHOW/HIDE/ALWAYS; column order in `lockouts.order` (options arrows; characters not in it follow:
+current first, then realm/name). Key cell "12 VA": initials of the localized name, one-word names whole.
+Raids "8/8H 4/8M", dungeons only Mythic (23). Boss names via
 `GetSavedInstanceEncounterInfo` (pcall). Past `weekEnd` key/vault data is last week's; unlocked vault
 slots mark "rewards waiting". Not in UISpecialFrames. NOT YET LIVE-TESTED.
 
