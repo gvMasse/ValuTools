@@ -72,7 +72,7 @@ There is no automated test suite: test in game after every change.
 2. Turn on **Debug Mode** in ValuTools → Developer, and tick the modules you are testing under
    **Modules to Debug**. Diagnostics print to chat by themselves when something worth tracing happens.
    There are no debug slash commands.
-3. Use the module's own preview where it has one: Buff Reminders `/vt bufftest`, the Mythic+ Timer and
+3. Use the module's own preview where it has one: the Buff Reminders Test Mode, the Mythic+ Timer and
    Group Kicks Preview options, the Loot Council Test Window. Place frames with `/moveui`.
 4. Many features only show their real behavior in restricted content (Mythic+, raid encounters, combat),
    where aura and unit data become secret. Test there before calling a change done.

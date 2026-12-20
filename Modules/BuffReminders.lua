@@ -2220,22 +2220,6 @@ end
 local function RefreshAll() UpdateAllIcons() end
 
 ----------------------------------------------------------------
--- /vt bufftest: same DB flag and same effect as the options-panel Test Mode toggle.
-----------------------------------------------------------------
-VT:RegisterCommand({
-	name = "bufftest",
-	desc = "toggle Buff Reminders test mode (shows every icon for placing)",
-	inCombat = true,
-	func = function()
-		local db = GetDB()
-		if not db then return end
-		db.testMode = not db.testMode
-		RefreshAll()
-		print("|cff52dccdValu|r|cffffd100Tools|r Buff Reminders test mode: " .. (db.testMode and "|cff00ff00ON|r" or "|cffff0000OFF|r"))
-	end,
-})
-
-----------------------------------------------------------------
 -- Encounter event frame — file-load time registration.
 -- ENCOUNTER_START/END are non-restricted events.
 -- BR charge display uses C_Spell.GetSpellCharges(20484) read on every
@@ -2538,8 +2522,7 @@ VT:RegisterSubModule({
 							desc = "Force-shows every enabled reminder icon (with its real icon), a sample "
 								.. "Battle Res charge, and a fake Healer Mana Bar — regardless of whether "
 								.. "anything is actually missing or you're in a real dungeon with a healer. "
-								.. "Use this to position everything with /moveui, then turn it back off. "
-								.. "Same toggle as /vt bufftest.",
+								.. "Use this to position everything with /moveui, then turn it back off.",
 							disabled = isOff,
 							get = function()
 								local d = GetDB()

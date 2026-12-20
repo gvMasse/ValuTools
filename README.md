@@ -81,7 +81,6 @@ can be repositioned by unlocking ElvUI movers (`/moveui`).
 | `/vt help` | List every command |
 | `/vt lc` | Show the Loot Council window |
 | `/vt saved` | Toggle the Lockouts panel |
-| `/vt bufftest` | Toggle Buff Reminders test mode, to place the icons |
 | `/vt log` | Start combat logging now |
 | `/vt rolls` | Show how to open Blizzard's loot roll window |
 

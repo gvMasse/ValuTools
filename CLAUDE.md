@@ -299,7 +299,7 @@ Missing raid buff / consumable icons, Battle Res charges, Bloodlust availability
   pixel grid from a post-hook on our mover's SetPoint (`AlignContent`); "Fine Position X/Y" adds whole
   pixels the 1.5px mover steps can't reach. Anchor is sized before CreateMover, mover re-synced after
   combat. NOT YET LIVE-CONFIRMED.
-- Test Mode (`/vt bufftest` or the option) shows every enabled icon, a sample BR and a fake mana bar.
+- Test Mode (option) shows every enabled icon, a sample BR and a fake mana bar.
 
 ### FriendlyNameplates
 Name-only friendly plates. `TableUtil.TrySet(nameplate, "showOnlyName")`,
@@ -709,7 +709,6 @@ Commands are for real features only, never diagnostics.
 /vt help      list the commands
 /vt lc        show the Loot Council window (also: loot, council)
 /vt saved     toggle the Lockouts panel (also: lockouts)
-/vt bufftest  toggle Buff Reminders test mode
 /vt log       start combat logging now
 /vt rolls     print Blizzard's loot roll window command
 ```
