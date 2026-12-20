@@ -231,6 +231,8 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
+	debugKey = "vehicleBar",
+	debugLabel = "Vehicle Bar",
 	init = function()
 		if not E.Libs.LAB then
 			E:Print("|cffff0000ValuTools:|r VehicleBar: LAB not found — module disabled.")
@@ -242,6 +244,9 @@ VT:RegisterSubModule({
 		local overrideIdx = _barIdx("GetOverrideBarIndex", 14)
 		local vehicleIdx = _barIdx("GetVehicleBarIndex", 13)
 		local tempIdx = _barIdx("GetTempShapeshiftBarIndex", 13)
+		-- Every page the game can switch to needs a state on each button, or the button has no action
+		-- there and draws empty. These indices moved past 18 in 12.x (the override bar is page 33).
+		local maxPage = math.max(40, overrideIdx, vehicleIdx, tempIdx)
 
 		-- SecureHandlerStateTemplate is required for RegisterStateDriver.
 		container = CreateFrame("Frame", "VT_VehicleBarFrame", E.UIParent, "SecureHandlerStateTemplate")
@@ -289,7 +294,7 @@ VT:RegisterSubModule({
 			container.buttons[i] = btn
 
 			btn:SetState(0, "action", index)
-			for pageNum = 1, 18 do
+			for pageNum = 1, maxPage do
 				btn:SetState(pageNum, "action", index + (pageNum - 1) * 12)
 			end
 
@@ -401,6 +406,81 @@ VT:RegisterSubModule({
 
 		-- Apply initial visibility driver
 		UpdateVisibilityDriver()
+
+		-- Probe (Debug Mode, "Vehicle Bar"): each time the game's bar state changes, print which
+		-- macro conditions match, the page we chose, and which of our slots hold an action.
+		local function ApiCall(name, ...)
+			local fn = C_ActionBar[name] or _G[name]
+			if not fn then return "n/a" end
+			local ok, v = pcall(fn, ...)
+			if not ok then return "err" end
+			return tostring(v)
+		end
+		local function Probe(reason)
+			local ok, err = pcall(function()
+				local conds = {}
+				for _, c in ipairs({ "vehicleui", "overridebar", "possessbar", "shapeshift", "bonusbar:5", "petbattle" }) do
+					if SecureCmdOptionParse("[" .. c .. "] 1") == "1" then conds[#conds + 1] = c end
+				end
+				VT:DebugPrint(
+					"vehicleBar",
+					("%s: conditions {%s} page=%s shown=%s | vehicle=%s override=%s temp=%s bonus=%s offset=%s"):format(
+						reason,
+						table.concat(conds, ","),
+						tostring(container:GetAttribute("state")),
+						tostring(container:IsShown()),
+						ApiCall("HasVehicleActionBar"),
+						ApiCall("HasOverrideActionBar"),
+						ApiCall("HasTempShapeshiftActionBar"),
+						ApiCall("HasBonusActionBar"),
+						tostring(GetBonusBarOffset and GetBonusBarOffset())
+					)
+				)
+				local slots = {}
+				for _, btn in ipairs(container.buttons) do
+					local action = btn._state_action
+					local tex = type(action) == "number" and ApiCall("GetActionTexture", action) or "-"
+					slots[#slots + 1] = ("%s:%s"):format(tostring(action), tex)
+				end
+				VT:DebugPrint("vehicleBar", "  slots " .. table.concat(slots, " "))
+				-- Which pages hold actions in slots 1-6 right now (finds the page the game really uses).
+				local filled = {}
+				for pageNum = 1, maxPage do
+					for slot = 1, 6 do
+						if ApiCall("HasAction", slot + (pageNum - 1) * 12) == "true" then
+							filled[#filled + 1] = tostring(pageNum)
+							break
+						end
+					end
+				end
+				VT:DebugPrint("vehicleBar", "  pages with actions: " .. table.concat(filled, ","))
+			end)
+			if not ok then VT:DebugPrint("vehicleBar", "probe error: " .. tostring(err)) end
+		end
+		local probeQueued = false
+		local function QueueProbe(reason)
+			if probeQueued then return end
+			probeQueued = true
+			C_Timer.After(0.5, function()
+				probeQueued = false
+				Probe(reason)
+			end)
+		end
+		local probeFrame = CreateFrame("Frame")
+		for _, ev in ipairs({
+			"UPDATE_BONUS_ACTIONBAR",
+			"UPDATE_OVERRIDE_ACTIONBAR",
+			"UPDATE_VEHICLE_ACTIONBAR",
+			"UPDATE_POSSESS_BAR",
+			"UPDATE_SHAPESHIFT_FORM",
+			"ACTIONBAR_PAGE_CHANGED",
+		}) do
+			pcall(probeFrame.RegisterEvent, probeFrame, ev)
+		end
+		probeFrame:SetScript("OnEvent", function(_, ev) QueueProbe(ev) end)
+		container:HookScript("OnAttributeChanged", function(_, name)
+			if name == "state" then QueueProbe("page changed") end
+		end)
 	end,
 
 	options = function(args)

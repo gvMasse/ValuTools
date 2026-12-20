@@ -216,6 +216,8 @@ Own action bar for vehicle/override states. Visibility driver:
 Buttons `VT_VehicleButton<i>`, slots 1–6 and 12 (exit). LAB fields: `btn.HotKey`, `btn.Count`,
 `btn.icon`, `btn.cooldown`. Page snippet resolves possess/11 through
 `HasVehicleActionBar()/GetVehicleBarIndex()` etc. (the restricted environment maps them to C_ActionBar).
+- Each button carries a state for every page up to `max(40, override/vehicle/temp index)`: in 12.x the
+  override bar is page 33 (G-99 Breakneck), and a page with no state leaves the button empty.
 - ElvUI bars are hidden with `SetAlpha(0)` (works in combat; Hide() would need a deferral) and restored
   to their saved alpha. Untested: an alpha-0 bar still takes clicks if it overlaps ours.
 - Buttons use ElvUI's `CreateBackdrop`, which puts them in `E.frames`; ElvUI's
