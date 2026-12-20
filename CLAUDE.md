@@ -35,6 +35,7 @@ Modules/*.lua  — one sub-module per file, loaded in TOC order (Tags.lua last)
 Libs/          — embedded AceSerializer-3.0 (with its LICENSE) and LibDeflate (ElvUI ships AceComm only)
 tools/generate-icons.js — draws every options tab icon (node tools/generate-icons.js Media/Icons)
 docs/loot-council-plan.md — Loot Council wire formats, phases and option parity
+docs/addon-usage.md — the WindTools and Plumber features in use, should we ever replace some
 ```
 
 ### Sub-module template
@@ -731,11 +732,13 @@ Commands are for real features only, never diagnostics.
 | ElvUI, ElvUI_Libraries, ElvUI_Options | Core dependency |
 | BigWigs + LittleWigs, DBM | BossModTweaks, AutoLogger, AbilityTimeline breaks, SoundAlerts queue bar |
 | Details | AddonTweaks (debug print); CustomBackgrounds skin |
-| ElvUI_WindTools, Immersion, TrueStatValues | AddonTweaks targets |
+| ElvUI_WindTools | AddonTweaks target; kept on purpose, what we use from it is in `docs/addon-usage.md` |
+| Immersion, TrueStatValues | AddonTweaks targets |
 | RCLootCouncil | Protocol reference for LootCouncil (must not be enabled together: LootCouncil turns itself off) |
 | SharedMedia (+ MyMedia, Causese) | LSM names |
 | BugSack + !BugGrabber | Error capture |
 | AdvancedInterfaceOptions | CVar inspection |
+| Plumber | Kept on purpose (Expansion Summary etc.); what we use from it is in `docs/addon-usage.md` |
 
 ElvUI_FCT is installed but broken since 12.x and not loaded. MPlusTimer and SavedInstances are replaced
 by MythicPlusTimer and Lockouts. WaypointUI no longer needs a fix.
