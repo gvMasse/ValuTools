@@ -252,6 +252,8 @@ read_globals = {
     -- Toy box
     "C_ToyBox",
 
+    "CastingBarType",
+
     -- Edit Mode
     "C_EditMode", "EditModeManagerFrame", "EditModePresetLayoutManager", "Constants",
 

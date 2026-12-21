@@ -541,6 +541,10 @@ Sets `WorldTextScale_v2` and `WorldTextScreenY_v2` each login.
   coalesced into one `ApplyAllTextures` per frame (diff-based restore). ElvUI 16 removed
   `NP:PostUpdateAllElements`, and its driver captures `NP.NAME_PLATE_UNIT_*` by value, so hooking those
   never fires.
+- Spec/talent change bar: `OverlayPlayerCastingBarFrame` goes under `E.HiddenFrame` from a post-hook on
+  `StartReplacingPlayerBarAt`, only for the ApplyingTalents type (vehicles and professions share the bar). Not Hide():
+  the talent window reads its `IsShown()`. Confirmed live.
+- LootRollHistory (orders 40-42) and FCT add their own options to this tab: check their orders before adding one here.
 - Event toasts, info panel reanchor above the health bar.
 
 ### LootRollHistory

@@ -9,6 +9,7 @@ P.ValuTools.blizzardTweaks = {
 	mPlusBanner = true,
 	wqPopup = false,
 	eventToast = false,
+	talentCastBar = false,
 	infoPanelAbove = false,
 	nameplateNTEnable = false,
 	nameplateNTAlpha = 0.6,
@@ -432,6 +433,25 @@ local function ApplyEventToast()
 end
 
 ----------------------------------------------------------------
+-- Spec / Talent Change Bar
+-- The extra cast bar Blizzard's talent window shows over itself (your own cast bar shows it too).
+----------------------------------------------------------------
+-- A hidden parent, not Hide(): the talent window reads the bar's IsShown() to decide on its loading
+-- spinner. Blizzard sets the parent again at every start and end, so nothing needs restoring.
+local function HookTalentCastBar()
+	local bar = _G.OverlayPlayerCastingBarFrame
+	if not (bar and bar.StartReplacingPlayerBarAt) then return end
+	hooksecurefunc(bar, "StartReplacingPlayerBarAt", function(self, _, info)
+		local db = GetDB()
+		if not (db and db.talentCastBar) then return end
+		-- vehicles and professions use the same bar
+		if info and info.overrideBarType == CastingBarType.ApplyingTalents then
+			self:SetParent(E.HiddenFrame)
+		end
+	end)
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -487,6 +507,8 @@ VT:RegisterSubModule({
 		for _, name in ipairs(BOSS_BANNER_FRAMES) do
 			pcall(HookBossBannerFrame, name)
 		end
+
+		HookTalentCastBar()
 
 		-- ── WQ Popup ─────────────────────────────────────────────────
 		-- NOTE: Do NOT use hooksecurefunc on C_QuestLog.AddWorldQuestWatch,
@@ -1191,6 +1213,17 @@ VT:RegisterSubModule({
 						if v then pcall(ApplyEventToast) end
 					end,
 				},
+
+				-- ── Spec / Talent Change Bar ─────────────────────────
+				talentCastBarHeader = VT:OptHeader("Spec / Talent Change Bar", 35),
+				talentCastBar = VT:OptToggle(
+					"Hide Spec Change Bar",
+					"Hide the extra cast bar Blizzard shows over the talent window while you change "
+						.. "specialization or apply talents. Your own cast bar still shows it.",
+					36,
+					function() return E.db.ValuTools.blizzardTweaks.talentCastBar end,
+					function(_, v) E.db.ValuTools.blizzardTweaks.talentCastBar = v end
+				),
 
 				-- ── InfoPanel Above ──────────────────────────────────────
 				infoPanelHeader = { order = 50, type = "header", name = "Unit Frame Info Panel" },
