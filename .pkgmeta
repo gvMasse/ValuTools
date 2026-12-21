@@ -4,6 +4,7 @@ package-as: ElvUI_ValuTools
 ignore:
   - .claude
   - .editorconfig
+  - .git-blame-ignore-revs
   - .gitattributes
   - .github
   - .gitignore
