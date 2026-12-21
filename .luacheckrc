@@ -252,6 +252,9 @@ read_globals = {
     -- Toy box
     "C_ToyBox",
 
+    -- Edit Mode
+    "C_EditMode", "EditModeManagerFrame", "EditModePresetLayoutManager", "Constants",
+
     -- Blizzard Cooldown Manager viewer globals
     "CooldownViewerSettings",
     "EssentialCooldownViewer",

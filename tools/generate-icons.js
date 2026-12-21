@@ -66,6 +66,8 @@ const ICONS = {
 	Keystone: { color: [235, 180, 60], shape: any(tri([16, 2.5], [4, 16], [28, 16]), tri([4, 16], [28, 16], [16, 29.5])), detail: any(capsule(16, 6.5, 16, 25.5, 1.1), capsule(8.5, 16, 23.5, 16, 1.1)) },
 	// Lockouts: a padlock
 	Lockouts: { color: [90, 200, 120], shape: any(rbox(16, 21, 12, 9, 2.5), ring(16, 12.5, 5, 8.8, -180, 0), rbox(9, 13.5, 1.9, 3.5), rbox(23, 13.5, 1.9, 3.5)), detail: any(circle(16, 19.5, 2.4), capsule(16, 19.5, 16, 25, 1.2)) },
+	// Edit Mode: four-way move arrows
+	Move: { color: [90, 190, 220], shape: any(capsule(16, 7, 16, 25, 2), capsule(7, 16, 25, 16, 2), tri([16, 1.5], [10, 9], [22, 9]), tri([16, 30.5], [10, 23], [22, 23]), tri([1.5, 16], [9, 10], [9, 22]), tri([30.5, 16], [23, 10], [23, 22])), detail: none },
 	// Vehicle Bar: car
 	Car: { color: [210, 160, 100], shape: any(rbox(16, 19.5, 14, 5.5, 2.5), rbox(15, 12.5, 8.5, 5.5, 3), circle(9, 25, 4.2), circle(23, 25, 4.2)), detail: any(rbox(15, 12.5, 5.5, 2.4, 1), circle(9, 25, 1.6), circle(23, 25, 1.6)) },
 };

@@ -361,7 +361,7 @@ VT:RegisterCommand({
 --   40 Cast Colors        130 Player Debuffs
 --   60 Class Resources    150 Sound Alerts
 --   70 Cooldown Manager   160 Vehicle Bar
---   80 Developer
+--   80 Developer          85  Edit Mode
 -- Adding a NEW top-level entry: pick the gap it alphabetically belongs in
 -- (e.g. a module starting with "B" gets order 25, between Appearance=20 and
 -- Buff Reminders=30) - do NOT just append at the end with the next round

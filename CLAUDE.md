@@ -210,6 +210,21 @@ The Spells tab of the Cooldown Manager options: which list each spell is in, its
 - The strips and the + menu's layer are confirmed live. The edit logic was also run outside the game against Blizzard's
   own files.
 
+### EditMode
+ElvUI movers for elements only Edit Mode can move on Retail (quest tracker, durability, vehicle seats; optional:
+talking head, breath/fatigue bars, archaeology, raid warnings), and Edit Mode layouts from our options.
+- ElvUI only builds its tracker/durability movers on the Classic clients.
+- Edit Mode frames replace `SetPoint`/`ClearAllPoints` with Lua that writes to the frame, and keep the engine methods
+  as `SetPointBase`/`ClearAllPointsBase`. We hook `SetPointBase` and re-anchor with the originals only. Never call the
+  overridden ones, `ApplySystemAnchor`, or anything on `EditModeManagerFrame`. The frames aren't protected (nor is the
+  tracker's quest item button), so this works in combat.
+- The default mover position is the element's custom anchor in the active layout, else `default` in ELEMENTS. Mover sizes
+  are constants: the frames' geometry is never read. Giving a frame back to Edit Mode needs a reload.
+- Tracker height comes from a post-hook on `UpdateHeight` (Blizzard computes it from the anchor offset otherwise).
+- Layout changes copy Blizzard's sequence (`SaveLayouts` with presets first, then `OnLayoutAdded`/`OnLayoutDeleted`,
+  or `SetActiveLayout`) and reload at once: the game applies a layout synchronously, tainted when we start it.
+- NOT YET LIVE-CONFIRMED (logic only run outside the game with stubs).
+
 ### HealerLayout
 Healer spec: show yourself in the party grid (solo too), reduce the player frame to its power bar.
 Confirmed working.
