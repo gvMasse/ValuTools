@@ -15,7 +15,7 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Detachable Portraits** | Detach player and target portraits into resizable, repositionable frames; overlays cast icon, stance icon, or class icon |
 | **Custom Backgrounds** | Freely placed background panels with configurable size, color, border, and strata |
 | **Vehicle Bar** | Custom action bar that appears when entering a vehicle or override bar state |
-| **Cooldown Manager** | Square icons, centered rows, custom text positioning, and Tracked Bar skinning for Blizzard's Cooldown Manager |
+| **Cooldown Manager** | Square icons, centered rows, custom text positioning, and Tracked Bar skinning for Blizzard's Cooldown Manager; edit its spell lists, order and layouts from the options |
 | **Ability Timeline** | ElvUI-styled encounter ability timeline; includes a pull-countdown overlay for manual pull timers, M+ key starts, and arena/scenario built-in countdowns |
 | **Cast Colors** | Colors enemy cast bars based on your interrupt cooldown state; shows a tick mark on the bar where your kick comes off cooldown |
 | **Sound Alerts** | Custom sounds for ready checks, queue pops, and Bloodlust/Heroism; suppress raid warning audio; configurable timer bar overlay |

@@ -229,11 +229,16 @@ end
 ----------------------------------------------------------------
 -- Icon skinning
 ----------------------------------------------------------------
-local function SkinIcon(childFrame)
+-- texCoords: crop for the icon art; without it the whole texture is shown
+local function SkinIcon(childFrame, texCoords)
 	if not childFrame then return end
 
 	if childFrame.Icon then
-		childFrame.Icon:SetTexCoord(0, 1, 0, 1)
+		if texCoords then
+			childFrame.Icon:SetTexCoord(unpack(texCoords))
+		else
+			childFrame.Icon:SetTexCoord(0, 1, 0, 1)
+		end
 		if childFrame.Icon.RemoveMaskTexture then
 			local mask = childFrame.Icon:GetMaskTexture(1)
 			while mask do
@@ -352,7 +357,6 @@ local function SkinBarFrame(childFrame, db)
 		end
 
 		if iconTex then
-			iconTex:SetTexCoord(unpack(E.TexCoords))
 			-- Remove circular mask (WoW 12.x applies one to CDM icons)
 			if iconTex.RemoveMaskTexture then
 				local mask = iconTex:GetMaskTexture(1)
@@ -389,7 +393,7 @@ local function SkinBarFrame(childFrame, db)
 		end
 
 		-- Create our skin (vtBorders + background); borders are added after the hide loop
-		SkinIcon(iconCont)
+		SkinIcon(iconCont, E.TexCoords)
 
 		-- Ensure our borders are visible with the debuff-type color
 		if iconCont.vtBorders then
@@ -2112,17 +2116,26 @@ VT:RegisterSubModule({
 							width = "full",
 							name = "Hide expiring (pandemic) glow",
 							desc = "Hides Blizzard's red glow on buff and debuff icons and bars when they enter their refresh window.\n"
-								.. "Applies to the next glow shown, and works even if the skinning above is off.",
+								.. "Applies to the next glow shown, and works even if the skinning is off.",
 							get = function() return E.db.ValuTools.cooldownCenter.hidePandemicGlow end,
 							set = function(_, v) E.db.ValuTools.cooldownCenter.hidePandemicGlow = v end,
 						},
 					},
 				},
-				tabEssential = MakeIconViewerGroup(VIEWER_DEFS[1], 2),
-				tabUtility = MakeIconViewerGroup(VIEWER_DEFS[2], 3),
-				tabBuffIcon = MakeIconViewerGroup(VIEWER_DEFS[3], 4),
-				tabBars = MakeBarViewerGroup(5),
-				tabExternalBars = MakeExternalBarsGroup(6),
+				tabSkin = {
+					order = 2,
+					type = "group",
+					name = "Skin",
+					childGroups = "tree",
+					args = {
+						tabEssential = MakeIconViewerGroup(VIEWER_DEFS[1], 1),
+						tabUtility = MakeIconViewerGroup(VIEWER_DEFS[2], 2),
+						tabBuffIcon = MakeIconViewerGroup(VIEWER_DEFS[3], 3),
+						tabBars = MakeBarViewerGroup(4),
+						tabExternalBars = MakeExternalBarsGroup(5),
+					},
+				},
+				tabSpells = VT.CooldownManagerSpells.Options(3),
 			},
 		}
 	end,

@@ -166,7 +166,9 @@ C_EncounterTimeline.SetEventIconTextures(eventID, 126, dispelTextures)
 
 ### CooldownManagerSkin
 Skins and re-lays-out Blizzard's Cooldown Manager. DB key `cooldownCenter` (the module's old name, kept so
-saved settings survive).
+saved settings survive). Options tabs: General, Skin (one tree entry per viewer), Spells (CooldownManagerSpells.lua).
+- `SkinIcon(frame, texCoords)` resets the art to uncropped unless given a crop: tracked bar icons pass
+  `E.TexCoords`, icon viewers show the whole texture.
 - Viewers: `EssentialCooldownViewer`, `UtilityCooldownViewer`, `BuffIconCooldownViewer`,
   `BuffBarCooldownViewer` (rows: `.Icon.Icon` texture, `.Bar`, `.Cooldown`), and
   `ExternalDefensivesFrame` (`.auraFrames`; mover `VTCdvExternalDefsMover`, DB key `externalBars`).
@@ -185,6 +187,28 @@ saved settings survive).
   (`C_Secrets.ShouldAurasBeSecret()` is the global probe for that). An automatic rate-limited
   DebugPrint ("Cooldown Manager" in the checklist) fires when an iid exists but no duration came back.
   Only in-combat data (real external cast during a pull) settles it; a self-cast test doesn't.
+
+### CooldownManagerSpells
+The Spells tab of the Cooldown Manager options: which list each spell is in, its order, and the layouts.
+- Never write to the live `CooldownViewerSettings` provider/layout manager, and never open Blizzard's window from
+  here: its refresh would run tainted and break the viewers in combat.
+- Edits go to a private copy built from Blizzard's mixins (layout manager, data provider, serializer with its own
+  storage). `NotifyListeners` and `SetHasPendingChanges` are no-ops on it (both fire global events) and
+  `provider:Init` is skipped (it registers events).
+- Apply writes the copy with `C_CooldownViewer.SetLayoutData` and reloads: Blizzard only reads that data at load,
+  and a later save by its live manager would overwrite ours. Apply refuses if the data changed since the copy was made.
+  The previous data is kept in `E.global.ValuTools.cdmLayoutBackup["Name-Realm"]` ("Undo Last Apply").
+- A spell only moves within its own side (Essential/Utility/hidden, or Tracked Buffs/Bars/hidden); trinkets and
+  potions hide in their own item lists. Blizzard allows 5 layouts per character, all specs included.
+- Each list is one option drawn by our own AceGUI widget (`VT_CooldownSpellStrip`, an `input` whose value is the list key):
+  icons with tooltips, drag to move, right-click to hide, + opens a menu of what Blizzard allows in that list.
+  The menu's owner is a TOOLTIP-strata frame: a Blizzard menu owned by the button itself opens behind ElvUI's window.
+- Blizzard's edits show in our strips when its window closes (`CooldownViewerSettings.OnHide`, fired after it saves).
+  Ours reach Blizzard's window through Apply only. The reload can't go: nothing makes Blizzard re-read the data, and
+  driving its live manager leaves tainted values in its tables and viewer icons until a reload. Apply refuses while
+  that window is open.
+- The strips and the + menu's layer are confirmed live. The edit logic was also run outside the game against Blizzard's
+  own files.
 
 ### HealerLayout
 Healer spec: show yourself in the party grid (solo too), reduce the player frame to its power bar.
@@ -697,6 +721,8 @@ Sound FileDataIDs are in BigWigs/Media/Media.lua (567397 = RaidWarning).
 -- CreateTexture on a foreign frame taints it: create on our frame, then anchor.
 -- Locals must be declared before the function that closes over them.
 -- Capture loop variables in a local before a closure.
+-- AceConfig: `hidden`/`disabled`/`get`/`set` on a group are inherited by its children, and are then called with the
+-- CHILD's path. A path-based `hidden` on a group must also accept its children's paths, or it hides them all.
 -- C_Timer.After(0) in a hook = one visible frame of delay; fine for "hide on show", wrong for layout.
 -- One-shot "is addon X loaded" checks at init miss late loads: make setup idempotent and retry on
 -- ADDON_LOADED/PLAYER_ENTERING_WORLD.

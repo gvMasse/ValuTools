@@ -258,6 +258,11 @@ read_globals = {
     "UtilityCooldownViewer",
     "BuffIconCooldownViewer",
     "BuffBarCooldownViewer",
+    "CooldownViewerLayoutManagerMixin", "CooldownViewerSettingsDataProviderMixin",
+    "CooldownViewerDataStoreSerializationMixin", "CooldownViewerItemDataMixin", "CooldownViewerUtil",
+    "CooldownManagerLayout_GetClassAndSpecTag", "CooldownManagerLayout_GetName",
+    "GetCursorPosition", "IsMouseButtonDown", "tAppendAll",
+    "CreateFromMixins", "tIndexOf", "C_UI", "GetInventoryItemTexture",
 
     -- Shapeshift / stance
     "GetShapeshiftForm",

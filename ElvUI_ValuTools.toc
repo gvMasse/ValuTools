@@ -19,6 +19,7 @@ Modules/ClassResources.lua
 Modules/VehicleBar.lua
 
 Modules/CooldownManagerSkin.lua
+Modules/CooldownManagerSpells.lua
 Modules/AbilityTimeline.lua
 Modules/SoundAlerts.lua
 Modules/BossModTweaks.lua
