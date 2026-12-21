@@ -223,7 +223,7 @@ talking head, breath/fatigue bars, archaeology, raid warnings), and Edit Mode la
 - Tracker height comes from a post-hook on `UpdateHeight` (Blizzard computes it from the anchor offset otherwise).
 - Layout changes copy Blizzard's sequence (`SaveLayouts` with presets first, then `OnLayoutAdded`/`OnLayoutDeleted`,
   or `SetActiveLayout`) and reload at once: the game applies a layout synchronously, tainted when we start it.
-- NOT YET LIVE-CONFIRMED (logic only run outside the game with stubs).
+- Confirmed working live (2026-12-21).
 
 ### HealerLayout
 Healer spec: show yourself in the party grid (solo too), reduce the player frame to its power bar.
