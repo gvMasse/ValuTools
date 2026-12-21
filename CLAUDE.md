@@ -17,6 +17,14 @@
 - A pre-commit hook runs `luacheck` and `stylua --check` on staged Lua. Run `luacheck .` and
   `stylua --check .` yourself before committing. Names used only by reference (C_ namespaces etc.)
   go in `.luacheckrc` read_globals.
+- Size limits for new code and functions being edited: lines of 100 characters (comments exempt), functions
+  of 50 lines, cyclomatic complexity 7. Exceptions: options tables, and code where no reasonable split
+  exists. Older code over the limits is split only when it is being changed anyway, never in a mass cleanup
+  (there are no automated tests). stylua wraps code at 100 (hook and CI check it); long texts it cannot wrap
+  may go up to 160 (luacheck). Function size and complexity are not enforced; check complexity with
+  `luacheck <file> --max-cyclomatic-complexity 7`.
+- Runtime performance beats code cleanliness once the addon is loaded: in code that runs often (OnUpdate,
+  tickers, UNIT_AURA...), avoid creating tables, closures or strings on each run, even if it reads less well.
 - `WTF/` (SavedVariables) is read-only for us: read it to diagnose, never write to it.
 - Never copy code from another addon. ElvUI's license reserves all rights; MPlusTimer and
   SimpleLootCouncil are All Rights Reserved. Reading them to learn what is possible or to match a
