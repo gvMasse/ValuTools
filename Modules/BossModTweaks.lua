@@ -89,7 +89,9 @@ local function ScanBWMessageFrames()
 					if not name or name == "" then
 						bwMsgFrames[child] = true
 						HookHide(child, IsBWMessagesEnabled)
-						if IsBWMessagesEnabled() and child:IsShown() then pcall(child.Hide, child) end
+						if IsBWMessagesEnabled() and child:IsShown() then
+							pcall(child.Hide, child)
+						end
 					end
 				end
 			end
@@ -173,13 +175,20 @@ local function ScanDungeonIcons()
 	for i = 1, #ChallengesFrame.DungeonIcons do
 		local icon = ChallengesFrame.DungeonIcons[i]
 		for _, region in ipairs({ icon:GetRegions() }) do
-			if not bwLabelSet[region] and region.GetObjectType and region:GetObjectType() == "FontString" then
+			if
+				not bwLabelSet[region]
+				and region.GetObjectType
+				and region:GetObjectType() == "FontString"
+			then
 				local n = region.GetNumPoints and region:GetNumPoints() or 0
 				for pi = 1, n do
 					local _, relativeTo, relativePoint = region:GetPoint(pi)
 					-- BigWigs anchors the dungeon-name FS to the icon's TOPLEFT / TOPRIGHT
 					-- so its bottom edge sits just above the square.
-					if relativeTo == icon and (relativePoint == "TOPLEFT" or relativePoint == "TOPRIGHT") then
+					if
+						relativeTo == icon
+						and (relativePoint == "TOPLEFT" or relativePoint == "TOPRIGHT")
+					then
 						bwLabelSet[region] = true
 						bwLabelList[#bwLabelList + 1] = region
 						break

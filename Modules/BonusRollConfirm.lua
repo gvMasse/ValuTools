@@ -74,7 +74,9 @@ local function HookRollButton()
 			blizzardRoll(self, button, down)
 			return
 		end
-		StaticPopupDialogs["VT_BONUS_ROLL_CONFIRM"].OnAccept = function() blizzardRoll(self, button, down) end
+		StaticPopupDialogs["VT_BONUS_ROLL_CONFIRM"].OnAccept = function()
+			blizzardRoll(self, button, down)
+		end
 		StaticPopup_Show("VT_BONUS_ROLL_CONFIRM") -- luacheck: ignore 113
 	end)
 
@@ -112,7 +114,8 @@ VT:RegisterSubModule({
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Adds a confirmation prompt before a bonus roll actually fires, so a misclick " .. "during loot doesn't spend one.\n",
+					name = "Adds a confirmation prompt before a bonus roll actually fires, so a misclick "
+						.. "during loot doesn't spend one.\n",
 				},
 				enable = {
 					order = 2,

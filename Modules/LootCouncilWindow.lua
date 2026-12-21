@@ -71,7 +71,12 @@ local function ColorText(info, fallback)
 	local text = info and info.text or fallback or "?"
 	local c = info and info.color
 	if type(c) ~= "table" then return text end
-	return ("|cff%02x%02x%02x%s|r"):format((c[1] or 1) * 255, (c[2] or 1) * 255, (c[3] or 1) * 255, text)
+	return ("|cff%02x%02x%02x%s|r"):format(
+		(c[1] or 1) * 255,
+		(c[2] or 1) * 255,
+		(c[3] or 1) * 255,
+		text
+	)
 end
 
 local function DiffText(diff)
@@ -132,7 +137,13 @@ end
 local function RowButton(row, i)
 	local b = row.buttons[i]
 	if not b then
-		b = Button(row, "", 70, 20, function(self) LC:Respond(row.session, self.response, row.note:GetText()) end)
+		b = Button(
+			row,
+			"",
+			70,
+			20,
+			function(self) LC:Respond(row.session, self.response, row.note:GetText()) end
+		)
 		row.buttons[i] = b
 	end
 	return b
@@ -146,7 +157,12 @@ local function FillItemRow(row, item, adapter)
 	SetIcon(row.gear1, g1)
 	SetIcon(row.gear2, g2)
 	local diff = LC:IlvlDiff(item.link, item.ilvl, g1, g2)
-	row.info:SetText(("%s  %s"):format(item.ilvl and ("ilvl " .. item.ilvl) or "", (g1 or g2) and DiffText(diff) or ""))
+	row.info:SetText(
+		("%s  %s"):format(
+			item.ilvl and ("ilvl " .. item.ilvl) or "",
+			(g1 or g2) and DiffText(diff) or ""
+		)
+	)
 
 	local list = {}
 	if item.isRoll then
@@ -154,7 +170,8 @@ local function FillItemRow(row, item, adapter)
 		list[2] = { text = _G.PASS, response = "PASS" }
 	else
 		for i, button in ipairs(adapter:GetButtons(item)) do
-			list[#list + 1] = { text = button.text, response = i, info = adapter:GetResponseInfo(item, i) }
+			list[#list + 1] =
+				{ text = button.text, response = i, info = adapter:GetResponseInfo(item, i) }
 		end
 		list[#list + 1] = { text = _G.PASS, response = "PASS" }
 	end
@@ -219,11 +236,19 @@ local function CreateCandidateRow(parent, index)
 			row.gear2 = ItemIcon(row, 16)
 			row.gear2:SetPoint("LEFT", row.gear1, "RIGHT", 2, 0)
 		elseif col.key == "vote" then
-			row.vote = Button(row, "Vote", col.width - 4, 18, function(self) LC:Vote(selected, self.candidate) end)
+			row.vote = Button(
+				row,
+				"Vote",
+				col.width - 4,
+				18,
+				function(self) LC:Vote(selected, self.candidate) end
+			)
 			row.vote:SetPoint("LEFT", x, 0)
 		elseif col.key == "award" then
 			row.award = Button(row, "Award", col.width - 4, 18, function(self, mouse)
-				if mouse == "RightButton" then return W:AwardMenu(self, selected, self.candidate) end
+				if mouse == "RightButton" then
+					return W:AwardMenu(self, selected, self.candidate)
+				end
 				LC:Award(selected, self.candidate)
 			end)
 			row.award:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -262,10 +287,24 @@ local function CreateCandidateRow(parent, index)
 		if total == 0 then
 			GameTooltip:AddLine("No awards in your loot history.", 0.7, 0.7, 0.7)
 		else
-			GameTooltip:AddLine(("%d awards in your loot history, latest:"):format(total), 0.7, 0.7, 0.7)
+			GameTooltip:AddLine(
+				("%d awards in your loot history, latest:"):format(total),
+				0.7,
+				0.7,
+				0.7
+			)
 			for _, e in ipairs(awards) do
 				local c = type(e.color) == "table" and e.color or { 1, 1, 1 }
-				GameTooltip:AddDoubleLine(e.lootWon or "?", ("%s  %s"):format(e.response or "", e.date or ""), 1, 1, 1, c[1], c[2], c[3])
+				GameTooltip:AddDoubleLine(
+					e.lootWon or "?",
+					("%s  %s"):format(e.response or "", e.date or ""),
+					1,
+					1,
+					1,
+					c[1],
+					c[2],
+					c[3]
+				)
 			end
 		end
 		GameTooltip:Show()
@@ -290,7 +329,15 @@ end
 -- Answer buttons first (1, 2, 3...), then the rest, then by votes.
 local function ResponseRank(response)
 	if type(response) == "number" then return response end
-	local order = { AWARDED = 0, PASS = 800, AUTOPASS = 801, TIMEOUT = 504, WAIT = 503, ANNOUNCED = 502, NOTHING = 506 }
+	local order = {
+		AWARDED = 0,
+		PASS = 800,
+		AUTOPASS = 801,
+		TIMEOUT = 504,
+		WAIT = 503,
+		ANNOUNCED = 502,
+		NOTHING = 506,
+	}
 	return order[response] or 500
 end
 
@@ -459,7 +506,11 @@ function W:Tick()
 	for _, row in ipairs(itemRows) do
 		local item = row:IsShown() and row.item
 		if item and item.expires and not item.rolled then
-			local total = (LC.session and LC.session.adapter.Timeout and LC.session.adapter:Timeout()) or 60
+			local total = (
+				LC.session
+				and LC.session.adapter.Timeout
+				and LC.session.adapter:Timeout()
+			) or 60
 			local left = item.expires - now
 			row.timer:SetMinMaxValues(0, total)
 			row.timer:SetValue(math.max(0, left))
@@ -488,7 +539,8 @@ local function RefreshLoot(session)
 	frame.more:SetText(("+%d more after these"):format(#pending - MAX_ITEM_ROWS))
 	frame.more:ClearAllPoints()
 	frame.more:SetPoint("TOP", 0, -(shown * (ITEM_ROW_HEIGHT + 4)) - 2)
-	local height = math.max(30, shown * (ITEM_ROW_HEIGHT + 4) + (#pending > MAX_ITEM_ROWS and 18 or 0))
+	local height =
+		math.max(30, shown * (ITEM_ROW_HEIGHT + 4) + (#pending > MAX_ITEM_ROWS and 18 or 0))
 	frame:SetHeight(38 + height + 8)
 end
 
@@ -518,7 +570,9 @@ local function RefreshCouncil(session)
 		local item = session.items[ses]
 		b.session = ses
 		SetIcon(b, item.link, item.texture)
-		b:SetBackdropBorderColor(unpack(ses == selected and { 0.32, 0.86, 0.8 } or E.media.bordercolor))
+		b:SetBackdropBorderColor(
+			unpack(ses == selected and { 0.32, 0.86, 0.8 } or E.media.bordercolor)
+		)
 		b.tex:SetDesaturated(item.awarded and true or false)
 	end
 	for i = #sessions + 1, #sessionButtons do
@@ -527,7 +581,10 @@ local function RefreshCouncil(session)
 
 	local item = selected and session.items[selected]
 	local list = item and SortedCandidates(item) or {}
-	frame.selectedName:SetText(item and ((item.link or "...") .. (item.awarded and "  |cffffd100(awarded)|r" or "")) or "No loot session running.")
+	frame.selectedName:SetText(
+		item and ((item.link or "...") .. (item.awarded and "  |cffffd100(awarded)|r" or ""))
+			or "No loot session running."
+	)
 	for i, entry in ipairs(list) do
 		candidateRows[i] = candidateRows[i] or CreateCandidateRow(frame.list, i)
 		FillCandidateRow(candidateRows[i], item, entry, adapter)
@@ -567,7 +624,9 @@ function W:BuildLead()
 	pane.drop:SetTemplate()
 	pane.drop.text = Font(pane.drop:CreateFontString(nil, "OVERLAY"), 12, "CENTER")
 	pane.drop.text:SetPoint("CENTER")
-	pane.drop.text:SetText("|cff999999Drop an item here (or loot it in a raid) to add it to the loot list|r")
+	pane.drop.text:SetText(
+		"|cff999999Drop an item here (or loot it in a raid) to add it to the loot list|r"
+	)
 	pane.drop:SetScript("OnReceiveDrag", AddCursorItem)
 	pane.drop:SetScript("OnClick", AddCursorItem)
 
@@ -611,9 +670,13 @@ function W:BuildLead()
 	-- Send your council list and answer buttons to your target (SimpleLootCouncil "config_offer").
 	pane.offer = Button(pane, "Offer Settings", 100, 22, function()
 		local slc = LC.adapters.slc
-		local name = UnitExists("target") and UnitIsPlayer("target") and LC:NormalizeName(GetUnitName("target", true))
+		local name = UnitExists("target")
+			and UnitIsPlayer("target")
+			and LC:NormalizeName(GetUnitName("target", true))
 		if not (slc and name) or name == LC:PlayerName() then
-			LC:Print("Target a group member first: they get your council list and answer buttons (SimpleLootCouncil).")
+			LC:Print(
+				"Target a group member first: they get your council list and answer buttons (SimpleLootCouncil)."
+			)
 			return
 		end
 		slc:SendConfigOffer(name)
@@ -639,7 +702,8 @@ local function RefreshLead()
 		if item then
 			row.index, row.later = index, isLater
 			SetIcon(row.icon, item.link)
-			local suffix = isLater and "  |cffffd100(award later)|r" or (item.owner and ("  |cff999999(" .. LC:ShortName(item.owner) .. ")|r") or "")
+			local suffix = isLater and "  |cffffd100(award later)|r"
+				or (item.owner and ("  |cff999999(" .. LC:ShortName(item.owner) .. ")|r") or "")
 			row.text:SetText(item.link .. suffix)
 			row.move:SetText(isLater and "To List" or "Award Later")
 			row:Show()
@@ -651,7 +715,9 @@ local function RefreshLead()
 	local adapter = LC:LeadAdapter()
 	local requester = not isLead and LC:StartRequestAdapter()
 	if requester then
-		pane.status:SetText("|cffffd100You are on the council:|r Start Session asks the lead to start it with these items.")
+		pane.status:SetText(
+			"|cffffd100You are on the council:|r Start Session asks the lead to start it with these items."
+		)
 	elseif isLead then
 		pane.status:SetText(
 			("|cff40ff40You lead (%s).|r %d item(s) on the list%s"):format(
@@ -661,35 +727,57 @@ local function RefreshLead()
 			)
 		)
 	else
-		pane.status:SetText("|cff999999You aren't the loot master of this group (see Options > Loot Council > Lead).|r")
+		pane.status:SetText(
+			"|cff999999You aren't the loot master of this group (see Options > Loot Council > Lead).|r"
+		)
 	end
 	pane.start:SetEnabled((isLead or requester) and #LC.leadItems > 0 and true or false)
 	local slc = LC.adapters.slc
-	pane.offer:SetShown(slc ~= nil and LC:IsSourceEnabled("slc") and (isLead or slc:IsCouncil()) and true or false)
+	pane.offer:SetShown(
+		slc ~= nil and LC:IsSourceEnabled("slc") and (isLead or slc:IsCouncil()) and true or false
+	)
 	pane.start:SetText(LC:LeadsSession() and "Add to Session" or "Start Session")
 	pane.stop:SetShown(LC:LeadsSession() and true or false)
 	local lines = {}
 	for _, entry in ipairs(LC:TradeQueue()) do
 		local left = math.max(0, 7200 - (time() - entry.time))
-		lines[#lines + 1] = ("%s  ->  %s  |cff999999(%dm left to trade)|r"):format(entry.link, LC:ClassColoredName(entry.winner), left / 60)
+		lines[#lines + 1] = ("%s  ->  %s  |cff999999(%dm left to trade)|r"):format(
+			entry.link,
+			LC:ClassColoredName(entry.winner),
+			left / 60
+		)
 	end
-	local text = #lines > 0 and ("|cffffd100To trade|r (open a trade with the winner)\n" .. table.concat(lines, "\n")) or ""
+	local text = #lines > 0
+			and ("|cffffd100To trade|r (open a trade with the winner)\n" .. table.concat(
+				lines,
+				"\n"
+			))
+		or ""
 	local textLines = #lines > 0 and (#lines + 1) or 0
 	-- What the lead and council can still trade (SimpleLootCouncil shared bags).
 	local bagLines = {}
 	for owner, bag in pairs(LC.sharedBags or {}) do
 		if owner ~= LC:PlayerName() and time() - bag.at < 7200 then
 			for _, entry in ipairs(bag.items) do
-				local link = type(entry) == "table" and type(entry.l) == "string" and (select(2, C_Item.GetItemInfo(entry.l)) or entry.l)
+				local link = type(entry) == "table"
+					and type(entry.l) == "string"
+					and (select(2, C_Item.GetItemInfo(entry.l)) or entry.l)
 				if link then
 					local left = math.max(0, (tonumber(entry.s) or 0) - (time() - bag.at))
-					bagLines[#bagLines + 1] = ("%s  |cff999999%s, %dm left|r"):format(link, LC:ClassColoredName(owner), left / 60)
+					bagLines[#bagLines + 1] = ("%s  |cff999999%s, %dm left|r"):format(
+						link,
+						LC:ClassColoredName(owner),
+						left / 60
+					)
 				end
 			end
 		end
 	end
 	if #bagLines > 0 then
-		text = text .. (textLines > 0 and "\n\n" or "") .. "|cffffd100Tradeable in the council bags|r\n" .. table.concat(bagLines, "\n")
+		text = text
+			.. (textLines > 0 and "\n\n" or "")
+			.. "|cffffd100Tradeable in the council bags|r\n"
+			.. table.concat(bagLines, "\n")
 		textLines = textLines + (textLines > 0 and 2 or 1) + #bagLines
 	end
 	pane.trade:SetText(text)
@@ -788,7 +876,10 @@ local function RefreshHistory()
 	end
 	for name, entries in pairs(LC:History()) do
 		for _, entry in ipairs(entries) do
-			if Matches(name, entry) then list[#list + 1] = { name = name, e = entry, key = (entry.date or "") .. (entry.time or "") } end
+			if Matches(name, entry) then
+				list[#list + 1] =
+					{ name = name, e = entry, key = (entry.date or "") .. (entry.time or "") }
+			end
 		end
 	end
 	table.sort(list, function(a, b) return a.key > b.key end)
@@ -800,7 +891,12 @@ local function RefreshHistory()
 		SetIcon(row.icon, h.e.lootWon)
 		row.item:SetText(h.e.lootWon or "?")
 		local c = h.e.color
-		row.response:SetText(ColorText({ text = h.e.response, color = type(c) == "table" and c or nil }, h.e.response))
+		row.response:SetText(
+			ColorText(
+				{ text = h.e.response, color = type(c) == "table" and c or nil },
+				h.e.response
+			)
+		)
 		row:Show()
 	end
 	for i = math.min(#list, 200) + 1, #historyRows do
@@ -821,7 +917,12 @@ function W:Refresh(newItems)
 	for owner in pairs(LC.sharedBags or {}) do
 		if owner ~= LC:PlayerName() then othersBags = true end
 	end
-	local showLead = LC:IsLead() or #LC.leadItems > 0 or #LC:TradeQueue() > 0 or #LC:LaterList() > 0 or othersBags or LC:StartRequestAdapter() ~= nil
+	local showLead = LC:IsLead()
+		or #LC.leadItems > 0
+		or #LC:TradeQueue() > 0
+		or #LC:LaterList() > 0
+		or othersBags
+		or LC:StartRequestAdapter() ~= nil
 	frame.councilTab:SetShown(isCouncil and true or false)
 	frame.leadTab:SetShown(showLead and true or false)
 	if tab == "council" and not isCouncil then tab = "loot" end
@@ -830,11 +931,23 @@ function W:Refresh(newItems)
 	frame.council:SetShown(tab == "council")
 	frame.leadPane:SetShown(tab == "lead")
 	frame.historyPane:SetShown(tab == "history")
-	for name, b in pairs({ loot = frame.lootTab, council = frame.councilTab, lead = frame.leadTab, history = frame.historyTab }) do
+	for name, b in pairs({
+		loot = frame.lootTab,
+		council = frame.councilTab,
+		lead = frame.leadTab,
+		history = frame.historyTab,
+	}) do
 		b:SetAlpha(tab == name and 1 or 0.6)
 	end
 	local lead = adapter and adapter.Lead and adapter:Lead()
-	frame.lead:SetText(lead and ("|cff999999%s - lead: |r%s"):format(adapter.label or "", LC:ClassColoredName(lead)) or "")
+	frame.lead:SetText(
+		lead
+				and ("|cff999999%s - lead: |r%s"):format(
+					adapter.label or "",
+					LC:ClassColoredName(lead)
+				)
+			or ""
+	)
 	if tab == "loot" then
 		RefreshLoot(session)
 	elseif tab == "council" then
@@ -879,7 +992,13 @@ local TestAdapter = {
 	IsPlayerLead = function() return true end,
 	Award = function() end,
 	EndLeadSession = function() LC:EndSession() end,
-	GetButtons = function() return { { text = _G.NEED }, { text = _G.GREED }, { text = "Minor Upgrade", requireNotes = true } } end,
+	GetButtons = function()
+		return {
+			{ text = _G.NEED },
+			{ text = _G.GREED },
+			{ text = "Minor Upgrade", requireNotes = true },
+		}
+	end,
 	GetResponseInfo = function(_, _, response)
 		local info = {
 			[1] = { text = "Mainspec/Need", color = { 0, 1, 0, 1 } },
@@ -912,7 +1031,9 @@ function W:ShowTest()
 	local items = {}
 	for i, slot in ipairs({ 1, 5, 13, 16 }) do
 		local link = GetInventoryItemLink("player", slot)
-		if link then items[i] = { session = i, string = LC:CleanItemString(link), expires = GetTime() + 60 } end
+		if link then
+			items[i] = { session = i, string = LC:CleanItemString(link), expires = GetTime() + 60 }
+		end
 	end
 	if not next(items) then
 		LC:Print("Equip some items first: the test uses your own gear.")
@@ -920,11 +1041,13 @@ function W:ShowTest()
 	end
 	LC:WhenCached(items, function()
 		LC:StartSession(TestAdapter, items)
-		local fake = { { "Tankadin", "PALADIN" }, { "Shadowpriest", "PRIEST" }, { "Huntard", "HUNTER" } }
+		local fake =
+			{ { "Tankadin", "PALADIN" }, { "Shadowpriest", "PRIEST" }, { "Huntard", "HUNTER" } }
 		for ses in pairs(items) do
 			for n, f in ipairs(fake) do
 				local c = LC:Candidate(ses, LC:NormalizeName(f[1]))
-				c.class, c.response, c.ilvl, c.diff, c.roll = f[2], (n % 3) + 1, 640 + n, 3 * n, math.random(1, 100)
+				c.class, c.response, c.ilvl, c.diff, c.roll =
+					f[2], (n % 3) + 1, 640 + n, 3 * n, math.random(1, 100)
 				c.note = n == 1 and "BiS for me" or nil
 			end
 		end

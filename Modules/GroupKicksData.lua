@@ -116,7 +116,8 @@ function KD.Cooldowns(spellID, specID, talents)
 	local scale, add, onHit = 1, 0, 0
 	for _, change in ipairs(CHANGES) do
 		if change.spell == spellID then
-			local has = (change.talent and talents and talents[change.talent]) or (change.spec and change.spec == specID)
+			local has = (change.talent and talents and talents[change.talent])
+				or (change.spec and change.spec == specID)
 			if has then
 				scale = scale * (change.scale or 1)
 				add = add + (change.add or 0)

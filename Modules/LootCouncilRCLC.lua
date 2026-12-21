@@ -146,7 +146,9 @@ end
 
 local function ResolveType(item, set)
 	local typeCode = item.typeCode or item.equipLoc or "default"
-	if set and not set[typeCode] and BTN_SLOTS[typeCode] and set[BTN_SLOTS[typeCode]] then typeCode = BTN_SLOTS[typeCode] end
+	if set and not set[typeCode] and BTN_SLOTS[typeCode] and set[BTN_SLOTS[typeCode]] then
+		typeCode = BTN_SLOTS[typeCode]
+	end
 	return typeCode
 end
 
@@ -172,8 +174,12 @@ end
 function RC:GetResponseInfo(item, response)
 	local responses = (state.mldb and state.mldb.responses) or {}
 	local typeCode = ResolveType(item, responses)
-	if typeCode ~= "default" and responses[typeCode] and responses[typeCode][response] then return responses[typeCode][response] end
-	return (responses.default and responses.default[response]) or DEFAULT_RESPONSES[response] or DEFAULT_RESPONSES.DEFAULT
+	if typeCode ~= "default" and responses[typeCode] and responses[typeCode][response] then
+		return responses[typeCode][response]
+	end
+	return (responses.default and responses.default[response])
+		or DEFAULT_RESPONSES[response]
+		or DEFAULT_RESPONSES.DEFAULT
 end
 
 function RC:Timeout() return state.mldb and state.mldb.timeout end
@@ -272,7 +278,12 @@ local function PlayerInfo()
 			enchanter, level = true, rank
 		end
 	end
-	return UnitGroupRolesAssigned("player"), GuildRank(), enchanter, level, select(2, GetAverageItemLevel()), PlayerSpecID()
+	return UnitGroupRolesAssigned("player"),
+		GuildRank(),
+		enchanter,
+		level,
+		select(2, GetAverageItemLevel()),
+		PlayerSpecID()
 end
 
 local function SendPlayerInfo(target) SendMain(target, "pI", PlayerInfo()) end
@@ -318,7 +329,8 @@ local pendingRolls = {}
 function RC:Respond(item, response, note)
 	if item.isRoll then
 		if response == "ROLL" then
-			pendingRolls[#pendingRolls + 1] = { sessions = { item.session }, expires = GetTime() + 3 }
+			pendingRolls[#pendingRolls + 1] =
+				{ sessions = { item.session }, expires = GetTime() + 3 }
 			RandomRoll(1, 100)
 		else
 			SendMain("group", "roll", LC:PlayerName(), "-", { item.session })
@@ -331,7 +343,14 @@ end
 function RC:Vote(item, candidate, delta) SendMain("group", "vote", item.session, candidate, delta) end
 
 local ROLL_PATTERN = _G.RANDOM_ROLL_RESULT
-	and ("^" .. _G.RANDOM_ROLL_RESULT:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)") .. "$")
+	and (
+		"^"
+		.. _G.RANDOM_ROLL_RESULT
+			:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
+			:gsub("%%s", "(.+)")
+			:gsub("%%d", "(%%d+)")
+		.. "$"
+	)
 
 local function OnSystemMessage(msg)
 	if not (ROLL_PATTERN and pendingRolls[1]) or issecretvalue(msg) then return end
@@ -360,7 +379,9 @@ local function BuildMLDB()
 	for i = 1, db.numButtons do
 		local b, r = db.buttons[i], db.responses[i]
 		local defB, defR = DEFAULT_BUTTONS[i], DEFAULT_RESPONSES[i]
-		if not defB or b.text ~= defB.text or b.requireNotes then buttons.default[i] = { text = b.text, requireNotes = b.requireNotes or false } end
+		if not defB or b.text ~= defB.text or b.requireNotes then
+			buttons.default[i] = { text = b.text, requireNotes = b.requireNotes or false }
+		end
 		if not defR or r.text ~= defR.text or DiffColor(r.color, defR.color) then
 			responses.default = responses.default or {}
 			responses.default[i] = { text = r.text, color = r.color }
@@ -427,7 +448,9 @@ end
 
 local function OnBecameLead()
 	if not LC:IsLead(RC) then return end
-	LC:Print("You lead the loot council for this group (RCLootCouncil protocol). Items you loot go to the window's Lead tab.")
+	LC:Print(
+		"You lead the loot council for this group (RCLootCouncil protocol). Items you loot go to the window's Lead tab."
+	)
 	SendMain("group", "playerInfoRequest")
 	SendLeadData("group")
 end
@@ -456,7 +479,13 @@ function RC:StartLeadSession(items)
 	end
 	for _, item in ipairs(items) do
 		local ses = #lead.table + 1
-		lead.table[ses] = { link = item.link, string = LC:CleanItemString(item.link), owner = item.owner, boss = item.boss, typeCode = item.typeCode }
+		lead.table[ses] = {
+			link = item.link,
+			string = LC:CleanItemString(item.link),
+			owner = item.owner,
+			boss = item.boss,
+			typeCode = item.typeCode,
+		}
 	end
 	if lead.running then
 		SendMain("group", "lt_add", LeadTableForTransmit(first))
@@ -487,7 +516,9 @@ function RC:SendHistory(winner, entry)
 end
 
 -- An answer the lead recorded for someone (a whisper).
-function RC:SetResponse(item, name, response) SendMain("group", "change_response", item.session, name, response) end
+function RC:SetResponse(item, name, response)
+	SendMain("group", "change_response", item.session, name, response)
+end
 
 -- Random rolls for one item, one number per candidate in alphabetical order (RCLC "rrolls").
 function RC:SendRolls(item, rolls, names)
@@ -504,7 +535,13 @@ function RC:RequestRolls(item)
 	if not entry then return end
 	SendMain("group", "reset_rolls", { item.session })
 	SendMain("group", "reroll", {
-		{ session = item.session, string = entry.string, owner = entry.owner, isRoll = true, typeCode = entry.typeCode ~= "default" and entry.typeCode or nil },
+		{
+			session = item.session,
+			string = entry.string,
+			owner = entry.owner,
+			isRoll = true,
+			typeCode = entry.typeCode ~= "default" and entry.typeCode or nil,
+		},
 	})
 end
 
@@ -557,10 +594,17 @@ local function OnLootTable(lootTable, isAddition)
 	local items = ToItems(lootTable)
 	if not next(items) then return end
 	if not state.mldb then SendMain(state.lead, "MLdb_request") end
-	if not state.council[MyGUID() or ""] and not next(state.council) then SendMain(state.lead, "council_request") end
+	if not state.council[MyGUID() or ""] and not next(state.council) then
+		SendMain(state.lead, "council_request")
+	end
 
 	LC:WhenCached(items, function()
-		if state.mldb and state.mldb.outOfRaid and GetNumGroupMembers() >= 8 and not IsInInstance() then
+		if
+			state.mldb
+			and state.mldb.outOfRaid
+			and GetNumGroupMembers() >= 8
+			and not IsInInstance()
+		then
 			Respond(items, "NOTINRAID")
 			return
 		end
@@ -570,7 +614,9 @@ local function OnLootTable(lootTable, isAddition)
 				item.autopass = true
 				item.rolled = true
 				item.response = "AUTOPASS"
-				if not LC:DB().silentAutoPass then LC:Print("Auto passed on " .. (item.link or "?")) end
+				if not LC:DB().silentAutoPass then
+					LC:Print("Auto passed on " .. (item.link or "?"))
+				end
 			end
 			item.expires = timeout and timeout > 0 and (GetTime() + timeout) or nil
 		end
@@ -580,7 +626,9 @@ local function OnLootTable(lootTable, isAddition)
 		else
 			LC:StartSession(RC, items)
 		end
-		if LC.window and LC:DB().autoOpen and (#LC:PendingItems() > 0 or RC:IsCouncil()) then LC.window:Show() end
+		if LC.window and LC:DB().autoOpen and (#LC:PendingItems() > 0 or RC:IsCouncil()) then
+			LC.window:Show()
+		end
 	end)
 end
 
@@ -600,7 +648,8 @@ local function OnReroll(lootTable)
 		for ses, item in pairs(items) do
 			local old = running and LC.session.items[ses]
 			if old then
-				old.isRoll, old.autopass, old.rolled, old.expires = item.isRoll, item.autopass, item.rolled, item.expires
+				old.isRoll, old.autopass, old.rolled, old.expires =
+					item.isRoll, item.autopass, item.rolled, item.expires
 				old.response, old.note = nil, nil
 				items[ses] = nil
 			end
@@ -617,7 +666,9 @@ local function OnReroll(lootTable)
 	end)
 end
 
-local function SessionItem(ses) return LC.session and LC.session.adapter == RC and LC.session.items[ses] end
+local function SessionItem(ses)
+	return LC.session and LC.session.adapter == RC and LC.session.items[ses]
+end
 
 local function OnLootAck(name, specID, ilvl, data)
 	if not (LC.session and LC.session.adapter == RC and type(data) == "table") then return end
@@ -679,7 +730,9 @@ handlers[PREFIX] = {
 		if IsLead(sender) then OnReroll(data[1]) end
 	end,
 	re_roll = function(data, sender)
-		if IsLead(sender) and type(data[1]) == "table" and tContains(data[1], MyGUID()) then OnReroll(data[2]) end
+		if IsLead(sender) and type(data[1]) == "table" and tContains(data[1], MyGUID()) then
+			OnReroll(data[2])
+		end
 	end,
 	session_end = function(_, sender)
 		if not IsLead(sender) then return end
@@ -817,13 +870,20 @@ handlers[PREFIX] = {
 	reconnect = function(_, sender)
 		if not LC:IsLead(RC) or sender == LC:PlayerName() then return end
 		SendLeadData(sender)
-		if lead.running then C_Timer.After(4, function() SendMain(sender, "lootTable", LeadTableForTransmit()) end) end
+		if lead.running then
+			C_Timer.After(4, function() SendMain(sender, "lootTable", LeadTableForTransmit()) end)
+		end
 	end,
 	tradable = function(data, sender)
 		if not LC:IsLead(RC) or type(data[1]) ~= "string" then return end
 		if LC:TakeLeadLoot(data[1], sender) then return end
 		LC:AddLeadItem(data[1], sender, true)
-		LC:Print(("%s can trade %s: added to the loot list."):format(LC:ClassColoredName(sender), data[1]))
+		LC:Print(
+			("%s can trade %s: added to the loot list."):format(
+				LC:ClassColoredName(sender),
+				data[1]
+			)
+		)
 	end,
 }
 
@@ -833,15 +893,37 @@ handlers[PREFIX_VERSION] = {
 		local version = data[1]
 		LC:RecordVersion("rclc", sender, version)
 		if type(version) == "string" and RC:IsNewer(version) then
-			Send(PREFIX_VERSION, dist == "GUILD" and "guild" or sender, nil, "r", RC.targetVersion, nil, {})
+			Send(
+				PREFIX_VERSION,
+				dist == "GUILD" and "guild" or sender,
+				nil,
+				"r",
+				RC.targetVersion,
+				nil,
+				{}
+			)
 		end
 	end,
 	r = function(data, sender) LC:RecordVersion("rclc", sender, data[1]) end,
 	f = function(data, sender) LC:RecordVersion("rclc", sender, data[3]) end,
 	-- A version check (the lead's /rc version window): full reply.
 	fr = function(_, sender, dist)
-		local target = (dist == "RAID" or dist == "PARTY") and "group" or (dist == "GUILD" and "guild") or sender
-		Send(PREFIX_VERSION, target, nil, "f", E.myclass, GuildRank(), RC.targetVersion, nil, {}, GUIDFromName(sender), Status())
+		local target = (dist == "RAID" or dist == "PARTY") and "group"
+			or (dist == "GUILD" and "guild")
+			or sender
+		Send(
+			PREFIX_VERSION,
+			target,
+			nil,
+			"f",
+			E.myclass,
+			GuildRank(),
+			RC.targetVersion,
+			nil,
+			{},
+			GUIDFromName(sender),
+			Status()
+		)
 	end,
 }
 
@@ -873,14 +955,20 @@ local function SettingsForExport()
 	local buttons = { default = { numButtons = db.numButtons } }
 	local responses = { default = {} }
 	for i = 1, db.numButtons do
-		buttons.default[i] = { text = db.buttons[i].text, requireNotes = db.buttons[i].requireNotes or false, whisperKey = db.buttons[i].whisperKey }
-		responses.default[i] = { text = db.responses[i].text, color = db.responses[i].color, sort = i }
+		buttons.default[i] = {
+			text = db.buttons[i].text,
+			requireNotes = db.buttons[i].requireNotes or false,
+			whisperKey = db.buttons[i].whisperKey,
+		}
+		responses.default[i] =
+			{ text = db.responses[i].text, color = db.responses[i].color, sort = i }
 	end
 	for code in pairs(db.enabledButtons) do
 		local set = LC:LeadButtonSet(code)
 		buttons[code], responses[code] = { numButtons = #set }, {}
 		for i, b in ipairs(set) do
-			buttons[code][i] = { text = b.text, requireNotes = b.requireNotes or false, whisperKey = b.whisperKey }
+			buttons[code][i] =
+				{ text = b.text, requireNotes = b.requireNotes or false, whisperKey = b.whisperKey }
 			responses[code][i] = { text = b.answer, color = b.color, sort = i }
 		end
 	end
@@ -904,7 +992,10 @@ local function SettingsForExport()
 		autoGroupLoot = db.autoGroupLoot,
 		announceAward = db.announceAward,
 		sendHistory = db.sendHistory,
-		awardText = { { channel = db.awardChannel, text = db.awardText }, { channel = db.awardChannel2, text = db.awardText2 } },
+		awardText = {
+			{ channel = db.awardChannel, text = db.awardText },
+			{ channel = db.awardChannel2, text = db.awardText2 },
+		},
 		numAwardReasons = db.numAwardReasons,
 		awardReasons = CopyTable(db.awardReasons),
 		autoAward = db.autoAward,
@@ -971,14 +1062,18 @@ local function ImportExtras(db, data)
 		end
 	end
 	db.awardReasons, db.numAwardReasons = LC.DefaultReasons(), 3
-	if tonumber(data.numAwardReasons) then db.numAwardReasons = math.min(LC.MAX_REASONS, math.max(1, data.numAwardReasons)) end
+	if tonumber(data.numAwardReasons) then
+		db.numAwardReasons = math.min(LC.MAX_REASONS, math.max(1, data.numAwardReasons))
+	end
 	if type(data.awardReasons) == "table" then
 		for i = 1, LC.MAX_REASONS do
 			local r = data.awardReasons[i]
 			if type(r) == "table" then
 				local mine = db.awardReasons[i]
 				if type(r.text) == "string" then mine.text = r.text end
-				if type(r.color) == "table" then mine.color = { r.color[1] or 1, r.color[2] or 1, r.color[3] or 1, 1 } end
+				if type(r.color) == "table" then
+					mine.color = { r.color[1] or 1, r.color[2] or 1, r.color[3] or 1, 1 }
+				end
 				if r.log ~= nil then mine.log = r.log and true or false end
 				if r.disenchant ~= nil then mine.disenchant = r.disenchant and true or false end
 			end
@@ -999,11 +1094,15 @@ local function ImportExtras(db, data)
 				local b = type(data.buttons) == "table" and data.buttons[code]
 				local r = type(data.responses) == "table" and data.responses[code]
 				if type(b) == "table" then
-					if tonumber(b.numButtons) then buttons.numButtons = math.min(LC.MAX_BUTTONS, math.max(1, b.numButtons)) end
+					if tonumber(b.numButtons) then
+						buttons.numButtons = math.min(LC.MAX_BUTTONS, math.max(1, b.numButtons))
+					end
 					for i = 1, LC.MAX_BUTTONS do
 						if type(b[i]) == "table" then
 							if type(b[i].text) == "string" then buttons[i].text = b[i].text end
-							if type(b[i].whisperKey) == "string" then buttons[i].whisperKey = b[i].whisperKey end
+							if type(b[i].whisperKey) == "string" then
+								buttons[i].whisperKey = b[i].whisperKey
+							end
 							buttons[i].requireNotes = b[i].requireNotes and true or false
 						end
 					end
@@ -1012,7 +1111,14 @@ local function ImportExtras(db, data)
 					for i = 1, LC.MAX_BUTTONS do
 						if type(r[i]) == "table" then
 							if type(r[i].text) == "string" then responses[i].text = r[i].text end
-							if type(r[i].color) == "table" then responses[i].color = { r[i].color[1] or 1, r[i].color[2] or 1, r[i].color[3] or 1, 1 } end
+							if type(r[i].color) == "table" then
+								responses[i].color = {
+									r[i].color[1] or 1,
+									r[i].color[2] or 1,
+									r[i].color[3] or 1,
+									1,
+								}
+							end
 						end
 					end
 				end
@@ -1026,8 +1132,10 @@ end
 local function ImportSettings(data)
 	local db = LC:LeadDB()
 	db.numButtons, db.buttons, db.responses = 3, LC.DefaultButtons(), LC.DefaultResponses()
-	db.timeout, db.selfVote, db.multiVote, db.anonymousVoting, db.hideVotes, db.observe = 60, true, true, false, false, false
-	db.rejectTrade, db.outOfRaid, db.autoGroupLoot, db.announceAward, db.sendHistory = false, false, true, true, true
+	db.timeout, db.selfVote, db.multiVote, db.anonymousVoting, db.hideVotes, db.observe =
+		60, true, true, false, false, false
+	db.rejectTrade, db.outOfRaid, db.autoGroupLoot, db.announceAward, db.sendHistory =
+		false, false, true, true, true
 	db.council = {}
 	for _, key in ipairs({
 		"timeout",
@@ -1044,25 +1152,35 @@ local function ImportSettings(data)
 	}) do
 		if data[key] ~= nil and type(data[key]) == type(db[key]) then db[key] = data[key] end
 	end
-	local buttons = type(data.buttons) == "table" and type(data.buttons.default) == "table" and data.buttons.default
+	local buttons = type(data.buttons) == "table"
+		and type(data.buttons.default) == "table"
+		and data.buttons.default
 	if buttons then
-		if tonumber(buttons.numButtons) then db.numButtons = math.min(LC.MAX_BUTTONS, math.max(1, buttons.numButtons)) end
+		if tonumber(buttons.numButtons) then
+			db.numButtons = math.min(LC.MAX_BUTTONS, math.max(1, buttons.numButtons))
+		end
 		for i = 1, LC.MAX_BUTTONS do
 			local b = buttons[i]
 			if type(b) == "table" then
 				if type(b.text) == "string" then db.buttons[i].text = b.text end
-				if b.requireNotes ~= nil then db.buttons[i].requireNotes = b.requireNotes and true or false end
+				if b.requireNotes ~= nil then
+					db.buttons[i].requireNotes = b.requireNotes and true or false
+				end
 				if type(b.whisperKey) == "string" then db.buttons[i].whisperKey = b.whisperKey end
 			end
 		end
 	end
-	local responses = type(data.responses) == "table" and type(data.responses.default) == "table" and data.responses.default
+	local responses = type(data.responses) == "table"
+		and type(data.responses.default) == "table"
+		and data.responses.default
 	if responses then
 		for i = 1, LC.MAX_BUTTONS do
 			local r = responses[i]
 			if type(r) == "table" then
 				if type(r.text) == "string" then db.responses[i].text = r.text end
-				if type(r.color) == "table" then db.responses[i].color = { r.color[1] or 1, r.color[2] or 1, r.color[3] or 1, 1 } end
+				if type(r.color) == "table" then
+					db.responses[i].color = { r.color[1] or 1, r.color[2] or 1, r.color[3] or 1, 1 }
+				end
 			end
 		end
 	end
@@ -1086,11 +1204,18 @@ end
 
 function RC:SendSyncRequest(target, syncType)
 	if not Active() then return LC:Print("The RCLootCouncil protocol is off.") end
-	if time() - lastSync < 5 then return LC:Print("Please wait a few seconds before syncing again.") end
+	if time() - lastSync < 5 then
+		return LC:Print("Please wait a few seconds before syncing again.")
+	end
 	lastSync = time()
 	outgoing[target] = { [syncType] = SyncData(syncType) }
 	Send(PREFIX_SYNC, target, nil, "syncR", syncType)
-	LC:Print(("Asked %s to accept your %s."):format(LC:ShortName(target), SYNC_TYPES[syncType] or syncType))
+	LC:Print(
+		("Asked %s to accept your %s."):format(
+			LC:ShortName(target),
+			SYNC_TYPES[syncType] or syncType
+		)
+	)
 end
 
 E.PopupDialogs.VT_LOOTCOUNCIL_SYNC = {
@@ -1101,7 +1226,9 @@ E.PopupDialogs.VT_LOOTCOUNCIL_SYNC = {
 		incoming[data.sender] = data.type
 		Send(PREFIX_SYNC, data.sender, nil, "syncAck", data.type)
 	end,
-	OnCancel = function(_, data) Send(PREFIX_SYNC, data.sender, nil, "syncNack", data.type, "user_declined") end,
+	OnCancel = function(_, data)
+		Send(PREFIX_SYNC, data.sender, nil, "syncNack", data.type, "user_declined")
+	end,
 	timeout = 60,
 	whileDead = 1,
 	hideOnEscape = 1,
@@ -1110,9 +1237,18 @@ E.PopupDialogs.VT_LOOTCOUNCIL_SYNC = {
 handlers[PREFIX_SYNC] = {
 	syncR = function(data, sender)
 		local syncType = data[1]
-		if not LC:DB().allowSync then return Send(PREFIX_SYNC, sender, nil, "syncNack", syncType, "not_open") end
-		if not SYNC_TYPES[syncType] then return Send(PREFIX_SYNC, sender, nil, "syncNack", syncType, "unsupported") end
-		E:StaticPopup_Show("VT_LOOTCOUNCIL_SYNC", LC:ShortName(sender), SYNC_TYPES[syncType], { sender = sender, type = syncType })
+		if not LC:DB().allowSync then
+			return Send(PREFIX_SYNC, sender, nil, "syncNack", syncType, "not_open")
+		end
+		if not SYNC_TYPES[syncType] then
+			return Send(PREFIX_SYNC, sender, nil, "syncNack", syncType, "unsupported")
+		end
+		E:StaticPopup_Show(
+			"VT_LOOTCOUNCIL_SYNC",
+			LC:ShortName(sender),
+			SYNC_TYPES[syncType],
+			{ sender = sender, type = syncType }
+		)
 	end,
 	syncNack = function(data, sender)
 		outgoing[sender] = nil
@@ -1125,7 +1261,12 @@ handlers[PREFIX_SYNC] = {
 		if not payload then return end
 		outgoing[sender] = nil
 		Send(PREFIX_SYNC, sender, "BULK", "sync", syncType, payload)
-		LC:Print(("Sending your %s to %s..."):format(SYNC_TYPES[syncType] or syncType, LC:ShortName(sender)))
+		LC:Print(
+			("Sending your %s to %s..."):format(
+				SYNC_TYPES[syncType] or syncType,
+				LC:ShortName(sender)
+			)
+		)
 	end,
 	sync = function(data, sender)
 		local syncType, payload = data[1], data[2]
@@ -1136,7 +1277,12 @@ handlers[PREFIX_SYNC] = {
 			LC:Print(("Received the lead settings of %s."):format(LC:ShortName(sender)))
 		elseif syncType == "history" then
 			local added = LC:MergeHistory(payload)
-			LC:Print(("Received the loot history of %s: %d new awards."):format(LC:ShortName(sender), added))
+			LC:Print(
+				("Received the loot history of %s: %d new awards."):format(
+					LC:ShortName(sender),
+					added
+				)
+			)
 		end
 		LC:Refresh()
 	end,
@@ -1178,7 +1324,12 @@ end
 -- Lead and group loot
 ---------------------------------------------------------------------------
 local function ComputeLead()
-	if not IsInGroup() or (IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not IsInGroup(LE_PARTY_CATEGORY_HOME)) then return nil end
+	if
+		not IsInGroup()
+		or (IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not IsInGroup(LE_PARTY_CATEGORY_HOME))
+	then
+		return nil
+	end
 	local method, partyIndex, raidIndex = C_PartyInfo.GetLootMethod()
 	if method == Enum.LootMethod.Masterlooter then
 		if raidIndex then return LC:UnitFullName("raid" .. raidIndex) end
@@ -1231,12 +1382,20 @@ local GROUP_LOOT_IGNORE = {
 
 local function OnStartLootRoll(rollID)
 	if not (Active() and LC:DB().autoGroupLoot) then return end
-	if not (state.mldb and state.mldb.autoGroupLoot and state.handleLoot and state.lead) then return end
+	if not (state.mldb and state.mldb.autoGroupLoot and state.handleLoot and state.lead) then
+		return
+	end
 	if state.lead == LC:PlayerName() or GetNumGroupMembers() <= 1 then return end
 	local link = GetLootRollItemLink(rollID)
 	local quality = select(4, GetLootRollItemInfo(rollID))
 	local itemID = link and tonumber(link:match("item:(%d+)"))
-	if not itemID or GROUP_LOOT_IGNORE[itemID] or (quality and quality >= Enum.ItemQuality.Legendary) then return end
+	if
+		not itemID
+		or GROUP_LOOT_IGNORE[itemID]
+		or (quality and quality >= Enum.ItemQuality.Legendary)
+	then
+		return
+	end
 	C_Timer.After(0.05, function() RollOnLoot(rollID, 0) end)
 end
 

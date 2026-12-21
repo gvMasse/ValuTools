@@ -123,7 +123,9 @@ local function FilteredPrint(msg, ...)
 	-- every addon in the game, so any throw here - even one not anticipated by
 	-- the issecretvalue guard - must never propagate into the caller.
 	local ok, suppress = pcall(function()
-		return IsEnabled("detailsDebugPrintFix") and not issecretvalue(msg) and msg == DETAILS_DEBUG_MSG -- luacheck: ignore 113
+		return IsEnabled("detailsDebugPrintFix")
+			and not issecretvalue(msg)
+			and msg == DETAILS_DEBUG_MSG -- luacheck: ignore 113
 	end)
 	if ok and suppress then return end
 	return origPrint(msg, ...)
@@ -505,8 +507,12 @@ local function ApplyWindToolsFix()
 	-- "just remind the group what key I have" use of THIS specific function to
 	-- accidentally suppress.
 	local function GetRealOwnedKeystone()
-		local mapID = C_MythicPlus and C_MythicPlus.GetOwnedKeystoneChallengeMapID and C_MythicPlus.GetOwnedKeystoneChallengeMapID()
-		local level = C_MythicPlus and C_MythicPlus.GetOwnedKeystoneLevel and C_MythicPlus.GetOwnedKeystoneLevel()
+		local mapID = C_MythicPlus
+			and C_MythicPlus.GetOwnedKeystoneChallengeMapID
+			and C_MythicPlus.GetOwnedKeystoneChallengeMapID()
+		local level = C_MythicPlus
+			and C_MythicPlus.GetOwnedKeystoneLevel
+			and C_MythicPlus.GetOwnedKeystoneLevel()
 		if mapID and mapID > 0 and level and level > 0 then return mapID, level end
 		return nil, nil
 	end
@@ -920,7 +926,9 @@ local function RebuildAuraBarLayouts()
 	for _, name in ipairs({ "ElvUF_Player", "ElvUF_Target", "ElvUF_Focus", "ElvUF_Pet" }) do
 		local frame = _G[name]
 		local bars = frame and frame.AuraBars
-		if bars and bars.isAuraBar and bars.db and bars.db.enable then pcall(E.Auras_SetContainer, E, bars) end
+		if bars and bars.isAuraBar and bars.db and bars.db.enable then
+			pcall(E.Auras_SetContainer, E, bars)
+		end
 	end
 end
 
@@ -1035,7 +1043,10 @@ local function CorrectPredictionAlpha(tex)
 		local now = GetTime() -- luacheck: ignore 113
 		if now - lastPredictionAlphaErrorPrint > 10 then
 			lastPredictionAlphaErrorPrint = now
-			VT:DebugPrint("addonTweaks", "|cffff0000VT AddonTweaks (power prediction alpha):|r " .. tostring(err))
+			VT:DebugPrint(
+				"addonTweaks",
+				"|cffff0000VT AddonTweaks (power prediction alpha):|r " .. tostring(err)
+			)
 		end
 	end
 end
@@ -1200,7 +1211,11 @@ VT:RegisterSubModule({
 				},
 
 				-- ── Player Debuffs Grouping ─────────────────────────────
-				playerDebuffGroupingHeader = { order = 50, type = "header", name = "Player Debuffs Grouping" },
+				playerDebuffGroupingHeader = {
+					order = 50,
+					type = "header",
+					name = "Player Debuffs Grouping",
+				},
 				playerDebuffGroupingDesc = {
 					order = 51,
 					type = "description",
@@ -1252,7 +1267,11 @@ VT:RegisterSubModule({
 				},
 
 				-- ── Details! Debug Print ─────────────────────────────────
-				detailsDebugPrintHeader = { order = 80, type = "header", name = "Details! Debug Print" },
+				detailsDebugPrintHeader = {
+					order = 80,
+					type = "header",
+					name = "Details! Debug Print",
+				},
 				detailsDebugPrintDesc = {
 					order = 81,
 					type = "description",

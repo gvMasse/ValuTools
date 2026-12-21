@@ -1,6 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"))
+	or E.media.normFont
 
 local CreateFrame = CreateFrame
 local UnitPower = UnitPower
@@ -43,7 +44,8 @@ local function GetMaelstromStacks()
 	end
 	-- Fallback: AuraUtil name scan
 	if AuraUtil and AuraUtil.FindAuraByName then
-		local ok, _, _, count = pcall(AuraUtil.FindAuraByName, "Maelstrom Weapon", "player", "HELPFUL")
+		local ok, _, _, count =
+			pcall(AuraUtil.FindAuraByName, "Maelstrom Weapon", "player", "HELPFUL")
 		if ok and count and not (issecretvalue and issecretvalue(count)) then return count end -- luacheck: ignore 113
 	end
 	return 0
@@ -96,7 +98,11 @@ local function HookCdmViewer(viewer)
 	cdmHookedViewers[viewer] = true
 	hooksecurefunc(viewer, "RegisterAuraInstanceIDItemFrame", function() OnCdmAuraChanged() end)
 	if type(viewer.UnregisterAuraInstanceIDItemFrame) == "function" then
-		hooksecurefunc(viewer, "UnregisterAuraInstanceIDItemFrame", function() OnCdmAuraChanged() end)
+		hooksecurefunc(
+			viewer,
+			"UnregisterAuraInstanceIDItemFrame",
+			function() OnCdmAuraChanged() end
+		)
 	end
 end
 
@@ -114,7 +120,9 @@ local function ReadProcFromCDM(ids)
 					tracked = true
 					if frame.auraInstanceID ~= nil then return true end
 					local fromAura = frame.wasSetFromAura
-					if fromAura ~= nil and not IsSecret(fromAura) and fromAura == true then return true end
+					if fromAura ~= nil and not IsSecret(fromAura) and fromAura == true then
+						return true
+					end
 				end
 			end
 		end
@@ -137,7 +145,13 @@ local function ReadProcActive(def)
 			local now = GetTime()
 			if now - lastProcSecretPrint > 30 then
 				lastProcSecretPrint = now
-				VT:DebugPrint("classResources", def.procLabel .. " aura " .. id .. " is currently flagged secret - proc recolor cannot see it")
+				VT:DebugPrint(
+					"classResources",
+					def.procLabel
+						.. " aura "
+						.. id
+						.. " is currently flagged secret - proc recolor cannot see it"
+				)
 			end
 		else
 			local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
@@ -152,12 +166,17 @@ local function RefreshProcActive(def)
 	local now = ReadProcActive(def)
 	if now == procActive then return false end
 	procActive = now
-	VT:DebugPrint("classResources", (def and def.procLabel or "Proc") .. (now and " proc up" or " proc gone"))
+	VT:DebugPrint(
+		"classResources",
+		(def and def.procLabel or "Proc") .. (now and " proc up" or " proc gone")
+	)
 	return true
 end
 
 local function ApplyProcColor(def, rdb, r, g, b)
-	if procActive and def.procAuras and rdb.procEnable ~= false then return rdb.colorProcR or 0.35, rdb.colorProcG or 0.65, rdb.colorProcB or 1.0 end
+	if procActive and def.procAuras and rdb.procEnable ~= false then
+		return rdb.colorProcR or 0.35, rdb.colorProcG or 0.65, rdb.colorProcB or 1.0
+	end
 	return r, g, b
 end
 
@@ -218,9 +237,27 @@ local ResourceDefs = {
 		perMaxLabel = "Max Essence",
 		perMaxNoun = "essence",
 	},
-	{ key = "COMBOPOINTS_ROGUE", count = 8, label = "Rogue: Combo Points", colorStyle = "standard", perMaxConfig = true },
-	{ key = "COMBOPOINTS_DRUID", count = 8, label = "Druid: Combo Points", colorStyle = "standard", perMaxConfig = true },
-	{ key = "MAELSTROMWEAPON", count = 10, label = "Shaman (Enh): Maelstrom Weapon", isMaelstrom = true, colorStyle = "standard" },
+	{
+		key = "COMBOPOINTS_ROGUE",
+		count = 8,
+		label = "Rogue: Combo Points",
+		colorStyle = "standard",
+		perMaxConfig = true,
+	},
+	{
+		key = "COMBOPOINTS_DRUID",
+		count = 8,
+		label = "Druid: Combo Points",
+		colorStyle = "standard",
+		perMaxConfig = true,
+	},
+	{
+		key = "MAELSTROMWEAPON",
+		count = 10,
+		label = "Shaman (Enh): Maelstrom Weapon",
+		isMaelstrom = true,
+		colorStyle = "standard",
+	},
 }
 
 local DefByKey = {}
@@ -246,7 +283,8 @@ if E.Retail then
 	PowerMap.MAGE = { resourceKey = "ARCANECHARGES", powerType = PT.ArcaneCharges }
 	PowerMap.EVOKER = { resourceKey = "ESSENCE", powerType = PT.Essence }
 	PowerMap.ROGUE = { resourceKey = "COMBOPOINTS_ROGUE", powerType = PT.ComboPoints }
-	PowerMap.DRUID = { resourceKey = "COMBOPOINTS_DRUID", powerType = PT.ComboPoints, formRestrict = 2 }
+	PowerMap.DRUID =
+		{ resourceKey = "COMBOPOINTS_DRUID", powerType = PT.ComboPoints, formRestrict = 2 }
 	PowerMap.SHAMAN = {
 		specMap = {
 			[2] = { resourceKey = "MAELSTROMWEAPON" }, -- Enhancement only
@@ -473,7 +511,9 @@ local function ShouldShow()
 	local key = GetCurrentResourceKey()
 	if not key then return false end
 	local base = PowerMap[E.myclass]
-	if base and base.formRestrict and gdb.formRestrict then return GetShapeshiftForm() == base.formRestrict end
+	if base and base.formRestrict and gdb.formRestrict then
+		return GetShapeshiftForm() == base.formRestrict
+	end
 	return true
 end
 
@@ -495,12 +535,22 @@ end
 -- Stagger colour from plain UnitStagger / UnitHealthMax values.
 local function GetStaggerColor(stagger, maxHP, rdb)
 	if not rdb then return 0.5, 0.5, 0.5 end
-	if stagger <= 0 or maxHP <= 0 then return rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5 end
-	if stagger >= maxHP * 2.0 then return rdb.colorOver200R or 1.0, rdb.colorOver200G or 1.0, rdb.colorOver200B or 1.0 end
-	if stagger >= maxHP * 1.5 then return rdb.colorOver150R or 0.8, rdb.colorOver150G or 0.1, rdb.colorOver150B or 0.8 end
-	if stagger >= maxHP then return rdb.colorOver100R or 1.0, rdb.colorOver100G or 0.2, rdb.colorOver100B or 0.2 end
+	if stagger <= 0 or maxHP <= 0 then
+		return rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5
+	end
+	if stagger >= maxHP * 2.0 then
+		return rdb.colorOver200R or 1.0, rdb.colorOver200G or 1.0, rdb.colorOver200B or 1.0
+	end
+	if stagger >= maxHP * 1.5 then
+		return rdb.colorOver150R or 0.8, rdb.colorOver150G or 0.1, rdb.colorOver150B or 0.8
+	end
+	if stagger >= maxHP then
+		return rdb.colorOver100R or 1.0, rdb.colorOver100G or 0.2, rdb.colorOver100B or 0.2
+	end
 	if stagger / maxHP >= 0.6 then return rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB end
-	if stagger / maxHP >= 0.3 then return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB end
+	if stagger / maxHP >= 0.3 then
+		return rdb.colorNearMaxR, rdb.colorNearMaxG, rdb.colorNearMaxB
+	end
 	return rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB
 end
 
@@ -989,11 +1039,32 @@ local function UpdateSepPower(def, rdb)
 				if i <= maxE then
 					seg:Show()
 					if i <= cur then
-						UpdateSegmentFill(seg, 1, rdb.colorMaxR, rdb.colorMaxG, rdb.colorMaxB, fillHoriz)
+						UpdateSegmentFill(
+							seg,
+							1,
+							rdb.colorMaxR,
+							rdb.colorMaxG,
+							rdb.colorMaxB,
+							fillHoriz
+						)
 					elseif i == cur + 1 and frac > 0 then
-						UpdateSegmentFill(seg, frac, rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB, fillHoriz)
+						UpdateSegmentFill(
+							seg,
+							frac,
+							rdb.colorDefaultR,
+							rdb.colorDefaultG,
+							rdb.colorDefaultB,
+							fillHoriz
+						)
 					else
-						UpdateSegmentFill(seg, 0, rdb.colorDefaultR, rdb.colorDefaultG, rdb.colorDefaultB, fillHoriz)
+						UpdateSegmentFill(
+							seg,
+							0,
+							rdb.colorDefaultR,
+							rdb.colorDefaultG,
+							rdb.colorDefaultB,
+							fillHoriz
+						)
 					end
 				else
 					seg:Hide()
@@ -1098,7 +1169,8 @@ local function UpdateBarPower(def, rdb)
 			if staggerOk then
 				r2, g2, b2 = GetStaggerColor(stagger, maxHP, rdb)
 			else
-				r2, g2, b2 = rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5
+				r2, g2, b2 =
+					rdb.colorPausedR or 0.5, rdb.colorPausedG or 0.5, rdb.colorPausedB or 0.5
 			end
 			bf.staggerSB:SetStatusBarColor(r2, g2, b2, 1)
 			ApplyBarTicks(activeBar, 10, rdb)
@@ -1355,7 +1427,9 @@ OnCdmAuraChanged = function()
 			if not (def and def.procAuras) then return end
 			if RefreshProcActive(def) and ShouldShow() then UpdatePower() end
 		end)
-		if not ok then VT:DebugPrint("classResources", "|cffff0000VT ClassResources:|r " .. tostring(err)) end
+		if not ok then
+			VT:DebugPrint("classResources", "|cffff0000VT ClassResources:|r " .. tostring(err))
+		end
 	end)
 end
 
@@ -1583,7 +1657,8 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder, isActive)
 		}
 	else -- standard (including Maelstrom)
 		local nearMaxLabel = def.isMaelstrom and "5+ Stacks (Spendable)" or "Near Max"
-		local nearMaxDesc = def.isMaelstrom and "5 or more stacks (can be spent on instant casts)." or "One below maximum."
+		local nearMaxDesc = def.isMaelstrom and "5 or more stacks (can be spent on instant casts)."
+			or "One below maximum."
 		args.colorDefault = {
 			order = o,
 			type = "color",
@@ -1649,7 +1724,9 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder, isActive)
 				order = o,
 				type = "toggle",
 				name = def.procLabel .. " Color",
-				desc = "Recolor the bar while the " .. def.procLabel .. " proc (your next spender is free) is up.",
+				desc = "Recolor the bar while the "
+					.. def.procLabel
+					.. " proc (your next spender is free) is up.",
 				disabled = isDisabled,
 				get = function()
 					local d = rdb_fn()
@@ -1666,7 +1743,9 @@ local function MakeColorArgs(def, rdb_fn, isDisabled, startOrder, isActive)
 				order = o,
 				type = "color",
 				name = def.procLabel .. " Proc",
-				desc = "Bar color while the " .. def.procLabel .. " proc is up. Overrides Default / Near Max / Max.",
+				desc = "Bar color while the "
+					.. def.procLabel
+					.. " proc is up. Overrides Default / Near Max / Max.",
 				disabled = function()
 					local d = rdb_fn()
 					return isDisabled() or not (d and d.procEnable ~= false)
@@ -1901,7 +1980,10 @@ local function MakeResourceGroup(def, orderIdx)
 			desc = "Direction the fill grows within each segment (independent of layout orientation).",
 			hidden = isBar,
 			disabled = isDisabled,
-			values = { HORIZONTAL = "Horizontal (left → right)", VERTICAL = "Vertical (bottom → top)" },
+			values = {
+				HORIZONTAL = "Horizontal (left → right)",
+				VERTICAL = "Vertical (bottom → top)",
+			},
 			get = function()
 				local d = rdb()
 				return d and (d.fillDirection or "HORIZONTAL")
@@ -2053,7 +2135,15 @@ VT:RegisterSubModule({
 		container:SetPoint("CENTER", E.UIParent, "CENTER", 0, -150)
 		container:Hide()
 
-		E:CreateMover(container, "VTClassResourcesMover", "ValuTools: Class Resources", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(
+			container,
+			"VTClassResourcesMover",
+			"ValuTools: Class Resources",
+			nil,
+			nil,
+			nil,
+			"ALL,GENERAL,VALUTOOLS"
+		)
 
 		if E.myclass == "MONK" then
 			-- textCarrier is a child of container with a much higher frame level so its
@@ -2116,7 +2206,9 @@ VT:RegisterSubModule({
 					end
 				end
 			end)
-			if not ok then VT:DebugPrint("classResources", "|cffff0000VT ClassResources:|r " .. tostring(err)) end
+			if not ok then
+				VT:DebugPrint("classResources", "|cffff0000VT ClassResources:|r " .. tostring(err))
+			end
 		end)
 
 		RegisterEvents()
@@ -2129,7 +2221,10 @@ VT:RegisterSubModule({
 			order = 60,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Class Resources", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Orbs.tga"),
+			name = VT:TabIcon(
+				"Class Resources",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Orbs.tga"
+			),
 			args = {
 				-- Restructured into tabs (2026-09-08, options revamp): a General
 				-- tab for the shared enable/form-restriction settings, then one

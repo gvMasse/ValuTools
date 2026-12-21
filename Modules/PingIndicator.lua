@@ -159,7 +159,8 @@ local function ApplyPingReceiver(frame)
 	-- three, confirmed via Blizzard's own PingableType.lua.
 	frame.GetIsPingable = frame.GetIsPingable or function() return true end
 	frame.GetAllowRadialWheel = frame.GetAllowRadialWheel or function() return not isPlayer end
-	frame.GetTargetInfo = frame.GetTargetInfo or (isPlayer and GetTargetInfo_Player or GetTargetInfo)
+	frame.GetTargetInfo = frame.GetTargetInfo
+		or (isPlayer and GetTargetInfo_Player or GetTargetInfo)
 
 	if InCombatLockdown() then
 		pendingReceivers[frame] = true
@@ -233,7 +234,13 @@ local function ConfigurePingIcon(frame)
 	if not db then return end
 
 	icon:ClearAllPoints()
-	icon:Point("CENTER", frame.Health, db.anchorPoint or "TOPRIGHT", db.xOffset or 0, db.yOffset or 0)
+	icon:Point(
+		"CENTER",
+		frame.Health,
+		db.anchorPoint or "TOPRIGHT",
+		db.xOffset or 0,
+		db.yOffset or 0
+	)
 	icon:SetSize(db.size or 20, db.size or 20)
 end
 
@@ -303,7 +310,8 @@ local function ShowPingIcon(frame, uiTextureKit)
 		-- Ping_Marker_Icon_%s is PingPinFrameMixin's OWN atlas (SetPinStyle) -
 		-- the correct atlas for THIS mechanism, unlike UnitPingIconFrameMixin's
 		-- Ping_Frame_%s used by the (now proven-unreachable) event-based design.
-		local ok = pcall(icon.tex.SetAtlas, icon.tex, ("Ping_Marker_Icon_%s"):format(uiTextureKit), true)
+		local ok =
+			pcall(icon.tex.SetAtlas, icon.tex, ("Ping_Marker_Icon_%s"):format(uiTextureKit), true)
 		if not ok then pcall(icon.tex.SetAtlas, icon.tex, DEFAULT_ATLAS, true) end
 	end
 	icon:Show()
@@ -357,7 +365,13 @@ local pingManagerHooked = false
 local function TryHookPingManager()
 	if pingManagerHooked then return true end
 	local mgr = _G.PingManager
-	if not mgr or type(mgr.OnPingPinFrameAdded) ~= "function" or type(mgr.OnPingPinFrameRemoved) ~= "function" then return false end
+	if
+		not mgr
+		or type(mgr.OnPingPinFrameAdded) ~= "function"
+		or type(mgr.OnPingPinFrameRemoved) ~= "function"
+	then
+		return false
+	end
 	pingManagerHooked = true
 	E:Print("|cff33ff99VT PingIndicator:|r PingManager hooked successfully.")
 
@@ -497,23 +511,31 @@ VT:RegisterSubModule({
 					E.db.ValuTools.pingIndicator.size = v
 					RefreshAll()
 				end, { disabled = isDisabled }),
-				anchorPoint = VT:OptSelect("Anchor Point", "Which corner of the health bar the icon is pinned to.", 4, {
-					TOPLEFT = "Top Left",
-					TOP = "Top",
-					TOPRIGHT = "Top Right",
-					LEFT = "Left",
-					CENTER = "Center",
-					RIGHT = "Right",
-					BOTTOMLEFT = "Bottom Left",
-					BOTTOM = "Bottom",
-					BOTTOMRIGHT = "Bottom Right",
-				}, function()
-					local db = GetDB()
-					return db and db.anchorPoint
-				end, function(_, v)
-					E.db.ValuTools.pingIndicator.anchorPoint = v
-					RefreshAll()
-				end, { disabled = isDisabled }),
+				anchorPoint = VT:OptSelect(
+					"Anchor Point",
+					"Which corner of the health bar the icon is pinned to.",
+					4,
+					{
+						TOPLEFT = "Top Left",
+						TOP = "Top",
+						TOPRIGHT = "Top Right",
+						LEFT = "Left",
+						CENTER = "Center",
+						RIGHT = "Right",
+						BOTTOMLEFT = "Bottom Left",
+						BOTTOM = "Bottom",
+						BOTTOMRIGHT = "Bottom Right",
+					},
+					function()
+						local db = GetDB()
+						return db and db.anchorPoint
+					end,
+					function(_, v)
+						E.db.ValuTools.pingIndicator.anchorPoint = v
+						RefreshAll()
+					end,
+					{ disabled = isDisabled }
+				),
 				xOffset = VT:OptSlider("X Offset", nil, 5, -30, 30, 1, function()
 					local db = GetDB()
 					return db and db.xOffset

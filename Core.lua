@@ -22,7 +22,10 @@ VT.debugModules = {}
 
 function VT:RegisterSubModule(info)
 	VT.subModules[#VT.subModules + 1] = info
-	if info.debugKey then VT.debugModules[#VT.debugModules + 1] = { key = info.debugKey, label = info.debugLabel or info.debugKey } end
+	if info.debugKey then
+		VT.debugModules[#VT.debugModules + 1] =
+			{ key = info.debugKey, label = info.debugLabel or info.debugKey }
+	end
 end
 
 ----------------------------------------------------------------
@@ -73,24 +76,37 @@ local SpellBank = Enum.SpellBookSpellBank
 -- GetTemporaryEnchantmentInfo arrived with 12.1.0's GetWeaponEnchantInfo deprecation. A client
 -- without it still has the old call, so rebuild the same TemporaryItemEnchantInfo from that.
 local function LegacyTemporaryEnchantmentInfo(slot)
-	local hasMain, mainMs, mainCharges, mainID, hasOff, offMs, offCharges, offID = _G.GetWeaponEnchantInfo()
-	if slot == INVSLOT_MAINHAND and hasMain then return { enchantID = mainID, remainingTimeMs = mainMs, chargesRemaining = mainCharges } end
-	if slot == INVSLOT_OFFHAND and hasOff then return { enchantID = offID, remainingTimeMs = offMs, chargesRemaining = offCharges } end
+	local hasMain, mainMs, mainCharges, mainID, hasOff, offMs, offCharges, offID =
+		_G.GetWeaponEnchantInfo()
+	if slot == INVSLOT_MAINHAND and hasMain then
+		return { enchantID = mainID, remainingTimeMs = mainMs, chargesRemaining = mainCharges }
+	end
+	if slot == INVSLOT_OFFHAND and hasOff then
+		return { enchantID = offID, remainingTimeMs = offMs, chargesRemaining = offCharges }
+	end
 end
 
 -- This table is built at file load: a nil here would take the whole addon down, so the two
 -- functions that are newest (and absent from ElvUI's own Retail code paths) keep a fallback.
 VT.API = {
 	-- Same result as the removed IsSpellKnown(spellID, isPet): a spellbook entry, no overrides.
-	IsSpellKnown = function(spellID, isPet) return C_SpellBook.IsSpellInSpellBook(spellID, isPet and SpellBank.Pet or SpellBank.Player, false) end,
+	IsSpellKnown = function(spellID, isPet)
+		return C_SpellBook.IsSpellInSpellBook(
+			spellID,
+			isPet and SpellBank.Pet or SpellBank.Player,
+			false
+		)
+	end,
 	-- Same result as the removed IsPlayerSpell(spellID): known, including spells not in the book.
 	IsPlayerSpell = function(spellID) return C_SpellBook.IsSpellKnown(spellID, SpellBank.Player) end,
 	GetSpecialization = C_SpecializationInfo.GetSpecialization,
 	GetSpecializationInfo = C_SpecializationInfo.GetSpecializationInfo,
 	GetItemCount = C_Item.GetItemCount,
-	IsEncounterInProgress = (C_InstanceEncounter and C_InstanceEncounter.IsEncounterInProgress) or _G.IsEncounterInProgress,
+	IsEncounterInProgress = (C_InstanceEncounter and C_InstanceEncounter.IsEncounterInProgress)
+		or _G.IsEncounterInProgress,
 	-- Replaces GetWeaponEnchantInfo (deprecated 12.1.0): TemporaryItemEnchantInfo or nil per inventory slot.
-	GetTemporaryEnchantmentInfo = C_PaperDollInfo.GetTemporaryEnchantmentInfo or LegacyTemporaryEnchantmentInfo,
+	GetTemporaryEnchantmentInfo = C_PaperDollInfo.GetTemporaryEnchantmentInfo
+		or LegacyTemporaryEnchantmentInfo,
 }
 
 ----------------------------------------------------------------
@@ -129,7 +145,17 @@ function VT:OptToggle(name, desc, order, getFn, setFn, extra)
 end
 
 function VT:OptSlider(name, desc, order, minV, maxV, step, getFn, setFn, extra)
-	local t = { order = order, type = "range", name = name, desc = desc, min = minV, max = maxV, step = step, get = getFn, set = setFn }
+	local t = {
+		order = order,
+		type = "range",
+		name = name,
+		desc = desc,
+		min = minV,
+		max = maxV,
+		step = step,
+		get = getFn,
+		set = setFn,
+	}
 	if extra then
 		for k, v in pairs(extra) do
 			t[k] = v
@@ -151,7 +177,15 @@ function VT:TabIcon(name, iconPath, size)
 end
 
 function VT:OptSelect(name, desc, order, valuesFn, getFn, setFn, extra)
-	local t = { order = order, type = "select", name = name, desc = desc, values = valuesFn, get = getFn, set = setFn }
+	local t = {
+		order = order,
+		type = "select",
+		name = name,
+		desc = desc,
+		values = valuesFn,
+		get = getFn,
+		set = setFn,
+	}
 	if extra then
 		for k, v in pairs(extra) do
 			t[k] = v
@@ -208,7 +242,9 @@ function VT:Initialize()
 	for _, mod in ipairs(VT.subModules) do
 		if mod.init then
 			local ok, err = pcall(mod.init)
-			if not ok then E:Print("|cffff0000ValuTools:|r sub-module init error: " .. tostring(err)) end
+			if not ok then
+				E:Print("|cffff0000ValuTools:|r sub-module init error: " .. tostring(err))
+			end
 		end
 	end
 
@@ -218,7 +254,9 @@ function VT:Initialize()
 			for _, mod in ipairs(VT.subModules) do
 				if mod.update then
 					local ok, err = pcall(mod.update)
-					if not ok then E:Print("|cffff0000ValuTools:|r sub-module update error: " .. tostring(err)) end
+					if not ok then
+						E:Print("|cffff0000ValuTools:|r sub-module update error: " .. tostring(err))
+					end
 				end
 			end
 		end)
@@ -251,12 +289,19 @@ local function PrintHelp()
 	print("  |cffffd100/vt|r - open the ValuTools options")
 	for _, spec in ipairs(VT.commands) do
 		local line = "  |cffffd100/vt " .. spec.name .. "|r"
-		if spec.aliases and #spec.aliases > 0 then line = line .. " (also " .. table.concat(spec.aliases, ", ") .. ")" end
+		if spec.aliases and #spec.aliases > 0 then
+			line = line .. " (also " .. table.concat(spec.aliases, ", ") .. ")"
+		end
 		print(line .. " - " .. spec.desc)
 	end
 end
 
-VT:RegisterCommand({ name = "help", desc = "list these commands", inCombat = true, func = PrintHelp })
+VT:RegisterCommand({
+	name = "help",
+	desc = "list these commands",
+	inCombat = true,
+	func = PrintHelp,
+})
 
 SLASH_VT1 = "/vt" -- luacheck: ignore 111
 SlashCmdList["VT"] = function(msg)
@@ -272,7 +317,9 @@ SlashCmdList["VT"] = function(msg)
 	end
 	local spec = commandIndex[cmd]
 	if not spec then
-		E:Print("Unknown command |cffffd100/vt " .. cmd .. "|r. Type |cffffd100/vt help|r for the list.")
+		E:Print(
+			"Unknown command |cffffd100/vt " .. cmd .. "|r. Type |cffffd100/vt help|r for the list."
+		)
 		return
 	end
 	if InCombatLockdown() and not spec.inCombat then
@@ -360,7 +407,10 @@ function VT:InsertOptions()
 				order = 120,
 				type = "group",
 				childGroups = "tab",
-				name = VT:TabIcon("Misc", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Wrench.tga"),
+				name = VT:TabIcon(
+					"Misc",
+					"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Wrench.tga"
+				),
 				args = {
 					-- Quality-of-life sub-tab: small, "set and forget" gameplay safety
 					-- nets that don't warrant their own top-level tab. Created here so
@@ -381,14 +431,20 @@ function VT:InsertOptions()
 				order = 20,
 				type = "group",
 				childGroups = "tab",
-				name = VT:TabIcon("Appearance", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Palette.tga"),
+				name = VT:TabIcon(
+					"Appearance",
+					"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Palette.tga"
+				),
 				args = {},
 			},
 			developer = {
 				order = 80,
 				type = "group",
 				childGroups = "tab",
-				name = VT:TabIcon("Developer", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Code.tga"),
+				name = VT:TabIcon(
+					"Developer",
+					"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Code.tga"
+				),
 				args = {
 					debugMode = {
 						order = 1,

@@ -1,6 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"))
+	or E.media.normFont
 
 -- Sound playback — handles numeric kit IDs and SharedMedia file paths.
 -- Channel: "Master" | "SFX" | "Music" | "Ambience"
@@ -9,7 +10,14 @@ local function PlaySoundID(kitIDOrPath, channel)
 	if not kitIDOrPath then return end
 	if type(kitIDOrPath) == "string" and kitIDOrPath ~= "" then
 		local ok, err = pcall(PlaySoundFile, kitIDOrPath, channel)
-		if not ok then E:Print("|cffff0000ValuTools Sound:|r PlaySoundFile failed: " .. tostring(err) .. " path=" .. tostring(kitIDOrPath)) end
+		if not ok then
+			E:Print(
+				"|cffff0000ValuTools Sound:|r PlaySoundFile failed: "
+					.. tostring(err)
+					.. " path="
+					.. tostring(kitIDOrPath)
+			)
+		end
 	else
 		local id = tonumber(kitIDOrPath)
 		if not id or id == 0 then return end
@@ -39,7 +47,8 @@ end
 local function SpeakText(text)
 	if not (C_VoiceChat and C_VoiceChat.SpeakText and C_TTSSettings) then return end
 	if not text or text == "" then return end
-	local voiceID = C_TTSSettings.GetVoiceOptionID and C_TTSSettings.GetVoiceOptionID(Enum.TtsVoiceType.Standard)
+	local voiceID = C_TTSSettings.GetVoiceOptionID
+		and C_TTSSettings.GetVoiceOptionID(Enum.TtsVoiceType.Standard)
 	local rate = (C_TTSSettings.GetSpeechRate and C_TTSSettings.GetSpeechRate()) or 0
 	local volume = (C_TTSSettings.GetSpeechVolume and C_TTSSettings.GetSpeechVolume()) or 100
 	if not voiceID then return end
@@ -50,10 +59,30 @@ end
 -- Defaults
 ----------------------------------------------------------------
 P.ValuTools.soundAlerts = {
-	readyCheck = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
-	queuePop = { enable = false, soundPreset = "32574", customSoundID = 0, soundMedia = "", channel = "Master", suppressNative = false },
+	readyCheck = {
+		enable = false,
+		soundPreset = "8960",
+		customSoundID = 0,
+		soundMedia = "",
+		channel = "Master",
+		suppressNative = false,
+	},
+	queuePop = {
+		enable = false,
+		soundPreset = "32574",
+		customSoundID = 0,
+		soundMedia = "",
+		channel = "Master",
+		suppressNative = false,
+	},
 	suppressRaidWarningSound = false,
-	bloodlust = { enable = false, soundPreset = "8960", customSoundID = 0, soundMedia = "", channel = "Master" },
+	bloodlust = {
+		enable = false,
+		soundPreset = "8960",
+		customSoundID = 0,
+		soundMedia = "",
+		channel = "Master",
+	},
 	blessingOfProtection = { enable = false, text = "Protection" },
 	timerBar = {
 		enable = false,
@@ -178,7 +207,15 @@ local function BuildTimerBar()
 	timerText:Hide()
 	timerFrame.timerText = timerText
 
-	E:CreateMover(timerFrame, "VTSoundAlertTimerMover", "ValuTools: Alert Timer Bar", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+	E:CreateMover(
+		timerFrame,
+		"VTSoundAlertTimerMover",
+		"ValuTools: Alert Timer Bar",
+		nil,
+		nil,
+		nil,
+		"ALL,GENERAL,VALUTOOLS"
+	)
 end
 
 -- targetFrameName: optional, e.g. "ReadyCheckFrame", "LFGDungeonReadyDialog", "PVPReadyDialog"
@@ -200,7 +237,12 @@ local function ShowTimerBar(totalDuration, targetFrameName)
 	local h = tdb.height or 14
 	timerFrame:SetSize(w, h)
 	timerFrame.fill:SetVertexColor(tdb.colorR or 0.2, tdb.colorG or 0.9, tdb.colorB or 0.2, 1)
-	timerFrame:SetBackdropColor(tdb.bgColorR or 0.05, tdb.bgColorG or 0.05, tdb.bgColorB or 0.05, 0.95)
+	timerFrame:SetBackdropColor(
+		tdb.bgColorR or 0.05,
+		tdb.bgColorG or 0.05,
+		tdb.bgColorB or 0.05,
+		0.95
+	)
 
 	-- Configure timer text
 	local tt = timerFrame.timerText
@@ -229,7 +271,13 @@ local function ShowTimerBar(totalDuration, targetFrameName)
 		local af = _G[targetFrameName]
 		if af then
 			timerFrame:ClearAllPoints()
-			timerFrame:SetPoint(tdb.anchorPoint or "TOP", af, tdb.anchorRelPoint or "BOTTOM", tdb.anchorOffsetX or 0, tdb.anchorOffsetY or -1)
+			timerFrame:SetPoint(
+				tdb.anchorPoint or "TOP",
+				af,
+				tdb.anchorRelPoint or "BOTTOM",
+				tdb.anchorOffsetX or 0,
+				tdb.anchorOffsetY or -1
+			)
 		end
 	end
 
@@ -376,7 +424,10 @@ end
 -- Distinguishes "the toggle is off" from a genuine remaining bug.
 local function ReportBloodlustEdge(enabled)
 	if enabled then return end
-	E:Print("|cffff0000VT SoundAlerts:|r Bloodlust detected, but the alert is disabled - " .. "enable it under ValuTools > Sound Alerts.")
+	E:Print(
+		"|cffff0000VT SoundAlerts:|r Bloodlust detected, but the alert is disabled - "
+			.. "enable it under ValuTools > Sound Alerts."
+	)
 end
 
 local function TryTriggerBloodlustAlert()
@@ -396,7 +447,9 @@ end
 local lastLustRestrictedPrint = {}
 local function ReportLustRestricted(spellID)
 	local now = GetTime()
-	if lastLustRestrictedPrint[spellID] and now - lastLustRestrictedPrint[spellID] < 30 then return end
+	if lastLustRestrictedPrint[spellID] and now - lastLustRestrictedPrint[spellID] < 30 then
+		return
+	end
 	lastLustRestrictedPrint[spellID] = now
 	VT:DebugPrint(
 		"soundAlerts",
@@ -409,13 +462,25 @@ end
 local function CheckLustDebuffs()
 	local now = GetTime()
 	for spellID in pairs(SATED_DEBUFFS) do
-		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret and C_Secrets.ShouldSpellAuraBeSecret(spellID) then ReportLustRestricted(spellID) end
+		if
+			C_Secrets
+			and C_Secrets.ShouldSpellAuraBeSecret
+			and C_Secrets.ShouldSpellAuraBeSecret(spellID)
+		then
+			ReportLustRestricted(spellID)
+		end
 		local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
 		if not ok then
 			ReportBloodlustError(aura) -- aura holds the error message when ok == false
 		elseif aura then
 			local dur, expiry = aura.duration, aura.expirationTime
-			if dur and expiry and not issecretvalue(dur) and not issecretvalue(expiry) and dur > 0 then
+			if
+				dur
+				and expiry
+				and not issecretvalue(dur)
+				and not issecretvalue(expiry)
+				and dur > 0
+			then
 				local appliedAt = expiry - dur
 				if (now - appliedAt) < FRESHNESS_WINDOW then TryTriggerBloodlustAlert() end
 			end
@@ -461,7 +526,10 @@ local function ReportBoPError(err)
 	local now = GetTime()
 	if now - lastBoPErrorPrint < 10 then return end
 	lastBoPErrorPrint = now
-	VT:DebugPrint("soundAlerts", "|cffff0000VT SoundAlerts (blessingOfProtection):|r " .. tostring(err))
+	VT:DebugPrint(
+		"soundAlerts",
+		"|cffff0000VT SoundAlerts (blessingOfProtection):|r " .. tostring(err)
+	)
 end
 
 local lastBoPRestrictedPrint = 0
@@ -476,7 +544,13 @@ local function ReportBoPRestricted()
 end
 
 local function IsBoPActive()
-	if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret and C_Secrets.ShouldSpellAuraBeSecret(BLESSING_OF_PROTECTION_ID) then ReportBoPRestricted() end
+	if
+		C_Secrets
+		and C_Secrets.ShouldSpellAuraBeSecret
+		and C_Secrets.ShouldSpellAuraBeSecret(BLESSING_OF_PROTECTION_ID)
+	then
+		ReportBoPRestricted()
+	end
 	local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, BLESSING_OF_PROTECTION_ID)
 	if not ok then
 		ReportBoPError(aura) -- aura holds the error message when ok == false
@@ -572,7 +646,16 @@ end
 
 local function SkinBWQueueTimer(frame)
 	if bwQueue or not frame or not frame.text then return end
-	if not (C_DurationUtil and C_DurationUtil.CreateDuration and C_StringUtil and C_StringUtil.CreateNumericRuleFormatter) then return end
+	if
+		not (
+			C_DurationUtil
+			and C_DurationUtil.CreateDuration
+			and C_StringUtil
+			and C_StringUtil.CreateNumericRuleFormatter
+		)
+	then
+		return
+	end
 	frame.text:SetAlpha(0)
 
 	local fs = frame:CreateFontString(nil, "OVERLAY")
@@ -595,12 +678,19 @@ local function SkinBWQueueTimer(frame)
 	frame:HookScript("OnEvent", function(_, event)
 		local ok, err = pcall(function()
 			if event == "LFG_PROPOSAL_SHOW" then
-				if LFGDungeonReadyPopup and LFGDungeonReadyPopup:IsShown() then StartBWQueueText() end
+				if LFGDungeonReadyPopup and LFGDungeonReadyPopup:IsShown() then
+					StartBWQueueText()
+				end
 			else
 				StopBWQueueText()
 			end
 		end)
-		if not ok then VT:DebugPrint("soundAlerts", "|cffff0000VT SoundAlerts (BigWigs queue timer):|r " .. tostring(err)) end
+		if not ok then
+			VT:DebugPrint(
+				"soundAlerts",
+				"|cffff0000VT SoundAlerts (BigWigs queue timer):|r " .. tostring(err)
+			)
+		end
 	end)
 	-- FrameCreated fires inside the first LFG_PROPOSAL_SHOW, before our hook exists.
 	StartBWQueueText()
@@ -616,7 +706,9 @@ do
 		BigWigsLoader.RegisterMessage(bwReceiver, "BigWigs_FrameCreated", function(_, frame, name)
 			if name ~= "QueueTimer" then return end
 			local ok, err = pcall(SkinBWQueueTimer, frame)
-			if not ok then E:Print("|cffff0000VT SoundAlerts (BigWigs queue timer):|r " .. tostring(err)) end
+			if not ok then
+				E:Print("|cffff0000VT SoundAlerts (BigWigs queue timer):|r " .. tostring(err))
+			end
 		end)
 	end)
 end
@@ -668,7 +760,9 @@ VT:RegisterSubModule({
 				end
 				if not isSelf then PlayAlert("readyCheck") end
 				local tdb = GetTimerDB()
-				if not isSelf and (not tdb or tdb.showOnReadyCheck ~= false) then ShowTimerBar(30, "ReadyCheckFrame") end
+				if not isSelf and (not tdb or tdb.showOnReadyCheck ~= false) then
+					ShowTimerBar(30, "ReadyCheckFrame")
+				end
 			elseif event == "LFG_PROPOSAL_SHOW" then
 				PlayAlert("queuePop")
 				local tdb = GetTimerDB()
@@ -677,7 +771,9 @@ VT:RegisterSubModule({
 					local duration = 40
 					if C_LFG and C_LFG.GetProposalInfo then
 						local ok, _, _, _, _, _, _, _, _, _, timeLeft = pcall(C_LFG.GetProposalInfo)
-						if ok and type(timeLeft) == "number" and timeLeft > 0 then duration = timeLeft end
+						if ok and type(timeLeft) == "number" and timeLeft > 0 then
+							duration = timeLeft
+						end
 					end
 					ShowTimerBar(duration, "LFGDungeonReadyDialog")
 				end
@@ -688,14 +784,20 @@ VT:RegisterSubModule({
 					if _G.PVPReadyDialog and _G.PVPReadyDialog:IsShown() then
 						PlayAlert("queuePop")
 						local tdb = GetTimerDB()
-						if not tdb or tdb.showOnQueuePop ~= false then ShowTimerBar(40, "PVPReadyDialog") end
+						if not tdb or tdb.showOnQueuePop ~= false then
+							ShowTimerBar(40, "PVPReadyDialog")
+						end
 					end
 				end)
 			elseif event == "READY_CHECK_CONFIRM" then
 				-- Hide when the LOCAL player accepts, regardless of others' responses
 				local unit = ...
 				if unit == "player" then HideTimerBar() end
-			elseif event == "READY_CHECK_FINISHED" or event == "LFG_PROPOSAL_DONE" or event == "LFG_PROPOSAL_FAILED" then
+			elseif
+				event == "READY_CHECK_FINISHED"
+				or event == "LFG_PROPOSAL_DONE"
+				or event == "LFG_PROPOSAL_FAILED"
+			then
 				HideTimerBar()
 			end
 		end)
@@ -727,14 +829,17 @@ VT:RegisterSubModule({
 						desc = "Preset sound to play. Select 'Custom ID...' to enter a specific sound kit ID.",
 						values = SOUND_PRESETS,
 						disabled = function() return not E.db.ValuTools.soundAlerts[key].enable end,
-						get = function() return E.db.ValuTools.soundAlerts[key].soundPreset or "8960" end,
+						get = function()
+							return E.db.ValuTools.soundAlerts[key].soundPreset or "8960"
+						end,
 						set = function(_, v) E.db.ValuTools.soundAlerts[key].soundPreset = v end,
 					},
 					customSoundID = {
 						order = 3,
 						type = "range",
 						name = "Custom Sound ID",
-						desc = "Sound kit ID to play when 'Custom ID...' is selected above.\n" .. "Visit wowhead.com/sounds to find kit IDs.",
+						desc = "Sound kit ID to play when 'Custom ID...' is selected above.\n"
+							.. "Visit wowhead.com/sounds to find kit IDs.",
 						min = 0,
 						max = 2000000,
 						step = 1,
@@ -749,7 +854,8 @@ VT:RegisterSubModule({
 						order = 3.5,
 						type = "select",
 						name = "SharedMedia Sound",
-						desc = "Sound file registered with LibSharedMedia.\n" .. "Select 'SharedMedia File...' above to activate this.",
+						desc = "Sound file registered with LibSharedMedia.\n"
+							.. "Select 'SharedMedia File...' above to activate this.",
 						dialogControl = "LSM30_Sound",
 						values = function()
 							local LSM = E.Libs and E.Libs.LSM
@@ -796,7 +902,12 @@ VT:RegisterSubModule({
 						name = "Test Sound",
 						desc = "Play the selected sound right now to preview it.",
 						disabled = function() return not E.db.ValuTools.soundAlerts[key].enable end,
-						func = function() PlaySoundID(GetSoundForAlert(key), E.db.ValuTools.soundAlerts[key].channel or "Master") end,
+						func = function()
+							PlaySoundID(
+								GetSoundForAlert(key),
+								E.db.ValuTools.soundAlerts[key].channel or "Master"
+							)
+						end,
 					},
 				},
 			}
@@ -806,7 +917,10 @@ VT:RegisterSubModule({
 			order = 150,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Sound Alerts", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Speaker.tga"),
+			name = VT:TabIcon(
+				"Sound Alerts",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Speaker.tga"
+			),
 			args = {
 				-- Restructured into tabs (2026-09-08, options revamp): General
 				-- (raid-warning suppression + the shared Accept Timer Bar), then
@@ -1215,7 +1329,12 @@ VT:RegisterSubModule({
 					},
 				},
 				readyCheck = MakeAlertGroup("readyCheck", 2, "Ready Check", "ready checks"),
-				queuePop = MakeAlertGroup("queuePop", 3, "Queue Pop", "dungeon, raid, and PvP queue pops"),
+				queuePop = MakeAlertGroup(
+					"queuePop",
+					3,
+					"Queue Pop",
+					"dungeon, raid, and PvP queue pops"
+				),
 				bloodlust = MakeAlertGroup(
 					"bloodlust",
 					4,
@@ -1232,8 +1351,12 @@ VT:RegisterSubModule({
 							type = "toggle",
 							name = "Enable",
 							desc = "Speak a phrase out loud the instant Blessing of Protection is applied to you.",
-							get = function() return E.db.ValuTools.soundAlerts.blessingOfProtection.enable end,
-							set = function(_, v) E.db.ValuTools.soundAlerts.blessingOfProtection.enable = v end,
+							get = function()
+								return E.db.ValuTools.soundAlerts.blessingOfProtection.enable
+							end,
+							set = function(_, v)
+								E.db.ValuTools.soundAlerts.blessingOfProtection.enable = v
+							end,
 						},
 						desc = {
 							order = 2,
@@ -1247,9 +1370,16 @@ VT:RegisterSubModule({
 							type = "input",
 							name = "Phrase",
 							desc = "What to say when the buff lands.",
-							disabled = function() return not E.db.ValuTools.soundAlerts.blessingOfProtection.enable end,
-							get = function() return E.db.ValuTools.soundAlerts.blessingOfProtection.text or "Protection" end,
-							set = function(_, v) E.db.ValuTools.soundAlerts.blessingOfProtection.text = v end,
+							disabled = function()
+								return not E.db.ValuTools.soundAlerts.blessingOfProtection.enable
+							end,
+							get = function()
+								return E.db.ValuTools.soundAlerts.blessingOfProtection.text
+									or "Protection"
+							end,
+							set = function(_, v)
+								E.db.ValuTools.soundAlerts.blessingOfProtection.text = v
+							end,
 						},
 						test = {
 							order = 4,

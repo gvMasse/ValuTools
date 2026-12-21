@@ -108,14 +108,30 @@ if MT then
 		[MT.Interrupts] = _G.DAMAGE_METER_TYPE_INTERRUPTS or "Interrupts",
 		[MT.Dispels] = _G.DAMAGE_METER_TYPE_DISPELS or "Dispels",
 		[MT.DamageTaken] = _G.DAMAGE_METER_TYPE_DAMAGE_TAKEN or "Damage Taken",
-		[MT.AvoidableDamageTaken] = _G.DAMAGE_METER_TYPE_AVOIDABLE_DAMAGE_TAKEN or "Avoidable Damage Taken",
+		[MT.AvoidableDamageTaken] = _G.DAMAGE_METER_TYPE_AVOIDABLE_DAMAGE_TAKEN
+			or "Avoidable Damage Taken",
 		[MT.Deaths] = _G.DAMAGE_METER_TYPE_DEATHS or "Deaths",
 		[MT.EnemyDamageTaken] = _G.DAMAGE_METER_TYPE_ENEMY_DAMAGE_TAKEN or "Enemy Damage Taken",
 	}
 	CATEGORIES = {
-		{ name = _G.DAMAGE_METER_CATEGORY_DAMAGE or "Damage", types = { MT.DamageDone, MT.Dps, MT.DamageTaken, MT.AvoidableDamageTaken, MT.EnemyDamageTaken } },
-		{ name = _G.DAMAGE_METER_CATEGORY_HEALING or "Healing", types = { MT.HealingDone, MT.Hps, MT.Absorbs } },
-		{ name = _G.DAMAGE_METER_CATEGORY_ACTIONS or "Actions", types = { MT.Interrupts, MT.Dispels, MT.Deaths } },
+		{
+			name = _G.DAMAGE_METER_CATEGORY_DAMAGE or "Damage",
+			types = {
+				MT.DamageDone,
+				MT.Dps,
+				MT.DamageTaken,
+				MT.AvoidableDamageTaken,
+				MT.EnemyDamageTaken,
+			},
+		},
+		{
+			name = _G.DAMAGE_METER_CATEGORY_HEALING or "Healing",
+			types = { MT.HealingDone, MT.Hps, MT.Absorbs },
+		},
+		{
+			name = _G.DAMAGE_METER_CATEGORY_ACTIONS or "Actions",
+			types = { MT.Interrupts, MT.Dispels, MT.Deaths },
+		},
 	}
 	PER_SECOND_PRIMARY = { [MT.Dps] = true, [MT.Hps] = true }
 	NO_RATE = { [MT.Interrupts] = true, [MT.Dispels] = true, [MT.Deaths] = true }
@@ -148,9 +164,17 @@ local function AbbrevOptions()
 	if config ~= abbrevSource then
 		abbrevSource = config
 		abbrevOpts = { config = config }
-		local data = CreateAbbreviateConfig and config.GetAbbreviateNumberData and config:GetAbbreviateNumberData()
+		local data = CreateAbbreviateConfig
+			and config.GetAbbreviateNumberData
+			and config:GetAbbreviateNumberData()
 		if data then
-			data[#data + 1] = { breakpoint = 1e-9, abbreviation = "", significandDivisor = 1, fractionDivisor = 1, abbreviationIsGlobal = false }
+			data[#data + 1] = {
+				breakpoint = 1e-9,
+				abbreviation = "",
+				significandDivisor = 1,
+				fractionDivisor = 1,
+				abbreviationIsGlobal = false,
+			}
 			abbrevOpts = { config = CreateAbbreviateConfig(data) }
 		end
 	end
@@ -367,10 +391,18 @@ local function AddSegments(root)
 			local s = list[i]
 			local id = s.sessionID
 			local name = s.name
-			if not name or issecretvalue(name) or name == "" then name = ("Combat %d"):format(id) end
+			if not name or issecretvalue(name) or name == "" then
+				name = ("Combat %d"):format(id)
+			end
 			local dur = s.durationSeconds
-			if dur and not issecretvalue(dur) then name = ("%s [%s]"):format(name, SecondsToClock(dur)) end
-			root:CreateRadio(name, function() return sessionID == id end, function() SetSession(nil, id) end)
+			if dur and not issecretvalue(dur) then
+				name = ("%s [%s]"):format(name, SecondsToClock(dur))
+			end
+			root:CreateRadio(
+				name,
+				function() return sessionID == id end,
+				function() SetSession(nil, id) end
+			)
 		end
 	end
 end
@@ -591,7 +623,12 @@ local function DeathTooltip(bar, entry)
 
 	local who = Plain(entry.name)
 	GameTooltip:SetOwner(bar, "ANCHOR_LEFT")
-	GameTooltip:AddLine((who and Ambiguate(who, "short") or "") .. " - " .. (_G.DEATH_RECAP_TITLE or "Death Recap"), 1, 1, 1)
+	GameTooltip:AddLine(
+		(who and Ambiguate(who, "short") or "") .. " - " .. (_G.DEATH_RECAP_TITLE or "Death Recap"),
+		1,
+		1,
+		1
+	)
 	for i = 1, math.min(#events, DEATH_RECAP_LINES) do
 		local ev = events[i]
 		local spellID = Plain(ev.spellId)
@@ -607,15 +644,23 @@ local function DeathTooltip(bar, entry)
 		local icon = spellID and spellID ~= 0 and C_Spell.GetSpellTexture(spellID)
 		local caster = not Plain(ev.hideCaster) and Plain(ev.sourceName)
 		local left = icon and ("|T%s:14:14:0:0:64:64:5:59:5:59|t %s"):format(icon, name) or name
-		if caster and caster ~= "" then left = ("%s |cff999999(%s)|r"):format(left, Ambiguate(caster, "short")) end
+		if caster and caster ~= "" then
+			left = ("%s |cff999999(%s)|r"):format(left, Ambiguate(caster, "short"))
+		end
 		if i == 1 then left = "|cffff5555x|r " .. left end
 
 		local amount, overkill = Plain(ev.amount), Plain(ev.overkill)
 		local right = amount and ("-" .. Num(amount)) or ""
-		if overkill and overkill > 0 then right = ("%s |cffff5555(%s overkill)|r"):format(right, Num(overkill)) end
+		if overkill and overkill > 0 then
+			right = ("%s |cffff5555(%s overkill)|r"):format(right, Num(overkill))
+		end
 		local hp, ts = Plain(ev.currentHP), Plain(ev.timestamp)
-		if hp and maxHealth and maxHealth > 0 then right = ("%s |cffffd100%d%%|r"):format(right, math.floor(hp / maxHealth * 100)) end
-		if ts and deathTime > ts then right = ("%s |cff999999-%.1fs|r"):format(right, deathTime - ts) end
+		if hp and maxHealth and maxHealth > 0 then
+			right = ("%s |cffffd100%d%%|r"):format(right, math.floor(hp / maxHealth * 100))
+		end
+		if ts and deathTime > ts then
+			right = ("%s |cff999999-%.1fs|r"):format(right, deathTime - ts)
+		end
 		GameTooltip:AddDoubleLine(left, right, 1, 1, 1, 1, 1, 1)
 	end
 	GameTooltip:AddLine(" ")
@@ -650,9 +695,16 @@ local function BarTooltip(bar)
 	if issecretvalue(guid) or issecretvalue(creature) then return end
 	local ok, source
 	if sessionID then
-		ok, source = pcall(Meter.GetCombatSessionSourceFromID, sessionID, MeterType(), guid, creature)
+		ok, source =
+			pcall(Meter.GetCombatSessionSourceFromID, sessionID, MeterType(), guid, creature)
 	else
-		ok, source = pcall(Meter.GetCombatSessionSourceFromType, DB().sessionType, MeterType(), guid, creature)
+		ok, source = pcall(
+			Meter.GetCombatSessionSourceFromType,
+			DB().sessionType,
+			MeterType(),
+			guid,
+			creature
+		)
 	end
 	local spells = ok and source and source.combatSpells
 	if not spells or #spells == 0 then return end
@@ -710,7 +762,14 @@ end
 local function DataPanel(parent, name)
 	local panel = CreateFrame("Frame", name, parent)
 	panel:SetFrameLevel(parent:GetFrameLevel() + 2)
-	panel.db = { numPoints = 1, textJustify = "CENTER", backdrop = false, border = false, vertical = false, fonts = { enable = true } }
+	panel.db = {
+		numPoints = 1,
+		textJustify = "CENTER",
+		backdrop = false,
+		border = false,
+		vertical = false,
+		fonts = { enable = true },
+	}
 	DT:RegisterPanel(panel, 1, "ANCHOR_TOP", 0, 4)
 	return panel
 end
@@ -726,7 +785,10 @@ end
 -- Blizzard's addon compartment (the minimap button listing addons) as our own menu, built from its
 -- registeredAddons list the same way Blizzard's AddonCompartmentMixin does. Blizzard's button is never
 -- moved or touched (ElvUI's minimap places it); the entries' callbacks are addon code either way.
-local function StripLinks(text) return C_StringUtil and C_StringUtil.StripHyperlinks and C_StringUtil.StripHyperlinks(text) or text end
+local function StripLinks(text)
+	return C_StringUtil and C_StringUtil.StripHyperlinks and C_StringUtil.StripHyperlinks(text)
+		or text
+end
 
 CompartmentMenu = function(owner)
 	local source = _G.AddonCompartmentFrame and _G.AddonCompartmentFrame.registeredAddons
@@ -735,7 +797,10 @@ CompartmentMenu = function(owner)
 	for i, data in ipairs(source) do
 		list[i] = data
 	end
-	table.sort(list, function(a, b) return strcmputf8i(StripLinks(a.text), StripLinks(b.text)) < 0 end)
+	table.sort(
+		list,
+		function(a, b) return strcmputf8i(StripLinks(a.text), StripLinks(b.text)) < 0 end
+	)
 	MenuUtil.CreateContextMenu(owner, function(_, root)
 		root:CreateTitle(_G.ADDONS or "AddOns")
 		for _, data in ipairs(list) do
@@ -959,7 +1024,13 @@ local function Layout()
 		bar.icon:SetPoint("TOPLEFT")
 		bar.icon:SetSize(rowH, rowH)
 		bar.status:ClearAllPoints()
-		bar.status:SetPoint("TOPLEFT", cfg.showIcon and bar.icon or bar, cfg.showIcon and "TOPRIGHT" or "TOPLEFT", cfg.showIcon and gap or 0, 0)
+		bar.status:SetPoint(
+			"TOPLEFT",
+			cfg.showIcon and bar.icon or bar,
+			cfg.showIcon and "TOPRIGHT" or "TOPLEFT",
+			cfg.showIcon and gap or 0,
+			0
+		)
 		bar.status:SetPoint("BOTTOMRIGHT")
 		bar.status:SetStatusBarTexture(texture)
 		bar.bg:SetTexture(texture)
@@ -989,8 +1060,20 @@ local function Layout()
 		bars[i]:Hide()
 	end
 
-	UpdateDataPanel(header.dt, HEADER_DT, hcfg.enable and hcfg.dtSlots or 0, hcfg.dtJustify, "header")
-	UpdateDataPanel(footer.dt, FOOTER_DT, fcfg.enable and fcfg.dtSlots or 0, fcfg.dtJustify, "footer")
+	UpdateDataPanel(
+		header.dt,
+		HEADER_DT,
+		hcfg.enable and hcfg.dtSlots or 0,
+		hcfg.dtJustify,
+		"header"
+	)
+	UpdateDataPanel(
+		footer.dt,
+		FOOTER_DT,
+		fcfg.enable and fcfg.dtSlots or 0,
+		fcfg.dtJustify,
+		"footer"
+	)
 	ColorDataPanel(header.dt, hcfg.dtColor)
 	ColorDataPanel(footer.dt, fcfg.dtColor)
 end
@@ -1050,10 +1133,18 @@ local function BarValue(bar, cfg, entry, meterType, sessionTotal, fmts)
 	if PER_SECOND_PRIMARY[meterType] then
 		main, second = rate, amount
 	end
-	if NO_RATE[meterType] or (not issecretvalue(second) and (not second or second <= 0)) then second = nil end
+	if NO_RATE[meterType] or (not issecretvalue(second) and (not second or second <= 0)) then
+		second = nil
+	end
 
 	local pct
-	if cfg.showPercent and not issecretvalue(amount) and not issecretvalue(sessionTotal) and sessionTotal and sessionTotal > 0 then
+	if
+		cfg.showPercent
+		and not issecretvalue(amount)
+		and not issecretvalue(sessionTotal)
+		and sessionTotal
+		and sessionTotal > 0
+	then
 		pct = amount / sessionTotal * 100
 	end
 
@@ -1171,7 +1262,13 @@ local function Render()
 
 	-- "Always show yourself": the last row shows you when you are scrolled or ranked out of view.
 	local pinIndex, pinRow
-	if cfg.pinSelf and entries and n > rows and meterType ~= MT.Deaths and meterType ~= MT.EnemyDamageTaken then
+	if
+		cfg.pinSelf
+		and entries
+		and n > rows
+		and meterType ~= MT.Deaths
+		and meterType ~= MT.EnemyDamageTaken
+	then
 		local mine = FindSelf(entries, n)
 		if mine and (mine <= offset or mine > offset + rows) then
 			pinIndex, pinRow = mine, mine <= offset and 1 or rows
@@ -1363,21 +1460,30 @@ local function Options(args)
 			FullUpdate()
 		end
 	end
-	local DT_COLOR_DESC = "The datatexts' own text (their labels). Their values use ElvUI's Value Color (General > Media)."
+	local DT_COLOR_DESC =
+		"The datatexts' own text (their labels). Their values use ElvUI's Value Color (General > Media)."
 	local function disabled() return not DB().enable end
 	local function slotArgs(part, panelName, order)
 		local t = {}
 		for i = 1, MAX_DT_SLOTS do
-			t["slot" .. i] = VT:OptSelect(("Slot %d"):format(i), nil, order + i, DataTextValues, function()
-				local p = E.db.datatexts.panels[panelName]
-				return p and p[i] or ""
-			end, function(_, value)
-				E.db.datatexts.panels[panelName][i] = value
-				FullUpdate()
-			end, {
-				hidden = function() return DB()[part].dtSlots < i end,
-				disabled = disabled,
-			})
+			t["slot" .. i] = VT:OptSelect(
+				("Slot %d"):format(i),
+				nil,
+				order + i,
+				DataTextValues,
+				function()
+					local p = E.db.datatexts.panels[panelName]
+					return p and p[i] or ""
+				end,
+				function(_, value)
+					E.db.datatexts.panels[panelName][i] = value
+					FullUpdate()
+				end,
+				{
+					hidden = function() return DB()[part].dtSlots < i end,
+					disabled = disabled,
+				}
+			)
 		end
 		return t
 	end
@@ -1414,11 +1520,17 @@ local function Options(args)
 						1
 					),
 					enable = VT:OptToggle("Enable", nil, 2, get("enable"), set("enable", true)),
-					preview = VT:OptExecute("Toggle Preview", "Fill the window with sample data to set it up.", 3, function()
-						testMode = not testMode
-						offset = 0
-						FullUpdate()
-					end, { disabled = disabled }),
+					preview = VT:OptExecute(
+						"Toggle Preview",
+						"Fill the window with sample data to set it up.",
+						3,
+						function()
+							testMode = not testMode
+							offset = 0
+							FullUpdate()
+						end,
+						{ disabled = disabled }
+					),
 					hideBlizzard = VT:OptToggle(
 						"Hide Blizzard's Meter",
 						"Turn off Blizzard's own meter window (its damageMeterEnabled setting). The data keeps coming either way.",
@@ -1434,12 +1546,28 @@ local function Options(args)
 						INSTANCE = "In dungeons, raids and delves",
 						COMBAT = "In combat only",
 					}, get("visibility"), set("visibility"), { disabled = disabled }),
-					meterType = VT:OptSelect("Shows", nil, 12, typeValues, get("meterType"), set("meterType"), { disabled = disabled }),
-					autoReset = VT:OptSelect("Reset On New Instance", "Entering a different dungeon, raid or delve.", 13, {
-						NONE = "Never",
-						ASK = "Ask",
-						AUTO = "Always",
-					}, get("autoReset"), set("autoReset"), { disabled = disabled }),
+					meterType = VT:OptSelect(
+						"Shows",
+						nil,
+						12,
+						typeValues,
+						get("meterType"),
+						set("meterType"),
+						{ disabled = disabled }
+					),
+					autoReset = VT:OptSelect(
+						"Reset On New Instance",
+						"Entering a different dungeon, raid or delve.",
+						13,
+						{
+							NONE = "Never",
+							ASK = "Ask",
+							AUTO = "Always",
+						},
+						get("autoReset"),
+						set("autoReset"),
+						{ disabled = disabled }
+					),
 					maxSegments = VT:OptSlider(
 						"Segments Shown",
 						"How many past fights the segments menu lists, newest first. Blizzard decides how many it keeps; this only limits the list.",
@@ -1472,7 +1600,13 @@ local function Options(args)
 							disabled = disabled,
 						}
 					),
-					reset = VT:OptExecute("Reset Data", nil, 16, function() E:StaticPopup_Show("VT_DAMAGEMETER_RESET") end, { disabled = disabled }),
+					reset = VT:OptExecute(
+						"Reset Data",
+						nil,
+						16,
+						function() E:StaticPopup_Show("VT_DAMAGEMETER_RESET") end,
+						{ disabled = disabled }
+					),
 				}),
 			},
 			bars = {
@@ -1482,15 +1616,66 @@ local function Options(args)
 				disabled = disabled,
 				args = layout({
 					sizeHeader = VT:OptHeader("Size", 0),
-					width = VT:OptSlider("Width", nil, 1, 120, 600, 0.1, get("width"), set("width", true)),
-					rows = VT:OptSlider("Rows", "Number of bars shown.", 2, 1, 40, 1, get("rows"), set("rows", true)),
-					rowHeight = VT:OptSlider("Row Height", nil, 3, 8, 50, 0.1, get("rowHeight"), set("rowHeight", true)),
-					rowSpacing = VT:OptSlider("Row Spacing", nil, 4, 0, 10, 0.1, get("rowSpacing"), set("rowSpacing", true)),
+					width = VT:OptSlider(
+						"Width",
+						nil,
+						1,
+						120,
+						600,
+						0.1,
+						get("width"),
+						set("width", true)
+					),
+					rows = VT:OptSlider(
+						"Rows",
+						"Number of bars shown.",
+						2,
+						1,
+						40,
+						1,
+						get("rows"),
+						set("rows", true)
+					),
+					rowHeight = VT:OptSlider(
+						"Row Height",
+						nil,
+						3,
+						8,
+						50,
+						0.1,
+						get("rowHeight"),
+						set("rowHeight", true)
+					),
+					rowSpacing = VT:OptSlider(
+						"Row Spacing",
+						nil,
+						4,
+						0,
+						10,
+						0.1,
+						get("rowSpacing"),
+						set("rowSpacing", true)
+					),
 					lookHeader = VT:OptHeader("Look", 10),
-					texture = VT:OptSelect("Texture", nil, 11, function() return LSM:HashTable("statusbar") end, get("texture"), set("texture", true), {
-						dialogControl = "LSM30_Statusbar",
-					}),
-					barColor = VT:OptSelect("Bar Color", nil, 12, { CLASS = "Class", CUSTOM = "Custom" }, get("barColor"), set("barColor", true)),
+					texture = VT:OptSelect(
+						"Texture",
+						nil,
+						11,
+						function() return LSM:HashTable("statusbar") end,
+						get("texture"),
+						set("texture", true),
+						{
+							dialogControl = "LSM30_Statusbar",
+						}
+					),
+					barColor = VT:OptSelect(
+						"Bar Color",
+						nil,
+						12,
+						{ CLASS = "Class", CUSTOM = "Custom" },
+						get("barColor"),
+						set("barColor", true)
+					),
 					custom = VT:OptColor("Custom Color", nil, 13, function()
 						local cfg = DB()
 						return cfg.customR, cfg.customG, cfg.customB
@@ -1499,7 +1684,16 @@ local function Options(args)
 						cfg.customR, cfg.customG, cfg.customB = r, g, b
 						FullUpdate()
 					end, { hidden = function() return DB().barColor ~= "CUSTOM" end }),
-					barAlpha = VT:OptSlider("Bar Opacity", nil, 14, 0, 1, 0.01, get("barAlpha"), set("barAlpha", true)),
+					barAlpha = VT:OptSlider(
+						"Bar Opacity",
+						nil,
+						14,
+						0,
+						1,
+						0.01,
+						get("barAlpha"),
+						set("barAlpha", true)
+					),
 					bgAlpha = VT:OptSlider(
 						"Background Opacity",
 						"The empty part of each bar, in the bar's color.",
@@ -1510,10 +1704,24 @@ local function Options(args)
 						get("bgAlpha"),
 						set("bgAlpha", true)
 					),
-					showIcon = VT:OptToggle("Show Icons", nil, 16, get("showIcon"), set("showIcon", true)),
-					iconStyle = VT:OptSelect("Icon", nil, 17, { SPEC = "Specialization", CLASS = "Class" }, get("iconStyle"), set("iconStyle", true), {
-						hidden = function() return not DB().showIcon end,
-					}),
+					showIcon = VT:OptToggle(
+						"Show Icons",
+						nil,
+						16,
+						get("showIcon"),
+						set("showIcon", true)
+					),
+					iconStyle = VT:OptSelect(
+						"Icon",
+						nil,
+						17,
+						{ SPEC = "Specialization", CLASS = "Class" },
+						get("iconStyle"),
+						set("iconStyle", true),
+						{
+							hidden = function() return not DB().showIcon end,
+						}
+					),
 				}),
 			},
 			text = {
@@ -1523,11 +1731,28 @@ local function Options(args)
 				disabled = disabled,
 				args = layout({
 					fontHeader = VT:OptHeader("Font", 0),
-					font = VT:OptSelect("Font", "Empty = ElvUI's general font.", 1, function()
-						local t = LSM:HashTable("font")
-						return t
-					end, function() return DB().font ~= "" and DB().font or E.db.general.font end, set("font", true), { dialogControl = "LSM30_Font" }),
-					fontSize = VT:OptSlider("Font Size", nil, 2, 6, 30, 1, get("fontSize"), set("fontSize", true)),
+					font = VT:OptSelect(
+						"Font",
+						"Empty = ElvUI's general font.",
+						1,
+						function()
+							local t = LSM:HashTable("font")
+							return t
+						end,
+						function() return DB().font ~= "" and DB().font or E.db.general.font end,
+						set("font", true),
+						{ dialogControl = "LSM30_Font" }
+					),
+					fontSize = VT:OptSlider(
+						"Font Size",
+						nil,
+						2,
+						6,
+						30,
+						1,
+						get("fontSize"),
+						set("fontSize", true)
+					),
 					fontOutline = VT:OptSelect("Font Outline", nil, 3, {
 						NONE = "None",
 						OUTLINE = "Outline",
@@ -1550,15 +1775,35 @@ local function Options(args)
 						get("textOffset"),
 						set("textOffset", true)
 					),
-					nameColor = VT:OptSelect("Name Color", nil, 13, { CLASS = "Class", WHITE = "White" }, get("nameColor"), set("nameColor", true)),
-					showRank = VT:OptToggle("Show Rank", "1. Name", 14, get("showRank"), set("showRank")),
+					nameColor = VT:OptSelect(
+						"Name Color",
+						nil,
+						13,
+						{ CLASS = "Class", WHITE = "White" },
+						get("nameColor"),
+						set("nameColor", true)
+					),
+					showRank = VT:OptToggle(
+						"Show Rank",
+						"1. Name",
+						14,
+						get("showRank"),
+						set("showRank")
+					),
 					valueHeader = VT:OptHeader("Values", 20),
-					valueFormat = VT:OptSelect("Value Format", "DPS / HPS views swap amount and per second on their own.", 21, {
-						BOTH = "Amount (per second)",
-						SWAPPED = "Per second (amount)",
-						AMOUNT = "Amount only",
-						RATE = "Per second only",
-					}, get("valueFormat"), set("valueFormat")),
+					valueFormat = VT:OptSelect(
+						"Value Format",
+						"DPS / HPS views swap amount and per second on their own.",
+						21,
+						{
+							BOTH = "Amount (per second)",
+							SWAPPED = "Per second (amount)",
+							AMOUNT = "Amount only",
+							RATE = "Per second only",
+						},
+						get("valueFormat"),
+						set("valueFormat")
+					),
 					brackets = VT:OptSelect("Brackets", nil, 22, {
 						PARENTHESES = "( )",
 						SQUARE = "[ ]",
@@ -1580,11 +1825,38 @@ local function Options(args)
 				disabled = disabled,
 				args = layout(merge({
 					header = VT:OptHeader("Header", 0),
-					enable = VT:OptToggle("Show Header", nil, 1, hget("header", "enable"), hset("header", "enable")),
-					height = VT:OptSlider("Height", nil, 2, 12, 40, 0.1, hget("header", "height"), hset("header", "height")),
-					fontSize = VT:OptSlider("Title Font Size", nil, 3, 6, 30, 1, hget("header", "fontSize"), hset("header", "fontSize"), {
-						hidden = function() return not (DB().header.showTitle or DB().header.showTime) end,
-					}),
+					enable = VT:OptToggle(
+						"Show Header",
+						nil,
+						1,
+						hget("header", "enable"),
+						hset("header", "enable")
+					),
+					height = VT:OptSlider(
+						"Height",
+						nil,
+						2,
+						12,
+						40,
+						0.1,
+						hget("header", "height"),
+						hset("header", "height")
+					),
+					fontSize = VT:OptSlider(
+						"Title Font Size",
+						nil,
+						3,
+						6,
+						30,
+						1,
+						hget("header", "fontSize"),
+						hset("header", "fontSize"),
+						{
+							hidden = function()
+								return not (DB().header.showTitle or DB().header.showTime)
+							end,
+						}
+					),
 					showTitle = VT:OptToggle(
 						"Show Title",
 						"The view name (Damage Done, ...). Without it, right-click the bars to change the view.",
@@ -1599,20 +1871,43 @@ local function Options(args)
 						hget("header", "showTime"),
 						hset("header", "showTime")
 					),
-					titleColor = VT:OptColor("Title Color", nil, 3.1, cget("header", "titleColor"), cset("header", "titleColor"), {
-						hidden = function() return not DB().header.showTitle end,
-					}),
+					titleColor = VT:OptColor(
+						"Title Color",
+						nil,
+						3.1,
+						cget("header", "titleColor"),
+						cset("header", "titleColor"),
+						{
+							hidden = function() return not DB().header.showTitle end,
+						}
+					),
 					detailColor = VT:OptColor(
 						"Time / Segment Color",
 						"The [time] and the segment name (#3, Overall).",
 						3.2,
 						cget("header", "detailColor"),
 						cset("header", "detailColor"),
-						{ hidden = function() return not (DB().header.showTitle or DB().header.showTime) end }
+						{
+							hidden = function()
+								return not (DB().header.showTitle or DB().header.showTime)
+							end,
+						}
 					),
 					dtHeader = VT:OptHeader("Datatexts", 10),
-					dtDesc = VT:OptDesc("ElvUI datatexts between the title and the buttons. Also listed under ElvUI > DataTexts > Panels.", 11),
-					dtSlots = VT:OptSlider("Datatext Slots", nil, 12, 0, MAX_DT_SLOTS, 1, hget("header", "dtSlots"), hset("header", "dtSlots")),
+					dtDesc = VT:OptDesc(
+						"ElvUI datatexts between the title and the buttons. Also listed under ElvUI > DataTexts > Panels.",
+						11
+					),
+					dtSlots = VT:OptSlider(
+						"Datatext Slots",
+						nil,
+						12,
+						0,
+						MAX_DT_SLOTS,
+						1,
+						hget("header", "dtSlots"),
+						hset("header", "dtSlots")
+					),
 					dtJustify = VT:OptSelect(
 						"Datatext Alignment",
 						nil,
@@ -1621,8 +1916,23 @@ local function Options(args)
 						hget("header", "dtJustify"),
 						hset("header", "dtJustify")
 					),
-					dtFontSize = VT:OptSlider("Datatext Font Size", nil, 12.6, 6, 30, 1, hget("header", "dtFontSize"), hset("header", "dtFontSize")),
-					dtColor = VT:OptColor("Datatext Text Color", DT_COLOR_DESC, 12.7, cget("header", "dtColor"), cset("header", "dtColor")),
+					dtFontSize = VT:OptSlider(
+						"Datatext Font Size",
+						nil,
+						12.6,
+						6,
+						30,
+						1,
+						hget("header", "dtFontSize"),
+						hset("header", "dtFontSize")
+					),
+					dtColor = VT:OptColor(
+						"Datatext Text Color",
+						DT_COLOR_DESC,
+						12.7,
+						cget("header", "dtColor"),
+						cset("header", "dtColor")
+					),
 				}, slotArgs("header", HEADER_DT, 13))),
 			},
 			footer = {
@@ -1632,16 +1942,50 @@ local function Options(args)
 				disabled = disabled,
 				args = layout(merge({
 					header = VT:OptHeader("Footer", 0),
-					enable = VT:OptToggle("Show Footer", nil, 1, hget("footer", "enable"), hset("footer", "enable")),
-					height = VT:OptSlider("Height", nil, 2, 12, 40, 0.1, hget("footer", "height"), hset("footer", "height")),
-					compartment = VT:OptSelect("Addon Compartment", "Blizzard's addon list (the minimap compartment) as a button in the footer.", 3, {
-						NONE = "Hidden",
-						LEFT = "Left",
-						RIGHT = "Right",
-					}, hget("footer", "compartment"), hset("footer", "compartment")),
+					enable = VT:OptToggle(
+						"Show Footer",
+						nil,
+						1,
+						hget("footer", "enable"),
+						hset("footer", "enable")
+					),
+					height = VT:OptSlider(
+						"Height",
+						nil,
+						2,
+						12,
+						40,
+						0.1,
+						hget("footer", "height"),
+						hset("footer", "height")
+					),
+					compartment = VT:OptSelect(
+						"Addon Compartment",
+						"Blizzard's addon list (the minimap compartment) as a button in the footer.",
+						3,
+						{
+							NONE = "Hidden",
+							LEFT = "Left",
+							RIGHT = "Right",
+						},
+						hget("footer", "compartment"),
+						hset("footer", "compartment")
+					),
 					dtHeader = VT:OptHeader("Datatexts", 10),
-					dtDesc = VT:OptDesc("ElvUI datatexts across the bottom of the window. Also listed under ElvUI > DataTexts > Panels.", 11),
-					dtSlots = VT:OptSlider("Datatext Slots", nil, 12, 0, MAX_DT_SLOTS, 1, hget("footer", "dtSlots"), hset("footer", "dtSlots")),
+					dtDesc = VT:OptDesc(
+						"ElvUI datatexts across the bottom of the window. Also listed under ElvUI > DataTexts > Panels.",
+						11
+					),
+					dtSlots = VT:OptSlider(
+						"Datatext Slots",
+						nil,
+						12,
+						0,
+						MAX_DT_SLOTS,
+						1,
+						hget("footer", "dtSlots"),
+						hset("footer", "dtSlots")
+					),
 					dtJustify = VT:OptSelect(
 						"Datatext Alignment",
 						nil,
@@ -1650,8 +1994,23 @@ local function Options(args)
 						hget("footer", "dtJustify"),
 						hset("footer", "dtJustify")
 					),
-					dtFontSize = VT:OptSlider("Datatext Font Size", nil, 12.6, 6, 30, 1, hget("footer", "dtFontSize"), hset("footer", "dtFontSize")),
-					dtColor = VT:OptColor("Datatext Text Color", DT_COLOR_DESC, 12.7, cget("footer", "dtColor"), cset("footer", "dtColor")),
+					dtFontSize = VT:OptSlider(
+						"Datatext Font Size",
+						nil,
+						12.6,
+						6,
+						30,
+						1,
+						hget("footer", "dtFontSize"),
+						hset("footer", "dtFontSize")
+					),
+					dtColor = VT:OptColor(
+						"Datatext Text Color",
+						DT_COLOR_DESC,
+						12.7,
+						cget("footer", "dtColor"),
+						cset("footer", "dtColor")
+					),
 				}, slotArgs("footer", FOOTER_DT, 13))),
 			},
 		},

@@ -76,7 +76,9 @@ end
 local function MaxAffordableUnits(index, info)
 	local units = math.huge
 	if info.price and info.price > 0 then units = math.floor(GetMoney() / info.price) end
-	if info.numAvailable and info.numAvailable > 0 then units = math.min(units, info.numAvailable) end
+	if info.numAvailable and info.numAvailable > 0 then
+		units = math.min(units, info.numAvailable)
+	end
 	if info.hasExtendedCost then
 		for i = 1, (GetMerchantItemCostInfo(index)) do
 			local _, value, link, currencyName = GetMerchantItemCostItem(index, i)
@@ -98,11 +100,15 @@ end
 
 local function CostString(index, info, units)
 	local parts = {}
-	if info.price and info.price > 0 then parts[#parts + 1] = GetCoinTextureString(info.price * units) end
+	if info.price and info.price > 0 then
+		parts[#parts + 1] = GetCoinTextureString(info.price * units)
+	end
 	if info.hasExtendedCost then
 		for i = 1, (GetMerchantItemCostInfo(index)) do
 			local texture, value = GetMerchantItemCostItem(index, i)
-			if texture and value and value > 0 then parts[#parts + 1] = value * units .. " |T" .. texture .. ":14|t" end
+			if texture and value and value > 0 then
+				parts[#parts + 1] = value * units .. " |T" .. texture .. ":14|t"
+			end
 		end
 	end
 	return table.concat(parts, "   ")
@@ -309,7 +315,11 @@ local function HandleClick(button, mode)
 	local info = index and C_MerchantFrame.GetItemInfo(index)
 	if not (info and info.isPurchasable) or info.numAvailable == 0 then return end
 	if NeedsBlizzardConfirmation(index) then
-		E:Print("Vendor Quick Buy: " .. (info.name or "this item") .. " uses a limited currency - click it normally to confirm.")
+		E:Print(
+			"Vendor Quick Buy: "
+				.. (info.name or "this item")
+				.. " uses a limited currency - click it normally to confirm."
+		)
 		return
 	end
 	if mode == "QUICK" then

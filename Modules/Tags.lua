@@ -28,7 +28,9 @@ local ScaleTo100 = CurveConstants and CurveConstants.ScaleTo100
 -- default. Register it as a unitless (SharedEvents) event so all frames refresh
 -- when a druid (or any shapeshifter) switches form.
 local ElvUF = E.oUF
-if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true end
+if ElvUF and ElvUF.Tags and ElvUF.Tags.SharedEvents then
+	ElvUF.Tags.SharedEvents.UPDATE_SHAPESHIFT_FORM = true
+end
 
 -- ShortValue: short-form abbreviation (e.g. 81200 -> "81k") via ElvUI's own
 -- wrapper. E:AbbreviateNumbers is secret-safe: it only calls C fns
@@ -57,7 +59,8 @@ end
 -- Other power types: raw current value via TruncateWhenZero.
 -- UnitPowerType returns a plain integer — safe to compare directly.
 ----------------------------------------------------------------
-local VT_POWER_EVENTS = "UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER UPDATE_SHAPESHIFT_FORM PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED"
+local VT_POWER_EVENTS =
+	"UNIT_POWER_FREQUENT UNIT_DISPLAYPOWER UNIT_MAXPOWER UPDATE_SHAPESHIFT_FORM PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED"
 E:AddTag("vt:smart-power-nosign", VT_POWER_EVENTS, function(unit)
 	if not TruncateWhenZero then return nil end
 	if UnitPowerType(unit) == Enum.PowerType.Mana then
@@ -79,7 +82,8 @@ end)
 -- otherwise a disconnected unit keeps showing whatever % it had at the moment
 -- it dropped, which reads as their current health when it's actually stale.
 ----------------------------------------------------------------
-local VT_HP_EVENTS = "UNIT_HEALTH UNIT_MAXHEALTH UNIT_CONNECTION PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED"
+local VT_HP_EVENTS =
+	"UNIT_HEALTH UNIT_MAXHEALTH UNIT_CONNECTION PLAYER_TARGET_CHANGED PLAYER_FOCUS_CHANGED"
 E:AddTag("vt:perhp", VT_HP_EVENTS, function(unit)
 	if not TruncateWhenZero or not ScaleTo100 then return nil end
 	if not UnitIsConnected(unit) then return nil end
@@ -194,7 +198,10 @@ local function ParseBoxSpec(ts)
 	local spec, extra = nil, false
 	local rest = gsub(ts, "%b[]", function(bracket)
 		local inner = gsub(strmatch(bracket, "^%[(.*)%]$") or "", "{.-}", "")
-		local name = strmatch(inner, ">(.-)<") or strmatch(inner, ">(.*)$") or strmatch(inner, "^(.-)<") or inner
+		local name = strmatch(inner, ">(.-)<")
+			or strmatch(inner, ">(.*)$")
+			or strmatch(inner, "^(.-)<")
+			or inner
 		if strfind(name, "color", 1, true) then return "" end
 		local suffix = strmatch(name, "^vt:name:(%a+)$")
 		if suffix and (suffix == "fit" or VT_NAME_LENGTHS[suffix]) then
@@ -231,7 +238,14 @@ local function PlainWidth(region)
 	return nil
 end
 
-local JUSTIFY_BY_POINT = { LEFT = "LEFT", TOPLEFT = "LEFT", BOTTOMLEFT = "LEFT", RIGHT = "RIGHT", TOPRIGHT = "RIGHT", BOTTOMRIGHT = "RIGHT" }
+local JUSTIFY_BY_POINT = {
+	LEFT = "LEFT",
+	TOPLEFT = "LEFT",
+	BOTTOMLEFT = "LEFT",
+	RIGHT = "RIGHT",
+	TOPRIGHT = "RIGHT",
+	BOTTOMRIGHT = "RIGHT",
+}
 
 local function ApplyBox(fs, frame, spec)
 	local size = FontSize(fs)
@@ -346,7 +360,9 @@ local function WithMarker(unit, name)
 	if not name then return nil end
 	local index = GetRaidTargetIndex(unit)
 	if index == nil then return name end
-	if not IsSecret(index) and not IsSecret(name) then return RAID_ICON_PREFIX .. index .. RAID_ICON_SUFFIX .. name end
+	if not IsSecret(index) and not IsSecret(name) then
+		return RAID_ICON_PREFIX .. index .. RAID_ICON_SUFFIX .. name
+	end
 	if not (TruncateWhenZero and WrapString) then return name end
 	local icon = WrapString(TruncateWhenZero(index), RAID_ICON_PREFIX, RAID_ICON_SUFFIX)
 	return WrapString(name, icon, "")
@@ -404,7 +420,11 @@ local VT_NAME_EVENTS = "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT"
 local VT_MARKER_NAME_EVENTS = "UNIT_NAME_UPDATE INSTANCE_ENCOUNTER_ENGAGE_UNIT RAID_TARGET_UPDATE"
 
 E:AddTag("vt:name", VT_NAME_EVENTS, NameTag)
-E:AddTag("vt:marker-name", VT_MARKER_NAME_EVENTS, function(unit) return WithMarker(unit, (PlainName(unit))) end)
+E:AddTag(
+	"vt:marker-name",
+	VT_MARKER_NAME_EVENTS,
+	function(unit) return WithMarker(unit, (PlainName(unit))) end
+)
 
 for suffix, len in pairs(VT_NAME_LENGTHS) do
 	E:AddTag("vt:name:" .. suffix, VT_NAME_EVENTS, LengthTag(len))
@@ -416,28 +436,91 @@ E:AddTag("vt:marker-name:fit", VT_MARKER_NAME_EVENTS, MarkerFitTag)
 
 -- Register tag metadata so the tags appear in ElvUI's tag selector UI.
 if E.AddTagInfo then
-	E:AddTagInfo("vt:smart-power-nosign", "ValuTools", "Power value without sign (hidden when 0); mana as %, others as raw value.")
+	E:AddTagInfo(
+		"vt:smart-power-nosign",
+		"ValuTools",
+		"Power value without sign (hidden when 0); mana as %, others as raw value."
+	)
 	E:AddTagInfo("vt:perhp", "ValuTools", "Health percent (hidden when 0, dead, or offline).")
-	E:AddTagInfo("vt:curhp", "ValuTools", "Current health, short form e.g. 81k ('Dead'/'Ghost' instead of 0, 'Offline' when disconnected).")
-	E:AddTagInfo("vt:status", "ValuTools", "Blank when alive/connected; otherwise exactly one of 'Dead', 'Ghost', 'Offline'.")
-	E:AddTagInfo("vt:name", "ValuTools", "Abbreviated name (like name:abbrev) but instance-safe: shows the full name when abbreviation isn't possible.")
-	E:AddTagInfo("vt:name:veryshort", "ValuTools", "vt:name truncated to ~5 chars with '...' (instance-safe).")
-	E:AddTagInfo("vt:name:short", "ValuTools", "vt:name truncated to ~10 chars with '...' (instance-safe).")
-	E:AddTagInfo("vt:name:medium", "ValuTools", "vt:name truncated to ~15 chars with '...' (instance-safe).")
-	E:AddTagInfo("vt:name:long", "ValuTools", "vt:name truncated to ~20 chars with '...' (instance-safe).")
-	E:AddTagInfo("vt:name:fit", "ValuTools", "vt:name auto-truncated to ~the frame width with '...' (instance-safe).")
-	E:AddTagInfo("vt:marker-name", "ValuTools", "Unit name (like ElvUI [name]) with the raid target marker in front (instance-safe).")
-	E:AddTagInfo("vt:marker-name:veryshort", "ValuTools", "Like ElvUI [name:veryshort] with the raid target marker in front (instance-safe).")
-	E:AddTagInfo("vt:marker-name:short", "ValuTools", "Like ElvUI [name:short] with the raid target marker in front (instance-safe).")
-	E:AddTagInfo("vt:marker-name:medium", "ValuTools", "Like ElvUI [name:medium] with the raid target marker in front (instance-safe).")
-	E:AddTagInfo("vt:marker-name:long", "ValuTools", "Like ElvUI [name:long] with the raid target marker in front (instance-safe).")
-	E:AddTagInfo("vt:marker-name:fit", "ValuTools", "Name cut to ~the frame width (no dots, full name when secret) with the raid target marker icon in front.")
+	E:AddTagInfo(
+		"vt:curhp",
+		"ValuTools",
+		"Current health, short form e.g. 81k ('Dead'/'Ghost' instead of 0, 'Offline' when disconnected)."
+	)
+	E:AddTagInfo(
+		"vt:status",
+		"ValuTools",
+		"Blank when alive/connected; otherwise exactly one of 'Dead', 'Ghost', 'Offline'."
+	)
+	E:AddTagInfo(
+		"vt:name",
+		"ValuTools",
+		"Abbreviated name (like name:abbrev) but instance-safe: shows the full name when abbreviation isn't possible."
+	)
+	E:AddTagInfo(
+		"vt:name:veryshort",
+		"ValuTools",
+		"vt:name truncated to ~5 chars with '...' (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:name:short",
+		"ValuTools",
+		"vt:name truncated to ~10 chars with '...' (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:name:medium",
+		"ValuTools",
+		"vt:name truncated to ~15 chars with '...' (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:name:long",
+		"ValuTools",
+		"vt:name truncated to ~20 chars with '...' (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:name:fit",
+		"ValuTools",
+		"vt:name auto-truncated to ~the frame width with '...' (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:marker-name",
+		"ValuTools",
+		"Unit name (like ElvUI [name]) with the raid target marker in front (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:marker-name:veryshort",
+		"ValuTools",
+		"Like ElvUI [name:veryshort] with the raid target marker in front (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:marker-name:short",
+		"ValuTools",
+		"Like ElvUI [name:short] with the raid target marker in front (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:marker-name:medium",
+		"ValuTools",
+		"Like ElvUI [name:medium] with the raid target marker in front (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:marker-name:long",
+		"ValuTools",
+		"Like ElvUI [name:long] with the raid target marker in front (instance-safe)."
+	)
+	E:AddTagInfo(
+		"vt:marker-name:fit",
+		"ValuTools",
+		"Name cut to ~the frame width (no dots, full name when secret) with the raid target marker icon in front."
+	)
 elseif E.TagInfo then
 	E.TagInfo["vt:smart-power-nosign"] = {
 		category = "ValuTools",
 		description = "Power value without sign (hidden when 0); mana as %, others as raw value.",
 	}
-	E.TagInfo["vt:perhp"] = { category = "ValuTools", description = "Health percent (hidden when 0, dead, or offline)." }
+	E.TagInfo["vt:perhp"] = {
+		category = "ValuTools",
+		description = "Health percent (hidden when 0, dead, or offline).",
+	}
 	E.TagInfo["vt:curhp"] = {
 		category = "ValuTools",
 		description = "Current health, short form e.g. 81k ('Dead'/'Ghost' instead of 0, 'Offline' when disconnected).",
@@ -467,7 +550,9 @@ elseif E.TagInfo then
 	for suffix, chars in pairs({ veryshort = 5, short = 10, medium = 15, long = 20 }) do
 		E.TagInfo["vt:marker-name:" .. suffix] = {
 			category = "ValuTools",
-			description = "Like ElvUI [name:" .. suffix .. "] with the raid target marker in front (instance-safe).",
+			description = "Like ElvUI [name:"
+				.. suffix
+				.. "] with the raid target marker in front (instance-safe).",
 		}
 	end
 	E.TagInfo["vt:marker-name:fit"] = {

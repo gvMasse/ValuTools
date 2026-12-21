@@ -14,7 +14,12 @@ local CreateFrame = CreateFrame
 -- chatOffset = per-side px the chat backdrop extends beyond ChatFrame1.  Exposed
 --              because ElvUI insets ChatFrame1 inside LeftChatPanel by an amount
 --              that varies with config, so a fixed margin lands 1px off grid frames.
-P.ValuTools.customBG = { panels = {}, chat = false, details = false, chatOffset = { top = 4, bottom = 4, left = 4, right = 4 } }
+P.ValuTools.customBG = {
+	panels = {},
+	chat = false,
+	details = false,
+	chatOffset = { top = 4, bottom = 4, left = 4, right = 4 },
+}
 
 local PanelDefaults = {
 	enable = true,
@@ -156,7 +161,9 @@ local function UpdateChatBG()
 	end
 	-- Sit behind the chat text: use the ElvUI panel's (backdrop) level when present,
 	-- otherwise one below the chat frame.
-	chatBG:SetFrameLevel(leftPanel and leftPanel:GetFrameLevel() or max(chat:GetFrameLevel() - 1, 0))
+	chatBG:SetFrameLevel(
+		leftPanel and leftPanel:GetFrameLevel() or max(chat:GetFrameLevel() - 1, 0)
+	)
 	chatBG:Show()
 end
 
@@ -224,7 +231,8 @@ local function StyleDetailsBG(bg)
 		t:SetColorTexture(br, bgg, bb, 1)
 	end
 
-	local topB, botB, leftB, rightB = bg.vtBorders.TOP, bg.vtBorders.BOTTOM, bg.vtBorders.LEFT, bg.vtBorders.RIGHT
+	local topB, botB, leftB, rightB =
+		bg.vtBorders.TOP, bg.vtBorders.BOTTOM, bg.vtBorders.LEFT, bg.vtBorders.RIGHT
 	topB:ClearAllPoints()
 	topB:SetPoint("TOPLEFT", bg)
 	topB:SetPoint("TOPRIGHT", bg)
@@ -401,7 +409,12 @@ local function BuildPanelArgs()
 					order = 6,
 					type = "select",
 					name = "Strata",
-					values = { BACKGROUND = "Background", LOW = "Low", MEDIUM = "Medium", HIGH = "High" },
+					values = {
+						BACKGROUND = "Background",
+						LOW = "Low",
+						MEDIUM = "Medium",
+						HIGH = "High",
+					},
 					get = function() return E.db.ValuTools.customBG.panels[n].strata end,
 					set = function(_, v)
 						E.db.ValuTools.customBG.panels[n].strata = v

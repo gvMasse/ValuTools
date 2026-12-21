@@ -89,7 +89,9 @@ local function SyncAnchorSize()
 	-- The Retail AuraContainer's GetSize() can return secret numbers (its dimensions
 	-- depend on secret aura state in some execution contexts) - never compare directly.
 	local w, h = debuffs:GetSize()
-	if w and h and not issecretvalue(w) and not issecretvalue(h) and w > 0 and h > 0 then anchorFrame:SetSize(w, h) end
+	if w and h and not issecretvalue(w) and not issecretvalue(h) and w > 0 and h > 0 then
+		anchorFrame:SetSize(w, h)
+	end
 end
 
 ----------------------------------------------------------------
@@ -172,11 +174,15 @@ local function HookCooldownText()
 		if secondary ~= false or not cooldown then return end
 		local ok, err = pcall(function()
 			local db = GetDB()
-			if not db or not db.enable or not db.durationFontSize or db.durationFontSize == 0 then return end
+			if not db or not db.enable or not db.durationFontSize or db.durationFontSize == 0 then
+				return
+			end
 			if cooldown.IsForbidden and cooldown:IsForbidden() then return end
 			local button = cooldown:GetParent()
 			local debuffs = GetPlayerDebuffs()
-			if not button or not debuffs or not debuffs.buttons or not debuffs.buttons[button] then return end
+			if not button or not debuffs or not debuffs.buttons or not debuffs.buttons[button] then
+				return
+			end
 			OverrideDurationFont(button)
 		end)
 		if not ok and GetTime() - lastFontErr > 10 then
@@ -221,7 +227,12 @@ local function HookAurasUpdateButton()
 			local db = GetDB()
 			if db and db.enable then OverrideDurationFont(button) end
 		end)
-		if not ok then VT:DebugPrint("detachedDebuffs", "|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)) end
+		if not ok then
+			VT:DebugPrint(
+				"detachedDebuffs",
+				"|cffff0000VT DetachedDebuffs (duration font):|r " .. tostring(err)
+			)
+		end
 	end)
 end
 
@@ -349,7 +360,15 @@ VT:RegisterSubModule({
 		anchorFrame:SetSize(200, 36)
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, -200)
 
-		E:CreateMover(anchorFrame, "VTDetachedDebuffsMover", "ValuTools: Detached Debuffs", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(
+			anchorFrame,
+			"VTDetachedDebuffsMover",
+			"ValuTools: Detached Debuffs",
+			nil,
+			nil,
+			nil,
+			"ALL,GENERAL,VALUTOOLS"
+		)
 	end,
 
 	update = Update,
@@ -358,7 +377,10 @@ VT:RegisterSubModule({
 		args.detachedDebuffs = {
 			order = 130,
 			type = "group",
-			name = VT:TabIcon("Player Debuffs", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Poison.tga"),
+			name = VT:TabIcon(
+				"Player Debuffs",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Poison.tga"
+			),
 			args = {
 				header = {
 					order = 0,

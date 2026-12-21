@@ -35,7 +35,8 @@ local function GetDB() return E.db.ValuTools and E.db.ValuTools.macroBinds end
 
 local function GetButton(i)
 	if buttons[i] then return buttons[i] end
-	local btn = CreateFrame("Button", "VT_MacroBindButton" .. i, E.UIParent, "SecureActionButtonTemplate")
+	local btn =
+		CreateFrame("Button", "VT_MacroBindButton" .. i, E.UIParent, "SecureActionButtonTemplate")
 	btn:Hide()
 	btn:RegisterForClicks("AnyDown", "AnyUp")
 	btn:SetAttribute("type", "macro")
@@ -60,7 +61,9 @@ local function ApplyBindings()
 		local btn = GetButton(i)
 		btn:SetAttribute("type", "macro")
 		btn:SetAttribute("macrotext", bind.macro or "")
-		if bind.key and bind.key ~= "" then SetOverrideBindingClick(owner, true, bind.key, btn:GetName()) end
+		if bind.key and bind.key ~= "" then
+			SetOverrideBindingClick(owner, true, bind.key, btn:GetName())
+		end
 	end
 end
 
@@ -180,7 +183,10 @@ VT:RegisterSubModule({
 		args.macroBinds = {
 			order = 110,
 			type = "group",
-			name = VT:TabIcon("Macro Binds", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Keycap.tga"),
+			name = VT:TabIcon(
+				"Macro Binds",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Keycap.tga"
+			),
 			args = {
 				header = { order = 0, type = "header", name = "Macro Binds" },
 				desc = {

@@ -41,11 +41,15 @@ end
 local function GetAlertAnchors(self)
 	local perks, anchor, position, point, x, y, base = origGetAlertAnchors(self)
 	local forced = Forced()
-	if perks or not forced or position == forced or not FLIP[point] then return perks, anchor, position, point, x, y, base end
+	if perks or not forced or position == forced or not FLIP[point] then
+		return perks, anchor, position, point, x, y, base
+	end
 
 	position, point, y = forced, FLIP[point], -y
 	-- The roll bars were just stacked for ElvUI's direction; stack them for ours.
-	if E.private.general.lootRoll then anchor = M:UpdateLootRollAnchors(position) or _G.AlertFrameHolder end
+	if E.private.general.lootRoll then
+		anchor = M:UpdateLootRollAnchors(position) or _G.AlertFrameHolder
+	end
 	return perks, anchor, position, point, x, y, base
 end
 
@@ -112,7 +116,13 @@ local function OnMoverText(mover)
 	if perks then return end -- Trading Post: ElvUI's own behavior, its label is right
 
 	fixingText = true
-	pcall(mover.SetFormattedText, mover, "%s %s", mover.textString, state.position == "BOTTOM" and "(Grow Up - Forced)" or "(Grow Down - Forced)")
+	pcall(
+		mover.SetFormattedText,
+		mover,
+		"%s %s",
+		mover.textString,
+		state.position == "BOTTOM" and "(Grow Up - Forced)" or "(Grow Down - Forced)"
+	)
 	fixingText = false
 end
 
@@ -131,14 +141,18 @@ local function Install()
 		or type(M.UpdateLootRollAnchors) ~= "function"
 		or type(M.PositionGroupLootContainer) ~= "function"
 	then
-		E:Print("|cffff0000ValuTools:|r Loot / Alert Frames direction: ElvUI's alert layout code changed, the forced direction is unavailable.")
+		E:Print(
+			"|cffff0000ValuTools:|r Loot / Alert Frames direction: ElvUI's alert layout code changed, the forced direction is unavailable."
+		)
 		return false
 	end
 
 	origGetAlertAnchors = BL.GetAlertAnchors
-	origAdjustQueued, origAdjust, origAdjustNonAlert = BL.AdjustQueuedAnchors, BL.AdjustAnchors, BL.AdjustAnchorsNonAlert
+	origAdjustQueued, origAdjust, origAdjustNonAlert =
+		BL.AdjustQueuedAnchors, BL.AdjustAnchors, BL.AdjustAnchorsNonAlert
 	BL.GetAlertAnchors = GetAlertAnchors
-	BL.AdjustQueuedAnchors, BL.AdjustAnchors, BL.AdjustAnchorsNonAlert = AdjustQueuedAnchors, AdjustAnchors, AdjustAnchorsNonAlert
+	BL.AdjustQueuedAnchors, BL.AdjustAnchors, BL.AdjustAnchorsNonAlert =
+		AdjustQueuedAnchors, AdjustAnchors, AdjustAnchorsNonAlert
 
 	-- ElvUI copied the old functions onto each subsystem by value; subsystems added later
 	-- (its AddAlertFrameSubSystem hook) read the BL fields at call time and already pick ours up.

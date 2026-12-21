@@ -250,7 +250,9 @@ local function ApplyHoldTextFont()
 	if not releaseOverlayBtn or not releaseOverlayBtn.holdText then return end
 	local db = GetDB()
 	local lsm = E.Libs and E.Libs.LSM
-	local path = (lsm and db and db.font and db.font ~= "" and lsm:Fetch("font", db.font)) or E.media.normFont or "Fonts\\FRIZQT__.TTF"
+	local path = (lsm and db and db.font and db.font ~= "" and lsm:Fetch("font", db.font))
+		or E.media.normFont
+		or "Fonts\\FRIZQT__.TTF"
 	local size = (db and db.fontSize) or 20
 	local outline = (db and db.fontOutline) or "OUTLINE"
 	-- SetFont BEFORE SetText, or WoW complains "Font not set".
@@ -295,16 +297,31 @@ local function EnsureOverlayButton()
 		GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
 		GameTooltip:AddLine("Hold to Unlock", 1, 1, 1)
 		GameTooltip:AddLine(
-			("Hold |cffffffff%s|r for %.0fs, then click Release while still holding."):format(MODIFIER_LABELS[GetModifier()], seconds),
+			("Hold |cffffffff%s|r for %.0fs, then click Release while still holding."):format(
+				MODIFIER_LABELS[GetModifier()],
+				seconds
+			),
 			0.9,
 			0.9,
 			0.9,
 			true
 		)
 		if HasPendingRezOffer() then
-			GameTooltip:AddLine("A resurrection is being offered - accept that instead!", 0.2, 1.0, 0.2, true)
+			GameTooltip:AddLine(
+				"A resurrection is being offered - accept that instead!",
+				0.2,
+				1.0,
+				0.2,
+				true
+			)
 		elseif RezIsIncoming() then
-			GameTooltip:AddLine("A resurrection is incoming - releasing now would waste it!", 1.0, 0.82, 0.2, true)
+			GameTooltip:AddLine(
+				"A resurrection is incoming - releasing now would waste it!",
+				1.0,
+				0.82,
+				0.2,
+				true
+			)
 		end
 		GameTooltip:Show()
 	end)
@@ -340,7 +357,11 @@ local function UpdateReleaseBlocker(forceDisable)
 	EnsureOverlayButton()
 
 	local db = GetDB()
-	if forceDisable or not (db and db.enable) or not (IsInDungeonOrRaid() and PlayerIsDead() and IsBossRelevant()) then
+	if
+		forceDisable
+		or not (db and db.enable)
+		or not (IsInDungeonOrRaid() and PlayerIsDead() and IsBossRelevant())
+	then
 		ClearReleaseGuard()
 		return
 	end
@@ -419,7 +440,9 @@ VT:RegisterSubModule({
 				end
 				UpdateVisibility()
 			end)
-			if not ok then VT:DebugPrint("releaseGuard", "|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
+			if not ok then
+				VT:DebugPrint("releaseGuard", "|cffff0000VT ReleaseGuard:|r " .. tostring(err))
+			end
 		end)
 
 		-- Catch-all: a rez offer being declined or timing out fires no event, and the
@@ -429,7 +452,9 @@ VT:RegisterSubModule({
 			local db = GetDB()
 			if db and db.enable and IsInDungeonOrRaid() and PlayerIsDead() then
 				local ok, err = pcall(UpdateVisibility)
-				if not ok then VT:DebugPrint("releaseGuard", "|cffff0000VT ReleaseGuard:|r " .. tostring(err)) end
+				if not ok then
+					VT:DebugPrint("releaseGuard", "|cffff0000VT ReleaseGuard:|r " .. tostring(err))
+				end
 			end
 		end)
 
@@ -466,14 +491,30 @@ VT:RegisterSubModule({
 						.. "middle of your screen.\n",
 					1
 				),
-				enable = VT:OptToggle("Enable", nil, 2, function() return IsEnabled() and true or false end, function(_, v)
-					E.db.ValuTools.releaseGuard.enable = v
-					UpdateVisibility()
-				end),
-				holdSeconds = VT:OptSlider("Hold Duration (seconds)", nil, 3, 0.5, 5, 0.5, function()
-					local db = GetDB()
-					return (db and db.holdSeconds) or 2
-				end, function(_, v) E.db.ValuTools.releaseGuard.holdSeconds = v end, { disabled = isDisabled }),
+				enable = VT:OptToggle(
+					"Enable",
+					nil,
+					2,
+					function() return IsEnabled() and true or false end,
+					function(_, v)
+						E.db.ValuTools.releaseGuard.enable = v
+						UpdateVisibility()
+					end
+				),
+				holdSeconds = VT:OptSlider(
+					"Hold Duration (seconds)",
+					nil,
+					3,
+					0.5,
+					5,
+					0.5,
+					function()
+						local db = GetDB()
+						return (db and db.holdSeconds) or 2
+					end,
+					function(_, v) E.db.ValuTools.releaseGuard.holdSeconds = v end,
+					{ disabled = isDisabled }
+				),
 				modifier = VT:OptSelect(
 					"Hold Modifier",
 					nil,
@@ -505,13 +546,21 @@ VT:RegisterSubModule({
 					E.db.ValuTools.releaseGuard.fontSize = v
 					ApplyHoldTextFont()
 				end, { disabled = isDisabled }),
-				fontOutline = VT:OptSelect("Font Outline", nil, 13, { [""] = "None", OUTLINE = "Outline", THICKOUTLINE = "Thick Outline" }, function()
-					local db = GetDB()
-					return (db and db.fontOutline) or "OUTLINE"
-				end, function(_, v)
-					E.db.ValuTools.releaseGuard.fontOutline = v
-					ApplyHoldTextFont()
-				end, { disabled = isDisabled }),
+				fontOutline = VT:OptSelect(
+					"Font Outline",
+					nil,
+					13,
+					{ [""] = "None", OUTLINE = "Outline", THICKOUTLINE = "Thick Outline" },
+					function()
+						local db = GetDB()
+						return (db and db.fontOutline) or "OUTLINE"
+					end,
+					function(_, v)
+						E.db.ValuTools.releaseGuard.fontOutline = v
+						ApplyHoldTextFont()
+					end,
+					{ disabled = isDisabled }
+				),
 				fontColor = VT:OptColor("Font Color", nil, 14, function()
 					local db = GetDB()
 					local c = db and db.fontColor

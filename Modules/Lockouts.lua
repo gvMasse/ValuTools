@@ -38,7 +38,20 @@ local DIFF_LETTER = {
 	[33] = "TW",
 	[151] = "TW",
 }
-local DIFF_ORDER = { [17] = 1, [7] = 1, [14] = 2, [3] = 2, [4] = 2, [9] = 2, [33] = 2, [151] = 2, [15] = 3, [5] = 3, [6] = 3, [16] = 4 }
+local DIFF_ORDER = {
+	[17] = 1,
+	[7] = 1,
+	[14] = 2,
+	[3] = 2,
+	[4] = 2,
+	[9] = 2,
+	[33] = 2,
+	[151] = 2,
+	[15] = 3,
+	[5] = 3,
+	[6] = 3,
+	[16] = 4,
+}
 
 P.ValuTools.lockouts = {
 	enable = false,
@@ -68,15 +81,25 @@ local function ScanSaves()
 	local saves = {}
 	local now = time()
 	for i = 1, GetNumSavedInstances() do
-		local name, _, reset, diff, locked, extended, _, isRaid, _, diffName, numEnc, progress, _, instanceID = GetSavedInstanceInfo(i)
-		if name and (locked or extended) and reset and reset > 0 and (isRaid or diff == DUNGEON_MYTHIC) then
+		local name, _, reset, diff, locked, extended, _, isRaid, _, diffName, numEnc, progress, _, instanceID =
+			GetSavedInstanceInfo(i)
+		if
+			name
+			and (locked or extended)
+			and reset
+			and reset > 0
+			and (isRaid or diff == DUNGEON_MYTHIC)
+		then
 			local key = instanceID and instanceID > 0 and instanceID or name
-			local inst = saves[key] or { name = name, isRaid = isRaid and true or false, diffs = {} }
+			local inst = saves[key]
+				or { name = name, isRaid = isRaid and true or false, diffs = {} }
 			saves[key] = inst
 			local bosses = {}
 			for j = 1, numEnc or 0 do
 				local ok, bossName, _, killed = pcall(GetSavedInstanceEncounterInfo, i, j)
-				if ok and bossName then bosses[#bosses + 1] = { name = bossName, killed = killed and true or false } end
+				if ok and bossName then
+					bosses[#bosses + 1] = { name = bossName, killed = killed and true or false }
+				end
 			end
 			local killed = progress or 0
 			if #bosses > 0 then
@@ -99,7 +122,15 @@ end
 
 local function ScanVault()
 	local vault = {}
-	if not (C_WeeklyRewards and C_WeeklyRewards.GetActivities and Enum.WeeklyRewardChestThresholdType) then return vault end
+	if
+		not (
+			C_WeeklyRewards
+			and C_WeeklyRewards.GetActivities
+			and Enum.WeeklyRewardChestThresholdType
+		)
+	then
+		return vault
+	end
 	for _, vt in ipairs(VAULT_TYPES) do
 		local enum = Enum.WeeklyRewardChestThresholdType[vt.enum]
 		local ok, list = pcall(C_WeeklyRewards.GetActivities, enum)
@@ -109,10 +140,16 @@ local function ScanVault()
 			for _, a in ipairs(list) do
 				local heroic
 				if vt.key == "dungeons" and C_WeeklyRewards.GetDifficultyIDForActivityTier then
-					local dOk, diff = pcall(C_WeeklyRewards.GetDifficultyIDForActivityTier, a.activityTierID)
+					local dOk, diff =
+						pcall(C_WeeklyRewards.GetDifficultyIDForActivityTier, a.activityTierID)
 					heroic = dOk and diff == 2
 				end
-				slots[#slots + 1] = { threshold = a.threshold, progress = a.progress, level = a.level, heroic = heroic }
+				slots[#slots + 1] = {
+					threshold = a.threshold,
+					progress = a.progress,
+					level = a.level,
+					heroic = heroic,
+				}
 			end
 		end
 		vault[vt.key] = slots
@@ -131,10 +168,12 @@ local function Scan()
 	c.class = E.myclass
 	c.level = UnitLevel("player")
 	c.updated = now
-	local secs = C_DateAndTime.GetSecondsUntilWeeklyReset and C_DateAndTime.GetSecondsUntilWeeklyReset()
+	local secs = C_DateAndTime.GetSecondsUntilWeeklyReset
+		and C_DateAndTime.GetSecondsUntilWeeklyReset()
 	c.weekEnd = secs and (now + secs) or c.weekEnd
 
-	local mapID = C_MythicPlus.GetOwnedKeystoneChallengeMapID and C_MythicPlus.GetOwnedKeystoneChallengeMapID()
+	local mapID = C_MythicPlus.GetOwnedKeystoneChallengeMapID
+		and C_MythicPlus.GetOwnedKeystoneChallengeMapID()
 	local level = C_MythicPlus.GetOwnedKeystoneLevel and C_MythicPlus.GetOwnedKeystoneLevel()
 	if mapID and mapID > 0 and level and level > 0 then
 		c.key = { mapID = mapID, level = level }
@@ -235,7 +274,9 @@ local function VisibleChars()
 	for _, key in ipairs(CharOrder()) do
 		local c = store.chars[key]
 		local mode = store.display[key] or "SHOW"
-		if mode == "ALWAYS" or (mode == "SHOW" and HasData(c)) then list[#list + 1] = { key = key, c = c } end
+		if mode == "ALWAYS" or (mode == "SHOW" and HasData(c)) then
+			list[#list + 1] = { key = key, c = c }
+		end
 	end
 	return list
 end
@@ -247,7 +288,9 @@ local SKIP_WORDS = { The = true }
 local function ShortName(name)
 	local letters = {}
 	for word in name:gsub("%-", " "):gsub("%p", ""):gmatch("%S+") do
-		local first = not SKIP_WORDS[word] and not word:find("^%l") and word:match("^[%z\1-\127\194-\244][\128-\191]*")
+		local first = not SKIP_WORDS[word]
+			and not word:find("^%l")
+			and word:match("^[%z\1-\127\194-\244][\128-\191]*")
 		if first then letters[#letters + 1] = first:upper() end
 		if #letters == 4 then break end
 	end
@@ -289,9 +332,13 @@ end
 
 local function SlotReward(vtKey, s)
 	if vtKey == "raid" then
-		return DifficultyUtil and DifficultyUtil.GetDifficultyName and DifficultyUtil.GetDifficultyName(s.level) or tostring(s.level)
+		return DifficultyUtil
+				and DifficultyUtil.GetDifficultyName
+				and DifficultyUtil.GetDifficultyName(s.level)
+			or tostring(s.level)
 	elseif vtKey == "dungeons" then
-		return s.heroic and (_G.WEEKLY_REWARDS_HEROIC or "Heroic") or ((_G.WEEKLY_REWARDS_MYTHIC or "Mythic %d"):format(s.level))
+		return s.heroic and (_G.WEEKLY_REWARDS_HEROIC or "Heroic")
+			or ((_G.WEEKLY_REWARDS_MYTHIC or "Mythic %d"):format(s.level))
 	end
 	return (_G.GREAT_VAULT_WORLD_TIER or "Tier %d"):format(s.level)
 end
@@ -412,8 +459,12 @@ local function Layout()
 				function(tt)
 					tt:AddLine(ClassHex(c.class) .. (c.name or "?") .. "|r - " .. (c.realm or ""))
 					tt:AddLine(("Level %d"):format(c.level or 0), 0.8, 0.8, 0.8)
-					if VaultWaiting(c) then tt:AddLine("Great Vault rewards waiting", 0.3, 0.9, 0.3) end
-					if c.updated then tt:AddLine("Updated " .. date("%d/%m %H:%M", c.updated), 0.5, 0.5, 0.5) end
+					if VaultWaiting(c) then
+						tt:AddLine("Great Vault rewards waiting", 0.3, 0.9, 0.3)
+					end
+					if c.updated then
+						tt:AddLine("Updated " .. date("%d/%m %H:%M", c.updated), 0.5, 0.5, 0.5)
+					end
 				end
 		end,
 	}
@@ -423,7 +474,8 @@ local function Layout()
 			cell = function(c)
 				if not (c.key and ThisWeek(c)) then return "|cff555555-|r" end
 				local name = C_ChallengeMode.GetMapUIInfo(c.key.mapID) or "?"
-				return ("|cffffd100%d|r %s"):format(c.key.level, ShortName(name)), function(tt) tt:AddLine(("%s +%d"):format(name, c.key.level), 1, 1, 1) end
+				return ("|cffffd100%d|r %s"):format(c.key.level, ShortName(name)),
+					function(tt) tt:AddLine(("%s +%d"):format(name, c.key.level), 1, 1, 1) end
 			end,
 		}
 	end
@@ -443,9 +495,14 @@ local function Layout()
 							tt:AddLine(vt.label, 1, 1, 1)
 							for i, s in ipairs(slots) do
 								local done = s.progress >= s.threshold
-								local r, g, b = done and 0.3 or 0.7, done and 0.9 or 0.7, done and 0.3 or 0.7
+								local r, g, b =
+									done and 0.3 or 0.7, done and 0.9 or 0.7, done and 0.3 or 0.7
 								tt:AddDoubleLine(
-									("Slot %d: %d/%d"):format(i, math.min(s.progress, s.threshold), s.threshold),
+									("Slot %d: %d/%d"):format(
+										i,
+										math.min(s.progress, s.threshold),
+										s.threshold
+									),
 									done and SlotReward(vt.key, s) or "",
 									r,
 									g,
@@ -490,7 +547,12 @@ local function Layout()
 				for _, e in ipairs(sorted) do
 					local d = e.d
 					local letter = inst.isRaid and (DIFF_LETTER[e.id] or "") or ""
-					parts[#parts + 1] = ("%s%d/%d%s|r"):format(ProgressHex(d.killed, d.total), d.killed, d.total, letter)
+					parts[#parts + 1] = ("%s%d/%d%s|r"):format(
+						ProgressHex(d.killed, d.total),
+						d.killed,
+						d.total,
+						letter
+					)
 				end
 				return table.concat(parts, " "),
 					function(tt)
@@ -498,7 +560,16 @@ local function Layout()
 						for _, e in ipairs(sorted) do
 							local d = e.d
 							tt:AddLine(" ")
-							tt:AddDoubleLine(d.name or "", ("%d/%d"):format(d.killed, d.total), 1, 0.82, 0, 1, 1, 1)
+							tt:AddDoubleLine(
+								d.name or "",
+								("%d/%d"):format(d.killed, d.total),
+								1,
+								0.82,
+								0,
+								1,
+								1,
+								1
+							)
 							for _, boss in ipairs(d.bosses or {}) do
 								if boss.killed then
 									tt:AddLine(boss.name, 0.3, 0.9, 0.3)
@@ -507,7 +578,9 @@ local function Layout()
 								end
 							end
 							local left = d.expires - time()
-							if left > 0 then tt:AddLine("Resets in " .. SecondsToTime(left, true), 0.5, 0.5, 0.5) end
+							if left > 0 then
+								tt:AddLine("Resets in " .. SecondsToTime(left, true), 0.5, 0.5, 0.5)
+							end
 						end
 					end
 			end,
@@ -523,7 +596,9 @@ local function Layout()
 	scroll:SetPoint("TOPLEFT", window, "TOPLEFT", 8 + labelW, top)
 	scroll:SetSize(visibleCols * colW, #rows * rowH)
 	scroll.child:SetSize(math.max(1, nCols * colW), #rows * rowH)
-	scroll:SetHorizontalScroll(math.min(scroll:GetHorizontalScroll(), math.max(0, (nCols - visibleCols) * colW)))
+	scroll:SetHorizontalScroll(
+		math.min(scroll:GetHorizontalScroll(), math.max(0, (nCols - visibleCols) * colW))
+	)
 
 	local li, ci = 0, 0
 	for r, row in ipairs(rows) do
@@ -556,7 +631,10 @@ local function Layout()
 		cells[i].tip = nil
 	end
 
-	window.hint:SetText(nCols > visibleCols and "Mouse wheel: scroll characters" or (nCols == 0 and "No character to show yet (see options)" or ""))
+	window.hint:SetText(
+		nCols > visibleCols and "Mouse wheel: scroll characters"
+			or (nCols == 0 and "No character to show yet (see options)" or "")
+	)
 	window:SetSize(16 + labelW + visibleCols * colW, 26 + math.max(1, #rows) * rowH + 22)
 end
 
@@ -603,7 +681,12 @@ end
 
 local events = CreateFrame("Frame")
 events:SetScript("OnEvent", function(_, event)
-	if event == "BOSS_KILL" or event == "ENCOUNTER_END" or event == "CHALLENGE_MODE_COMPLETED" or event == "PLAYER_ENTERING_WORLD" then
+	if
+		event == "BOSS_KILL"
+		or event == "ENCOUNTER_END"
+		or event == "CHALLENGE_MODE_COMPLETED"
+		or event == "PLAYER_ENTERING_WORLD"
+	then
 		RequestRaidInfo()
 		QueueScan(event == "PLAYER_ENTERING_WORLD" and 3 or 2)
 	else
@@ -647,12 +730,22 @@ end
 -- registered at file load, before ElvUI builds its datatext panels
 do
 	local DT = E:GetModule("DataTexts")
-	DT:RegisterDatatext("VT_Lockouts", "ValuTools", nil, function(self) self.text:SetText("Lockouts") end, nil, function() Toggle() end, function(self)
-		DT.tooltip:ClearLines()
-		DT.tooltip:AddLine("Lockouts")
-		DT.tooltip:AddLine("Click: open the lockouts panel", 0.7, 0.7, 0.7)
-		DT.tooltip:Show()
-	end, nil, "ValuTools Lockouts")
+	DT:RegisterDatatext(
+		"VT_Lockouts",
+		"ValuTools",
+		nil,
+		function(self) self.text:SetText("Lockouts") end,
+		nil,
+		function() Toggle() end,
+		function(self)
+			DT.tooltip:ClearLines()
+			DT.tooltip:AddLine("Lockouts")
+			DT.tooltip:AddLine("Click: open the lockouts panel", 0.7, 0.7, 0.7)
+			DT.tooltip:Show()
+		end,
+		nil,
+		"ValuTools Lockouts"
+	)
 end
 
 ---------------------------------------------------------------------------
@@ -703,24 +796,43 @@ local function Options(args)
 			order = function() return position(key) end,
 			type = "group",
 			inline = true,
-			name = function() return ("%d. %s%s|r - %s"):format(position(key), ClassHex(c.class), c.name or key, c.realm or "") end,
+			name = function()
+				return ("%d. %s%s|r - %s"):format(
+					position(key),
+					ClassHex(c.class),
+					c.name or key,
+					c.realm or ""
+				)
+			end,
 			hidden = function() return Store().chars[key] == nil end,
 			args = {
-				up = VT:OptExecute("", "Move left (earlier column)", 3, function() move(key, -1) end, {
-					image = arrow,
-					imageWidth = 16,
-					imageHeight = 16,
-					width = 0.2,
-					disabled = function() return disabled() or position(key) <= 1 end,
-				}),
-				down = VT:OptExecute("", "Move right (later column)", 4, function() move(key, 1) end, {
-					image = arrow,
-					imageCoords = { 0, 1, 1, 0 },
-					imageWidth = 16,
-					imageHeight = 16,
-					width = 0.2,
-					disabled = function() return disabled() or position(key) == #CharOrder() end,
-				}),
+				up = VT:OptExecute(
+					"",
+					"Move left (earlier column)",
+					3,
+					function() move(key, -1) end,
+					{
+						image = arrow,
+						imageWidth = 16,
+						imageHeight = 16,
+						width = 0.2,
+						disabled = function() return disabled() or position(key) <= 1 end,
+					}
+				),
+				down = VT:OptExecute(
+					"",
+					"Move right (later column)",
+					4,
+					function() move(key, 1) end,
+					{
+						image = arrow,
+						imageCoords = { 0, 1, 1, 0 },
+						imageWidth = 16,
+						imageHeight = 16,
+						width = 0.2,
+						disabled = function() return disabled() or position(key) == #CharOrder() end,
+					}
+				),
 				mode = VT:OptSelect(
 					"",
 					nil,
@@ -733,11 +845,17 @@ local function Options(args)
 					end,
 					{ disabled = disabled }
 				),
-				forget = VT:OptExecute("Forget", "Delete this character's data. It comes back the next time it logs in.", 2, function()
-					Store().chars[key] = nil
-					Store().display[key] = nil
-					FullUpdate()
-				end, { disabled = function() return disabled() or key == myKey end, confirm = true }),
+				forget = VT:OptExecute(
+					"Forget",
+					"Delete this character's data. It comes back the next time it logs in.",
+					2,
+					function()
+						Store().chars[key] = nil
+						Store().display[key] = nil
+						FullUpdate()
+					end,
+					{ disabled = function() return disabled() or key == myKey end, confirm = true }
+				),
 			},
 		}
 	end
@@ -763,15 +881,83 @@ local function Options(args)
 					enable = VT:OptToggle("Enable", nil, 2, get("enable"), set("enable")),
 					open = VT:OptExecute("Open Panel", nil, 3, Toggle, { disabled = disabled }),
 					rows = VT:OptHeader("Rows", 10),
-					showKey = VT:OptToggle("Keystone", nil, 11, get("showKey"), set("showKey"), { disabled = disabled }),
-					showVault = VT:OptToggle("Great Vault", nil, 12, get("showVault"), set("showVault"), { disabled = disabled }),
-					showRaids = VT:OptToggle("Raids", nil, 13, get("showRaids"), set("showRaids"), { disabled = disabled }),
-					showDungeons = VT:OptToggle("Mythic Dungeons", nil, 14, get("showDungeons"), set("showDungeons"), { disabled = disabled }),
+					showKey = VT:OptToggle(
+						"Keystone",
+						nil,
+						11,
+						get("showKey"),
+						set("showKey"),
+						{ disabled = disabled }
+					),
+					showVault = VT:OptToggle(
+						"Great Vault",
+						nil,
+						12,
+						get("showVault"),
+						set("showVault"),
+						{ disabled = disabled }
+					),
+					showRaids = VT:OptToggle(
+						"Raids",
+						nil,
+						13,
+						get("showRaids"),
+						set("showRaids"),
+						{ disabled = disabled }
+					),
+					showDungeons = VT:OptToggle(
+						"Mythic Dungeons",
+						nil,
+						14,
+						get("showDungeons"),
+						set("showDungeons"),
+						{ disabled = disabled }
+					),
 					size = VT:OptHeader("Size", 20),
-					fontSize = VT:OptSlider("Font Size", nil, 21, 8, 20, 1, get("fontSize"), set("fontSize"), { disabled = disabled }),
-					labelWidth = VT:OptSlider("Label Width", nil, 22, 80, 300, 1, get("labelWidth"), set("labelWidth"), { disabled = disabled }),
-					columnWidth = VT:OptSlider("Column Width", nil, 23, 50, 200, 1, get("columnWidth"), set("columnWidth"), { disabled = disabled }),
-					rowHeight = VT:OptSlider("Row Height", nil, 24, 12, 30, 1, get("rowHeight"), set("rowHeight"), { disabled = disabled }),
+					fontSize = VT:OptSlider(
+						"Font Size",
+						nil,
+						21,
+						8,
+						20,
+						1,
+						get("fontSize"),
+						set("fontSize"),
+						{ disabled = disabled }
+					),
+					labelWidth = VT:OptSlider(
+						"Label Width",
+						nil,
+						22,
+						80,
+						300,
+						1,
+						get("labelWidth"),
+						set("labelWidth"),
+						{ disabled = disabled }
+					),
+					columnWidth = VT:OptSlider(
+						"Column Width",
+						nil,
+						23,
+						50,
+						200,
+						1,
+						get("columnWidth"),
+						set("columnWidth"),
+						{ disabled = disabled }
+					),
+					rowHeight = VT:OptSlider(
+						"Row Height",
+						nil,
+						24,
+						12,
+						30,
+						1,
+						get("rowHeight"),
+						set("rowHeight"),
+						{ disabled = disabled }
+					),
 					maxColumns = VT:OptSlider(
 						"Visible Columns",
 						"More characters than this scroll with the mouse wheel.",

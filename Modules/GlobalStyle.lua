@@ -136,7 +136,9 @@ function VT:GetFont(size)
 	local flags = ""
 
 	if db then
-		if db.fontName and db.fontName ~= "" then fontPath = FetchLSM("font", db.fontName) or fontPath end
+		if db.fontName and db.fontName ~= "" then
+			fontPath = FetchLSM("font", db.fontName) or fontPath
+		end
 		if db.fontOutline and db.fontOutline ~= "" then flags = db.fontOutline end
 	end
 
@@ -160,7 +162,9 @@ end
 
 -- Register a callback invoked by VT:RefreshAllStyles() after backdrop/color updates.
 -- Use this to re-apply font changes to module-owned font strings.
-function VT:RegisterStyleRefresh(callback) VT.styleRefreshCallbacks[#VT.styleRefreshCallbacks + 1] = callback end
+function VT:RegisterStyleRefresh(callback)
+	VT.styleRefreshCallbacks[#VT.styleRefreshCallbacks + 1] = callback
+end
 
 ----------------------------------------------------------------
 -- API
@@ -443,7 +447,9 @@ end
 VT:RegisterSubModule({
 	init = function()
 		-- Safety net: re-apply our colours if ElvUI does a media refresh.
-		if E.UpdateMedia then hooksecurefunc(E, "UpdateMedia", function() VT:RefreshAllStyles() end) end
+		if E.UpdateMedia then
+			hooksecurefunc(E, "UpdateMedia", function() VT:RefreshAllStyles() end)
+		end
 
 		if E.Auras_UpdateButton then
 			hooksecurefunc(E, "Auras_UpdateButton", OnAuraButtonUpdated)
@@ -460,7 +466,9 @@ VT:RegisterSubModule({
 		-- discovered - this pair is what keeps discovery itself from going
 		-- stale after the very first scan.
 		hooksecurefunc(E, "UpdateBackdropColors", ApplyUFBackdrop)
-		if E.UpdateFrameTemplates then hooksecurefunc(E, "UpdateFrameTemplates", ApplyUFBackdrop) end
+		if E.UpdateFrameTemplates then
+			hooksecurefunc(E, "UpdateFrameTemplates", ApplyUFBackdrop)
+		end
 
 		-- Independent discovery path for bar.bg specifically: UF:SetStatusBarColor
 		-- fires on every health/power color refresh (value change, power TYPE
@@ -474,7 +482,9 @@ VT:RegisterSubModule({
 		local UF = E:GetModule("UnitFrames")
 		if UF and UF.SetStatusBarColor then
 			hooksecurefunc(UF, "SetStatusBarColor", function(_, bar)
-				if not (bar and bar.bg and type(bar.bg.SetVertexColor) == "function") then return end
+				if not (bar and bar.bg and type(bar.bg.SetVertexColor) == "function") then
+					return
+				end
 				local bd = bar.backdrop
 				if bd and IsOwnedByUnitFrame(bd) then
 					HookUFFrame(bd) -- opportunistic: also covers future SetBackdropColor calls on it
@@ -590,7 +600,8 @@ VT:RegisterSubModule({
 				texDesc = {
 					order = 11,
 					type = "description",
-					name = "Select LibSharedMedia textures for borders and backgrounds. " .. "Leave blank to use the default flat texture.\n",
+					name = "Select LibSharedMedia textures for borders and backgrounds. "
+						.. "Leave blank to use the default flat texture.\n",
 				},
 				borderTex = {
 					order = 12,

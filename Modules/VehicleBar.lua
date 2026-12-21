@@ -1,6 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"))
+	or E.media.normFont
 
 local CreateFrame = CreateFrame
 local RegisterStateDriver, UnregisterStateDriver = RegisterStateDriver, UnregisterStateDriver
@@ -54,8 +55,30 @@ P.ValuTools.vehicleBar = {
 ----------------------------------------------------------------
 local NUM_BUTTONS = 7 -- 6 abilities + 1 exit/dismount (slot 12)
 
-local barKeys = { "hideBar1", "hideBar2", "hideBar3", "hideBar4", "hideBar5", "hideBar6", "hideBar7", "hideBar8", "hideBar9", "hideBar10" }
-local barNames = { "ElvUI_Bar1", "ElvUI_Bar2", "ElvUI_Bar3", "ElvUI_Bar4", "ElvUI_Bar5", "ElvUI_Bar6", "ElvUI_Bar7", "ElvUI_Bar8", "ElvUI_Bar9", "ElvUI_Bar10" }
+local barKeys = {
+	"hideBar1",
+	"hideBar2",
+	"hideBar3",
+	"hideBar4",
+	"hideBar5",
+	"hideBar6",
+	"hideBar7",
+	"hideBar8",
+	"hideBar9",
+	"hideBar10",
+}
+local barNames = {
+	"ElvUI_Bar1",
+	"ElvUI_Bar2",
+	"ElvUI_Bar3",
+	"ElvUI_Bar4",
+	"ElvUI_Bar5",
+	"ElvUI_Bar6",
+	"ElvUI_Bar7",
+	"ElvUI_Bar8",
+	"ElvUI_Bar9",
+	"ElvUI_Bar10",
+}
 
 local container
 local savedVisibility = {}
@@ -217,7 +240,8 @@ local function UpdateVisibilityDriver()
 	if not container then return end
 	local db = GetDB()
 	if db and db.enable then
-		local vis = "[petbattle] hide; [vehicleui][overridebar][shapeshift][possessbar][bonusbar:5] show; hide"
+		local vis =
+			"[petbattle] hide; [vehicleui][overridebar][shapeshift][possessbar][bonusbar:5] show; hide"
 		RegisterStateDriver(container, "visibility", vis)
 		E:EnableMover(container.mover:GetName())
 	else
@@ -249,7 +273,8 @@ VT:RegisterSubModule({
 		local maxPage = math.max(40, overrideIdx, vehicleIdx, tempIdx)
 
 		-- SecureHandlerStateTemplate is required for RegisterStateDriver.
-		container = CreateFrame("Frame", "VT_VehicleBarFrame", E.UIParent, "SecureHandlerStateTemplate")
+		container =
+			CreateFrame("Frame", "VT_VehicleBarFrame", E.UIParent, "SecureHandlerStateTemplate")
 		container:SetPoint("BOTTOM", E.UIParent, "BOTTOM", 0, 80)
 		container:SetSize(260, 36)
 		container.buttons = {}
@@ -300,7 +325,11 @@ VT:RegisterSubModule({
 
 			-- Selective strip: clear WoW default button art, preserve btn.icon
 			for _, region in next, { btn:GetRegions() } do
-				if region ~= btn.icon and region.IsObjectType and region:IsObjectType("Texture") then
+				if
+					region ~= btn.icon
+					and region.IsObjectType
+					and region:IsObjectType("Texture")
+				then
 					region:SetTexture(nil)
 					region:Hide()
 				end
@@ -402,7 +431,15 @@ VT:RegisterSubModule({
 		container:HookScript("OnHide", RestoreBars)
 
 		-- Mover
-		E:CreateMover(container, "VTVehicleBarMover", "ValuTools: Vehicle Bar", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(
+			container,
+			"VTVehicleBarMover",
+			"ValuTools: Vehicle Bar",
+			nil,
+			nil,
+			nil,
+			"ALL,GENERAL,VALUTOOLS"
+		)
 
 		-- Apply initial visibility driver
 		UpdateVisibilityDriver()
@@ -419,7 +456,14 @@ VT:RegisterSubModule({
 		local function Probe(reason)
 			local ok, err = pcall(function()
 				local conds = {}
-				for _, c in ipairs({ "vehicleui", "overridebar", "possessbar", "shapeshift", "bonusbar:5", "petbattle" }) do
+				for _, c in ipairs({
+					"vehicleui",
+					"overridebar",
+					"possessbar",
+					"shapeshift",
+					"bonusbar:5",
+					"petbattle",
+				}) do
 					if SecureCmdOptionParse("[" .. c .. "] 1") == "1" then conds[#conds + 1] = c end
 				end
 				VT:DebugPrint(
@@ -439,7 +483,8 @@ VT:RegisterSubModule({
 				local slots = {}
 				for _, btn in ipairs(container.buttons) do
 					local action = btn._state_action
-					local tex = type(action) == "number" and ApiCall("GetActionTexture", action) or "-"
+					local tex = type(action) == "number" and ApiCall("GetActionTexture", action)
+						or "-"
 					slots[#slots + 1] = ("%s:%s"):format(tostring(action), tex)
 				end
 				VT:DebugPrint("vehicleBar", "  slots " .. table.concat(slots, " "))
@@ -489,7 +534,10 @@ VT:RegisterSubModule({
 		args.vehicleBar = {
 			order = 160,
 			type = "group",
-			name = VT:TabIcon("Vehicle Bar", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Car.tga"),
+			name = VT:TabIcon(
+				"Vehicle Bar",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Car.tga"
+			),
 			args = {
 				header = { order = 0, type = "header", name = "Vehicle / Skyriding Bar" },
 				desc = {

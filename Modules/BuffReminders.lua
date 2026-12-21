@@ -1,6 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"))
+	or E.media.normFont
 
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
@@ -50,7 +51,10 @@ end
 
 local function HasTempEnchant(slot) return GetTemporaryEnchantmentInfo(slot) ~= nil end
 
-local function TempEnchantMatches(enchantID) return GetTempEnchantID(INVSLOT_MAINHAND) == enchantID or GetTempEnchantID(INVSLOT_OFFHAND) == enchantID end
+local function TempEnchantMatches(enchantID)
+	return GetTempEnchantID(INVSLOT_MAINHAND) == enchantID
+		or GetTempEnchantID(INVSLOT_OFFHAND) == enchantID
+end
 
 ----------------------------------------------------------------
 -- Pre-BUFF_DEFS helpers (referenced in customCheck closures)
@@ -219,7 +223,21 @@ local BUFF_DEFS = {
 	{
 		key = "bronze",
 		name = "Blessing of the Bronze",
-		spellID = { 381732, 381741, 381746, 381748, 381749, 381750, 381751, 381752, 381753, 381754, 381756, 381757, 381758 },
+		spellID = {
+			381732,
+			381741,
+			381746,
+			381748,
+			381749,
+			381750,
+			381751,
+			381752,
+			381753,
+			381754,
+			381756,
+			381757,
+			381758,
+		},
 		castID = 364342,
 		class = "EVOKER",
 		levelRequired = 30,
@@ -392,7 +410,8 @@ local BUFF_DEFS = {
 
 			local hsOk, hsCount = pcall(GetItemCount, 5512) -- Healthstone
 			local dhsOk, dhsCount = pcall(GetItemCount, 224464) -- Demonic Healthstone
-			local hasHealthstone = (hsOk and hsCount and hsCount > 0) or (dhsOk and dhsCount and dhsCount > 0)
+			local hasHealthstone = (hsOk and hsCount and hsCount > 0)
+				or (dhsOk and dhsCount and dhsCount > 0)
 			return not hasHealthstone
 		end,
 	},
@@ -902,7 +921,9 @@ local function GetBuffIDs(def)
 	local ids = def._buffIDs
 	if not ids then
 		local override = def.buffIdOverride
-		ids = (override and (type(override) == "table" and override or { override })) or def.spellID or {}
+		ids = (override and (type(override) == "table" and override or { override }))
+			or def.spellID
+			or {}
 		local set = {}
 		for _, id in ipairs(ids) do
 			set[id] = true
@@ -952,7 +973,9 @@ local function HasBuff(unit, def)
 				local callOk, aura = pcall(GetAuraDataByIndex, unit, i, "HELPFUL|PLAYER")
 				if not callOk or not aura then break end
 				local spellId = aura.spellId
-				if spellId ~= nil and not issecretvalue(spellId) and buffIDSet[spellId] then return true end
+				if spellId ~= nil and not issecretvalue(spellId) and buffIDSet[spellId] then
+					return true
+				end
 				i = i + 1
 			end
 		end
@@ -981,7 +1004,9 @@ local function HasBuff(unit, def)
 	end
 
 	-- Weapon enchant fallback (standard enchant-OR-buff logic)
-	if def.enchantID and not def.requiresBuffWithEnchant and TempEnchantMatches(def.enchantID) then return true end
+	if def.enchantID and not def.requiresBuffWithEnchant and TempEnchantMatches(def.enchantID) then
+		return true
+	end
 
 	return false
 end
@@ -1245,7 +1270,15 @@ local function BuildValidUnitCache()
 			local unit = inRaid and RAID_UNITS[i] or (i == 1 and "player" or PARTY_UNITS[i - 1])
 			if
 				UnitExists(unit)
-				and (unit == "player" or (UnitIsPlayer(unit) and UnitIsConnected(unit) and UnitCanAssist("player", unit) and UnitPhaseReason(unit) == nil))
+				and (
+					unit == "player"
+					or (
+						UnitIsPlayer(unit)
+						and UnitIsConnected(unit)
+						and UnitCanAssist("player", unit)
+						and UnitPhaseReason(unit) == nil
+					)
+				)
 			then
 				local _, cls = UnitClass(unit)
 				if cls then
@@ -1261,7 +1294,9 @@ local function BuildValidUnitCache()
 					count = count + 1
 					PushValidUnit(count, unit, cls, spec, role)
 					local level = UnitLevel(unit)
-					if not classMaxLevels[cls] or level > classMaxLevels[cls] then classMaxLevels[cls] = level end
+					if not classMaxLevels[cls] or level > classMaxLevels[cls] then
+						classMaxLevels[cls] = level
+					end
 				end
 			end
 		end
@@ -1286,7 +1321,9 @@ local function CountMissingBuff(def, playerOnly)
 	local missing = 0
 	if playerOnly or #currentValidUnits <= 1 then
 		local playerClass = PLAYER_CLASS
-		if not SpecBenefitsFromStatGroup(playerClass, GetPlayerSpecID(), def.statGroup) then return 0 end
+		if not SpecBenefitsFromStatGroup(playerClass, GetPlayerSpecID(), def.statGroup) then
+			return 0
+		end
 		if not UnitIsDeadOrGhost("player") and not HasBuff("player", def) then missing = 1 end
 		return missing
 	end
@@ -1350,7 +1387,13 @@ local function GroupHasHealer()
 	if IsInRaid() then
 		for i = 1, 40 do
 			local unit = RAID_UNITS[i]
-			if UnitExists(unit) and not UnitIsUnit(unit, "player") and UnitGroupRolesAssigned(unit) == "HEALER" then return true end
+			if
+				UnitExists(unit)
+				and not UnitIsUnit(unit, "player")
+				and UnitGroupRolesAssigned(unit) == "HEALER"
+			then
+				return true
+			end
 		end
 	else
 		for i = 1, 4 do
@@ -1395,7 +1438,8 @@ local function CheckBuff(def)
 
 	-- excludeSpellID: hide if player knows any of these
 	if def.excludeSpellID then
-		local ids = type(def.excludeSpellID) == "table" and def.excludeSpellID or { def.excludeSpellID }
+		local ids = type(def.excludeSpellID) == "table" and def.excludeSpellID
+			or { def.excludeSpellID }
 		for _, sid in ipairs(ids) do
 			if IsSpellKnown(sid) then return false, false end
 		end
@@ -1472,7 +1516,8 @@ local function CheckBuff(def)
 		if not isProvider then return false, false end
 		local anyHas = false
 		for _, data in ipairs(currentValidUnits) do
-			local isCheckable = not UnitIsDeadOrGhost(data.unit) and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
+			local isCheckable = not UnitIsDeadOrGhost(data.unit)
+				and (data.unit == "player" or (not UnitIsConnected or UnitIsConnected(data.unit)))
 			if isCheckable and HasBuff(data.unit, def) then
 				anyHas = true
 				break
@@ -1533,7 +1578,9 @@ local function CheckConsumable(def)
 		local safeAlways = def.checkWeaponEnchant or def.checkWeaponEnchantOH or def.itemID
 		if not safeAlways then
 			local hasIconCheck = def.buffIconID ~= nil
-			local hasUnsafeSpell = def.spellID and #def.spellID > 0 and not IsIDsCombatSafe(def.spellID)
+			local hasUnsafeSpell = def.spellID
+				and #def.spellID > 0
+				and not IsIDsCombatSafe(def.spellID)
 			if hasIconCheck or hasUnsafeSpell then
 				return false, false -- hide during combat; can't safely query
 			end
@@ -1577,7 +1624,9 @@ end
 ----------------------------------------------------------------
 -- Returns the shared-pool charge table from Rebirth (20484), which Blizzard
 -- uses as the authoritative source for all BR charges.
-local function GetBRChargesInfo() return C_Spell.GetSpellCharges and C_Spell.GetSpellCharges(20484) or nil end
+local function GetBRChargesInfo()
+	return C_Spell.GetSpellCharges and C_Spell.GetSpellCharges(20484) or nil
+end
 
 ----------------------------------------------------------------
 -- Grow offsets
@@ -1641,7 +1690,9 @@ end
 -- remember what they last applied (fields on our own icon frames) and skip the
 -- ClearAllPoints/SetPoint/SetTexture churn when nothing changed.
 local function SetStackTextPoint(frame, anchor, ox, oy)
-	if frame._vtStackAnchor == anchor and frame._vtStackX == ox and frame._vtStackY == oy then return end
+	if frame._vtStackAnchor == anchor and frame._vtStackX == ox and frame._vtStackY == oy then
+		return
+	end
 	frame._vtStackAnchor, frame._vtStackX, frame._vtStackY = anchor, ox, oy
 	frame.stackText:ClearAllPoints()
 	frame.stackText:SetPoint(anchor, frame, anchor, ox, oy)
@@ -1884,7 +1935,9 @@ end
 -- Growing LEFT/RIGHT lines the bar up with the first icon's outer edge, UP/DOWN
 -- centers it.
 ----------------------------------------------------------------
-local function GetManaBarSize(mdb) return E:Scale(mdb.barWidth or 150), E:Scale(mdb.barHeight or 8), E:Scale(mdb.barGap or 4) end
+local function GetManaBarSize(mdb)
+	return E:Scale(mdb.barWidth or 150), E:Scale(mdb.barHeight or 8), E:Scale(mdb.barGap or 4)
+end
 
 local manaPos = {} -- last values PositionManaBar applied
 local function PositionManaBar()
@@ -1939,8 +1992,11 @@ local function ApplyManaStyle(mdb)
 	end
 
 	local bc = mdb.barColor
-	local r, g, b, a = bc and bc.r or 0.0, bc and bc.g or 0.44, bc and bc.b or 0.87, bc and bc.a or 1.0
-	if manaBar and (manaStyle.r ~= r or manaStyle.g ~= g or manaStyle.b ~= b or manaStyle.a ~= a) then
+	local r, g, b, a =
+		bc and bc.r or 0.0, bc and bc.g or 0.44, bc and bc.b or 0.87, bc and bc.a or 1.0
+	if
+		manaBar and (manaStyle.r ~= r or manaStyle.g ~= g or manaStyle.b ~= b or manaStyle.a ~= a)
+	then
 		manaStyle.r, manaStyle.g, manaStyle.b, manaStyle.a = r, g, b, a
 		manaBar:SetStatusBarColor(r, g, b, a)
 	end
@@ -1954,9 +2010,16 @@ local function ApplyManaStyle(mdb)
 		return
 	end
 	local tc = mdb.textColor
-	local tr, tg, tb, ta = tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0
+	local tr, tg, tb, ta =
+		tc and tc.r or 1.0, tc and tc.g or 1.0, tc and tc.b or 1.0, tc and tc.a or 1.0
 	local textSize = mdb.textSize or 11
-	if manaStyle.showText ~= true or manaStyle.tr ~= tr or manaStyle.tg ~= tg or manaStyle.tb ~= tb or manaStyle.ta ~= ta then
+	if
+		manaStyle.showText ~= true
+		or manaStyle.tr ~= tr
+		or manaStyle.tg ~= tg
+		or manaStyle.tb ~= tb
+		or manaStyle.ta ~= ta
+	then
 		manaStyle.tr, manaStyle.tg, manaStyle.tb, manaStyle.ta = tr, tg, tb, ta
 		manaText:SetTextColor(tr, tg, tb, ta)
 	end
@@ -2040,7 +2103,9 @@ local function UpdateManaBar(valuesOnly)
 	-- Text: avoid Lua arithmetic operators (throw on tainted numbers).
 	-- string.format is a C call — propagates taint silently, never throws.
 	-- SetText is a Blizzard C call — accepts tainted strings fine.
-	if manaText and mdb.showText ~= false and pct100 ~= nil then manaText:SetText(string.format("%.0f", pct100)) end
+	if manaText and mdb.showText ~= false and pct100 ~= nil then
+		manaText:SetText(string.format("%.0f", pct100))
+	end
 
 	if not (valuesOnly and wasShown) then PositionManaBar() end
 	if not wasShown then manaBarFrame:Show() end
@@ -2089,7 +2154,10 @@ local function UpdateAllIcons()
 				slot.frame:Hide()
 			else
 				-- Use Rebirth (20484) as the icon — consistent across all classes.
-				SetSlotIcon(slot.frame, C_Spell.GetSpellTexture(20484) or [[Interface\Icons\Spell_Nature_Reincarnation]])
+				SetSlotIcon(
+					slot.frame,
+					C_Spell.GetSpellTexture(20484) or [[Interface\Icons\Spell_Nature_Reincarnation]]
+				)
 				slot.frame:Show()
 				anyVisible = true
 
@@ -2101,7 +2169,10 @@ local function UpdateAllIcons()
 					-- positioning, even outside a real raid/M+ charge pool.
 					slot.frame.cooldown:SetCooldown(GetTime() - 60, 300)
 				elseif brdb.showTimer and chargesInfo and chargesInfo.cooldownDuration > 0 then
-					slot.frame.cooldown:SetCooldown(chargesInfo.cooldownStartTime, chargesInfo.cooldownDuration)
+					slot.frame.cooldown:SetCooldown(
+						chargesInfo.cooldownStartTime,
+						chargesInfo.cooldownDuration
+					)
 				else
 					slot.frame.cooldown:SetCooldown(0, 0)
 				end
@@ -2129,7 +2200,10 @@ local function UpdateAllIcons()
 			if not lustdb or not lustdb.enable or not inGroup then
 				slot.frame:Hide()
 			else
-				SetSlotIcon(slot.frame, C_Spell.GetSpellTexture(2825) or [[Interface\Icons\Spell_Nature_BloodLust]])
+				SetSlotIcon(
+					slot.frame,
+					C_Spell.GetSpellTexture(2825) or [[Interface\Icons\Spell_Nature_BloodLust]]
+				)
 				slot.frame.stackText:Hide()
 
 				if testMode then
@@ -2146,7 +2220,14 @@ local function UpdateAllIcons()
 						-- CooldownManagerCenter's button.texture bug in CLAUDE.md) - guard
 						-- before comparing, per this codebase's established pattern.
 						local dur, exp = sated.duration, sated.expirationTime
-						if dur and exp and not issecretvalue(dur) and not issecretvalue(exp) and dur > 0 and exp > 0 then
+						if
+							dur
+							and exp
+							and not issecretvalue(dur)
+							and not issecretvalue(exp)
+							and dur > 0
+							and exp > 0
+						then
 							slot.frame.cooldown:SetCooldown(exp - dur, dur)
 						else
 							slot.frame.cooldown:SetCooldown(0, 0)
@@ -2180,7 +2261,10 @@ local function UpdateAllIcons()
 					local tex, rawCoords = GetRemindIcon(def)
 					if tex then
 						SetSlotIcon(slot.frame, tex, rawCoords)
-						SetSlotSpellCooldown(slot.frame.cooldown, def.castSpellID or def.castID or (def.spellID and def.spellID[1]))
+						SetSlotSpellCooldown(
+							slot.frame.cooldown,
+							def.castSpellID or def.castID or (def.spellID and def.spellID[1])
+						)
 						slot.frame.stackText:Hide()
 						-- Label text
 						local lbl = db.buffLabels and db.buffLabels[slot.key]
@@ -2238,7 +2322,9 @@ brLogFrame:SetScript("OnEvent", function(_, event)
 			UpdateAllIcons()
 		end
 	end)
-	if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+	if not ok then
+		VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err))
+	end
 end)
 
 ----------------------------------------------------------------
@@ -2253,7 +2339,9 @@ local mainRefreshQueued, auraRefreshQueued, manaRefreshQueued = false, false, fa
 
 local function RunRefresh()
 	local ok, err = pcall(UpdateAllIcons)
-	if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err)) end
+	if not ok then
+		VT:DebugPrint("buffReminders", "|cffff0000VT BuffReminders:|r " .. tostring(err))
+	end
 end
 
 local function RunMainRefresh()
@@ -2269,7 +2357,9 @@ end
 local function RunManaRefresh()
 	manaRefreshQueued = false
 	local ok, err = pcall(UpdateManaBar, true)
-	if not ok then VT:DebugPrint("buffReminders", "|cffff0000VT HealerMana:|r " .. tostring(err)) end
+	if not ok then
+		VT:DebugPrint("buffReminders", "|cffff0000VT HealerMana:|r " .. tostring(err))
+	end
 end
 
 -- Roster/zone/combat events can arrive in bursts (a raid forming, a loading screen);
@@ -2281,7 +2371,13 @@ local function RequestRefresh()
 end
 
 local function OnMainEvent(_, event)
-	if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_DIFFICULTY_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" then InvalidateInstanceCache() end
+	if
+		event == "PLAYER_ENTERING_WORLD"
+		or event == "PLAYER_DIFFICULTY_CHANGED"
+		or event == "ZONE_CHANGED_NEW_AREA"
+	then
+		InvalidateInstanceCache()
+	end
 	if event == "PLAYER_SPECIALIZATION_CHANGED" then InvalidatePlayerSpec() end
 
 	if event == "PLAYER_REGEN_DISABLED" then
@@ -2297,10 +2393,12 @@ local function OnMainEvent(_, event)
 	RequestRefresh()
 
 	-- Delayed refresh: on zone-in group members may not be loaded yet.
-	if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(3, function()
-		InvalidateInstanceCache()
-		RequestRefresh()
-	end) end
+	if event == "PLAYER_ENTERING_WORLD" then
+		C_Timer.After(3, function()
+			InvalidateInstanceCache()
+			RequestRefresh()
+		end)
+	end
 end
 
 local function OnAuraEvent(_, event, unit)
@@ -2317,7 +2415,14 @@ local function OnAuraEvent(_, event, unit)
 end
 
 local function OnManaPower(_, _, unit, powerType)
-	if unit ~= healerUnit or issecretvalue(powerType) or powerType ~= "MANA" or manaRefreshQueued then return end
+	if
+		unit ~= healerUnit
+		or issecretvalue(powerType)
+		or powerType ~= "MANA"
+		or manaRefreshQueued
+	then
+		return
+	end
 	manaRefreshQueued = true
 	C_Timer.After(0.15, RunManaRefresh)
 end
@@ -2336,7 +2441,15 @@ VT:RegisterSubModule({
 		anchorFrame._vtSize = initSz
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 		anchorFrame:Hide()
-		E:CreateMover(anchorFrame, "VTBuffRemindersMover", "ValuTools: Buff Reminders", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(
+			anchorFrame,
+			"VTBuffRemindersMover",
+			"ValuTools: Buff Reminders",
+			nil,
+			nil,
+			nil,
+			"ALL,GENERAL,VALUTOOLS"
+		)
 
 		content = CreateFrame("Frame", nil, anchorFrame)
 		content:SetSize(initSz, initSz)
@@ -2439,7 +2552,9 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		local function isOff() return not (GetDB() and GetDB().enable) end
-		local function isHealerManaOff() return isOff() or not (GetHealerManaDB() and GetHealerManaDB().enable) end
+		local function isHealerManaOff()
+			return isOff() or not (GetHealerManaDB() and GetHealerManaDB().enable)
+		end
 
 		local ANCHORS9 = {
 			TOPLEFT = "Top Left",
@@ -2482,7 +2597,10 @@ VT:RegisterSubModule({
 			order = 30,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Buff Reminders", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Bell.tga"),
+			name = VT:TabIcon(
+				"Buff Reminders",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Bell.tga"
+			),
 			args = {
 				-- Restructured into tabs (2026-09-08, options revamp): General
 				-- (shared display/stack settings), Battle Resurrection,
@@ -2710,7 +2828,9 @@ VT:RegisterSubModule({
 							order = 23,
 							type = "toggle",
 							name = "Show Cooldown Overlay",
-							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
+							disabled = function()
+								return isOff() or not (GetBRDB() and GetBRDB().enable)
+							end,
 							get = function()
 								local d = GetBRDB()
 								return d and d.showTimer
@@ -2725,7 +2845,9 @@ VT:RegisterSubModule({
 							order = 24,
 							type = "toggle",
 							name = "Show Charge Count",
-							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable) end,
+							disabled = function()
+								return isOff() or not (GetBRDB() and GetBRDB().enable)
+							end,
 							get = function()
 								local d = GetBRDB()
 								return d and d.showStacks
@@ -2740,7 +2862,10 @@ VT:RegisterSubModule({
 							order = 25,
 							type = "select",
 							name = "Charge Count Position",
-							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+							disabled = function()
+								return isOff()
+									or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks)
+							end,
 							values = {
 								TOPLEFT = "Top Left",
 								TOP = "Top",
@@ -2768,7 +2893,10 @@ VT:RegisterSubModule({
 							min = -30,
 							max = 30,
 							step = 0.1,
-							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+							disabled = function()
+								return isOff()
+									or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks)
+							end,
 							get = function()
 								local d = GetBRDB()
 								return (d and d.brStackOffsetX ~= nil) and d.brStackOffsetX or -1
@@ -2786,7 +2914,10 @@ VT:RegisterSubModule({
 							min = -30,
 							max = 30,
 							step = 0.1,
-							disabled = function() return isOff() or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks) end,
+							disabled = function()
+								return isOff()
+									or not (GetBRDB() and GetBRDB().enable and GetBRDB().showStacks)
+							end,
 							get = function()
 								local d = GetBRDB()
 								return (d and d.brStackOffsetY ~= nil) and d.brStackOffsetY or 1
@@ -2849,7 +2980,11 @@ VT:RegisterSubModule({
 					type = "group",
 					name = "Group / Targeted Buffs",
 					args = {
-						groupHeader = { order = 50, type = "header", name = "Group / Targeted Buffs" },
+						groupHeader = {
+							order = 50,
+							type = "header",
+							name = "Group / Targeted Buffs",
+						},
 						groupDesc = {
 							order = 51,
 							type = "description",
@@ -2880,7 +3015,8 @@ VT:RegisterSubModule({
 						petDesc = {
 							order = 91,
 							type = "description",
-							name = "Show when your pet is missing, dead, or wrong type.\n" .. "Pet Passive shows for any class with a pet on passive stance.\n",
+							name = "Show when your pet is missing, dead, or wrong type.\n"
+								.. "Pet Passive shows for any class with a pet on passive stance.\n",
 						},
 					},
 				},
@@ -2904,7 +3040,11 @@ VT:RegisterSubModule({
 					type = "group",
 					name = "Healer Mana Bar",
 					args = {
-						healerManaHeader = { order = 130, type = "header", name = "Healer Mana Bar" },
+						healerManaHeader = {
+							order = 130,
+							type = "header",
+							name = "Healer Mana Bar",
+						},
 						healerManaDesc = {
 							order = 131,
 							type = "description",
@@ -3013,7 +3153,8 @@ VT:RegisterSubModule({
 								local d = GetHealerManaDB()
 								if d then
 									if not d.barColor then d.barColor = {} end
-									d.barColor.r, d.barColor.g, d.barColor.b, d.barColor.a = r, g, b, a
+									d.barColor.r, d.barColor.g, d.barColor.b, d.barColor.a =
+										r, g, b, a
 								end
 								UpdateManaBar()
 							end,
@@ -3091,7 +3232,8 @@ VT:RegisterSubModule({
 								local d = GetHealerManaDB()
 								if d then
 									if not d.textColor then d.textColor = {} end
-									d.textColor.r, d.textColor.g, d.textColor.b, d.textColor.a = r, g, b, a
+									d.textColor.r, d.textColor.g, d.textColor.b, d.textColor.a =
+										r, g, b, a
 								end
 								UpdateManaBar()
 							end,

@@ -164,7 +164,9 @@ local function SetMPlusBannerEventsRegistered(registered)
 	return true
 end
 
-local function ApplyMPlusBannerEventState() return SetMPlusBannerEventsRegistered(not IsMPlusBannerEnabled()) end
+local function ApplyMPlusBannerEventState()
+	return SetMPlusBannerEventsRegistered(not IsMPlusBannerEnabled())
+end
 
 -- BUG (fixed, same day as the rewrite above): "showing completely again, not
 -- flashing" - the event-unregister fix above only ever protects the 2nd+
@@ -461,7 +463,9 @@ VT:RegisterSubModule({
 				-- party/raid/boss/target/etc. tokens throw in 12.x.  unit can also be
 				-- nil on some refreshes, or (defensively) a secret string we must not
 				-- pattern-match — skip all of those before ElvUI touches the API.
-				if unit ~= nil and (issecretvalue(unit) or not unit:find("^nameplate")) then return end
+				if unit ~= nil and (issecretvalue(unit) or not unit:find("^nameplate")) then
+					return
+				end
 				return orig(self, event, unit, ...)
 			end
 			return true
@@ -529,7 +533,11 @@ VT:RegisterSubModule({
 			-- inside an event handler can propagate taint into the CallbackRegistry chain
 			-- that feeds RefreshAllData/AddWorldQuest (secureexecuterange), causing
 			-- ADDON_ACTION_BLOCKED on SetPassThroughButtons and cascading LayoutFrame errors.
-			if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED_INDOORS" then
+			if
+				event == "ZONE_CHANGED"
+				or event == "ZONE_CHANGED_NEW_AREA"
+				or event == "ZONE_CHANGED_INDOORS"
+			then
 				C_Timer.After(0, PurgeWQWatches)
 				WQStartTicker()
 			elseif event == "QUEST_WATCH_LIST_CHANGED" or event == "TRACKED_QUEST_LIST_CHANGED" then
@@ -552,7 +560,12 @@ VT:RegisterSubModule({
 		toastEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		toastEventFrame:SetScript("OnEvent", function()
 			local ok, err = pcall(ApplyEventToast)
-			if not ok then VT:DebugPrint("blizzardTweaks", "|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)) end
+			if not ok then
+				VT:DebugPrint(
+					"blizzardTweaks",
+					"|cffff0000ValuTools BlizzardTweaks:|r " .. tostring(err)
+				)
+			end
 		end)
 		C_Timer.After(2, function() pcall(ApplyEventToast) end)
 
@@ -573,7 +586,8 @@ VT:RegisterSubModule({
 						if not frame.vtIPAdjusted then return end
 						local db3 = GetDB()
 						if not (db3 and db3.infoPanelAbove) then return end
-						local h3 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
+						local h3 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height)
+							or 20
 						local extraH3 = h3 + UF.SPACING * 3
 						local targetH = frame:GetHeight() + extraH3
 						if mover:GetHeight() >= targetH - 1 then return end
@@ -591,7 +605,11 @@ VT:RegisterSubModule({
 						local db4 = GetDB()
 						if not (db4 and db4.infoPanelAbove) then return end
 						if relTo == frame.mover and (y == nil or y == 0) then
-							local h4 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
+							local h4 = (
+								frame.db
+								and frame.db.infoPanel
+								and frame.db.infoPanel.height
+							) or 20
 							local extraH4 = h4 + UF.SPACING * 3
 							hookRunning = true
 							frame:ClearAllPoints()
@@ -608,11 +626,35 @@ VT:RegisterSubModule({
 					local h = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
 					frame.InfoPanel:ClearAllPoints()
 					if frame.ORIENTATION == "RIGHT" and frame.unitframeType ~= "arena" then
-						frame.InfoPanel:SetPoint("BOTTOMRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING)
-						frame.InfoPanel:SetPoint("TOPLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING + h)
+						frame.InfoPanel:SetPoint(
+							"BOTTOMRIGHT",
+							refBar,
+							"TOPRIGHT",
+							-UF.BORDER,
+							TRIPLE_SPACING
+						)
+						frame.InfoPanel:SetPoint(
+							"TOPLEFT",
+							refBar,
+							"TOPLEFT",
+							UF.BORDER,
+							TRIPLE_SPACING + h
+						)
 					else
-						frame.InfoPanel:SetPoint("BOTTOMLEFT", refBar, "TOPLEFT", UF.BORDER, TRIPLE_SPACING)
-						frame.InfoPanel:SetPoint("TOPRIGHT", refBar, "TOPRIGHT", -UF.BORDER, TRIPLE_SPACING + h)
+						frame.InfoPanel:SetPoint(
+							"BOTTOMLEFT",
+							refBar,
+							"TOPLEFT",
+							UF.BORDER,
+							TRIPLE_SPACING
+						)
+						frame.InfoPanel:SetPoint(
+							"TOPRIGHT",
+							refBar,
+							"TOPRIGHT",
+							-UF.BORDER,
+							TRIPLE_SPACING + h
+						)
 					end
 					frame.InfoPanel:SetFrameLevel(frame:GetFrameLevel() + 15)
 				end
@@ -624,7 +666,8 @@ VT:RegisterSubModule({
 					C_Timer.After(0, function()
 						if not frame.mover then return end
 						local db2 = GetDB()
-						local h2 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
+						local h2 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height)
+							or 20
 						local extraH = h2 + UF.SPACING * 3
 						if db2 and db2.infoPanelAbove then
 							frame.vtIPAdjusted = true
@@ -695,7 +738,9 @@ VT:RegisterSubModule({
 					local unit = "nameplate" .. i
 					if UnitExists(unit) then
 						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
-						if ok and plate and plate.unitFrame then ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame)) end
+						if ok and plate and plate.unitFrame then
+							ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame))
+						end
 					end
 				end
 			end
@@ -705,7 +750,9 @@ VT:RegisterSubModule({
 					local unit = "nameplate" .. i
 					if UnitExists(unit) then
 						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
-						if ok and plate and plate.unitFrame then ApplyAlphaToUF(plate.unitFrame, 1) end
+						if ok and plate and plate.unitFrame then
+							ApplyAlphaToUF(plate.unitFrame, 1)
+						end
 					end
 				end
 			end
@@ -724,7 +771,9 @@ VT:RegisterSubModule({
 					C_Timer.After(0, function()
 						if not UnitExists(unit) then return end -- luacheck: ignore 113
 						local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
-						if ok and plate and plate.unitFrame then ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame)) end
+						if ok and plate and plate.unitFrame then
+							ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame))
+						end
 					end)
 				else
 					C_Timer.After(0, UpdateAllNameplates)
@@ -753,7 +802,9 @@ VT:RegisterSubModule({
 					if not (db and db.nameplateNTEnable) then return end
 					if not UnitExists(unit) then return end -- luacheck: ignore 113
 					local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
-					if ok and plate and plate.unitFrame then ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame)) end
+					if ok and plate and plate.unitFrame then
+						ApplyAlphaToUF(plate.unitFrame, GetDesiredAlphaForUF(plate.unitFrame))
+					end
 				end)
 			end
 		end
@@ -800,8 +851,18 @@ VT:RegisterSubModule({
 			-- Target listed first so it wins over focus when both point at the
 			-- same plate (you're focused on your own current target).
 			local UNITS = {
-				{ unit = "target", enableKey = "targetTexEnable", textureKey = "targetTexture", defaultName = "Target" },
-				{ unit = "focus", enableKey = "focusTexEnable", textureKey = "focusTexture", defaultName = "Focus" },
+				{
+					unit = "target",
+					enableKey = "targetTexEnable",
+					textureKey = "targetTexture",
+					defaultName = "Target",
+				},
+				{
+					unit = "focus",
+					enableKey = "focusTexEnable",
+					textureKey = "focusTexture",
+					defaultName = "Focus",
+				},
 			}
 
 			local function GetTexturePathFor(entry)
@@ -839,7 +900,9 @@ VT:RegisterSubModule({
 			local function GetUFForUnit(unit)
 				if not UnitExists(unit) then return nil end
 				local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit) -- luacheck: ignore 113
-				if not (ok and plate and plate.unitFrame and plate.unitFrame.Health) then return nil end
+				if not (ok and plate and plate.unitFrame and plate.unitFrame.Health) then
+					return nil
+				end
 				local uf = plate.unitFrame
 				if uf.IsForbidden and uf:IsForbidden() then return nil end
 				if uf.Health.IsForbidden and uf.Health:IsForbidden() then return nil end
@@ -1037,7 +1100,12 @@ VT:RegisterSubModule({
 							-- actually begins.
 							WQStartTicker()
 						end)
-						if not ok then VT:DebugPrint("blizzardTweaks", "|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)) end
+						if not ok then
+							VT:DebugPrint(
+								"blizzardTweaks",
+								"|cffff0000VT BlizzardTweaks (WQ popup):|r " .. tostring(err)
+							)
+						end
 					end)
 				end
 			end)
@@ -1178,7 +1246,8 @@ VT:RegisterSubModule({
 					get = function()
 						local v = E.db.ValuTools.blizzardTweaks.targetTexture
 						if v and v ~= "" then return v end
-						return (VT._ResolveDefaultTargetTexKey and VT._ResolveDefaultTargetTexKey()) or ""
+						return (VT._ResolveDefaultTargetTexKey and VT._ResolveDefaultTargetTexKey())
+							or ""
 					end,
 					set = function(_, v)
 						E.db.ValuTools.blizzardTweaks.targetTexture = v
@@ -1216,7 +1285,8 @@ VT:RegisterSubModule({
 					get = function()
 						local v = E.db.ValuTools.blizzardTweaks.focusTexture
 						if v and v ~= "" then return v end
-						return (VT._ResolveDefaultFocusTexKey and VT._ResolveDefaultFocusTexKey()) or ""
+						return (VT._ResolveDefaultFocusTexKey and VT._ResolveDefaultFocusTexKey())
+							or ""
 					end,
 					set = function(_, v)
 						E.db.ValuTools.blizzardTweaks.focusTexture = v

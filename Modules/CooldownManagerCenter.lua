@@ -1,6 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"))
+	or E.media.normFont
 
 ----------------------------------------------------------------
 -- Defaults
@@ -74,10 +75,25 @@ P.ValuTools.cooldownCenter = {
 -- It is skinned independently via SkinExternalDef / ExtDefSetup below.
 ----------------------------------------------------------------
 local VIEWER_DEFS = {
-	{ name = "EssentialCooldownViewer", label = "Essential Cooldowns", dbKey = "essential", isBar = false },
-	{ name = "UtilityCooldownViewer", label = "Utility Cooldowns", dbKey = "utility", isBar = false },
+	{
+		name = "EssentialCooldownViewer",
+		label = "Essential Cooldowns",
+		dbKey = "essential",
+		isBar = false,
+	},
+	{
+		name = "UtilityCooldownViewer",
+		label = "Utility Cooldowns",
+		dbKey = "utility",
+		isBar = false,
+	},
 	{ name = "BuffIconCooldownViewer", label = "Tracked Buffs", dbKey = "buffIcon", isBar = false },
-	{ name = "BuffBarCooldownViewer", label = "Tracked Bars & External Defensives", dbKey = "trackedBars", isBar = true },
+	{
+		name = "BuffBarCooldownViewer",
+		label = "Tracked Bars & External Defensives",
+		dbKey = "trackedBars",
+		isBar = true,
+	},
 }
 
 local ANCHORS9 = {
@@ -113,7 +129,13 @@ local function GetViewerDB(dbKey)
 		if dbKey == "trackedBars" then
 			db[dbKey] = CopyTable(BAR_DEFAULTS)
 		elseif dbKey == "externalBars" then
-			db[dbKey] = { skinIcons = true, iconSize = 0, moverCorner = "BOTTOMLEFT", timerFontSize = 11, timerFontColor = { r = 1, g = 1, b = 1 } }
+			db[dbKey] = {
+				skinIcons = true,
+				iconSize = 0,
+				moverCorner = "BOTTOMLEFT",
+				timerFontSize = 11,
+				timerFontColor = { r = 1, g = 1, b = 1 },
+			}
 		else
 			db[dbKey] = CopyTable(ICON_DEFAULTS)
 		end
@@ -144,7 +166,9 @@ local function StyleExtDefCdText(cd)
 		local region = select(i, cd:GetRegions())
 		if region and region.IsObjectType and region:IsObjectType("FontString") then
 			region:SetFont(font, timerSz, "OUTLINE")
-			if timerColor then region:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1) end
+			if timerColor then
+				region:SetTextColor(timerColor.r or 1, timerColor.g or 1, timerColor.b or 1)
+			end
 			region:ClearAllPoints()
 			region:SetPoint(timerAnchor, cd, timerAnchor, timerOffX, timerOffY)
 		end
@@ -302,8 +326,11 @@ local function SkinBarFrame(childFrame, db)
 
 	-- Icon sizing: explicit size OR match bar height
 	if childFrame.Icon then
-		local effectiveBH = (db.barHeight and db.barHeight > 0 and db.barHeight) or (childFrame:GetHeight() > 0 and childFrame:GetHeight()) or 20
-		local iconSz = (db.iconSizeMatchBar and effectiveBH) or (db.iconSize and db.iconSize > 0 and db.iconSize)
+		local effectiveBH = (db.barHeight and db.barHeight > 0 and db.barHeight)
+			or (childFrame:GetHeight() > 0 and childFrame:GetHeight())
+			or 20
+		local iconSz = (db.iconSizeMatchBar and effectiveBH)
+			or (db.iconSize and db.iconSize > 0 and db.iconSize)
 		if iconSz then
 			childFrame.Icon:SetSize(iconSz, iconSz)
 			if childFrame.Icon.Icon then
@@ -319,7 +346,9 @@ local function SkinBarFrame(childFrame, db)
 		-- Find the actual icon texture. Bar rows nest it as .Icon.Icon; fall back to
 		-- button normal texture if the .Icon field doesn't exist.
 		local iconTex = iconCont.Icon
-		if iconTex == nil and iconCont.GetNormalTexture then iconTex = iconCont:GetNormalTexture() end
+		if iconTex == nil and iconCont.GetNormalTexture then
+			iconTex = iconCont:GetNormalTexture()
+		end
 
 		if iconTex then
 			iconTex:SetTexCoord(unpack(E.TexCoords))
@@ -339,7 +368,13 @@ local function SkinBarFrame(childFrame, db)
 		for _, region in ipairs({ iconCont:GetRegions() }) do
 			if region:IsObjectType("Texture") and region ~= iconTex then
 				local vb = iconCont.vtBorders
-				local isOurs = vb and (region == vb.top or region == vb.bottom or region == vb.left or region == vb.right)
+				local isOurs = vb
+					and (
+						region == vb.top
+						or region == vb.bottom
+						or region == vb.left
+						or region == vb.right
+					)
 				if not isOurs then
 					local ok, r, g, b = pcall(region.GetVertexColor, region)
 					if ok and r and not (issecretvalue and issecretvalue(r)) then
@@ -373,10 +408,23 @@ local function SkinBarFrame(childFrame, db)
 				for _, region in ipairs({ ic:GetRegions() }) do
 					if region:IsObjectType("Texture") and region ~= iT then
 						local vb = ic.vtBorders
-						if not (vb and (region == vb.top or region == vb.bottom or region == vb.left or region == vb.right)) then
+						if
+							not (
+								vb
+								and (
+									region == vb.top
+									or region == vb.bottom
+									or region == vb.left
+									or region == vb.right
+								)
+							)
+						then
 							local ok, cr, cg, cb = pcall(region.GetVertexColor, region)
 							if ok and cr and not (issecretvalue and issecretvalue(cr)) then
-								if cr + cg + cb > 0.5 and not (cr > 0.85 and cg > 0.85 and cb > 0.85) then
+								if
+									cr + cg + cb > 0.5
+									and not (cr > 0.85 and cg > 0.85 and cb > 0.85)
+								then
 									r, g, b = cr, cg, cb
 								end
 							end
@@ -522,7 +570,9 @@ local function SkinExternalDef()
 			-- feature has now hit twice. Root-caused via a dedicated debugger agent citing
 			-- the live probe output, not a guess.
 			if button.Duration and not button.vtDurationHooked then
-				if type(button.Duration.SetHideCountdownNumbers) == "function" then pcall(button.Duration.SetHideCountdownNumbers, button.Duration, true) end
+				if type(button.Duration.SetHideCountdownNumbers) == "function" then
+					pcall(button.Duration.SetHideCountdownNumbers, button.Duration, true)
+				end
 				hooksecurefunc(button.Duration, "Show", function(self) self:Hide() end)
 				hooksecurefunc(button.Duration, "SetShown", function(self, show)
 					if show then self:Hide() end
@@ -575,7 +625,12 @@ local function SkinExternalDef()
 							local iidSecret = iid ~= nil and issecretvalue(iid)
 							local dur
 							local durErr
-							if iid and not iidSecret and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+							if
+								iid
+								and not iidSecret
+								and C_UnitAuras
+								and C_UnitAuras.GetAuraDuration
+							then
 								local durOk, d = pcall(C_UnitAuras.GetAuraDuration, "player", iid)
 								if durOk then
 									dur = d
@@ -609,7 +664,11 @@ local function SkinExternalDef()
 								if now - lastExtDefDiagPrint >= 10 then
 									lastExtDefDiagPrint = now
 									local restrictedOk, restricted = pcall(
-										function() return C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() end
+										function()
+											return C_Secrets
+												and C_Secrets.ShouldAurasBeSecret
+												and C_Secrets.ShouldAurasBeSecret()
+										end
 									)
 									VT:DebugPrint(
 										"cooldownManagerCenter",
@@ -632,7 +691,12 @@ local function SkinExternalDef()
 							StyleExtDefCdText(self.vtCooldown)
 						end
 					end)
-					if not ok then VT:DebugPrint("cooldownManagerCenter", "|cffff0000VT CooldownManagerCenter (ext def):|r " .. tostring(err)) end
+					if not ok then
+						VT:DebugPrint(
+							"cooldownManagerCenter",
+							"|cffff0000VT CooldownManagerCenter (ext def):|r " .. tostring(err)
+						)
+					end
 				end)
 				button.vtUpdateHooked = true
 			end
@@ -663,7 +727,15 @@ local function ExtDefSetup()
 		else
 			extDefAnchor:SetPoint("CENTER", E.UIParent, "CENTER", 300, 0)
 		end
-		E:CreateMover(extDefAnchor, "VTCdvExternalDefsMover", "ValuTools CDM: External Defensives", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(
+			extDefAnchor,
+			"VTCdvExternalDefsMover",
+			"ValuTools CDM: External Defensives",
+			nil,
+			nil,
+			nil,
+			"ALL,GENERAL,VALUTOOLS"
+		)
 	end
 
 	if not extDefHooked then
@@ -828,7 +900,9 @@ local function LayoutIconViewer(def)
 	local childCount = CopyChildrenInto(vtChildScratch, viewer:GetChildren())
 	for i = 1, childCount do
 		local child = vtChildScratch[i]
-		if child and child:IsShown() and (child.Icon or child.layoutIndex) then vtVisibleIcons[#vtVisibleIcons + 1] = child end
+		if child and child:IsShown() and (child.Icon or child.layoutIndex) then
+			vtVisibleIcons[#vtVisibleIcons + 1] = child
+		end
 	end
 	table.sort(vtVisibleIcons, SortByLayoutIndex)
 
@@ -842,7 +916,8 @@ local function LayoutIconViewer(def)
 	local customSp = db and db.useCustomSpacing and db.iconSpacing
 	local xPad = customSp or viewer.childXPadding or 0
 	local yPad = customSp or viewer.childYPadding or 0
-	local iconLimit = (viewer.iconLimit and viewer.iconLimit > 0) and viewer.iconLimit or math.max(count, 1)
+	local iconLimit = (viewer.iconLimit and viewer.iconLimit > 0) and viewer.iconLimit
+		or math.max(count, 1)
 
 	if growDir == "DOWN" then
 		for i, frame in ipairs(vtVisibleIcons) do
@@ -856,7 +931,13 @@ local function LayoutIconViewer(def)
 			local row = math.floor((i - 1) / iconLimit)
 			local col = (i - 1) % iconLimit
 			frame:ClearAllPoints()
-			frame:SetPoint("BOTTOMLEFT", ref, "BOTTOMLEFT", col * (iconW + xPad), row * (iconH + yPad))
+			frame:SetPoint(
+				"BOTTOMLEFT",
+				ref,
+				"BOTTOMLEFT",
+				col * (iconW + xPad),
+				row * (iconH + yPad)
+			)
 		end
 	elseif growDir == "RIGHT" then
 		for i, frame in ipairs(vtVisibleIcons) do
@@ -870,7 +951,9 @@ local function LayoutIconViewer(def)
 		end
 	elseif growDir == "CENTER_V" then
 		-- N icons per column; columns expand right or left from anchor center.
-		local wrapCount = (db and db.centeredWrapCount and db.centeredWrapCount > 0) and db.centeredWrapCount or count
+		local wrapCount = (db and db.centeredWrapCount and db.centeredWrapCount > 0)
+				and db.centeredWrapCount
+			or count
 		local expandDir = (db and db.centeredExpandDir) or "RIGHT"
 		local colGap = (db and db.centeredRowGap ~= nil) and db.centeredRowGap or xPad
 		local numCols = math.ceil(count / wrapCount)
@@ -880,17 +963,26 @@ local function LayoutIconViewer(def)
 			local colIcons = colEnd - colStart + 1
 			local colH = colIcons * iconH + (colIcons - 1) * yPad
 			local startY = math.floor(colH / 2 - iconH / 2)
-			local colX = (expandDir == "LEFT") and -((colIdx - 1) * (iconW + colGap)) or ((colIdx - 1) * (iconW + colGap))
+			local colX = (expandDir == "LEFT") and -((colIdx - 1) * (iconW + colGap))
+				or ((colIdx - 1) * (iconW + colGap))
 			for idx = colStart, colEnd do
 				local frame = vtVisibleIcons[idx]
 				frame:ClearAllPoints()
-				frame:SetPoint("CENTER", ref, "CENTER", colX, startY - (idx - colStart) * (iconH + yPad))
+				frame:SetPoint(
+					"CENTER",
+					ref,
+					"CENTER",
+					colX,
+					startY - (idx - colStart) * (iconH + yPad)
+				)
 			end
 		end
 	else -- CENTER_H (default)
 		-- N icons per row, each row centered horizontally around the anchor.
 		-- Extra rows stack in expandDir (UP = row 2 above, DOWN = row 2 below) from row 1.
-		local wrapCount = (db and db.centeredWrapCount and db.centeredWrapCount > 0) and db.centeredWrapCount or count
+		local wrapCount = (db and db.centeredWrapCount and db.centeredWrapCount > 0)
+				and db.centeredWrapCount
+			or count
 		local expandDir = (db and db.centeredExpandDir) or "DOWN"
 		local rowGap = (db and db.centeredRowGap ~= nil) and db.centeredRowGap or yPad
 		local rowH = iconH + rowGap
@@ -905,7 +997,13 @@ local function LayoutIconViewer(def)
 			for idx = rowStart, rowEnd do
 				local frame = vtVisibleIcons[idx]
 				frame:ClearAllPoints()
-				frame:SetPoint("CENTER", ref, "CENTER", startX + (idx - rowStart) * (iconW + xPad), rowY)
+				frame:SetPoint(
+					"CENTER",
+					ref,
+					"CENTER",
+					startX + (idx - rowStart) * (iconW + xPad),
+					rowY
+				)
 			end
 		end
 	end
@@ -1306,7 +1404,8 @@ local function MakeIconViewerGroup(def, order)
 				order = 51,
 				type = "select",
 				name = "Grow Direction",
-				desc = "Direction icons grow from the mover anchor.\n" .. "Move the anchor with /moveui to set where the first icon appears.",
+				desc = "Direction icons grow from the mover anchor.\n"
+					.. "Move the anchor with /moveui to set where the first icon appears.",
 				disabled = isDisabled,
 				values = {
 					DOWN = "Grow Down",
@@ -1330,7 +1429,8 @@ local function MakeIconViewerGroup(def, order)
 				order = 52,
 				type = "range",
 				name = "Icons Per Row / Column",
-				desc = "How many icons per row (Centered H) or per column (Centered V) before starting a new one.\n" .. "0 = no limit (single row or column).",
+				desc = "How many icons per row (Centered H) or per column (Centered V) before starting a new one.\n"
+					.. "0 = no limit (single row or column).",
 				min = 0,
 				max = 20,
 				step = 1,
@@ -1354,7 +1454,8 @@ local function MakeIconViewerGroup(def, order)
 				order = 53,
 				type = "select",
 				name = "Expand Direction",
-				desc = "Direction new rows (Centered H) or columns (Centered V) grow from the anchor.\n" .. "Anchor = center of the first row / column.",
+				desc = "Direction new rows (Centered H) or columns (Centered V) grow from the anchor.\n"
+					.. "Anchor = center of the first row / column.",
 				hidden = function()
 					local d = vdb()
 					local dir = (d and d.growDirection) or "CENTER_H"
@@ -1363,7 +1464,9 @@ local function MakeIconViewerGroup(def, order)
 				disabled = isDisabled,
 				values = function()
 					local d = vdb()
-					if d and d.growDirection == "CENTER_V" then return { RIGHT = "Expand Right", LEFT = "Expand Left" } end
+					if d and d.growDirection == "CENTER_V" then
+						return { RIGHT = "Expand Right", LEFT = "Expand Left" }
+					end
 					return { DOWN = "Expand Down", UP = "Expand Up" }
 				end,
 				get = function()
@@ -1599,7 +1702,8 @@ local function MakeBarViewerGroup(order)
 				order = 16,
 				type = "select",
 				name = "Grow Direction",
-				desc = "Direction bars grow from the mover anchor.\n" .. "Move the anchor with /moveui to set where the first bar appears.",
+				desc = "Direction bars grow from the mover anchor.\n"
+					.. "Move the anchor with /moveui to set where the first bar appears.",
 				disabled = isDisabled,
 				values = {
 					BOTTOMLEFT = "Grow Up",
@@ -1867,7 +1971,15 @@ VT:RegisterSubModule({
 					anchor:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 				end
 				local moverName = "VTCdv" .. def.dbKey .. "Mover"
-				E:CreateMover(anchor, moverName, "ValuTools CDM: " .. def.label, nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+				E:CreateMover(
+					anchor,
+					moverName,
+					"ValuTools CDM: " .. def.label,
+					nil,
+					nil,
+					nil,
+					"ALL,GENERAL,VALUTOOLS"
+				)
 				viewerAnchors[def.name] = anchor
 			end
 
@@ -1964,7 +2076,10 @@ VT:RegisterSubModule({
 			order = 70,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Cooldown Manager", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Cooldown.tga"),
+			name = VT:TabIcon(
+				"Cooldown Manager",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Cooldown.tga"
+			),
 			args = {
 				tabGeneral = {
 					order = 1,
@@ -1975,7 +2090,8 @@ VT:RegisterSubModule({
 						desc = {
 							order = 1,
 							type = "description",
-							name = "Skin and reposition Blizzard's Cooldown Manager viewers.\n" .. "Use /moveui to drag each viewer's anchor independently.\n",
+							name = "Skin and reposition Blizzard's Cooldown Manager viewers.\n"
+								.. "Use /moveui to drag each viewer's anchor independently.\n",
 						},
 						enable = {
 							order = 2,

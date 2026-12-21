@@ -48,10 +48,19 @@ P.ValuTools.groupKicks = {
 local Meter = C_DamageMeter
 local TYPE_INTERRUPTS = Enum.DamageMeterType and Enum.DamageMeterType.Interrupts
 local SESSION_CURRENT = Enum.DamageMeterSessionType and Enum.DamageMeterSessionType.Current
-local INSPECT_CONFIG = Constants and Constants.TraitConsts and Constants.TraitConsts.INSPECT_TRAIT_CONFIG_ID or -1
+local INSPECT_CONFIG = Constants
+		and Constants.TraitConsts
+		and Constants.TraitConsts.INSPECT_TRAIT_CONFIG_ID
+	or -1
 
 local PARTY = { "party1", "party2", "party3", "party4" }
-local PET_OF = { player = "pet", party1 = "partypet1", party2 = "partypet2", party3 = "partypet3", party4 = "partypet4" }
+local PET_OF = {
+	player = "pet",
+	party1 = "partypet1",
+	party2 = "partypet2",
+	party3 = "partypet3",
+	party4 = "partypet4",
+}
 local DIFFICULTY_KEYSTONE, DIFFICULTY_MYTHIC = 8, 23
 local MARKS_PER_ROW = 12 -- unsure marks pile up on members who don't kick; the oldest go first
 local PROBE_ICONS = 100 -- probe length in icon widths: keeps a rise visible up to ~99 counted kicks
@@ -108,7 +117,9 @@ end
 
 local function WantRunning()
 	local cfg = DB()
-	if not (cfg and cfg.enable and Meter and TYPE_INTERRUPTS and SESSION_CURRENT) then return false end
+	if not (cfg and cfg.enable and Meter and TYPE_INTERRUPTS and SESSION_CURRENT) then
+		return false
+	end
 	if not zoneKind then ReadZone() end
 	if zoneKind ~= "party" then return false end
 	if cfg.where == "ALL" then return true end
@@ -207,7 +218,8 @@ end
 
 -- Length of the kicked-spells list (nil when the meter has no source for this GUID yet) and the count.
 local function ReadSource(guid)
-	local ok, source = pcall(Meter.GetCombatSessionSourceFromType, SESSION_CURRENT, TYPE_INTERRUPTS, guid)
+	local ok, source =
+		pcall(Meter.GetCombatSessionSourceFromType, SESSION_CURRENT, TYPE_INTERRUPTS, guid)
 	if not ok or type(source) ~= "table" or issecretvalue(source) then return nil end
 	local list = source.combatSpells
 	if type(list) ~= "table" or issecretvalue(list) then return nil end
@@ -368,7 +380,9 @@ local function Paint()
 	if previewing then
 		for _, sample in ipairs(PREVIEW) do
 			local row = rows[sample.unit]
-			if sample.elapsed and row and row.inUse and #row.marks == 0 then AddMark(sample.unit, now - sample.elapsed, sample.cd) end
+			if sample.elapsed and row and row.inUse and #row.marks == 0 then
+				AddMark(sample.unit, now - sample.elapsed, sample.cd)
+			end
 		end
 	end
 	for i = #liveMarks, 1, -1 do
@@ -435,7 +449,14 @@ local function CompareMember(unit, now)
 		AddMark(unit, now, duration)
 	elseif IsNumber(count) and IsNumber(before.count) then
 		if count > before.count then
-			Trace(("%s kicked (count %d->%d), cooldown %.1fs"):format(unit, before.count, count, duration))
+			Trace(
+				("%s kicked (count %d->%d), cooldown %.1fs"):format(
+					unit,
+					before.count,
+					count,
+					duration
+				)
+			)
 			AddMark(unit, now, duration)
 		end
 	elseif count ~= nil and before.count ~= nil then
@@ -484,14 +505,20 @@ end
 local function NodeSpell(nodeID)
 	local node = C_Traits.GetNodeInfo(INSPECT_CONFIG, nodeID)
 	local rank = node and node.activeRank
-	if not (node and node.activeEntry and type(rank) == "number" and rank > 0) then return nil, false end
+	if not (node and node.activeEntry and type(rank) == "number" and rank > 0) then
+		return nil, false
+	end
 	local entry = C_Traits.GetEntryInfo(INSPECT_CONFIG, node.activeEntry.entryID)
-	local definition = entry and entry.definitionID and C_Traits.GetDefinitionInfo(entry.definitionID)
+	local definition = entry
+		and entry.definitionID
+		and C_Traits.GetDefinitionInfo(entry.definitionID)
 	return definition and definition.spellID, true
 end
 
 local function InspectedTalents()
-	if not (C_Traits and C_Traits.HasValidInspectData and C_Traits.HasValidInspectData()) then return nil end
+	if not (C_Traits and C_Traits.HasValidInspectData and C_Traits.HasValidInspectData()) then
+		return nil
+	end
 	local config = C_Traits.GetConfigInfo(INSPECT_CONFIG)
 	if not (config and type(config.treeIDs) == "table") then return nil end
 	local found, anyPoints = {}, false
@@ -515,7 +542,12 @@ local function InspectStep()
 	if InCombatLockdown() or KeystoneActive() or UserInspecting() then return end
 	for _, unit in ipairs(PARTY) do
 		local m = members[unit]
-		if m and not m.inspected and (m.inspectFails or 0) < INSPECT_MAX_FAILS and CanInspect(unit) then
+		if
+			m
+			and not m.inspected
+			and (m.inspectFails or 0) < INSPECT_MAX_FAILS
+			and CanInspect(unit)
+		then
 			inspecting = { unit = unit, guid = m.guid, since = GetTime() }
 			NotifyInspect(unit)
 			return
@@ -565,7 +597,13 @@ local function DrawRow(row, entry, cfg, size, width)
 	row.label:ClearAllPoints()
 	local nameLeft = cfg.nameSide == "LEFT"
 	row.icon:SetPoint(nameLeft and "RIGHT" or "LEFT", row, nameLeft and "RIGHT" or "LEFT")
-	row.label:SetPoint(nameLeft and "RIGHT" or "LEFT", row.icon, nameLeft and "LEFT" or "RIGHT", nameLeft and -gap or gap, 0)
+	row.label:SetPoint(
+		nameLeft and "RIGHT" or "LEFT",
+		row.icon,
+		nameLeft and "LEFT" or "RIGHT",
+		nameLeft and -gap or gap,
+		0
+	)
 	row.label:SetJustifyH(nameLeft and "RIGHT" or "LEFT")
 	-- A name cut to N characters sizes itself; a full name is cut at the reserved width.
 	row.label:SetWidth(cfg.nameChars > 0 and 0 or math.max(width - size - gap, 1))
@@ -593,7 +631,9 @@ local function Shown()
 			shownList[#shownList + 1] = sample
 		end
 	elseif running and cfg then
-		if cfg.showPlayer and members.player and members.player.spell then shownList[1] = members.player end
+		if cfg.showPlayer and members.player and members.player.spell then
+			shownList[1] = members.player
+		end
 		for _, unit in ipairs(PARTY) do
 			local m = members[unit]
 			if m and m.class and m.spell then shownList[#shownList + 1] = m end
@@ -720,7 +760,11 @@ local function WarnIfMeterUnavailable()
 	local ok, available, why = pcall(Meter.IsDamageMeterAvailable)
 	if ok and available == false then
 		warnedUnavailable = true
-		E:Print("Group Kicks: Blizzard's damage meter data is unavailable (" .. tostring(why) .. "), so other members' interrupts can't be tracked.")
+		E:Print(
+			"Group Kicks: Blizzard's damage meter data is unavailable ("
+				.. tostring(why)
+				.. "), so other members' interrupts can't be tracked."
+		)
 	end
 end
 
@@ -826,7 +870,15 @@ VT:RegisterSubModule({
 		holder:SetPoint("TOPLEFT", E.UIParent, "LEFT", 40, 110)
 		holder:Hide()
 		Layout() -- the mover copies the frame's size when it is created
-		E:CreateMover(holder, "VTGroupKicksMover", "ValuTools: Group Kicks", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(
+			holder,
+			"VTGroupKicksMover",
+			"ValuTools: Group Kicks",
+			nil,
+			nil,
+			nil,
+			"ALL,GENERAL,VALUTOOLS"
+		)
 
 		meterEvents = CreateFrame("Frame")
 		meterEvents:SetScript("OnEvent", Guarded(OnMeterEvent))
@@ -836,7 +888,12 @@ VT:RegisterSubModule({
 		petCasts:SetScript("OnEvent", Guarded(OnOwnCast))
 
 		zoneEvents = CreateFrame("Frame")
-		for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_DIFFICULTY_CHANGED", "PLAYER_REGEN_ENABLED" }) do
+		for _, event in ipairs({
+			"PLAYER_ENTERING_WORLD",
+			"ZONE_CHANGED_NEW_AREA",
+			"PLAYER_DIFFICULTY_CHANGED",
+			"PLAYER_REGEN_ENABLED",
+		}) do
 			zoneEvents:RegisterEvent(event)
 		end
 		zoneEvents:SetScript("OnEvent", Guarded(OnZoneEvent))
@@ -877,7 +934,10 @@ VT:RegisterSubModule({
 			order = 105,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Group Kicks", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Interrupt.tga"),
+			name = VT:TabIcon(
+				"Group Kicks",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Interrupt.tga"
+			),
 			args = {
 				general = {
 					order = 1,
@@ -901,12 +961,25 @@ VT:RegisterSubModule({
 							get("showPlayer"),
 							set("showPlayer")
 						),
-						where = VT:OptSelect("Show In", nil, 4, {
-							MYTHICPLUS = "Mythic+ only",
-							MYTHIC = "Mythic and Mythic+",
-							ALL = "All dungeons",
-						}, get("where"), set("where"), { sorting = { "MYTHICPLUS", "MYTHIC", "ALL" } }),
-						preview = VT:OptExecute("Toggle Preview", "Show sample rows to position and style the list.", 5, TogglePreview),
+						where = VT:OptSelect(
+							"Show In",
+							nil,
+							4,
+							{
+								MYTHICPLUS = "Mythic+ only",
+								MYTHIC = "Mythic and Mythic+",
+								ALL = "All dungeons",
+							},
+							get("where"),
+							set("where"),
+							{ sorting = { "MYTHICPLUS", "MYTHIC", "ALL" } }
+						),
+						preview = VT:OptExecute(
+							"Toggle Preview",
+							"Show sample rows to position and style the list.",
+							5,
+							TogglePreview
+						),
 					},
 				},
 				appearance = {
@@ -932,9 +1005,36 @@ VT:RegisterSubModule({
 							set("nameSide"),
 							{ sorting = { "RIGHT", "LEFT" } }
 						),
-						iconSize = VT:OptSlider("Icon Size", nil, 3, 16, 64, 0.1, get("iconSize"), set("iconSize")),
-						spacing = VT:OptSlider("Row Spacing", nil, 4, 0, 20, 0.1, get("spacing"), set("spacing")),
-						nameGap = VT:OptSlider("Name Gap", "Space between the icon and the name.", 5, 0, 30, 0.1, get("nameGap"), set("nameGap")),
+						iconSize = VT:OptSlider(
+							"Icon Size",
+							nil,
+							3,
+							16,
+							64,
+							0.1,
+							get("iconSize"),
+							set("iconSize")
+						),
+						spacing = VT:OptSlider(
+							"Row Spacing",
+							nil,
+							4,
+							0,
+							20,
+							0.1,
+							get("spacing"),
+							set("spacing")
+						),
+						nameGap = VT:OptSlider(
+							"Name Gap",
+							"Space between the icon and the name.",
+							5,
+							0,
+							30,
+							0.1,
+							get("nameGap"),
+							set("nameGap")
+						),
 						nameChars = VT:OptSelect(
 							"Name Length",
 							"How many characters of the name to show, like the name tags. Full Name shows all of it, cut off at Name Width.",
@@ -954,16 +1054,71 @@ VT:RegisterSubModule({
 							get("nameWidth"),
 							set("nameWidth")
 						),
-						nameFontSize = VT:OptSlider("Name Font Size", nil, 7, 8, 28, 1, get("nameFontSize"), set("nameFontSize")),
-						classColorName = VT:OptToggle("Class Color Name", nil, 8, get("classColorName"), set("classColorName")),
-						nameColor = VT:OptColor("Name Color", "Used when class color is off.", 9, getColor("nameColor"), setColor("nameColor"), {
-							disabled = function() return DB().classColorName end,
-						}),
-						timerFontSize = VT:OptSlider("Timer Font Size", nil, 10, 8, 32, 1, get("timerFontSize"), set("timerFontSize")),
-						timerColor = VT:OptColor("Timer Color", nil, 11, getColor("timerColor"), setColor("timerColor")),
-						decimals = VT:OptToggle("Tenths Under 10s", nil, 12, get("decimals"), set("decimals")),
-						desaturate = VT:OptToggle("Grey Icon On Cooldown", nil, 13, get("desaturate"), set("desaturate")),
-						showSwipe = VT:OptToggle("Cooldown Swipe", nil, 14, get("showSwipe"), set("showSwipe")),
+						nameFontSize = VT:OptSlider(
+							"Name Font Size",
+							nil,
+							7,
+							8,
+							28,
+							1,
+							get("nameFontSize"),
+							set("nameFontSize")
+						),
+						classColorName = VT:OptToggle(
+							"Class Color Name",
+							nil,
+							8,
+							get("classColorName"),
+							set("classColorName")
+						),
+						nameColor = VT:OptColor(
+							"Name Color",
+							"Used when class color is off.",
+							9,
+							getColor("nameColor"),
+							setColor("nameColor"),
+							{
+								disabled = function() return DB().classColorName end,
+							}
+						),
+						timerFontSize = VT:OptSlider(
+							"Timer Font Size",
+							nil,
+							10,
+							8,
+							32,
+							1,
+							get("timerFontSize"),
+							set("timerFontSize")
+						),
+						timerColor = VT:OptColor(
+							"Timer Color",
+							nil,
+							11,
+							getColor("timerColor"),
+							setColor("timerColor")
+						),
+						decimals = VT:OptToggle(
+							"Tenths Under 10s",
+							nil,
+							12,
+							get("decimals"),
+							set("decimals")
+						),
+						desaturate = VT:OptToggle(
+							"Grey Icon On Cooldown",
+							nil,
+							13,
+							get("desaturate"),
+							set("desaturate")
+						),
+						showSwipe = VT:OptToggle(
+							"Cooldown Swipe",
+							nil,
+							14,
+							get("showSwipe"),
+							set("showSwipe")
+						),
 					},
 				},
 			},

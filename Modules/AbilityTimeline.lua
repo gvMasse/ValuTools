@@ -1,6 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
-local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway")) or E.media.normFont
+local VT_FONT = (E.Libs and E.Libs.LSM and E.Libs.LSM:Fetch("font", "Expressway"))
+	or E.media.normFont
 
 -- This module requires the C_EncounterTimeline API (available in 12.x retail).
 -- If the API is absent the module registers no-ops and adds a disabled options tab.
@@ -212,12 +213,24 @@ local function ApplyIconStyle(f)
 			if side == "TOP" then
 				f.SpellName:SetPoint("BOTTOM", f, "TOP", db.nameOffsetY or 0, db.nameOffsetX or 4)
 			else
-				f.SpellName:SetPoint("TOP", f, "BOTTOM", db.nameOffsetY or 0, -(db.nameOffsetX or 4))
+				f.SpellName:SetPoint(
+					"TOP",
+					f,
+					"BOTTOM",
+					db.nameOffsetY or 0,
+					-(db.nameOffsetX or 4)
+				)
 			end
 		else
 			local side = db.textSide or "RIGHT"
 			if side == "LEFT" then
-				f.SpellName:SetPoint("RIGHT", f, "LEFT", -(db.nameOffsetX or 4), db.nameOffsetY or 0)
+				f.SpellName:SetPoint(
+					"RIGHT",
+					f,
+					"LEFT",
+					-(db.nameOffsetX or 4),
+					db.nameOffsetY or 0
+				)
 			else
 				f.SpellName:SetPoint("LEFT", f, "RIGHT", db.nameOffsetX or 4, db.nameOffsetY or 0)
 			end
@@ -514,7 +527,11 @@ local function AssignIcon(eventID)
 	if not f then return end
 
 	-- Icon: try every field name 12.x has used, then GetSpellTexture by spellID.
-	local iconTex = info.iconFileDataID or info.iconFileID or info.icon or info.iconTexture or info.texture
+	local iconTex = info.iconFileDataID
+		or info.iconFileID
+		or info.icon
+		or info.iconTexture
+		or info.texture
 	f._eventID = eventID -- stored for SetEventIconTextures calls in UpdateSupportIcons
 	if not iconTex and info.spellID and not issecretvalue(info.spellID) then
 		local getTexFn = (C_Spell and C_Spell.GetSpellTexture) or _G.GetSpellTexture
@@ -579,7 +596,12 @@ local function ScanExistingEvents()
 			local eventID = (type(item) == "table") and item.id or item
 			if eventID then
 				local scanOk, err = pcall(AssignIcon, eventID)
-				if not scanOk then VT:DebugPrint("abilityTimeline", "|cffff0000VT Timeline Scan error:|r " .. tostring(err)) end
+				if not scanOk then
+					VT:DebugPrint(
+						"abilityTimeline",
+						"|cffff0000VT Timeline Scan error:|r " .. tostring(err)
+					)
+				end
 			end
 		end
 	end
@@ -608,7 +630,8 @@ local function OnUpdate(_, dt)
 			local ok, remaining = pcall(C_EncounterTimeline.GetEventTimeRemaining, eventID)
 			if ok and remaining and remaining > 0 then
 				local secs = math.ceil(remaining)
-				text = secs >= 60 and string.format("%d:%02d", math.floor(secs / 60), secs % 60) or secs
+				text = secs >= 60 and string.format("%d:%02d", math.floor(secs / 60), secs % 60)
+					or secs
 			end
 		end
 		if f._vtCdText ~= text then
@@ -713,15 +736,32 @@ VT:RegisterSubModule({
 				edgeSize = 1,
 				insets = { left = 1, right = 1, top = 1, bottom = 1 },
 			})
-			trackFrame:SetBackdropColor((gdb and gdb.bgR) or 0, (gdb and gdb.bgG) or 0, (gdb and gdb.bgB) or 0, (gdb and gdb.bgA) or 0.5)
-			trackFrame:SetBackdropBorderColor((gdb and gdb.borderR) or 0, (gdb and gdb.borderG) or 0, (gdb and gdb.borderB) or 0)
+			trackFrame:SetBackdropColor(
+				(gdb and gdb.bgR) or 0,
+				(gdb and gdb.bgG) or 0,
+				(gdb and gdb.bgB) or 0,
+				(gdb and gdb.bgA) or 0.5
+			)
+			trackFrame:SetBackdropBorderColor(
+				(gdb and gdb.borderR) or 0,
+				(gdb and gdb.borderG) or 0,
+				(gdb and gdb.borderB) or 0
+			)
 		end
 		VT._styledFrames[trackFrame] = true
 
 		ApplyTrackSize()
 		trackFrame:Hide()
 
-		E:CreateMover(trackFrame, "VTAbilityTimelineMover", "ValuTools: Ability Timeline", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+		E:CreateMover(
+			trackFrame,
+			"VTAbilityTimelineMover",
+			"ValuTools: Ability Timeline",
+			nil,
+			nil,
+			nil,
+			"ALL,GENERAL,VALUTOOLS"
+		)
 
 		-- Pre-build the icon pool
 		for i = 1, MAX_ICON_POOL do
@@ -759,7 +799,12 @@ VT:RegisterSubModule({
 
 				if event == "ENCOUNTER_TIMELINE_EVENT_ADDED" then
 					local ok, err = pcall(AssignIcon, eventID)
-					if not ok then VT:DebugPrint("abilityTimeline", "|cffff0000VT Timeline ADDED error:|r " .. tostring(err)) end
+					if not ok then
+						VT:DebugPrint(
+							"abilityTimeline",
+							"|cffff0000VT Timeline ADDED error:|r " .. tostring(err)
+						)
+					end
 				elseif event == "ENCOUNTER_TIMELINE_EVENT_REMOVED" then
 					ReleaseIcon(eventID)
 				end
@@ -806,7 +851,15 @@ VT:RegisterSubModule({
 			cfs:SetPoint("CENTER", countdownFrame, "CENTER", 0, 0)
 			countdownFrame.fs = cfs
 			countdownFrame:Hide()
-			E:CreateMover(countdownFrame, "VTCountdownMover", "ValuTools: Countdown", nil, nil, nil, "ALL,GENERAL,VALUTOOLS")
+			E:CreateMover(
+				countdownFrame,
+				"VTCountdownMover",
+				"ValuTools: Countdown",
+				nil,
+				nil,
+				nil,
+				"ALL,GENERAL,VALUTOOLS"
+			)
 
 			-- Native Blizzard pull-timer events (used by BigWigs, DBM, /countdown)
 			local cdFrame = CreateFrame("Frame")
@@ -835,9 +888,11 @@ VT:RegisterSubModule({
 
 				if cdb.suppressBlizzard then
 					local rwf = _G.RaidWarningFrame
-					if rwf then C_Timer.After(0, function()
-						if rwf:IsShown() then rwf:Hide() end
-					end) end
+					if rwf then
+						C_Timer.After(0, function()
+							if rwf:IsShown() then rwf:Hide() end
+						end)
+					end
 				end
 
 				if countdownHideTimer then countdownHideTimer:Cancel() end
@@ -908,9 +963,15 @@ VT:RegisterSubModule({
 				C_Timer.After(2, function()
 					if atBWRegistered or not BigWigsLoader then return end
 					atBWRegistered = true
-					BigWigsLoader.RegisterMessage(vtATBWReceiver, "BigWigs_StartCountdown", function(_, _, _, countdownType, duration)
-						if countdownType == "mythicplus" and TriggerCountdownFromBW then TriggerCountdownFromBW(duration) end
-					end)
+					BigWigsLoader.RegisterMessage(
+						vtATBWReceiver,
+						"BigWigs_StartCountdown",
+						function(_, _, _, countdownType, duration)
+							if countdownType == "mythicplus" and TriggerCountdownFromBW then
+								TriggerCountdownFromBW(duration)
+							end
+						end
+					)
 				end)
 			end)
 		end
@@ -934,7 +995,9 @@ VT:RegisterSubModule({
 				local db = GetDB()
 				if not (HAS_API and db and db.enable and db.breakTimer) then return end
 				seconds = tonumber(seconds)
-				if not seconds or seconds <= 0 or C_EncounterTimeline.AddScriptEvent == nil then return end
+				if not seconds or seconds <= 0 or C_EncounterTimeline.AddScriptEvent == nil then
+					return
+				end
 				local ok, id = pcall(C_EncounterTimeline.AddScriptEvent, {
 					spellID = 0,
 					iconFileID = BREAK_ICON,
@@ -944,7 +1007,10 @@ VT:RegisterSubModule({
 				if ok then
 					breakEventID = id
 				else
-					VT:DebugPrint("abilityTimeline", "|cffff0000VT Timeline break:|r " .. tostring(id))
+					VT:DebugPrint(
+						"abilityTimeline",
+						"|cffff0000VT Timeline break:|r " .. tostring(id)
+					)
 				end
 			end
 
@@ -954,15 +1020,26 @@ VT:RegisterSubModule({
 				self:UnregisterEvent("PLAYER_ENTERING_WORLD")
 				C_Timer.After(2, function()
 					if BigWigsLoader then
-						BigWigsLoader.RegisterMessage(vtATBWReceiver, "BigWigs_StartBreak", function(_, _, seconds) StartBreak(seconds) end)
-						BigWigsLoader.RegisterMessage(vtATBWReceiver, "BigWigs_StopBreak", StopBreak)
+						BigWigsLoader.RegisterMessage(
+							vtATBWReceiver,
+							"BigWigs_StartBreak",
+							function(_, _, seconds) StartBreak(seconds) end
+						)
+						BigWigsLoader.RegisterMessage(
+							vtATBWReceiver,
+							"BigWigs_StopBreak",
+							StopBreak
+						)
 					end
 					if DBM and DBM.RegisterCallback then
-						DBM:RegisterCallback("DBM_TimerBegin", function(_, id, _, timer, _, _, _, _, modId)
-							if modId ~= "BreakTimerCountdownDummy" then return end
-							dbmBreakID = id
-							StartBreak(timer)
-						end)
+						DBM:RegisterCallback(
+							"DBM_TimerBegin",
+							function(_, id, _, timer, _, _, _, _, modId)
+								if modId ~= "BreakTimerCountdownDummy" then return end
+								dbmBreakID = id
+								StartBreak(timer)
+							end
+						)
 						DBM:RegisterCallback("DBM_TimerStop", function(_, id)
 							if id and id == dbmBreakID then
 								dbmBreakID = nil
@@ -983,7 +1060,10 @@ VT:RegisterSubModule({
 		args.abilityTimeline = {
 			order = 10,
 			type = "group",
-			name = VT:TabIcon("Ability Timeline", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Clock.tga"),
+			name = VT:TabIcon(
+				"Ability Timeline",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Clock.tga"
+			),
 			args = {
 				header = { order = 0, type = "header", name = "Ability Timeline" },
 				desc = {
@@ -992,7 +1072,10 @@ VT:RegisterSubModule({
 					name = "Replaces Blizzard's Encounter Timeline with a custom ElvUI-styled track.\n"
 						.. "Ability icons slide along the track as their cast approaches.\n"
 						.. "Requires WoW 12.x retail (C_EncounterTimeline API).\n"
-						.. (HAS_API and "" or "\n|cffff4444The C_EncounterTimeline API is not available on this client.|r\n"),
+						.. (
+							HAS_API and ""
+							or "\n|cffff4444The C_EncounterTimeline API is not available on this client.|r\n"
+						),
 				},
 				enable = {
 					order = 2,
@@ -1024,7 +1107,9 @@ VT:RegisterSubModule({
 					desc = "Direction abilities travel. Vertical = top→bottom. Horizontal = right→left.",
 					values = { VERTICAL = "Vertical", HORIZONTAL = "Horizontal" },
 					disabled = isDisabled,
-					get = function() return E.db.ValuTools.abilityTimeline.orientation or "VERTICAL" end,
+					get = function()
+						return E.db.ValuTools.abilityTimeline.orientation or "VERTICAL"
+					end,
 					set = function(_, v)
 						E.db.ValuTools.abilityTimeline.orientation = v
 						ApplyTrackSize()
@@ -1202,7 +1287,9 @@ VT:RegisterSubModule({
 					type = "toggle",
 					name = "Show Support Icons",
 					disabled = isDisabled,
-					get = function() return E.db.ValuTools.abilityTimeline.showSupportIcons ~= false end,
+					get = function()
+						return E.db.ValuTools.abilityTimeline.showSupportIcons ~= false
+					end,
 					set = function(_, v)
 						E.db.ValuTools.abilityTimeline.showSupportIcons = v
 						RefreshAllIconStyles()
@@ -1228,7 +1315,9 @@ VT:RegisterSubModule({
 					desc = "Which side the spell name appears on for horizontal orientation. Support icons go on the opposite side.",
 					values = { TOP = "Top", BOTTOM = "Bottom" },
 					disabled = isDisabled,
-					get = function() return E.db.ValuTools.abilityTimeline.textSideHoriz or "BOTTOM" end,
+					get = function()
+						return E.db.ValuTools.abilityTimeline.textSideHoriz or "BOTTOM"
+					end,
 					set = function(_, v)
 						E.db.ValuTools.abilityTimeline.textSideHoriz = v
 						RefreshAllIconStyles()
@@ -1369,7 +1458,9 @@ VT:RegisterSubModule({
 					set = function(_, v)
 						local d = GetCountdownDB()
 						if d then d.fontSize = v end
-						if countdownFrame and countdownFrame.fs then countdownFrame.fs:SetFont(VT_FONT, v, "OUTLINE") end
+						if countdownFrame and countdownFrame.fs then
+							countdownFrame.fs:SetFont(VT_FONT, v, "OUTLINE")
+						end
 					end,
 				},
 				pullCountdownColor = {
@@ -1388,7 +1479,9 @@ VT:RegisterSubModule({
 							d.colorG = g
 							d.colorB = b
 						end
-						if countdownFrame and countdownFrame.fs then countdownFrame.fs:SetTextColor(r, g, b) end
+						if countdownFrame and countdownFrame.fs then
+							countdownFrame.fs:SetTextColor(r, g, b)
+						end
 					end,
 				},
 				pullCountdownDuration = {

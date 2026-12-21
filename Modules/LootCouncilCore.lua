@@ -44,7 +44,12 @@ end
 local MAX_REASONS = 10
 local function DefaultReasons()
 	local r = {
-		{ text = _G.ROLL_DISENCHANT or "Disenchant", color = { 1, 1, 1, 1 }, disenchant = true, log = true },
+		{
+			text = _G.ROLL_DISENCHANT or "Disenchant",
+			color = { 1, 1, 1, 1 },
+			disenchant = true,
+			log = true,
+		},
 		{ text = "Banking", color = { 1, 1, 1, 1 }, log = true },
 		{ text = "Free", color = { 1, 1, 1, 1 }, log = false },
 	}
@@ -209,7 +214,9 @@ function LC:Print(msg) E:Print("|cff52dccdLoot Council:|r " .. msg) end
 local myRealm
 
 function LC:MyRealm()
-	if not myRealm or myRealm == "" then myRealm = select(2, UnitFullName("player")) or GetNormalizedRealmName() or "" end
+	if not myRealm or myRealm == "" then
+		myRealm = select(2, UnitFullName("player")) or GetNormalizedRealmName() or ""
+	end
 	return myRealm
 end
 
@@ -287,7 +294,9 @@ function LC:NameFromGUID(guid)
 		if g and not issecretvalue(g) and g == full then return name end
 	end
 	local ok, _, _, _, _, _, name, realm = pcall(GetPlayerInfoByGUID, full)
-	if ok and name and not issecretvalue(name) and name ~= "" then return self:NormalizeName(realm and realm ~= "" and (name .. "-" .. realm) or name) end
+	if ok and name and not issecretvalue(name) and name ~= "" then
+		return self:NormalizeName(realm and realm ~= "" and (name .. "-" .. realm) or name)
+	end
 end
 
 function LC:ClassColoredName(name, class)
@@ -299,7 +308,9 @@ function LC:ClassColoredName(name, class)
 end
 
 function LC:GroupChannel()
-	if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not IsInGroup(LE_PARTY_CATEGORY_HOME) then return "INSTANCE_CHAT" end
+	if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not IsInGroup(LE_PARTY_CATEGORY_HOME) then
+		return "INSTANCE_CHAT"
+	end
 	if IsInRaid() then return "RAID" end
 	if IsInGroup() then return "PARTY" end
 end
@@ -380,7 +391,8 @@ end
 -- Fills the display fields of an item from its cached info. False if the item isn't cached yet.
 function LC:PrepareItem(item)
 	local itemString = item.link or ("item:" .. (item.string or "0"))
-	local name, link, quality, _, _, _, _, _, equipLoc, texture, _, classID, subclassID, bindType = C_Item.GetItemInfo(itemString)
+	local name, link, quality, _, _, _, _, _, equipLoc, texture, _, classID, subclassID, bindType =
+		C_Item.GetItemInfo(itemString)
 	if not name then return false end
 	item.link = link
 	item.string = item.string or self:CleanItemString(link)
@@ -432,7 +444,12 @@ local CLASS_ARMOR = {
 	WARLOCK = 1,
 }
 -- "Classes: %s" as a pattern, with the locale's other magic characters escaped.
-local CLASSES_PATTERN = _G.ITEM_CLASSES_ALLOWED and ("^" .. _G.ITEM_CLASSES_ALLOWED:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)") .. "$")
+local CLASSES_PATTERN = _G.ITEM_CLASSES_ALLOWED
+	and (
+		"^"
+		.. _G.ITEM_CLASSES_ALLOWED:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)")
+		.. "$"
+	)
 
 local function ClassRestricted(link)
 	if not (CLASSES_PATTERN and C_TooltipInfo and C_TooltipInfo.GetHyperlink) then return false end
@@ -468,21 +485,58 @@ local CLASS_STATS = {
 	PRIEST = { ITEM_MOD_INTELLECT_SHORT = true },
 	WARLOCK = { ITEM_MOD_INTELLECT_SHORT = true },
 }
-local PRIMARY_STATS = { "ITEM_MOD_STRENGTH_SHORT", "ITEM_MOD_AGILITY_SHORT", "ITEM_MOD_INTELLECT_SHORT" }
+local PRIMARY_STATS =
+	{ "ITEM_MOD_STRENGTH_SHORT", "ITEM_MOD_AGILITY_SHORT", "ITEM_MOD_INTELLECT_SHORT" }
 
 -- Weapon types each class can equip (Enum.ItemWeaponSubclass).
 local W = Enum.ItemWeaponSubclass or {}
 local CLASS_WEAPONS = {
-	WARRIOR = { W.Axe1H, W.Axe2H, W.Bows, W.Crossbow, W.Dagger, W.Guns, W.Mace1H, W.Mace2H, W.Polearm, W.Sword1H, W.Sword2H, W.Staff, W.Unarmed },
+	WARRIOR = {
+		W.Axe1H,
+		W.Axe2H,
+		W.Bows,
+		W.Crossbow,
+		W.Dagger,
+		W.Guns,
+		W.Mace1H,
+		W.Mace2H,
+		W.Polearm,
+		W.Sword1H,
+		W.Sword2H,
+		W.Staff,
+		W.Unarmed,
+	},
 	PALADIN = { W.Axe1H, W.Axe2H, W.Mace1H, W.Mace2H, W.Polearm, W.Sword1H, W.Sword2H },
 	DEATHKNIGHT = { W.Axe1H, W.Axe2H, W.Mace1H, W.Mace2H, W.Polearm, W.Sword1H, W.Sword2H },
-	HUNTER = { W.Axe1H, W.Axe2H, W.Bows, W.Crossbow, W.Dagger, W.Guns, W.Polearm, W.Sword1H, W.Sword2H, W.Staff, W.Unarmed },
+	HUNTER = {
+		W.Axe1H,
+		W.Axe2H,
+		W.Bows,
+		W.Crossbow,
+		W.Dagger,
+		W.Guns,
+		W.Polearm,
+		W.Sword1H,
+		W.Sword2H,
+		W.Staff,
+		W.Unarmed,
+	},
 	ROGUE = { W.Axe1H, W.Bows, W.Crossbow, W.Dagger, W.Guns, W.Mace1H, W.Sword1H, W.Unarmed },
 	MONK = { W.Axe1H, W.Mace1H, W.Polearm, W.Sword1H, W.Staff, W.Unarmed },
 	DRUID = { W.Dagger, W.Mace1H, W.Mace2H, W.Polearm, W.Staff, W.Unarmed },
 	SHAMAN = { W.Axe1H, W.Axe2H, W.Dagger, W.Mace1H, W.Mace2H, W.Staff, W.Unarmed },
 	DEMONHUNTER = { W.Axe1H, W.Dagger, W.Sword1H, W.Warglaive, W.Unarmed },
-	EVOKER = { W.Axe1H, W.Axe2H, W.Dagger, W.Mace1H, W.Mace2H, W.Sword1H, W.Sword2H, W.Staff, W.Unarmed },
+	EVOKER = {
+		W.Axe1H,
+		W.Axe2H,
+		W.Dagger,
+		W.Mace1H,
+		W.Mace2H,
+		W.Sword1H,
+		W.Sword2H,
+		W.Staff,
+		W.Unarmed,
+	},
 	MAGE = { W.Dagger, W.Sword1H, W.Staff, W.Wand },
 	PRIEST = { W.Dagger, W.Mace1H, W.Staff, W.Wand },
 	WARLOCK = { W.Dagger, W.Sword1H, W.Staff, W.Wand },
@@ -499,7 +553,9 @@ local SHIELD_CLASSES = { WARRIOR = true, PALADIN = true, SHAMAN = true }
 local function WeaponUseless(item)
 	if item.classID ~= Enum.ItemClass.Weapon then return false end
 	local allowed = CLASS_WEAPON_SET[E.myclass]
-	if allowed and item.subclassID and next(allowed) and not allowed[item.subclassID] then return true end
+	if allowed and item.subclassID and next(allowed) and not allowed[item.subclassID] then
+		return true
+	end
 	local stats = C_Item.GetItemStats(item.link)
 	if not stats then return false end
 	local any = false
@@ -535,7 +591,13 @@ local function UnknownTransmog(item)
 	local sources = C_TransmogCollection.GetAllAppearanceSources(appearanceID)
 	for _, id in ipairs(sources or {}) do
 		local info = C_TransmogCollection.GetAppearanceSourceInfo(id)
-		if type(info) == "table" and info.isCollected and (not LC:DB().autoPassTransmogSource or id == sourceID) then return false end
+		if
+			type(info) == "table"
+			and info.isCollected
+			and (not LC:DB().autoPassTransmogSource or id == sourceID)
+		then
+			return false
+		end
 	end
 	local _, canCollect = C_TransmogCollection.PlayerCanCollectSource(sourceID or 0)
 	return canCollect or item.boe or false
@@ -545,14 +607,20 @@ function LC:ShouldAutoPass(item)
 	local db = self:DB()
 	if not db.autoPass or item.noAutopass or not item.link then return false end
 	if item.boe and not db.autoPassBoE then return false end
-	if not db.autoPassTransmog and (item.classID == Enum.ItemClass.Armor or item.classID == Enum.ItemClass.Weapon) and UnknownTransmog(item) then
+	if
+		not db.autoPassTransmog
+		and (item.classID == Enum.ItemClass.Armor or item.classID == Enum.ItemClass.Weapon)
+		and UnknownTransmog(item)
+	then
 		return false
 	end
 	if item.classID == Enum.ItemClass.Armor and item.equipLoc ~= "INVTYPE_CLOAK" then
 		local mine = CLASS_ARMOR[E.myclass]
 		local sub = item.subclassID
 		if mine and sub and sub >= 1 and sub <= 4 and sub ~= mine then return true end
-		if sub == Enum.ItemArmorSubclass.Shield and not SHIELD_CLASSES[E.myclass] then return true end
+		if sub == Enum.ItemArmorSubclass.Shield and not SHIELD_CLASSES[E.myclass] then
+			return true
+		end
 	end
 	if db.autoPassWeapons and WeaponUseless(item) then return true end
 	if db.autoPassTrinket and TrinketUseless(item) then return true end
@@ -571,7 +639,10 @@ function LC:WhenUnrestricted(fn) onLifted[#onLifted + 1] = fn end
 
 local function OnRestriction(restrictionType, restrictionState)
 	local active = Enum.AddOnRestrictionState
-		and (restrictionState == Enum.AddOnRestrictionState.Active or restrictionState == Enum.AddOnRestrictionState.Activating)
+		and (
+			restrictionState == Enum.AddOnRestrictionState.Active
+			or restrictionState == Enum.AddOnRestrictionState.Activating
+		)
 	local bitValue = bit.lshift(1, restrictionType or 0)
 	if active then
 		restrictionBits = bit.bor(restrictionBits, bitValue)
@@ -608,7 +679,9 @@ local function CheckTimeouts()
 	end
 	local now = GetTime()
 	for ses, item in pairs(session.items) do
-		if item.expires and not item.rolled and item.expires <= now then LC:Respond(ses, "TIMEOUT") end
+		if item.expires and not item.rolled and item.expires <= now then
+			LC:Respond(ses, "TIMEOUT")
+		end
 	end
 end
 
@@ -627,7 +700,14 @@ function LC:AddItems(items)
 		item.myVotes = item.myVotes or {}
 		session.items[item.session] = item
 		for name, unit in self:GroupIterator() do
-			if not item.candidates[name] then item.candidates[name] = { class = select(2, UnitClass(unit)), response = "ANNOUNCED", votes = 0, voters = {} } end
+			if not item.candidates[name] then
+				item.candidates[name] = {
+					class = select(2, UnitClass(unit)),
+					response = "ANNOUNCED",
+					votes = 0,
+					voters = {},
+				}
+			end
 		end
 	end
 	self:Refresh(true)
@@ -656,7 +736,9 @@ function LC:PendingItems()
 	local list = {}
 	if not self.session then return list end
 	for ses, item in pairs(self.session.items) do
-		if not item.rolled and not item.autopass and not item.awarded and not item.removed then list[#list + 1] = ses end
+		if not item.rolled and not item.autopass and not item.awarded and not item.removed then
+			list[#list + 1] = ses
+		end
 	end
 	table.sort(list)
 	return list
@@ -684,7 +766,9 @@ function LC:Respond(ses, response, note)
 	adapter:Respond(item, response, note)
 	if self:DB().printResponse and item.link then
 		local info = adapter:GetResponseInfo(item, response)
-		self:Print(("Answered %s for %s"):format(info and info.text or tostring(response), item.link))
+		self:Print(
+			("Answered %s for %s"):format(info and info.text or tostring(response), item.link)
+		)
 	end
 	self:Refresh()
 end
@@ -692,7 +776,9 @@ end
 -- The lead's vote rules (self vote, one vote per item) apply here so every protocol gets them.
 function LC:CanVoteFor(item, name)
 	local adapter = self.session and self.session.adapter
-	if not (adapter and adapter:CanVote()) or item.awarded or self.session.ended then return false end
+	if not (adapter and adapter:CanVote()) or item.awarded or self.session.ended then
+		return false
+	end
 	if item.myVotes[name] then return true end
 	local rules = adapter.VoteRules and adapter:VoteRules() or {}
 	if rules.selfVote == false and name == self:PlayerName() then return false end
@@ -720,7 +806,9 @@ LC.lastBoss = nil
 -- group; without a pick, the Lead tab's default protocol applies.
 LC.leadProtocol = nil
 
-function LC:LeadAdapter() return self.adapters[self.leadProtocol or self:LeadDB().protocol] or self.adapters.rclc end
+function LC:LeadAdapter()
+	return self.adapters[self.leadProtocol or self:LeadDB().protocol] or self.adapters.rclc
+end
 
 local function LeadSettingsAllow()
 	local db = LC:LeadDB()
@@ -734,7 +822,12 @@ function LC:LeadableAdapters()
 	if not LeadSettingsAllow() then return list end
 	local default = self:LeadDB().protocol
 	for key, adapter in pairs(self.adapters) do
-		if not adapter.isTest and adapter.IsPlayerLead and self:IsSourceEnabled(adapter.source) and adapter:IsPlayerLead() then
+		if
+			not adapter.isTest
+			and adapter.IsPlayerLead
+			and self:IsSourceEnabled(adapter.source)
+			and adapter:IsPlayerLead()
+		then
 			if key == default then
 				tinsert(list, 1, key)
 			else
@@ -764,13 +857,21 @@ function LC:LeadsSession()
 	local session = self.session
 	if not session or session.ended then return false end
 	if session.adapter.isTest then return true end -- the Test Window: award for show, nothing is sent
-	return session.adapter.IsPlayerLead and session.adapter:IsPlayerLead() and session.adapter == self:LeadAdapter()
+	return session.adapter.IsPlayerLead
+		and session.adapter:IsPlayerLead()
+		and session.adapter == self:LeadAdapter()
 end
 
 -- A council member who may ask the lead to start a session with their own items (SLC start requests).
 function LC:StartRequestAdapter()
 	for _, adapter in pairs(self.adapters) do
-		if adapter.CanRequestStart and self:IsSourceEnabled(adapter.source) and adapter:CanRequestStart() then return adapter end
+		if
+			adapter.CanRequestStart
+			and self:IsSourceEnabled(adapter.source)
+			and adapter:CanRequestStart()
+		then
+			return adapter
+		end
 	end
 end
 
@@ -842,19 +943,43 @@ function LC:Award(ses, winner, reasonIndex)
 	local adapter = self.session.adapter
 	local c = item.candidates[winner]
 	local reason = reasonIndex and self:LeadDB().awardReasons[reasonIndex]
-	local info = reason and { text = reason.text, color = reason.color, noLog = reason.log == false } or adapter:GetResponseInfo(item, c and c.response)
+	local info = reason
+			and { text = reason.text, color = reason.color, noLog = reason.log == false }
+		or adapter:GetResponseInfo(item, c and c.response)
 	adapter:Award(item, winner, info, c, reason and reason.text)
 	item.awarded = winner
 	if adapter.isTest then
-		self:Print(("Test: %s awarded to %s (%s). Nothing was sent."):format(item.link or "?", self:ClassColoredName(winner), info and info.text or "?"))
+		self:Print(
+			("Test: %s awarded to %s (%s). Nothing was sent."):format(
+				item.link or "?",
+				self:ClassColoredName(winner),
+				info and info.text or "?"
+			)
+		)
 		self:Refresh()
 		return
 	end
-	if item.link then self:AnnounceAward(winner, item.link, info and info.text, ses, c and c.note, c and c.roll, item.owner) end
+	if item.link then
+		self:AnnounceAward(
+			winner,
+			item.link,
+			info and info.text,
+			ses,
+			c and c.note,
+			c and c.roll,
+			item.owner
+		)
+	end
 	-- The item is in our bags (or someone else's if it has an owner): queue it for the trade.
 	if (not item.owner or item.owner == self:PlayerName()) and winner ~= self:PlayerName() then
 		local trade = self:GlobalDB().trade
-		trade[#trade + 1] = { link = item.link, winner = winner, time = time(), ses = ses, runId = adapter.RunId and adapter:RunId() }
+		trade[#trade + 1] = {
+			link = item.link,
+			winner = winner,
+			time = time(),
+			ses = ses,
+			runId = adapter.RunId and adapter:RunId(),
+		}
 	end
 	self:Refresh()
 	local allDone = true
@@ -869,9 +994,18 @@ end
 
 -- Items looted by the lead in a raid are added to the loot list.
 local LOOT_PATTERNS = {}
-for _, key in ipairs({ "LOOT_ITEM_SELF", "LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_SELF_MULTIPLE", "LOOT_ITEM_PUSHED_SELF_MULTIPLE" }) do
+for _, key in ipairs({
+	"LOOT_ITEM_SELF",
+	"LOOT_ITEM_PUSHED_SELF",
+	"LOOT_ITEM_SELF_MULTIPLE",
+	"LOOT_ITEM_PUSHED_SELF_MULTIPLE",
+}) do
 	local s = _G[key]
-	if s then LOOT_PATTERNS[#LOOT_PATTERNS + 1] = "^" .. s:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "%%d+") .. "$" end
+	if s then
+		LOOT_PATTERNS[#LOOT_PATTERNS + 1] = "^"
+			.. s:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "%%d+")
+			.. "$"
+	end
 end
 
 local ReportTradeable -- below, with the bag helpers
@@ -895,7 +1029,11 @@ local function OnLootMessage(msg)
 		if link then
 			link = link:match("|c.-|h|r") or link
 			local _, _, quality, _, _, _, _, _, _, _, _, classID = C_Item.GetItemInfo(link)
-			if quality and quality >= lead.minQuality and (C_Item.IsEquippableItem(link) or classID == Enum.ItemClass.Miscellaneous) then
+			if
+				quality
+				and quality >= lead.minQuality
+				and (C_Item.IsEquippableItem(link) or classID == Enum.ItemClass.Miscellaneous)
+			then
 				if not LC:TakeLeadLoot(link) then LC:AddLeadItem(link, nil) end
 			end
 			return
@@ -908,7 +1046,8 @@ local function OnStartLootRoll(rollID)
 	local lead = LC:LeadDB()
 	if not (lead.autoGroupLoot and LC:IsLead()) or GetNumGroupMembers() <= 1 then return end
 	local link = GetLootRollItemLink(rollID)
-	local _, _, _, quality, _, canNeed, canGreed, _, _, _, _, _, canTransmog = GetLootRollItemInfo(rollID)
+	local _, _, _, quality, _, canNeed, canGreed, _, _, _, _, _, canTransmog =
+		GetLootRollItemInfo(rollID)
 	if not link or (quality and quality >= Enum.ItemQuality.Legendary) then return end
 	local roll = canNeed and 1 or canTransmog and 4 or canGreed and 2 or nil
 	if roll then C_Timer.After(0.05, function() RollOnLoot(rollID, roll) end) end
@@ -947,13 +1086,18 @@ local function FindInBags(link)
 end
 
 -- Seconds left to trade a bag item (0 if it can't be traded), read from its tooltip.
-local TRADE_PATTERN = _G.BIND_TRADE_TIME_REMAINING and _G.BIND_TRADE_TIME_REMAINING:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)")
+local TRADE_PATTERN = _G.BIND_TRADE_TIME_REMAINING
+	and _G.BIND_TRADE_TIME_REMAINING:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)")
 
 local function DurationSeconds(text)
 	local total = 0
 	for amount, unit in text:gmatch("(%d+)%s*(%a+)") do
 		unit = unit:lower()
-		local mult = unit:find("^h") and 3600 or unit:find("^m") and 60 or unit:find("^s") and 1 or unit:find("^d") and 86400 or 60
+		local mult = unit:find("^h") and 3600
+			or unit:find("^m") and 60
+			or unit:find("^s") and 1
+			or unit:find("^d") and 86400
+			or 60
 		total = total + tonumber(amount) * mult
 	end
 	return total
@@ -997,7 +1141,10 @@ ReportTradeable = function(link, tries)
 	for _, adapter in pairs(LC.adapters) do
 		if adapter.ReportTradeable and LC:IsSourceEnabled(adapter.source) then
 			local location = ItemLocation and ItemLocation:CreateFromBagAndSlot(bag, slot)
-			local guid = location and C_Item.DoesItemExist(location) and C_Item.GetItemGUID(location) or nil
+			local guid = location
+					and C_Item.DoesItemExist(location)
+					and C_Item.GetItemGUID(location)
+				or nil
 			adapter:ReportTradeable(link, left > 0, guid)
 		end
 	end
@@ -1061,9 +1208,13 @@ local function OnTradeComplete()
 		for i = #trade, 1, -1 do
 			if trade[i].winner == tradeTarget and ItemID(trade[i].link) == ItemID(link) then
 				local entry = tremove(trade, i)
-				if LC:LeadDB().printCompletedTrades then LC:Print(("Traded %s to %s."):format(link, LC:ClassColoredName(tradeTarget))) end
+				if LC:LeadDB().printCompletedTrades then
+					LC:Print(("Traded %s to %s."):format(link, LC:ClassColoredName(tradeTarget)))
+				end
 				for _, adapter in pairs(LC.adapters) do
-					if adapter.OnTradeComplete then adapter:OnTradeComplete(link, tradeTarget, entry) end
+					if adapter.OnTradeComplete then
+						adapter:OnTradeComplete(link, tradeTarget, entry)
+					end
 				end
 				break
 			end
@@ -1109,7 +1260,9 @@ function LC:MergeHistory(data)
 	for name, list in pairs(data) do
 		if type(name) == "string" and type(list) == "table" then
 			for _, entry in pairs(list) do
-				if type(entry) == "table" and self:AddHistory(name, entry) then added = added + 1 end
+				if type(entry) == "table" and self:AddHistory(name, entry) then
+					added = added + 1
+				end
 			end
 		end
 	end
@@ -1157,11 +1310,14 @@ function LC:CouncilInGroup()
 	for name, unit in self:GroupIterator() do
 		local guid = UnitGUID(unit)
 		local short = guid and not issecretvalue(guid) and guid:gsub("^Player%-", "")
-		local entry = db.council[name] or (short and (db.council[short] or db.council["Player-" .. short]))
+		local entry = db.council[name]
+			or (short and (db.council[short] or db.council["Player-" .. short]))
 		if entry and short and db.council[name] then db.council[name] = "Player-" .. short end
 		local guild, _, rank = GetGuildInfo(unit)
 		if db.councilRank == 0 or not guild or guild ~= GetGuildInfo("player") then rank = nil end
-		if entry or name == self:PlayerName() or (rank and rank + 1 <= db.councilRank) then list[#list + 1] = { name = name, unit = unit, guid = short } end
+		if entry or name == self:PlayerName() or (rank and rank + 1 <= db.councilRank) then
+			list[#list + 1] = { name = name, unit = unit, guid = short }
+		end
 	end
 	return list
 end
@@ -1225,11 +1381,18 @@ local function VersionListText()
 			names[#names + 1] = name
 		end
 		table.sort(names)
-		lines[#lines + 1] = ("|cffffd100%s|r (module written for %s)"):format(adapter and adapter.label or source, adapter and adapter.targetVersion or "?")
+		lines[#lines + 1] = ("|cffffd100%s|r (module written for %s)"):format(
+			adapter and adapter.label or source,
+			adapter and adapter.targetVersion or "?"
+		)
 		for _, name in ipairs(names) do
 			local entry = list[name]
 			local newer = adapter and adapter:IsNewer(entry.version)
-			lines[#lines + 1] = ("  %s  %s%s|r"):format(LC:ShortName(name), newer and "|cffff5050" or "|cffffffff", entry.version)
+			lines[#lines + 1] = ("  %s  %s%s|r"):format(
+				LC:ShortName(name),
+				newer and "|cffff5050" or "|cffffffff",
+				entry.version
+			)
 		end
 	end
 	if #lines == 0 then return "No versions seen yet this session." end
@@ -1304,15 +1467,19 @@ local function LeadOptions(get, set)
 		),
 		raidOnly = VT:OptToggle("Only in Raids", nil, 4, lget("raidOnly"), lset("raidOnly")),
 		lootHeader = VT:OptHeader("Loot", 10),
-		autoAddLoot = VT:OptToggle("Add My Raid Loot", "Add items you loot in a raid to the loot list.", 11, lget("autoAddLoot"), lset("autoAddLoot")),
-		minQuality = VT:OptSelect(
-			"Minimum Quality",
-			nil,
-			12,
-			{ [2] = _G.ITEM_QUALITY2_DESC, [3] = _G.ITEM_QUALITY3_DESC, [4] = _G.ITEM_QUALITY4_DESC, [5] = _G.ITEM_QUALITY5_DESC },
-			lget("minQuality"),
-			lset("minQuality")
+		autoAddLoot = VT:OptToggle(
+			"Add My Raid Loot",
+			"Add items you loot in a raid to the loot list.",
+			11,
+			lget("autoAddLoot"),
+			lset("autoAddLoot")
 		),
+		minQuality = VT:OptSelect("Minimum Quality", nil, 12, {
+			[2] = _G.ITEM_QUALITY2_DESC,
+			[3] = _G.ITEM_QUALITY3_DESC,
+			[4] = _G.ITEM_QUALITY4_DESC,
+			[5] = _G.ITEM_QUALITY5_DESC,
+		}, lget("minQuality"), lset("minQuality")),
 		autoGroupLoot = VT:OptToggle(
 			"Collect Group Loot",
 			"Raiders pass on Blizzard's group loot rolls and you roll Need, so the items come to you.",
@@ -1328,13 +1495,58 @@ local function LeadOptions(get, set)
 			lset("autoTrade")
 		),
 		votingHeader = VT:OptHeader("Voting", 20),
-		timeout = VT:OptSlider("Answer Time", "Seconds raiders have to answer (0 = no limit).", 21, 0, 200, 5, lget("timeout"), lset("timeout")),
-		selfVote = VT:OptToggle("Self Vote", "Council members may vote for themselves.", 22, lget("selfVote"), lset("selfVote")),
-		multiVote = VT:OptToggle("Multi Vote", "Council members may vote for more than one player.", 23, lget("multiVote"), lset("multiVote")),
-		anonymousVoting = VT:OptToggle("Anonymous Votes", nil, 24, lget("anonymousVoting"), lset("anonymousVoting")),
-		hideVotes = VT:OptToggle("Hide Votes", "Votes are hidden until you have voted.", 25, lget("hideVotes"), lset("hideVotes")),
-		observe = VT:OptToggle("Open to Everyone", "Everyone sees the council window, only the council votes.", 26, lget("observe"), lset("observe")),
-		outOfRaid = VT:OptToggle("Not in Instance", 'Raiders outside the instance answer "Not in the instance".', 27, lget("outOfRaid"), lset("outOfRaid")),
+		timeout = VT:OptSlider(
+			"Answer Time",
+			"Seconds raiders have to answer (0 = no limit).",
+			21,
+			0,
+			200,
+			5,
+			lget("timeout"),
+			lset("timeout")
+		),
+		selfVote = VT:OptToggle(
+			"Self Vote",
+			"Council members may vote for themselves.",
+			22,
+			lget("selfVote"),
+			lset("selfVote")
+		),
+		multiVote = VT:OptToggle(
+			"Multi Vote",
+			"Council members may vote for more than one player.",
+			23,
+			lget("multiVote"),
+			lset("multiVote")
+		),
+		anonymousVoting = VT:OptToggle(
+			"Anonymous Votes",
+			nil,
+			24,
+			lget("anonymousVoting"),
+			lset("anonymousVoting")
+		),
+		hideVotes = VT:OptToggle(
+			"Hide Votes",
+			"Votes are hidden until you have voted.",
+			25,
+			lget("hideVotes"),
+			lset("hideVotes")
+		),
+		observe = VT:OptToggle(
+			"Open to Everyone",
+			"Everyone sees the council window, only the council votes.",
+			26,
+			lget("observe"),
+			lset("observe")
+		),
+		outOfRaid = VT:OptToggle(
+			"Not in Instance",
+			'Raiders outside the instance answer "Not in the instance".',
+			27,
+			lget("outOfRaid"),
+			lset("outOfRaid")
+		),
 		councilHeader = VT:OptHeader("Council", 30),
 		councilRank = VT:OptSlider(
 			"Guild Ranks",
@@ -1356,7 +1568,8 @@ local function LeadOptions(get, set)
 			get = function()
 				local names = {}
 				for key in pairs(LC:LeadDB().council) do
-					names[#names + 1] = key:find("^Player%-") and (LC:NameFromGUID(key) or key) or key
+					names[#names + 1] = key:find("^Player%-") and (LC:NameFromGUID(key) or key)
+						or key
 				end
 				table.sort(names)
 				return table.concat(names, "\n")
@@ -1377,7 +1590,13 @@ local function LeadOptions(get, set)
 			end,
 		},
 		announceHeader = VT:OptHeader("Announce and History", 40),
-		announceAward = VT:OptToggle("Announce Awards", nil, 41, lget("announceAward"), lset("announceAward")),
+		announceAward = VT:OptToggle(
+			"Announce Awards",
+			nil,
+			41,
+			lget("announceAward"),
+			lset("announceAward")
+		),
 		awardText = {
 			order = 42,
 			type = "input",
@@ -1410,7 +1629,16 @@ local function LeadOptions(get, set)
 			lset("shareCouncilBags")
 		),
 		buttonsHeader = VT:OptHeader("Answer Buttons", 50),
-		numButtons = VT:OptSlider("Buttons", nil, 51, 1, MAX_BUTTONS, 1, lget("numButtons"), lset("numButtons")),
+		numButtons = VT:OptSlider(
+			"Buttons",
+			nil,
+			51,
+			1,
+			MAX_BUTTONS,
+			1,
+			lget("numButtons"),
+			lset("numButtons")
+		),
 		resetButtons = VT:OptExecute("Reset Buttons", nil, 52, function()
 			local db = LC:LeadDB()
 			db.buttons, db.responses, db.numButtons = DefaultButtons(), DefaultResponses(), 3
@@ -1461,10 +1689,17 @@ local function LeadOptions(get, set)
 				lset("buttons")(nil, LC:LeadDB().buttons)
 			end,
 		}
-		args["notes" .. i] = VT:OptToggle("Note Required", nil, order + 3, function() return LC:LeadDB().buttons[i].requireNotes end, function(_, v)
-			LC:LeadDB().buttons[i].requireNotes = v
-			lset("buttons")(nil, LC:LeadDB().buttons)
-		end, { hidden = hidden })
+		args["notes" .. i] = VT:OptToggle(
+			"Note Required",
+			nil,
+			order + 3,
+			function() return LC:LeadDB().buttons[i].requireNotes end,
+			function(_, v)
+				LC:LeadDB().buttons[i].requireNotes = v
+				lset("buttons")(nil, LC:LeadDB().buttons)
+			end,
+			{ hidden = hidden }
+		)
 	end
 	LC:ExtraLeadOptions(args)
 	return LC.LayoutOptions(args)
@@ -1509,8 +1744,22 @@ VT:RegisterSubModule({
 
 	init = function()
 		LC.conflict = DetectConflict()
-		if LC.conflict and LC:DB().enable then LC:Print(("%s is loaded, so the Loot Council module stays off. Disable one of the two."):format(LC.conflict)) end
-		for _, event in ipairs({ "CHAT_MSG_LOOT", "START_LOOT_ROLL", "ENCOUNTER_END", "TRADE_SHOW", "TRADE_CLOSED", "TRADE_ACCEPT_UPDATE", "UI_INFO_MESSAGE" }) do
+		if LC.conflict and LC:DB().enable then
+			LC:Print(
+				("%s is loaded, so the Loot Council module stays off. Disable one of the two."):format(
+					LC.conflict
+				)
+			)
+		end
+		for _, event in ipairs({
+			"CHAT_MSG_LOOT",
+			"START_LOOT_ROLL",
+			"ENCOUNTER_END",
+			"TRADE_SHOW",
+			"TRADE_CLOSED",
+			"TRADE_ACCEPT_UPDATE",
+			"UI_INFO_MESSAGE",
+		}) do
 			events:RegisterEvent(event)
 		end
 		pcall(events.RegisterEvent, events, "ADDON_RESTRICTION_STATE_CHANGED")
@@ -1541,7 +1790,10 @@ VT:RegisterSubModule({
 			order = 106,
 			type = "group",
 			childGroups = "tab",
-			name = VT:TabIcon("Loot Council", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\LootCouncil.tga"),
+			name = VT:TabIcon(
+				"Loot Council",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\LootCouncil.tga"
+			),
 			args = {
 				general = {
 					order = 1,
@@ -1560,14 +1812,27 @@ VT:RegisterSubModule({
 						),
 						conflict = VT:OptDesc("", 2),
 						enable = VT:OptToggle("Enable", nil, 3, get("enable"), set("enable")),
-						rclc = VT:OptToggle("Work with RCLootCouncil", "Answer a lead who runs RCLootCouncil.", 4, get("rclc"), set("rclc")),
-						slc = VT:OptToggle("Work with SimpleLootCouncil", "Answer a lead who runs SimpleLootCouncil.", 5, get("slc"), set("slc")),
+						rclc = VT:OptToggle(
+							"Work with RCLootCouncil",
+							"Answer a lead who runs RCLootCouncil.",
+							4,
+							get("rclc"),
+							set("rclc")
+						),
+						slc = VT:OptToggle(
+							"Work with SimpleLootCouncil",
+							"Answer a lead who runs SimpleLootCouncil.",
+							5,
+							get("slc"),
+							set("slc")
+						),
 						open = VT:OptExecute("Open Window", nil, 6, function()
 							if LC.window then LC.window:Toggle() end
 						end),
 						test = VT:OptExecute(
 							"Test Window",
-							"Fills the window with a few of your equipped items, as if a lead had started a session. " .. "Nothing is sent.",
+							"Fills the window with a few of your equipped items, as if a lead had started a session. "
+								.. "Nothing is sent.",
 							7,
 							function()
 								if LC.window then LC.window:ShowTest() end
@@ -1581,9 +1846,27 @@ VT:RegisterSubModule({
 							get("autoPass"),
 							set("autoPass")
 						),
-						autoPassBoE = VT:OptToggle("Auto Pass BoE", "Also auto pass on Bind on Equip items.", 12, get("autoPassBoE"), set("autoPassBoE")),
-						silentAutoPass = VT:OptToggle("Silent Auto Pass", "Don't print auto passes in chat.", 13, get("silentAutoPass"), set("silentAutoPass")),
-						printResponse = VT:OptToggle("Print Answers", "Print your answers in chat.", 14, get("printResponse"), set("printResponse")),
+						autoPassBoE = VT:OptToggle(
+							"Auto Pass BoE",
+							"Also auto pass on Bind on Equip items.",
+							12,
+							get("autoPassBoE"),
+							set("autoPassBoE")
+						),
+						silentAutoPass = VT:OptToggle(
+							"Silent Auto Pass",
+							"Don't print auto passes in chat.",
+							13,
+							get("silentAutoPass"),
+							set("silentAutoPass")
+						),
+						printResponse = VT:OptToggle(
+							"Print Answers",
+							"Print your answers in chat.",
+							14,
+							get("printResponse"),
+							set("printResponse")
+						),
 						autoGroupLoot = VT:OptToggle(
 							"Pass Group Loot Rolls",
 							"When the lead asks for it, pass on Blizzard's group loot rolls so the items go to the lead, "
@@ -1594,12 +1877,33 @@ VT:RegisterSubModule({
 							{ width = "full" }
 						),
 						windowHeader = VT:OptHeader("Window", 20),
-						autoOpen = VT:OptToggle("Open on New Session", nil, 21, get("autoOpen"), set("autoOpen")),
-						autoClose = VT:OptToggle("Close When the Session Ends", nil, 22, get("autoClose"), set("autoClose")),
-						scale = VT:OptSlider("Scale", nil, 23, 0.5, 2, 0.05, get("scale"), function(_, v)
-							LC:DB().scale = v
-							if LC.window then LC.window:ApplyScale() end
-						end),
+						autoOpen = VT:OptToggle(
+							"Open on New Session",
+							nil,
+							21,
+							get("autoOpen"),
+							set("autoOpen")
+						),
+						autoClose = VT:OptToggle(
+							"Close When the Session Ends",
+							nil,
+							22,
+							get("autoClose"),
+							set("autoClose")
+						),
+						scale = VT:OptSlider(
+							"Scale",
+							nil,
+							23,
+							0.5,
+							2,
+							0.05,
+							get("scale"),
+							function(_, v)
+								LC:DB().scale = v
+								if LC.window then LC.window:ApplyScale() end
+							end
+						),
 					},
 				},
 				lead = {
@@ -1636,11 +1940,20 @@ VT:RegisterSubModule({
 							function() return syncType end,
 							function(_, v) syncType = v end
 						),
-						target = VT:OptSelect("To", nil, 4, SyncTargets, function() return syncTarget end, function(_, v) syncTarget = v end),
+						target = VT:OptSelect(
+							"To",
+							nil,
+							4,
+							SyncTargets,
+							function() return syncTarget end,
+							function(_, v) syncTarget = v end
+						),
 						send = VT:OptExecute("Sync", nil, 5, function()
 							if not syncTarget then return LC:Print("Pick a player first.") end
 							local adapter = LC.adapters.rclc
-							if adapter and adapter.SendSyncRequest then adapter:SendSyncRequest(syncTarget, syncType) end
+							if adapter and adapter.SendSyncRequest then
+								adapter:SendSyncRequest(syncTarget, syncType)
+							end
 						end),
 						historyHeader = VT:OptHeader("Loot History", 10),
 						historyInfo = {
@@ -1649,7 +1962,10 @@ VT:RegisterSubModule({
 							fontSize = "medium",
 							name = function()
 								local n, names = HistoryCount()
-								return ("%d awards for %d players. The window's History tab lists them.\n"):format(n, names)
+								return ("%d awards for %d players. The window's History tab lists them.\n"):format(
+									n,
+									names
+								)
 							end,
 						},
 						clearHistory = VT:OptExecute("Clear History", nil, 12, function()
@@ -1678,7 +1994,12 @@ VT:RegisterSubModule({
 							set("versionWarning"),
 							{ width = "full" }
 						),
-						list = { order = 3, type = "description", fontSize = "medium", name = VersionListText },
+						list = {
+							order = 3,
+							type = "description",
+							fontSize = "medium",
+							name = VersionListText,
+						},
 					},
 				},
 			},
@@ -1686,7 +2007,9 @@ VT:RegisterSubModule({
 		LC:ExtraGeneralOptions(args.lootCouncil.args.general.args, get, set)
 		LC:ExtraHistoryOptions(args.lootCouncil.args.sync.args, get, set)
 		args.lootCouncil.args.general.args.conflict.name = function()
-			if LC.conflict then return ("|cffff5050%s is loaded: this module is off.|r\n"):format(LC.conflict) end
+			if LC.conflict then
+				return ("|cffff5050%s is loaded: this module is off.|r\n"):format(LC.conflict)
+			end
 			return ""
 		end
 		args.lootCouncil.args.general.args.conflict.hidden = function() return not LC.conflict end

@@ -535,7 +535,9 @@ local function UpdateTickPosition(castbar, unit, castDur, icd, ni)
 		tick:SetColorTexture(ktdb.r or 1.0, ktdb.g or 0.8, ktdb.b or 0.0, 1)
 		tick:SetWidth(ktdb.width or 2)
 	end
-	if fillOn and rfdb then fill:SetVertexColor(rfdb.r or 0.318, rfdb.g or 0.820, rfdb.b or 0.357, 1) end
+	if fillOn and rfdb then
+		fill:SetVertexColor(rfdb.r or 0.318, rfdb.g or 0.820, rfdb.b or 0.357, 1)
+	end
 
 	-- Feed secret duration values into Blizzard C fns only — no Lua comparison.
 	local totalDur = castDur:GetTotalDuration()
@@ -813,7 +815,12 @@ end
 
 local function OnEventBody(event, unit, ...)
 	if not IsEnabled() then return end
-	if PAINTED_CAST_EVENTS[event] and (unit == nil or issecretvalue(unit) or not PAINTED_CAST_UNITS[unit]) then return end
+	if
+		PAINTED_CAST_EVENTS[event]
+		and (unit == nil or issecretvalue(unit) or not PAINTED_CAST_UNITS[unit])
+	then
+		return
+	end
 	if event == "PLAYER_LOGIN" then
 		kickCooldownEndTime = 0
 		RefreshKickAbility()
@@ -882,7 +889,11 @@ local function OnEventBody(event, unit, ...)
 			if cb then ResetCastbar(cb, unit) end
 		end)
 		if not ok then ReportCastColorsError(err) end
-	elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+	elseif
+		event == "UNIT_SPELLCAST_STOP"
+		or event == "UNIT_SPELLCAST_INTERRUPTED"
+		or event == "UNIT_SPELLCAST_CHANNEL_STOP"
+	then
 		local ok, err = pcall(ResetCastbarForUnit, unit)
 		if not ok then ReportCastColorsError(err) end
 	elseif event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_USABLE" then
@@ -934,7 +945,17 @@ local function DumpCastbarColorState(label, castbar, unit)
 	local actR, actG, actB, actA = castbar:GetStatusBarColor()
 	local lwo = unit and lastWantOverride[unit]
 	local lwoStr = lwo == nil and "n/a" or tostring(lwo)
-	E:Print(string.format("  %s: actual=%.2f,%.2f,%.2f,%.2f lastWantOverride=%s", label, actR or -1, actG or -1, actB or -1, actA or -1, lwoStr))
+	E:Print(
+		string.format(
+			"  %s: actual=%.2f,%.2f,%.2f,%.2f lastWantOverride=%s",
+			label,
+			actR or -1,
+			actG or -1,
+			actB or -1,
+			actA or -1,
+			lwoStr
+		)
+	)
 end
 
 -- Reachable only from the options panel's "Print State" button (2026-09-17:
@@ -943,8 +964,13 @@ end
 -- comment - a click-through-the-UI action is fine, a command to memorize
 -- isn't).
 local function PrintDebugState()
-	local kickName = activeKickSpell and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(activeKickSpell) -- luacheck: ignore 113
-	local kick = activeKickSpell and (tostring(activeKickSpell) .. (kickName and (" (" .. kickName .. ")") or "")) or "nil"
+	local kickName = activeKickSpell
+		and C_Spell
+		and C_Spell.GetSpellName
+		and C_Spell.GetSpellName(activeKickSpell) -- luacheck: ignore 113
+	local kick = activeKickSpell
+			and (tostring(activeKickSpell) .. (kickName and (" (" .. kickName .. ")") or ""))
+		or "nil"
 	local realRem = ReadRealKickRemaining()
 	local ready, rem = GetKickState()
 	local cd
@@ -958,11 +984,32 @@ local function PrintDebugState()
 	cd = cd .. (realRem ~= nil and " [live]" or " [fallback]")
 	local ticker = castColorTicker and "running" or "stopped"
 	local db = GetDB()
-	if db then E:Print(string.format("  our Kick Down color: %.2f,%.2f,%.2f", db.kickDownR or -1, db.kickDownG or -1, db.kickDownB or -1)) end
+	if db then
+		E:Print(
+			string.format(
+				"  our Kick Down color: %.2f,%.2f,%.2f",
+				db.kickDownR or -1,
+				db.kickDownG or -1,
+				db.kickDownB or -1
+			)
+		)
+	end
 	local cb = GetCastbarForUnit("target")
-	local tCast = castActive["target"] and string.format("%.1fs rem", (castEndSec["target"] or 0) - GetTime()) -- luacheck: ignore 113
+	local tCast = castActive["target"]
+			and string.format("%.1fs rem", (castEndSec["target"] or 0) - GetTime()) -- luacheck: ignore 113
 		or "none"
-	E:Print("CastColors: kick=" .. kick .. " cd=" .. cd .. " ticker=" .. ticker .. " targetCB=" .. tostring(cb ~= nil) .. " targetCast=" .. tCast)
+	E:Print(
+		"CastColors: kick="
+			.. kick
+			.. " cd="
+			.. cd
+			.. " ticker="
+			.. ticker
+			.. " targetCB="
+			.. tostring(cb ~= nil)
+			.. " targetCast="
+			.. tCast
+	)
 
 	DumpCastbarColorState("target UF", GetCastbarForUnit("target"), "target")
 	DumpCastbarColorState("focus UF", GetCastbarForUnit("focus"), "focus")
@@ -973,8 +1020,26 @@ local function PrintDebugState()
 	if NP_mod and NP_mod.db and NP_mod.db.colors then
 		local cc = NP_mod.db.colors.castColor
 		local nic = NP_mod.db.colors.castNoInterruptColor
-		if cc then E:Print(string.format("  ElvUI castColor (interruptible): %.2f,%.2f,%.2f", cc.r or -1, cc.g or -1, cc.b or -1)) end
-		if nic then E:Print(string.format("  ElvUI castNoInterruptColor: %.2f,%.2f,%.2f", nic.r or -1, nic.g or -1, nic.b or -1)) end
+		if cc then
+			E:Print(
+				string.format(
+					"  ElvUI castColor (interruptible): %.2f,%.2f,%.2f",
+					cc.r or -1,
+					cc.g or -1,
+					cc.b or -1
+				)
+			)
+		end
+		if nic then
+			E:Print(
+				string.format(
+					"  ElvUI castNoInterruptColor: %.2f,%.2f,%.2f",
+					nic.r or -1,
+					nic.g or -1,
+					nic.b or -1
+				)
+			)
+		end
 	end
 end
 
@@ -1076,13 +1141,17 @@ VT:RegisterSubModule({
 		args.castColors = {
 			order = 40,
 			type = "group",
-			name = VT:TabIcon("Cast Colors", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\CastBar.tga"),
+			name = VT:TabIcon(
+				"Cast Colors",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\CastBar.tga"
+			),
 			args = {
 				header = { order = 0, type = "header", name = "Cast Colors" },
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Colors enemy cast bars based on your kick cooldown state.\n" .. "Applies to enemy nameplates and Target / Focus unit frames.\n",
+					name = "Colors enemy cast bars based on your kick cooldown state.\n"
+						.. "Applies to enemy nameplates and Target / Focus unit frames.\n",
 				},
 				enable = {
 					order = 2,
@@ -1110,7 +1179,9 @@ VT:RegisterSubModule({
 					disabled = isDisabled,
 					get = function()
 						local db = GetDB()
-						return (db and db.kickDownR) or 0.80, (db and db.kickDownG) or 0.10, (db and db.kickDownB) or 0.10
+						return (db and db.kickDownR) or 0.80,
+							(db and db.kickDownG) or 0.10,
+							(db and db.kickDownB) or 0.10
 					end,
 					set = function(_, r, g, b)
 						local db = GetDB()

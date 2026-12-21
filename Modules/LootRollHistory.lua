@@ -72,7 +72,12 @@ local function OpenLootHistory()
 	if frame then pcall(frame.Show, frame) end
 end
 
-VT:RegisterCommand({ name = "rolls", desc = "show how to open Blizzard's loot roll window", inCombat = true, func = OpenLootHistory })
+VT:RegisterCommand({
+	name = "rolls",
+	desc = "show how to open Blizzard's loot roll window",
+	inCombat = true,
+	func = OpenLootHistory,
+})
 
 ----------------------------------------------------------------
 -- Register

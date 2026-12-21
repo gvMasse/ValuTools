@@ -63,17 +63,29 @@ local function RegisterBWMessages()
 	-- NOTE: BigWigs reuses this SAME message for every in-fight ability countdown it
 	-- broadcasts (e.g. a boss's periodic "Barrage" warning), not just the key start -
 	-- only trace the countdownType we actually act on, or this spams chat every pull.
-	BigWigsLoader.RegisterMessage(vtBWReceiver, "BigWigs_StartCountdown", function(event, sender, _, countdownType)
-		if countdownType == "mythicplus" then
-			DebugTrace("BigWigs_StartCountdown countdownType=mythicplus mplusEnabled=" .. tostring(IsMplusEnabled()))
-			if IsMplusEnabled() then StartLogging("bigwigs mythicplus countdown") end
+	BigWigsLoader.RegisterMessage(
+		vtBWReceiver,
+		"BigWigs_StartCountdown",
+		function(event, sender, _, countdownType)
+			if countdownType == "mythicplus" then
+				DebugTrace(
+					"BigWigs_StartCountdown countdownType=mythicplus mplusEnabled="
+						.. tostring(IsMplusEnabled())
+				)
+				if IsMplusEnabled() then StartLogging("bigwigs mythicplus countdown") end
+			end
 		end
-	end)
+	)
 
 	-- Raid pull timer (BigWigs' C_PartyInfo.DoCountdown override)
 	BigWigsLoader.RegisterMessage(vtBWReceiver, "Blizz_StartCountdown", function()
 		local _, instType = IsInInstance()
-		DebugTrace("Blizz_StartCountdown instType=" .. tostring(instType) .. " raidEnabled=" .. tostring(IsRaidEnabled()))
+		DebugTrace(
+			"Blizz_StartCountdown instType="
+				.. tostring(instType)
+				.. " raidEnabled="
+				.. tostring(IsRaidEnabled())
+		)
 		if not IsRaidEnabled() then return end
 		if instType == "raid" then StartLogging("bigwigs raid pull timer") end
 	end)
@@ -119,12 +131,27 @@ VT:RegisterSubModule({
 						.. " raidEnabled="
 						.. tostring(IsRaidEnabled())
 				)
-				if IsRaidEnabled() and instType == "raid" then StopLogging("encounter_end raid, instType=" .. tostring(instType)) end
+				if IsRaidEnabled() and instType == "raid" then
+					StopLogging("encounter_end raid, instType=" .. tostring(instType))
+				end
 			elseif event == "CHALLENGE_MODE_START" then
-				DebugTrace("CHALLENGE_MODE_START weStartedLogging=" .. tostring(weStartedLogging) .. " mplusEnabled=" .. tostring(IsMplusEnabled()))
-				if IsMplusEnabled() and not weStartedLogging then StartLogging("challenge_mode_start") end
+				DebugTrace(
+					"CHALLENGE_MODE_START weStartedLogging="
+						.. tostring(weStartedLogging)
+						.. " mplusEnabled="
+						.. tostring(IsMplusEnabled())
+				)
+				if IsMplusEnabled() and not weStartedLogging then
+					StartLogging("challenge_mode_start")
+				end
 			elseif event == "CHALLENGE_MODE_COMPLETED" or event == "CHALLENGE_MODE_RESET" then
-				DebugTrace(event .. " weStartedLogging=" .. tostring(weStartedLogging) .. " mplusEnabled=" .. tostring(IsMplusEnabled()))
+				DebugTrace(
+					event
+						.. " weStartedLogging="
+						.. tostring(weStartedLogging)
+						.. " mplusEnabled="
+						.. tostring(IsMplusEnabled())
+				)
 				if IsMplusEnabled() then StopLogging(event) end
 			end
 		end)

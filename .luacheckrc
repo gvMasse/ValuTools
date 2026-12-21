@@ -8,7 +8,7 @@ std = "lua51"
 -- Show warning codes in output (useful for targeted ignores)
 codes = true
 
--- Line length: WoW addon code with ElvUI API chains can be long
+-- stylua wraps code at 100; this is the cap for what it cannot wrap (long option texts and messages)
 max_line_length = 160
 
 -- Unused function arguments are common in WoW event callbacks

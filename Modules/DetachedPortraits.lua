@@ -79,7 +79,9 @@ local UF_NAMES = { player = "ElvUF_Player", target = "ElvUF_Target" }
 -- Helpers
 ----------------------------------------------------------------
 local function GetDB(unit)
-	local db = E.db.ValuTools and E.db.ValuTools.detachedPortraits and E.db.ValuTools.detachedPortraits[unit]
+	local db = E.db.ValuTools
+		and E.db.ValuTools.detachedPortraits
+		and E.db.ValuTools.detachedPortraits[unit]
 	if not db then return nil end
 	if db.showCastIcon == nil then db.showCastIcon = true end
 	if db.showStanceIcon == nil then db.showStanceIcon = (unit == "player") end
@@ -154,7 +156,12 @@ local function RefreshModel(unit)
 	if not model then return end
 
 	local okAvail, isAvailable = pcall(
-		function() return model:IsVisible() and IsUnitModelReadyForUI(unit) and UnitIsConnected(unit) and UnitIsVisible(unit) end
+		function()
+			return model:IsVisible()
+				and IsUnitModelReadyForUI(unit)
+				and UnitIsConnected(unit)
+				and UnitIsVisible(unit)
+		end
 	)
 	if not okAvail then isAvailable = false end
 
@@ -427,7 +434,8 @@ VT:RegisterSubModule({
 		local blankTex = E.media.blankTex or "Interface\\Buttons\\WHITE8X8"
 
 		for unit, info in pairs(MoverInfo) do
-			local anchor = CreateFrame("Frame", "VT_Portrait_" .. unit, E.UIParent, "BackdropTemplate")
+			local anchor =
+				CreateFrame("Frame", "VT_Portrait_" .. unit, E.UIParent, "BackdropTemplate")
 			anchor:SetSize(64, 64)
 			anchor:SetPoint("CENTER", E.UIParent, "CENTER", unit == "player" and -300 or 300, 0)
 			anchor:Hide()
@@ -530,7 +538,11 @@ VT:RegisterSubModule({
 				RefreshOverlay("player")
 			elseif event == "PLAYER_ENTERING_WORLD" or event == "PORTRAITS_UPDATED" then
 				C_Timer.After(0, function() UpdateAll() end)
-			elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" or event == "UNIT_CONNECTION" then
+			elseif
+				event == "UNIT_PORTRAIT_UPDATE"
+				or event == "UNIT_MODEL_CHANGED"
+				or event == "UNIT_CONNECTION"
+			then
 				-- Reload the affected unit's portrait if we own an anchor for it.
 				-- UNIT_PORTRAIT_UPDATE drives 2D; UNIT_MODEL_CHANGED drives 3D.
 				local db = GetDB(unit)
@@ -549,9 +561,13 @@ VT:RegisterSubModule({
 		end
 
 		ef:SetScript("OnEvent", function(_, event, unit, _, spellID)
-			if UNIT_EVENTS[event] and (unit == nil or issecretvalue(unit) or not anchors[unit]) then return end
+			if UNIT_EVENTS[event] and (unit == nil or issecretvalue(unit) or not anchors[unit]) then
+				return
+			end
 			local ok, err = pcall(HandleEvent, event, unit, spellID)
-			if not ok then pcall(E.Print, E, "|cffff0000VT DetachedPortraits:|r " .. tostring(err)) end
+			if not ok then
+				pcall(E.Print, E, "|cffff0000VT DetachedPortraits:|r " .. tostring(err))
+			end
 		end)
 	end,
 
@@ -666,7 +682,12 @@ VT:RegisterSubModule({
 						order = 4,
 						type = "select",
 						name = "Frame Strata",
-						values = { BACKGROUND = "Background", LOW = "Low", MEDIUM = "Medium", HIGH = "High" },
+						values = {
+							BACKGROUND = "Background",
+							LOW = "Low",
+							MEDIUM = "Medium",
+							HIGH = "High",
+						},
 						disabled = dis,
 						get = function()
 							local d = udb()

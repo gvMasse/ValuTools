@@ -130,7 +130,11 @@ local function Hex(c) return E:RGBToHex(c.r, c.g, c.b) end
 local function Font(fs, size)
 	if not restyle then return fs end
 	local cfg = DB()
-	fs:FontTemplate(cfg.font ~= "" and LSM:Fetch("font", cfg.font) or nil, size or cfg.fontSize, cfg.fontOutline)
+	fs:FontTemplate(
+		cfg.font ~= "" and LSM:Fetch("font", cfg.font) or nil,
+		size or cfg.fontSize,
+		cfg.fontOutline
+	)
 	fs.vtStale = true
 	return fs
 end
@@ -217,7 +221,15 @@ local function DeathTooltip(self)
 	if not count then return end
 	GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
 	GameTooltip:SetText((_G.CHALLENGE_MODE_DEATH_COUNT_TITLE or "%d Deaths"):format(count), 1, 1, 1)
-	GameTooltip:AddLine((_G.CHALLENGE_MODE_DEATH_COUNT_DESCRIPTION or "Time lost: %s"):format(SecondsToClock(lost or 0)), nil, nil, nil, true)
+	GameTooltip:AddLine(
+		(_G.CHALLENGE_MODE_DEATH_COUNT_DESCRIPTION or "Time lost: %s"):format(
+			SecondsToClock(lost or 0)
+		),
+		nil,
+		nil,
+		nil,
+		true
+	)
 	GameTooltip:Show()
 end
 
@@ -340,7 +352,8 @@ local function ReadCriteria()
 					state.forcesTime = state.forcesTime or math.max(0, now - (info.elapsed or 0))
 					doneAt = state.forcesTime
 				else
-					state.bossTimes[key] = state.bossTimes[key] or math.max(0, now - (info.elapsed or 0))
+					state.bossTimes[key] = state.bossTimes[key]
+						or math.max(0, now - (info.elapsed or 0))
 					doneAt = state.bossTimes[key]
 				end
 			end
@@ -350,7 +363,8 @@ local function ReadCriteria()
 				if done then current = math.max(current, total) end
 				forces = { current = current, total = total, completed = done, time = doneAt }
 			else
-				bosses[#bosses + 1] = { name = BossName(info.description), completed = done, time = doneAt }
+				bosses[#bosses + 1] =
+					{ name = BossName(info.description), completed = done, time = doneAt }
 			end
 		end
 	end
@@ -415,7 +429,11 @@ local function ReadPull()
 			end
 		end
 	end
-	if not pullReported and plates > 0 and (plain > 0 or #pullHidden > 0 or combatSecret > 0 or noValue > 0) then
+	if
+		not pullReported
+		and plates > 0
+		and (plain > 0 or #pullHidden > 0 or combatSecret > 0 or noValue > 0)
+	then
 		pullReported = true
 		local msg = ("Mythic+ Timer current pull: %d enemy plates, %d readable, %d hidden values, %d no value, %d hidden combat state, %d not in combat."):format(
 			plates,
@@ -628,9 +646,19 @@ function Blocks.timer(snap, y, inner)
 	if snap.finished then
 		local c = snap.onTime and Color("done") or Color("over")
 		local result = snap.onTime and ("+" .. math.max(1, snap.upgrades)) or "Depleted"
-		text = ("%s%s|r |cff999999/ %s|r  %s%s|r"):format(Hex(c), FormatTime(snap.finished, true), limitText, Hex(c), result)
+		text = ("%s%s|r |cff999999/ %s|r  %s%s|r"):format(
+			Hex(c),
+			FormatTime(snap.finished, true),
+			limitText,
+			Hex(c),
+			result
+		)
 	else
-		text = ("%s%s|r |cff999999/ %s|r"):format(Hex(PaceColor(snap.elapsed, snap.limit)), FormatTime(snap.elapsed), limitText)
+		text = ("%s%s|r |cff999999/ %s|r"):format(
+			Hex(PaceColor(snap.elapsed, snap.limit)),
+			FormatTime(snap.elapsed),
+			limitText
+		)
 	end
 	Place(frame.timer, cfg.timerAlign, y, inner)
 	SetText(frame.timer, text)
@@ -643,7 +671,8 @@ function Blocks.deaths(snap, y, inner, lineH)
 	local cfg = DB()
 	local d = frame.deaths
 	local align = cfg.deathsAlign
-	local icon = cfg.showDeathIcon and "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_8:0|t " or ""
+	local icon = cfg.showDeathIcon and "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_8:0|t "
+		or ""
 	local lost = (snap.lost or 0) > 0 and (" |cffff6060-" .. FormatTime(snap.lost) .. "|r") or ""
 	Justify(d.text, align)
 	SetText(d.text, ("%s%d%s"):format(icon, snap.deaths or 0, lost))
@@ -683,7 +712,10 @@ local function ChestItems(snap)
 		local text
 		if snap.finished then
 			local made = snap.onTime and snap.upgrades >= chest.need
-			text = (made and Hex(Color("done")) or "|cff666666") .. label .. FormatTime(deadline - snap.finished) .. "|r"
+			text = (made and Hex(Color("done")) or "|cff666666")
+				.. label
+				.. FormatTime(deadline - snap.finished)
+				.. "|r"
 			if cfg.chestMode == "RELEVANT" and not made then text = nil end
 		else
 			local left = deadline - snap.elapsed
@@ -771,7 +803,13 @@ function Blocks.bar(snap, y, inner, lineH)
 			if item.i == 3 then
 				fs:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, rowY)
 			else
-				fs:SetPoint("TOP", frame, "TOPLEFT", PAD + Edge() + barW * CHESTS[item.i].share, rowY)
+				fs:SetPoint(
+					"TOP",
+					frame,
+					"TOPLEFT",
+					PAD + Edge() + barW * CHESTS[item.i].share,
+					rowY
+				)
 			end
 			fs:Show()
 		end
@@ -799,7 +837,10 @@ function Blocks.bosses(snap, y, inner, lineH, rowH)
 			local ry = y - height
 			if timeAlign == "INLINE" then
 				local text = boss.name
-				if time then text = align == "RIGHT" and ("[" .. time .. "] " .. boss.name) or (boss.name .. " [" .. time .. "]") end
+				if time then
+					text = align == "RIGHT" and ("[" .. time .. "] " .. boss.name)
+						or (boss.name .. " [" .. time .. "]")
+				end
 				Place(row.name, align, ry, inner)
 				SetText(row.name, c .. text .. "|r")
 			else
@@ -846,7 +887,9 @@ function Blocks.forces(snap, y, inner)
 	t:SetPoint("RIGHT", fbar, "RIGHT", -4, 0)
 	local pct = forces.total > 0 and (forces.current / forces.total * 100) or 0
 	-- current pull overlay, capped at what is left to reach 100%
-	local pull = (cfg.showPull and not forces.completed and forces.total > 0) and math.min(forces.pull or 0, forces.total - forces.current) or 0
+	local pull = (cfg.showPull and not forces.completed and forces.total > 0)
+			and math.min(forces.pull or 0, forces.total - forces.current)
+		or 0
 	local ov = fbar.pull
 	if pull > 0 then
 		local pc = Color("pull")
@@ -861,7 +904,8 @@ function Blocks.forces(snap, y, inner)
 	end
 	-- hidden values: chained bars, starting after the plain overlay (or the fill)
 	local segs = fbar.segs
-	local hidden = (cfg.showPull and not forces.completed and forces.total > 0) and forces.hidden or nil
+	local hidden = (cfg.showPull and not forces.completed and forces.total > 0) and forces.hidden
+		or nil
 	local n = hidden and #hidden or 0
 	local anchor = pull > 0 and ov or fbar:GetStatusBarTexture()
 	for i = 1, n do
@@ -1110,7 +1154,10 @@ local function Options(args)
 		end
 		local arrow = E.Media.Textures.ArrowUp -- ElvUI ships only an up arrow; down is it flipped
 		local t = {
-			desc = VT:OptDesc("Blocks from top to bottom; the arrows move a block, the frame grows or shrinks to fit. Text positions are in the Texts tab.", 0),
+			desc = VT:OptDesc(
+				"Blocks from top to bottom; the arrows move a block, the frame grows or shrinks to fit. Text positions are in the Texts tab.",
+				0
+			),
 		}
 		for _, key in ipairs(BLOCKS) do
 			t[key] = {
@@ -1119,10 +1166,17 @@ local function Options(args)
 				inline = true,
 				name = function() return ("%d. %s"):format(position(key), BLOCK_NAMES[key]) end,
 				args = {
-					show = VT:OptToggle("Show", nil, 1, function() return DB()[BLOCK_TOGGLE[key]] end, function(_, v)
-						DB()[BLOCK_TOGGLE[key]] = v
-						Render()
-					end, { disabled = disabled }),
+					show = VT:OptToggle(
+						"Show",
+						nil,
+						1,
+						function() return DB()[BLOCK_TOGGLE[key]] end,
+						function(_, v)
+							DB()[BLOCK_TOGGLE[key]] = v
+							Render()
+						end,
+						{ disabled = disabled }
+					),
 					up = VT:OptExecute("", "Move up", 2, function() move(key, -1) end, {
 						image = arrow,
 						imageWidth = 16,
@@ -1152,10 +1206,18 @@ local function Options(args)
 			for k, v in pairs(extra or {}) do
 				e[k] = v
 			end
-			return VT:OptSelect(name, desc, order, values, function() return DB()[key] end, function(_, v)
-				DB()[key] = v
-				Render()
-			end, e)
+			return VT:OptSelect(
+				name,
+				desc,
+				order,
+				values,
+				function() return DB()[key] end,
+				function(_, v)
+					DB()[key] = v
+					Render()
+				end,
+				e
+			)
 		end
 		local function tog(name, desc, order, key, extra)
 			local e = { disabled = disabled }
@@ -1169,11 +1231,20 @@ local function Options(args)
 		end
 		local SIDE = { LEFT = "Left", RIGHT = "Right" }
 		local noChests = function() return disabled() or not DB().showChests end
-		local function group(order, name, items) return { order = order, type = "group", inline = true, name = name, args = items } end
+		local function group(order, name, items)
+			return { order = order, type = "group", inline = true, name = name, args = items }
+		end
 		return {
 			header = group(1, "Key Info", {
 				titleAlign = sel("Key Level / Dungeon", nil, 1, ALIGN, "titleAlign"),
-				affixSide = sel("Affixes", nil, 2, SIDE, "affixSide", { disabled = function() return disabled() or not DB().showAffixes end }),
+				affixSide = sel(
+					"Affixes",
+					nil,
+					2,
+					SIDE,
+					"affixSide",
+					{ disabled = function() return disabled() or not DB().showAffixes end }
+				),
 			}),
 			timer = group(2, "Timer", {
 				timerAlign = sel("Timer", nil, 1, ALIGN, "timerAlign"),
@@ -1182,9 +1253,15 @@ local function Options(args)
 				deathsAlign = sel("Deaths", nil, 2, ALIGN, "deathsAlign", {
 					disabled = function() return disabled() or not DB().showDeaths end,
 				}),
-				showDeathIcon = tog("Skull Icon", "The skull before the death count.", 3, "showDeathIcon", {
-					disabled = function() return disabled() or not DB().showDeaths end,
-				}),
+				showDeathIcon = tog(
+					"Skull Icon",
+					"The skull before the death count.",
+					3,
+					"showDeathIcon",
+					{
+						disabled = function() return disabled() or not DB().showDeaths end,
+					}
+				),
 			}),
 			chests = group(3, "Chest Timers", {
 				chestPosition = sel(
@@ -1211,9 +1288,15 @@ local function Options(args)
 					"chestLabels",
 					{ disabled = noChests }
 				),
-				showPlus1 = tog("Show +1", "In All mode, also the time left before the key is over time.", 4, "showPlus1", {
-					disabled = function() return noChests() or DB().chestMode ~= "ALL" end,
-				}),
+				showPlus1 = tog(
+					"Show +1",
+					"In All mode, also the time left before the key is over time.",
+					4,
+					"showPlus1",
+					{
+						disabled = function() return noChests() or DB().chestMode ~= "ALL" end,
+					}
+				),
 			}),
 			bosses = group(4, "Bosses", {
 				bossAlign = sel("Name", nil, 1, ALIGN, "bossAlign"),
@@ -1231,7 +1314,12 @@ local function Options(args)
 			}),
 			forces = group(5, "Enemy Forces", {
 				forcesAlign = sel("Text", "Inside the forces bar.", 1, ALIGN, "forcesAlign"),
-				showPull = tog("Current Pull", "While in combat, a lighter section after the fill for the enemies you fight (nameplates only).", 2, "showPull"),
+				showPull = tog(
+					"Current Pull",
+					"While in combat, a lighter section after the fill for the enemies you fight (nameplates only).",
+					2,
+					"showPull"
+				),
 			}),
 		}
 	end
@@ -1296,7 +1384,14 @@ local function Options(args)
 						{ disabled = disabled }
 					),
 					elements = VT:OptHeader("Elements", 10),
-					showAffixes = VT:OptToggle("Affixes", nil, 11, get("showAffixes"), set("showAffixes"), { disabled = disabled }),
+					showAffixes = VT:OptToggle(
+						"Affixes",
+						nil,
+						11,
+						get("showAffixes"),
+						set("showAffixes"),
+						{ disabled = disabled }
+					),
 					showChests = VT:OptToggle(
 						"Chest Timers",
 						"Time left for +3 / +2 (/ +1).",
@@ -1325,9 +1420,39 @@ local function Options(args)
 				name = "Style",
 				args = layout({
 					header = VT:OptHeader("Size", 0),
-					width = VT:OptSlider("Width", nil, 1, 150, 500, 1, get("width"), set("width"), { disabled = disabled }),
-					barHeight = VT:OptSlider("Timer Bar Height", nil, 2, 2, 30, 1, get("barHeight"), set("barHeight"), { disabled = disabled }),
-					forcesHeight = VT:OptSlider("Forces Bar Height", nil, 3, 8, 40, 1, get("forcesHeight"), set("forcesHeight"), { disabled = disabled }),
+					width = VT:OptSlider(
+						"Width",
+						nil,
+						1,
+						150,
+						500,
+						1,
+						get("width"),
+						set("width"),
+						{ disabled = disabled }
+					),
+					barHeight = VT:OptSlider(
+						"Timer Bar Height",
+						nil,
+						2,
+						2,
+						30,
+						1,
+						get("barHeight"),
+						set("barHeight"),
+						{ disabled = disabled }
+					),
+					forcesHeight = VT:OptSlider(
+						"Forces Bar Height",
+						nil,
+						3,
+						8,
+						40,
+						1,
+						get("forcesHeight"),
+						set("forcesHeight"),
+						{ disabled = disabled }
+					),
 					padding = VT:OptSlider(
 						"Padding",
 						"Space between the border and the content.",
@@ -1350,11 +1475,26 @@ local function Options(args)
 						set("blockGap"),
 						{ disabled = disabled }
 					),
-					background = VT:OptToggle("Background", nil, 4, get("background"), set("background"), { disabled = disabled }),
-					texture = VT:OptSelect("Bar Texture", nil, 5, function() return LSM:HashTable("statusbar") end, get("texture"), set("texture"), {
-						dialogControl = "LSM30_Statusbar",
-						disabled = disabled,
-					}),
+					background = VT:OptToggle(
+						"Background",
+						nil,
+						4,
+						get("background"),
+						set("background"),
+						{ disabled = disabled }
+					),
+					texture = VT:OptSelect(
+						"Bar Texture",
+						nil,
+						5,
+						function() return LSM:HashTable("statusbar") end,
+						get("texture"),
+						set("texture"),
+						{
+							dialogControl = "LSM30_Statusbar",
+							disabled = disabled,
+						}
+					),
 					fontHeader = VT:OptHeader("Font", 10),
 					font = VT:OptSelect(
 						"Font",
@@ -1368,8 +1508,28 @@ local function Options(args)
 						set("font"),
 						{ dialogControl = "LSM30_Font", disabled = disabled }
 					),
-					fontSize = VT:OptSlider("Font Size", nil, 12, 8, 24, 1, get("fontSize"), set("fontSize"), { disabled = disabled }),
-					timerFontSize = VT:OptSlider("Timer Font Size", nil, 13, 10, 40, 1, get("timerFontSize"), set("timerFontSize"), { disabled = disabled }),
+					fontSize = VT:OptSlider(
+						"Font Size",
+						nil,
+						12,
+						8,
+						24,
+						1,
+						get("fontSize"),
+						set("fontSize"),
+						{ disabled = disabled }
+					),
+					timerFontSize = VT:OptSlider(
+						"Timer Font Size",
+						nil,
+						13,
+						10,
+						40,
+						1,
+						get("timerFontSize"),
+						set("timerFontSize"),
+						{ disabled = disabled }
+					),
 					fontOutline = VT:OptSelect("Font Outline", nil, 14, {
 						NONE = "None",
 						OUTLINE = "Outline",
@@ -1384,24 +1544,94 @@ local function Options(args)
 				name = "Colors",
 				args = layout({
 					header = VT:OptHeader("Timer", 0),
-					plus3 = VT:OptColor("On Pace for +3", nil, 1, cget("plus3"), cset("plus3"), { disabled = disabled }),
-					plus2 = VT:OptColor("On Pace for +2", nil, 2, cget("plus2"), cset("plus2"), { disabled = disabled }),
-					plus1 = VT:OptColor("On Pace for +1", nil, 3, cget("plus1"), cset("plus1"), { disabled = disabled }),
-					over = VT:OptColor("Over Time / Depleted", nil, 4, cget("over"), cset("over"), { disabled = disabled }),
+					plus3 = VT:OptColor(
+						"On Pace for +3",
+						nil,
+						1,
+						cget("plus3"),
+						cset("plus3"),
+						{ disabled = disabled }
+					),
+					plus2 = VT:OptColor(
+						"On Pace for +2",
+						nil,
+						2,
+						cget("plus2"),
+						cset("plus2"),
+						{ disabled = disabled }
+					),
+					plus1 = VT:OptColor(
+						"On Pace for +1",
+						nil,
+						3,
+						cget("plus1"),
+						cset("plus1"),
+						{ disabled = disabled }
+					),
+					over = VT:OptColor(
+						"Over Time / Depleted",
+						nil,
+						4,
+						cget("over"),
+						cset("over"),
+						{ disabled = disabled }
+					),
 					objHeader = VT:OptHeader("Objectives", 10),
-					done = VT:OptColor("Completed", "Killed bosses, finished forces, a timed key.", 11, cget("done"), cset("done"), { disabled = disabled }),
-					pending = VT:OptColor("Not Completed", nil, 12, cget("pending"), cset("pending"), { disabled = disabled }),
-					bar = VT:OptColor("Timer Bar", nil, 13, cget("bar"), cset("bar"), { disabled = disabled }),
-					tick = VT:OptColor("Timer Bar Ticks", "The +3 / +2 marks on the timer bar.", 13.5, cget("tick"), cset("tick"), { disabled = disabled }),
-					forces = VT:OptColor("Forces Bar", nil, 14, cget("forces"), cset("forces"), { disabled = disabled }),
-					pull = VT:OptColor("Current Pull", "The overlay on the forces bar.", 15, function()
-						local c = Color("pull")
-						return c.r, c.g, c.b, c.a or 0.45
-					end, function(_, r, g, b, a)
-						local c = Color("pull")
-						c.r, c.g, c.b, c.a = r, g, b, a
-						Render()
-					end, { hasAlpha = true, disabled = disabled }),
+					done = VT:OptColor(
+						"Completed",
+						"Killed bosses, finished forces, a timed key.",
+						11,
+						cget("done"),
+						cset("done"),
+						{ disabled = disabled }
+					),
+					pending = VT:OptColor(
+						"Not Completed",
+						nil,
+						12,
+						cget("pending"),
+						cset("pending"),
+						{ disabled = disabled }
+					),
+					bar = VT:OptColor(
+						"Timer Bar",
+						nil,
+						13,
+						cget("bar"),
+						cset("bar"),
+						{ disabled = disabled }
+					),
+					tick = VT:OptColor(
+						"Timer Bar Ticks",
+						"The +3 / +2 marks on the timer bar.",
+						13.5,
+						cget("tick"),
+						cset("tick"),
+						{ disabled = disabled }
+					),
+					forces = VT:OptColor(
+						"Forces Bar",
+						nil,
+						14,
+						cget("forces"),
+						cset("forces"),
+						{ disabled = disabled }
+					),
+					pull = VT:OptColor(
+						"Current Pull",
+						"The overlay on the forces bar.",
+						15,
+						function()
+							local c = Color("pull")
+							return c.r, c.g, c.b, c.a or 0.45
+						end,
+						function(_, r, g, b, a)
+							local c = Color("pull")
+							c.r, c.g, c.b, c.a = r, g, b, a
+							Render()
+						end,
+						{ hasAlpha = true, disabled = disabled }
+					),
 				}),
 			},
 		},

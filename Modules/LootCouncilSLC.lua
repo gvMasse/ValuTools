@@ -84,14 +84,19 @@ local function Unescape(escaped) return (escaped:gsub("\1([\1\2])", UNESCAPE)) e
 local function Encode(command, args)
 	local ok, result = pcall(function()
 		local cbor = C_EncodingUtil.SerializeCBOR({ c = command, a = args })
-		return C_EncodingUtil.CompressString(cbor, Enum.CompressionMethod.Deflate, Enum.CompressionLevel.OptimizeForSize)
+		return C_EncodingUtil.CompressString(
+			cbor,
+			Enum.CompressionMethod.Deflate,
+			Enum.CompressionLevel.OptimizeForSize
+		)
 	end)
 	return ok and result and Escape(result) or nil
 end
 
 local function Decode(escaped)
 	local ok, value = pcall(function()
-		local inflated = C_EncodingUtil.DecompressString(Unescape(escaped), Enum.CompressionMethod.Deflate)
+		local inflated =
+			C_EncodingUtil.DecompressString(Unescape(escaped), Enum.CompressionMethod.Deflate)
 		return type(inflated) == "string" and C_EncodingUtil.DeserializeCBOR(inflated) or nil
 	end)
 	return ok and type(value) == "table" and value or nil
@@ -187,7 +192,9 @@ end
 
 function SLC:IsPlayerLead() return IsInGroup() and self:Lead() == Me() end
 
-local function IsLead(name) return name ~= nil and (name == SLC:Lead() or (not state.promote and name == state.leader)) end
+local function IsLead(name)
+	return name ~= nil and (name == SLC:Lead() or (not state.promote and name == state.leader))
+end
 
 function SLC:IsCouncil() return state.council[Me()] or self:IsPlayerLead() or false end
 
@@ -239,7 +246,9 @@ function SLC:GetButtons()
 end
 
 function SLC:GetResponseInfo(_, response)
-	if type(response) == "number" then return Responses()[response] or { text = "Answer " .. response } end
+	if type(response) == "number" then
+		return Responses()[response] or { text = "Answer " .. response }
+	end
 	return STATUS[response] or { text = tostring(response) }
 end
 
@@ -250,7 +259,10 @@ local function ApplyConfig(config)
 		local list = {}
 		for i, entry in ipairs(config.responses) do
 			if i > LC.MAX_BUTTONS or type(entry) ~= "table" then break end
-			list[i] = { text = type(entry.t) == "string" and entry.t or ("Response " .. i), color = { entry.r or 0.8, entry.g or 0.8, entry.b or 0.8, 1 } }
+			list[i] = {
+				text = type(entry.t) == "string" and entry.t or ("Response " .. i),
+				color = { entry.r or 0.8, entry.g or 0.8, entry.b or 0.8, 1 },
+			}
 		end
 		if #list > 0 then shared.responses = list end
 	end
@@ -259,7 +271,10 @@ local function ApplyConfig(config)
 	shared.startRequests = config.startRequests == true
 	shared.councilMayStartRuns = config.councilMayStartRuns == true
 	shared.councilBags = config.councilBags == true
-	if config.lootMaster ~= nil then state.promote = type(config.lootMaster) == "string" and LC:NameFromGUID(config.lootMaster) or nil end
+	if config.lootMaster ~= nil then
+		state.promote = type(config.lootMaster) == "string" and LC:NameFromGUID(config.lootMaster)
+			or nil
+	end
 	state.shared = shared
 end
 
@@ -291,7 +306,9 @@ local function BroadcastCouncil(target)
 	end
 end
 
-local function SendHandling(target) Send("handling", { on = true, funnel = LC:LeadDB().autoGroupLoot and true or false }, target) end
+local function SendHandling(target)
+	Send("handling", { on = true, funnel = LC:LeadDB().autoGroupLoot and true or false }, target)
+end
 
 local resendPending = false
 
@@ -310,24 +327,36 @@ end
 ---------------------------------------------------------------------------
 -- Runs
 ---------------------------------------------------------------------------
-local function SessionItem(ses) return LC.session and LC.session.adapter == SLC and not LC.session.ended and LC.session.items[ses] end
+local function SessionItem(ses)
+	return LC.session
+		and LC.session.adapter == SLC
+		and not LC.session.ended
+		and LC.session.items[ses]
+end
 
 local function GearPayload(item)
 	local g1, g2 = LC:GetGear(item.equipLoc)
 	local function str(link) return link and link:match("item:[%d:-]+") end
-	return { g1 = str(g1), g2 = str(g2), d = LC:IlvlDiff(item.link, item.ilvl, g1, g2), il = select(2, GetAverageItemLevel()) }
+	return {
+		g1 = str(g1),
+		g2 = str(g2),
+		d = LC:IlvlDiff(item.link, item.ilvl, g1, g2),
+		il = select(2, GetAverageItemLevel()),
+	}
 end
 
 local function ApplyRow(c, row)
 	if row.status == "RESPONDED" and type(row.response) == "number" then
 		c.response = row.response
 	elseif row.status == "PASS" then
-		c.response = (type(row.note) == "string" and row.note:find("^auto: ")) and "AUTOPASS" or "PASS"
+		c.response = (type(row.note) == "string" and row.note:find("^auto: ")) and "AUTOPASS"
+			or "PASS"
 	elseif row.status then
 		c.response = row.status
 	end
 	c.note = row.note
-	c.gear1, c.gear2, c.diff, c.ilvl = row.gear1 or c.gear1, row.gear2 or c.gear2, row.diff or c.diff, row.ilvl or c.ilvl
+	c.gear1, c.gear2, c.diff, c.ilvl =
+		row.gear1 or c.gear1, row.gear2 or c.gear2, row.diff or c.diff, row.ilvl or c.ilvl
 	if type(row.voters) == "table" then
 		c.voters = {}
 		c.votes = 0
@@ -369,7 +398,8 @@ local function Prepare(items, done)
 				for name, row in pairs(item.rows) do
 					if type(name) == "string" and type(row) == "table" then
 						item.candidates = item.candidates or {}
-						item.candidates[name] = item.candidates[name] or { votes = 0, voters = {}, class = LC:ClassOf(name) }
+						item.candidates[name] = item.candidates[name]
+							or { votes = 0, voters = {}, class = LC:ClassOf(name) }
 						ApplyRow(item.candidates[name], row)
 					end
 				end
@@ -386,11 +416,15 @@ local function Prepare(items, done)
 				item.rolled = true
 				item.response = "AUTOPASS"
 				Send("response", { s = item.session, n = "auto: class" })
-				if not LC:DB().silentAutoPass then LC:Print("Auto passed on " .. (item.link or "?")) end
+				if not LC:DB().silentAutoPass then
+					LC:Print("Auto passed on " .. (item.link or "?"))
+				end
 			end
 		end
 		done()
-		if LC.window and LC:DB().autoOpen and (#LC:PendingItems() > 0 or SLC:IsCouncil()) then LC.window:Show() end
+		if LC.window and LC:DB().autoOpen and (#LC:PendingItems() > 0 or SLC:IsCouncil()) then
+			LC.window:Show()
+		end
 	end)
 end
 
@@ -405,7 +439,14 @@ local function OnRunStart(args, sender, viaPeer)
 	end
 	if type(args.items) ~= "table" or not args.runId then return end
 	if state.ended[args.runId] then return end
-	if state.runId == args.runId and LC.session and LC.session.adapter == SLC and not LC.session.ended then return end
+	if
+		state.runId == args.runId
+		and LC.session
+		and LC.session.adapter == SLC
+		and not LC.session.ended
+	then
+		return
+	end
 	state.runId = args.runId
 	local expiresAt = tonumber(args.expiresAt)
 	local remaining = expiresAt and math.max(0, expiresAt - GetServerTime()) or tonumber(args.timer)
@@ -417,7 +458,10 @@ local function OnRunStart(args, sender, viaPeer)
 end
 
 OnRunStartFrom = function(args, leadName, peer)
-	VT:DebugPrint("lootCouncil", ("SLC run copy from %s (lead %s)"):format(tostring(peer), tostring(leadName)))
+	VT:DebugPrint(
+		"lootCouncil",
+		("SLC run copy from %s (lead %s)"):format(tostring(peer), tostring(leadName))
+	)
 	OnRunStart(args, leadName, true)
 end
 
@@ -463,7 +507,10 @@ function SLC:Respond(item, response, note)
 	if note and #note > NoteMax() then note = note:sub(1, NoteMax()) end
 	local r = type(response) == "number" and response or nil
 	if response == "TIMEOUT" then note = note or "timeout" end
-	Send("response", { s = item.session, r = r, n = note ~= "" and note or nil, g = GearPayload(item) })
+	Send(
+		"response",
+		{ s = item.session, r = r, n = note ~= "" and note or nil, g = GearPayload(item) }
+	)
 	local c = LC:Candidate(item.session, Me())
 	if c then c.response = r or "PASS" end
 end
@@ -487,7 +534,9 @@ local function NextId()
 	return ("%d-%d"):format(GetServerTime(), lead.counter)
 end
 
-local function ItemPayload(entry) return { id = entry.id, link = entry.link, owner = entry.owner, boss = entry.boss } end
+local function ItemPayload(entry)
+	return { id = entry.id, link = entry.link, owner = entry.owner, boss = entry.boss }
+end
 
 -- After the answer window opens, candidates who never answered are marked: "NOTHING" if they run a
 -- loot council addon we have heard from, "NO_ADDON" otherwise (SimpleLootCouncil "sweep").
@@ -548,7 +597,15 @@ end
 local function ItemString(link) return type(link) == "string" and link:match("item:[%d:-]+") or nil end
 
 local function Row(c)
-	local row = { voters = {}, note = c.note, gear1 = ItemString(c.gear1), gear2 = ItemString(c.gear2), diff = c.diff, ilvl = c.ilvl, roll = c.roll }
+	local row = {
+		voters = {},
+		note = c.note,
+		gear1 = ItemString(c.gear1),
+		gear2 = ItemString(c.gear2),
+		diff = c.diff,
+		ilvl = c.ilvl,
+		roll = c.roll,
+	}
 	if type(c.response) == "number" then
 		row.status, row.response = "RESPONDED", c.response
 	elseif c.response == "PASS" or c.response == "AUTOPASS" then
@@ -620,8 +677,15 @@ end
 local function RestoreLeadRun()
 	local snap = LC:GlobalDB().slcRun
 	if type(snap) ~= "table" or lead.runId or not snap.runId then return end
-	if GetServerTime() - (snap.savedAt or 0) > 3600 or snap.lootMaster ~= Me() or not LC:IsLead(SLC) then return end
-	lead.runId, lead.counter, lead.seq, lead.expiresAt = snap.runId, snap.counter or 0, snap.seq or 0, snap.expiresAt
+	if
+		GetServerTime() - (snap.savedAt or 0) > 3600
+		or snap.lootMaster ~= Me()
+		or not LC:IsLead(SLC)
+	then
+		return
+	end
+	lead.runId, lead.counter, lead.seq, lead.expiresAt =
+		snap.runId, snap.counter or 0, snap.seq or 0, snap.expiresAt
 	lead.items = {}
 	for i, entry in ipairs(snap.items or {}) do
 		lead.items[i] = {
@@ -701,7 +765,8 @@ function SLC:Award(item, winner, info, _, reasonText)
 	Send("award", { s = item.session, w = winner, r = reasonText, q = lead.seq })
 	SaveLeadRun()
 	if info and info.noLog then return end
-	local history = LC:BuildHistoryEntry(item, winner, info, item.candidates[winner], reasonText ~= nil)
+	local history =
+		LC:BuildHistoryEntry(item, winner, info, item.candidates[winner], reasonText ~= nil)
 	LC:AddHistory(winner, history)
 	if LC:LeadDB().sendHistory then SLC:ShareHistory(winner, history, item.session, reasonText) end
 end
@@ -737,7 +802,14 @@ function SLC:ShareHistory(winner, e, session, reasonText)
 end
 
 local function FromSlcHistory(row)
-	if type(row) ~= "table" or type(row.link) ~= "string" or type(row.winner) ~= "string" or type(row.id) ~= "string" then return end
+	if
+		type(row) ~= "table"
+		or type(row.link) ~= "string"
+		or type(row.winner) ~= "string"
+		or type(row.id) ~= "string"
+	then
+		return
+	end
 	return row.winner,
 		{
 			lootWon = row.link,
@@ -764,7 +836,13 @@ function SLC:SendHistory(winner, entry) LC:AddHistory(winner, entry) end
 -- An answer the lead recorded for someone (a whisper).
 function SLC:SetResponse(item, name, response, note, g1, g2)
 	local function str(link) return link and link:match("item:[%d:-]+") end
-	Send("whisper", { s = item.session, c = name, r = type(response) == "number" and response or nil, n = note, g = { g1 = str(g1), g2 = str(g2) } })
+	Send("whisper", {
+		s = item.session,
+		c = name,
+		r = type(response) == "number" and response or nil,
+		n = note,
+		g = { g1 = str(g1), g2 = str(g2) },
+	})
 end
 
 function SLC:SendRolls(item, rolls)
@@ -827,7 +905,12 @@ end
 
 -- A council member may ask the lead to start a session with their items (lead setting "council queue").
 function SLC:CanRequestStart()
-	return state.shared and state.shared.startRequests and state.council[Me()] and not SLC:IsPlayerLead() and SLC:Lead() ~= nil or false
+	return state.shared
+			and state.shared.startRequests
+			and state.council[Me()]
+			and not SLC:IsPlayerLead()
+			and SLC:Lead() ~= nil
+		or false
 end
 
 function SLC:RequestStart(items)
@@ -837,11 +920,21 @@ function SLC:RequestStart(items)
 		list[i] = { l = item.link, o = item.owner or Me(), b = item.boss }
 	end
 	Send("start_request", { items = list })
-	LC:Print(("Asked %s to start the session with %d item(s)."):format(LC:ShortName(SLC:Lead()), #list))
+	LC:Print(
+		("Asked %s to start the session with %d item(s)."):format(LC:ShortName(SLC:Lead()), #list)
+	)
 end
 
 local function BonusRollResult(typeIdentifier, itemLink, quantity)
-	if typeIdentifier ~= "item" or not itemLink or issecretvalue(itemLink) or not IsInGroup() or not state.handling then return end
+	if
+		typeIdentifier ~= "item"
+		or not itemLink
+		or issecretvalue(itemLink)
+		or not IsInGroup()
+		or not state.handling
+	then
+		return
+	end
 	local str = itemLink:match("item:[%d:-]+")
 	if str then Send("coin", { l = str, t = GetServerTime(), b = LC.lastBoss, q = quantity }) end
 end
@@ -893,10 +986,14 @@ function SLC:SendAttendance(entry, encounterID, success)
 	end
 	table.sort(guids)
 	lead.pullCounter = (lead.pullCounter or 0) + 1
-	Send(
-		"pull",
-		{ id = ("%d-%d"):format(GetServerTime(), lead.pullCounter), e = encounterID, n = entry.boss, d = entry.difficultyID, k = success and 1 or 0, p = guids }
-	)
+	Send("pull", {
+		id = ("%d-%d"):format(GetServerTime(), lead.pullCounter),
+		e = encounterID,
+		n = entry.boss,
+		d = entry.difficultyID,
+		k = success and 1 or 0,
+		p = guids,
+	})
 end
 
 -- Council list and buttons offered to someone (SimpleLootCouncil "config_offer").
@@ -916,10 +1013,17 @@ function SLC:SendConfigOffer(target)
 	local responses = {}
 	for i = 1, db.numButtons do
 		local r = db.responses[i]
-		responses[i] = { id = "CUSTOM" .. i, t = r.text, r = r.color[1], g = r.color[2], b = r.color[3] }
+		responses[i] =
+			{ id = "CUSTOM" .. i, t = r.text, r = r.color[1], g = r.color[2], b = r.color[3] }
 	end
-	Send("config_offer", { c = { m = members, rk = ranks, gd = GetGuildInfo("player") }, rs = responses }, target)
-	LC:Print(("Sent your council and buttons to %s (SimpleLootCouncil)."):format(LC:ShortName(target)))
+	Send(
+		"config_offer",
+		{ c = { m = members, rk = ranks, gd = GetGuildInfo("player") }, rs = responses },
+		target
+	)
+	LC:Print(
+		("Sent your council and buttons to %s (SimpleLootCouncil)."):format(LC:ShortName(target))
+	)
 end
 
 local function ApplyConfigOffer(offer)
@@ -944,7 +1048,8 @@ local function ApplyConfigOffer(offer)
 			local r = offer.rs[i]
 			if type(r) == "table" and type(r.t) == "string" then
 				db.buttons[i].text, db.responses[i].text = r.t, r.t
-				db.responses[i].color = { tonumber(r.r) or 1, tonumber(r.g) or 1, tonumber(r.b) or 1, 1 }
+				db.responses[i].color =
+					{ tonumber(r.r) or 1, tonumber(r.g) or 1, tonumber(r.b) or 1, 1 }
 			end
 		end
 	end
@@ -978,7 +1083,11 @@ E.PopupDialogs.VT_LOOTCOUNCIL_START_REQUEST = {
 			LC:AddLeadItem(item.link, item.owner, true)
 		end
 		LC:StartLeadSession()
-		Send("start_ack", { ok = LC.session ~= nil and not LC.session.ended or nil, why = nil }, data.who)
+		Send(
+			"start_ack",
+			{ ok = LC.session ~= nil and not LC.session.ended or nil, why = nil },
+			data.who
+		)
 	end,
 	OnCancel = function(_, data)
 		if pendingStart ~= data then return end
@@ -1001,10 +1110,18 @@ local function OnStartRequest(args, sender)
 	local items = {}
 	for i, entry in ipairs(type(args.items) == "table" and args.items or {}) do
 		if i > 32 then break end
-		if type(entry) == "table" and type(entry.l) == "string" and entry.l:find("|Hitem:", 1, true) then
+		if
+			type(entry) == "table"
+			and type(entry.l) == "string"
+			and entry.l:find("|Hitem:", 1, true)
+		then
 			local owner = type(entry.o) == "string" and entry.o or sender
 			if owner == sender or LC:UnitOf(owner) then
-				items[#items + 1] = { link = entry.l, owner = owner, boss = type(entry.b) == "string" and entry.b or nil }
+				items[#items + 1] = {
+					link = entry.l,
+					owner = owner,
+					boss = type(entry.b) == "string" and entry.b or nil,
+				}
 			end
 		end
 	end
@@ -1014,7 +1131,10 @@ local function OnStartRequest(args, sender)
 			LC:AddLeadItem(item.link, item.owner, true)
 		end
 		LC:StartLeadSession()
-		return Reply(LC:LeadsSession() and true or false, not LC:LeadsSession() and "not_started" or nil)
+		return Reply(
+			LC:LeadsSession() and true or false,
+			not LC:LeadsSession() and "not_started" or nil
+		)
 	end
 	pendingStart = { who = sender, items = items }
 	E:StaticPopup_Show("VT_LOOTCOUNCIL_START_REQUEST", LC:ShortName(sender), #items, pendingStart)
@@ -1070,14 +1190,25 @@ local handlers = {
 	end,
 	undelivered = function(args, sender)
 		if SLC:IsPlayerLead() and type(args.l) == "string" then
-			LC:Print(("%s couldn't hand %s to %s."):format(LC:ClassColoredName(sender), args.l, LC:ShortName(args.w or "?")))
+			LC:Print(
+				("%s couldn't hand %s to %s."):format(
+					LC:ClassColoredName(sender),
+					args.l,
+					LC:ShortName(args.w or "?")
+				)
+			)
 		end
 	end,
 	tradeable = function(args, sender)
 		if not LC:IsLead(SLC) or type(args.link) ~= "string" then return end
 		if LC:TakeLeadLoot(args.link, sender) then return end
 		LC:AddLeadItem(args.link, sender, true)
-		LC:Print(("%s can trade %s: added to the loot list."):format(LC:ClassColoredName(sender), args.link))
+		LC:Print(
+			("%s can trade %s: added to the loot list."):format(
+				LC:ClassColoredName(sender),
+				args.link
+			)
+		)
 	end,
 	start_request = OnStartRequest,
 	start_ack = function(args, sender)
@@ -1086,12 +1217,23 @@ local handlers = {
 			wipe(LC.leadItems)
 			LC:Print("The lead started the session.")
 		else
-			LC:Print("Start request declined: " .. (START_DECLINED[args.why] or tostring(args.why or "no reason given")) .. ".")
+			LC:Print(
+				"Start request declined: "
+					.. (START_DECLINED[args.why] or tostring(args.why or "no reason given"))
+					.. "."
+			)
 		end
 		LC:Refresh()
 	end,
 	bags = function(args, sender)
-		if not (IsLead(sender) or (state.shared and state.shared.councilBags and state.council[sender])) then return end
+		if
+			not (
+				IsLead(sender)
+				or (state.shared and state.shared.councilBags and state.council[sender])
+			)
+		then
+			return
+		end
 		if type(args.items) ~= "table" then return end
 		LC.sharedBags[sender] = { at = time(), items = args.items }
 		LC:Refresh()
@@ -1105,7 +1247,9 @@ local handlers = {
 		if winner then LC:AddHistory(winner, entry) end
 	end,
 	pull = function(args, sender)
-		if not IsLead(sender) or not LC:DB().recordAttendance or type(args.p) ~= "table" then return end
+		if not IsLead(sender) or not LC:DB().recordAttendance or type(args.p) ~= "table" then
+			return
+		end
 		local log = LC:GlobalDB().attendance
 		for _, old in ipairs(log) do
 			if old.slcId == args.id then return end
@@ -1115,10 +1259,18 @@ local handlers = {
 			local name = type(guid) == "string" and LC:NameFromGUID("Player-" .. guid)
 			if name then members[#members + 1] = name end
 		end
-		log[#log + 1] = { boss = args.n, difficultyID = args.d, date = date("%Y/%m/%d %H:%M"), members = members, slcId = args.id }
+		log[#log + 1] = {
+			boss = args.n,
+			difficultyID = args.d,
+			date = date("%Y/%m/%d %H:%M"),
+			members = members,
+			slcId = args.id,
+		}
 	end,
 	config_offer = function(args, sender)
-		if type(args.to) == "table" and not tContains(args.to, LC:ShortGUID("player")) then return end
+		if type(args.to) == "table" and not tContains(args.to, LC:ShortGUID("player")) then
+			return
+		end
 		if not LC:DB().allowSync then return end
 		E:StaticPopup_Show("VT_LOOTCOUNCIL_SLC_CONFIG", LC:ShortName(sender), nil, args)
 	end,
@@ -1140,7 +1292,9 @@ local handlers = {
 	hello_digest = function(args, sender)
 		if sender ~= state.leader or type(args.e) ~= "table" then return end
 		for _, entry in ipairs(args.e) do
-			local name = type(entry) == "table" and type(entry.v) == "string" and LC:NameFromGUID(entry.g)
+			local name = type(entry) == "table"
+				and type(entry.v) == "string"
+				and LC:NameFromGUID(entry.g)
 			if name then LC:RecordVersion("slc", name, entry.v) end
 		end
 	end,
@@ -1175,7 +1329,9 @@ local handlers = {
 	run_state = function(args, sender)
 		if not IsLead(sender) then return end
 		if type(args.x) == "string" and args.x == state.runId then return EndRun() end
-		if type(args.i) == "string" and args.i ~= state.runId and not state.ended[args.i] then Send("run_request", {}, sender) end
+		if type(args.i) == "string" and args.i ~= state.runId and not state.ended[args.i] then
+			Send("run_request", {}, sender)
+		end
 	end,
 	response = function(args, sender)
 		local c = SessionItem(args.s) and LC:Candidate(args.s, sender)
@@ -1214,7 +1370,10 @@ local handlers = {
 		LC:Refresh()
 	end,
 	whisper = function(args, sender)
-		local c = IsLead(sender) and SessionItem(args.s) and type(args.c) == "string" and LC:Candidate(args.s, args.c)
+		local c = IsLead(sender)
+			and SessionItem(args.s)
+			and type(args.c) == "string"
+			and LC:Candidate(args.s, args.c)
 		if not c then return end
 		c.response = type(args.r) == "number" and args.r or "PASS"
 		c.note = type(args.n) == "string" and args.n or nil
@@ -1233,7 +1392,10 @@ local handlers = {
 		LC:Refresh()
 	end,
 	roll = function(args, sender)
-		local c = IsLead(sender) and SessionItem(args.s) and type(args.c) == "string" and LC:Candidate(args.s, args.c)
+		local c = IsLead(sender)
+			and SessionItem(args.s)
+			and type(args.c) == "string"
+			and LC:Candidate(args.s, args.c)
 		if c and tonumber(args.v) then
 			c.roll = args.v
 			LC:Refresh()
@@ -1247,7 +1409,10 @@ local handlers = {
 		end
 	end,
 	roll_one = function(args, sender)
-		local c = IsLead(sender) and SessionItem(args.s) and type(args.c) == "string" and LC:Candidate(args.s, args.c)
+		local c = IsLead(sender)
+			and SessionItem(args.s)
+			and type(args.c) == "string"
+			and LC:Candidate(args.s, args.c)
 		if c then
 			c.roll = tonumber(args.v)
 			LC:Refresh()
@@ -1312,24 +1477,35 @@ local function Dispatch(command, args, sender)
 	args = type(args) == "table" and args or {}
 	if command == "batch" then
 		for _, inner in ipairs(type(args.l) == "table" and args.l or {}) do
-			if type(inner) == "table" and (inner.c == "response" or inner.c == "note" or inner.c == "vote") then Dispatch(inner.c, inner.a, sender) end
+			if
+				type(inner) == "table"
+				and (inner.c == "response" or inner.c == "note" or inner.c == "vote")
+			then
+				Dispatch(inner.c, inner.a, sender)
+			end
 		end
 		return
 	end
 	-- A message for another run than the one we follow is stale.
-	if RUN_SCOPED[command] and args.i ~= nil and state.runId ~= nil and args.i ~= state.runId then return end
+	if RUN_SCOPED[command] and args.i ~= nil and state.runId ~= nil and args.i ~= state.runId then
+		return
+	end
 	local handler = handlers[command]
 	if not handler then return end
 	VT:DebugPrint("lootCouncil", ("SLC recv %s from %s"):format(command, tostring(sender)))
 	local ok, err = pcall(handler, args, sender)
-	if not ok then LC:Print(("error handling SimpleLootCouncil '%s': %s"):format(command, tostring(err))) end
+	if not ok then
+		LC:Print(("error handling SimpleLootCouncil '%s': %s"):format(command, tostring(err)))
+	end
 end
 
 local partial = {} -- [sender .. id] = { pieces = {}, got = n, total = n, at = time }
 local PREFIX_SET = { SLCc = true, SLCb = true, SLCp = true }
 
 local function OnAddonMessage(prefix, body, _, sender)
-	if not PREFIX_SET[prefix] or not Active() or issecretvalue(body) or issecretvalue(sender) then return end
+	if not PREFIX_SET[prefix] or not Active() or issecretvalue(body) or issecretvalue(sender) then
+		return
+	end
 	local name = LC:NormalizeName(sender)
 	if not name or name == Me() then return end
 	local kind = body:byte(1)
@@ -1369,7 +1545,9 @@ function SLC:Hello(target)
 end
 
 local function OnStartLootRoll(rollID)
-	if not (LC:DB().autoGroupLoot and state.handling) or SLC:IsPlayerLead() or not SLC:Lead() then return end
+	if not (LC:DB().autoGroupLoot and state.handling) or SLC:IsPlayerLead() or not SLC:Lead() then
+		return
+	end
 	local link = GetLootRollItemLink(rollID)
 	local quality = select(4, GetLootRollItemInfo(rollID))
 	if not link or (quality and quality >= Enum.ItemQuality.Legendary) then return end
@@ -1390,7 +1568,9 @@ local function UpdateLeader()
 		C_Timer.After(2, function()
 			if not LC:IsLead(SLC) then return end
 			RestoreLeadRun()
-			LC:Print("You lead the loot council for this group (SimpleLootCouncil protocol). Items you loot go to the window's Lead tab.")
+			LC:Print(
+				"You lead the loot council for this group (SimpleLootCouncil protocol). Items you loot go to the window's Lead tab."
+			)
 			BroadcastCouncil()
 			SendHandling()
 			Send("version_request", {})
@@ -1402,7 +1582,14 @@ end
 
 -- Our own /roll after a roll request: report it (roll_own).
 local ROLL_PATTERN = _G.RANDOM_ROLL_RESULT
-	and ("^" .. _G.RANDOM_ROLL_RESULT:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)") .. "$")
+	and (
+		"^"
+		.. _G.RANDOM_ROLL_RESULT
+			:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
+			:gsub("%%s", "(.+)")
+			:gsub("%%d", "(%%d+)")
+		.. "$"
+	)
 
 local function OnSystemMessage(msg)
 	local pending = state.pendingRoll
@@ -1412,7 +1599,11 @@ local function OnSystemMessage(msg)
 		return
 	end
 	local who, roll, low, high = msg:match(ROLL_PATTERN)
-	if not (who and LC:NormalizeName(who) == Me() and tonumber(low) == 1 and tonumber(high) == 100) then return end
+	if
+		not (who and LC:NormalizeName(who) == Me() and tonumber(low) == 1 and tonumber(high) == 100)
+	then
+		return
+	end
 	state.pendingRoll = nil
 	local item = SessionItem(pending.ses)
 	Send("roll_own", { s = pending.ses, v = tonumber(roll), k = item and item.slcRound or 0 })

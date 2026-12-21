@@ -84,9 +84,15 @@ local function ApplyCVars(playerOn, npcOn)
 
 	SafeSetCVar("nameplateshowfriendlyPlayers", playerOn and "1" or "0")
 
-	SafeSetCVar("nameplateShowOnlyNameForFriendlyPlayerUnits", (playerOn and db.nameOnlyPlayers) and "1" or "0")
+	SafeSetCVar(
+		"nameplateShowOnlyNameForFriendlyPlayerUnits",
+		(playerOn and db.nameOnlyPlayers) and "1" or "0"
+	)
 
-	SafeSetCVar("nameplateUseClassColorForFriendlyPlayerUnitNames", (playerOn and db.classColor) and "1" or "0")
+	SafeSetCVar(
+		"nameplateUseClassColorForFriendlyPlayerUnitNames",
+		(playerOn and db.classColor) and "1" or "0"
+	)
 
 	local friendsVal = (playerOn or npcOn) and "1" or "0"
 	SafeSetCVar("nameplateShowFriends", friendsVal)
@@ -119,12 +125,22 @@ local function RefreshState()
 		ApplyCVars(_cachedPlayerActive, _cachedNpcActive)
 	end)
 	_refreshGuard = false
-	if not ok then VT:DebugPrint("friendlyNameplates", "|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
+	if not ok then
+		VT:DebugPrint(
+			"friendlyNameplates",
+			"|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)
+		)
+	end
 end
 
 local function SafeRefreshState()
 	local ok, err = pcall(RefreshState)
-	if not ok then VT:DebugPrint("friendlyNameplates", "|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
+	if not ok then
+		VT:DebugPrint(
+			"friendlyNameplates",
+			"|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)
+		)
+	end
 end
 
 ----------------------------------------------------------------
@@ -188,7 +204,9 @@ VT:RegisterSubModule({
 			if self:IsPlayer() then return end
 			if C_NamePlate and C_NamePlate.GetNamePlateForUnit(self.unit) then return end
 			if self.optionTable then TableUtil.TrySet(self.optionTable, "colorNameBySelection") end
-			if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName") end
+			if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then
+				TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
+			end
 			if self.castBar then
 				TableUtil.TrySet(self.castBar, "showOnlyName")
 				TableUtil.TrySet(self.castBar, "widgetsOnly")
@@ -200,7 +218,12 @@ VT:RegisterSubModule({
 			hooksecurefunc(NamePlateUnitFrameMixin, "OnUnitSet", function(self)
 				if not _cachedNpcActive then return end
 				local ok, err = pcall(OnUnitSetBody, self)
-				if not ok then VT:DebugPrint("friendlyNameplates", "|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
+				if not ok then
+					VT:DebugPrint(
+						"friendlyNameplates",
+						"|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)
+					)
+				end
 			end)
 		end
 
@@ -210,7 +233,12 @@ VT:RegisterSubModule({
 			hooksecurefunc(NamePlateUnitFrameMixin, "UpdateNameClassColor", function(self)
 				if not _cachedNpcActive then return end
 				local ok, err = pcall(UpdateNameClassColorBody, self)
-				if not ok then VT:DebugPrint("friendlyNameplates", "|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)) end
+				if not ok then
+					VT:DebugPrint(
+						"friendlyNameplates",
+						"|cffff0000ValuTools FriendlyNameplates error:|r " .. tostring(err)
+					)
+				end
 			end)
 		end
 	end,

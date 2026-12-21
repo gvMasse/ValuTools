@@ -86,7 +86,14 @@ local function FillPowerBar(frame)
 
 	-- Only the stock attached layout reserves a strip at the bottom of the frame.
 	-- Detached / inset / mini / offset power bars live elsewhere already.
-	if frame.POWERBAR_DETACHED or frame.USE_INSET_POWERBAR or frame.USE_MINI_POWERBAR or frame.USE_POWERBAR_OFFSET then return end
+	if
+		frame.POWERBAR_DETACHED
+		or frame.USE_INSET_POWERBAR
+		or frame.USE_MINI_POWERBAR
+		or frame.USE_POWERBAR_OFFSET
+	then
+		return
+	end
 
 	local drop = (frame.POWERBAR_HEIGHT or 0) - (UF.BORDER - UF.SPACING)
 
@@ -296,7 +303,10 @@ VT:RegisterSubModule({
 
 		local function CustomTextValues()
 			local values = {}
-			local texts = E.db.unitframe and E.db.unitframe.units and E.db.unitframe.units.player and E.db.unitframe.units.player.customTexts
+			local texts = E.db.unitframe
+				and E.db.unitframe.units
+				and E.db.unitframe.units.player
+				and E.db.unitframe.units.player.customTexts
 			if texts then
 				for name in pairs(texts) do
 					values[name] = name
@@ -308,7 +318,10 @@ VT:RegisterSubModule({
 		args.healerLayout = {
 			order = 90,
 			type = "group",
-			name = VT:TabIcon("Healer Layout", "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Heal.tga"),
+			name = VT:TabIcon(
+				"Healer Layout",
+				"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Heal.tga"
+			),
 			args = {
 				header = { order = 0, type = "header", name = "Healer Layout" },
 				desc = {
@@ -339,7 +352,8 @@ VT:RegisterSubModule({
 					order = 11,
 					type = "toggle",
 					name = "Show Me In Party Frames",
-					desc = "Turns on ElvUI's Party → Display Player while you are healing, so you appear in " .. "the group grid with everyone else.",
+					desc = "Turns on ElvUI's Party → Display Player while you are healing, so you appear in "
+						.. "the group grid with everyone else.",
 					width = "double",
 					disabled = dis,
 					get = function()
@@ -419,7 +433,8 @@ VT:RegisterSubModule({
 					width = "double",
 					disabled = function()
 						local db = GetDB()
-						return not (db and db.enable and db.hidePlayerHealth) or (db and db.detachPower)
+						return not (db and db.enable and db.hidePlayerHealth)
+							or (db and db.detachPower)
 					end,
 					get = function()
 						local db = GetDB()
