@@ -49,6 +49,7 @@ local function CopyTable(t)
 	return c
 end
 
+-- The saved key keeps its old name: renaming it would reset everyone's settings.
 P.ValuTools.cooldownCenter = {
 	enable = false,
 	hidePandemicGlow = true,
@@ -671,9 +672,9 @@ local function SkinExternalDef()
 										end
 									)
 									VT:DebugPrint(
-										"cooldownManagerCenter",
+										"cooldownManagerSkin",
 										string.format(
-											"|cff33ff99VT CooldownManagerCenter (ext def):|r no duration for an active aura - "
+											"|cff33ff99VT CooldownManagerSkin (ext def):|r no duration for an active aura - "
 												.. "inCombat=%s iidSecret=%s aurasRestricted=%s durErr=%s",
 											tostring(UnitAffectingCombat("player")),
 											tostring(iidSecret),
@@ -693,8 +694,8 @@ local function SkinExternalDef()
 					end)
 					if not ok then
 						VT:DebugPrint(
-							"cooldownManagerCenter",
-							"|cffff0000VT CooldownManagerCenter (ext def):|r " .. tostring(err)
+							"cooldownManagerSkin",
+							"|cffff0000VT CooldownManagerSkin (ext def):|r " .. tostring(err)
 						)
 					end
 				end)
@@ -1947,7 +1948,7 @@ end
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
-	debugKey = "cooldownManagerCenter",
+	debugKey = "cooldownManagerSkin",
 	debugLabel = "Cooldown Manager",
 	init = function()
 		local function OnCDVLoaded()
@@ -2072,7 +2073,7 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		args.cooldownCenter = {
+		args.cooldownManagerSkin = {
 			order = 70,
 			type = "group",
 			childGroups = "tab",

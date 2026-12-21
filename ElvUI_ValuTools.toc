@@ -18,7 +18,7 @@ Modules/HealerLayout.lua
 Modules/ClassResources.lua
 Modules/VehicleBar.lua
 
-Modules/CooldownManagerCenter.lua
+Modules/CooldownManagerSkin.lua
 Modules/AbilityTimeline.lua
 Modules/SoundAlerts.lua
 Modules/BossModTweaks.lua

@@ -2217,7 +2217,7 @@ local function UpdateAllIcons()
 						slot.frame.tex:SetDesaturated(true)
 						-- duration/expirationTime on an AuraData table have been secret
 						-- even for the player's own debuff elsewhere in this addon (see
-						-- CooldownManagerCenter's button.texture bug in CLAUDE.md) - guard
+						-- CooldownManagerSkin's button.texture bug in CLAUDE.md) - guard
 						-- before comparing, per this codebase's established pattern.
 						local dur, exp = sated.duration, sated.expirationTime
 						if

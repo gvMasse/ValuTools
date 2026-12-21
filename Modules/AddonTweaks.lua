@@ -729,7 +729,7 @@ end
 -- tainted by 'ElvUI_ValuTools'") alongside an unrelated-looking WQ popup
 -- regression in the same session, and was reverted on the strength of the timing
 -- match. The cascade was LATER confirmed to have a completely unrelated true
--- source (a dropped pcall guard in CooldownManagerCenter) - the timing match was
+-- source (a dropped pcall guard in CooldownManagerSkin) - the timing match was
 -- coincidental, not causal, and no credible taint mechanism was ever found for a
 -- plain container.filters write (ElvUI's own GroupFilters does the identical
 -- wipe+reassign natively, for every Retail user, every Configure_Auras call).

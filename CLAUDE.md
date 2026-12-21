@@ -164,8 +164,9 @@ C_EncounterTimeline.SetEventIconTextures(eventID, 126, dispelTextures)
   cancel on the matching stop; one event at a time. DBM mirrors script events as its own bar unless its
   "don't show user timers" is on.
 
-### CooldownManagerCenter
-Skins and re-lays-out Blizzard's Cooldown Manager.
+### CooldownManagerSkin
+Skins and re-lays-out Blizzard's Cooldown Manager. DB key `cooldownCenter` (the module's old name, kept so
+saved settings survive).
 - Viewers: `EssentialCooldownViewer`, `UtilityCooldownViewer`, `BuffIconCooldownViewer`,
   `BuffBarCooldownViewer` (rows: `.Icon.Icon` texture, `.Bar`, `.Cooldown`), and
   `ExternalDefensivesFrame` (`.auraFrames`; mover `VTCdvExternalDefsMover`, DB key `externalBars`).

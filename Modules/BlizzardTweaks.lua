@@ -1078,7 +1078,7 @@ VT:RegisterSubModule({
 						-- running inside a Blizzard update/container-framework chain should
 						-- be, since an uncaught error here doesn't just fail quietly - it can
 						-- taint the rest of that execution tick for unrelated Blizzard code
-						-- (confirmed elsewhere in this codebase - see CooldownManagerCenter's
+						-- (confirmed elsewhere in this codebase - see CooldownManagerSkin's
 						-- External Defensives bug, which this hook was flagged as missing the
 						-- guard for while investigating a collateral-damage regression here).
 						local ok, err = pcall(function()

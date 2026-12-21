@@ -393,7 +393,7 @@ VT:RegisterSubModule({
 			-- coroutine-batched update system). btn:CreateBackdrop() is ElvUI's OWN
 			-- Toolkit function, so our buttons got swept into that registry
 			-- automatically. None of this addon's OTHER ApplySegmentStyle callers
-			-- (AbilityTimeline, BuffReminders, ClassResources, CooldownManagerCenter)
+			-- (AbilityTimeline, BuffReminders, ClassResources, CooldownManagerSkin)
 			-- hit this: they set backdrop properties directly on plain CreateFrame()
 			-- frames and never call ElvUI's own SetTemplate, so they're never in
 			-- E.frames to begin with - this is a VehicleBar-specific interaction, not
