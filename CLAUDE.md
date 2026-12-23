@@ -404,7 +404,7 @@ label hook (`SetFormattedText`) refreshes our cached direction. If an expected E
 one red line prints and the option stays inert.
 
 ### LootCouncil
-Personal loot council client for RCLootCouncil 3.26.3 and SimpleLootCouncil 1.4.11 sessions: answer,
+Personal loot council client for RCLootCouncil 3.26.4 and SimpleLootCouncil 1.5.0 sessions: answer,
 vote, or lead. Neither addon needs to be installed; details in `docs/loot-council-plan.md`.
 - Files: LootCouncilCore (settings, session model, lead side, history), LootCouncilRCLC (adapter + sync),
   LootCouncilSLC (own framing over `C_EncodingUtil` CBOR + Deflate), LootCouncilExtras, LootCouncilWindow.

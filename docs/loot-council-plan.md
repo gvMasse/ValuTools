@@ -10,8 +10,8 @@ Configured in ValuTools options, its own window when a session is running. A ver
 watcher reports when a lead or raider runs a protocol version newer than the one the
 module was built against.
 
-Read from: RCLootCouncil 3.26.3 (installed, `Interface/AddOns/RCLootCouncil`) and
-SimpleLootCouncil 1.4.11 (`D:/blizzard/world of warcraft/addons_dev/SimpleLootCouncil`).
+Read from: RCLootCouncil 3.26.4 (installed, `Interface/AddOns/RCLootCouncil`) and
+SimpleLootCouncil 1.5.0 (`D:/blizzard/world of warcraft/addons_dev/SimpleLootCouncil`).
 
 ## Ground rules
 
@@ -86,7 +86,7 @@ before building this side.
 - RCLC: listen to `RCLCv` `v`/`r`/`f` from guild and group, record name -> version.
 - SLC: listen to `version` / `hello` on `SLCp`.
 - If anyone runs a version above the one the module targets, print once per session:
-  "RCLootCouncil 3.27.0 seen (built for 3.26.3) - check for protocol changes".
+  "RCLootCouncil 3.27.0 seen (built for 3.26.4) - check for protocol changes".
 - An options page lists who runs what (like `/rc version`).
 - Each protocol adapter stores `TARGET_VERSION`; updating means diffing the new release's
   comms/MLDB/defaults files against the notes in this file.
@@ -152,8 +152,11 @@ Built in Modules/LootCouncilExtras.lua (plus hooks in Core / adapters / window),
 
 ## SimpleLootCouncil extras (fourth pass, 2026-12-17)
 
-Formats read from SLC 1.4.11 (Session.lua, StartRequest.lua, BagShare.lua, History.lua, BonusRoll.lua,
+Formats read from SLC 1.5.0 (Session.lua, StartRequest.lua, BagShare.lua, History.lua, BonusRoll.lua,
 ConfigShare.lua, Attendance.lua, Trade.lua); code is ours.
+- Answers' gear table (`g`): `tm` / `tb` (1.5.0) = tier pieces worn / in bags as bit masks (head 1, shoulder 2,
+  chest 4, hands 8, legs 16), only for items of our class's set; `tierWorn` / `tierBags` in snapshot rows. Our
+  window has no Tier column. New season: add its token and set ids to `TIER_SEASONS`. Numbers must be whole.
 - sweep: the lead sends `{s = indices, j = 1, na = names without addon}` 10 + 0.5 x items seconds after
   run_start / items_add; ANNOUNCED rows become NOTHING or NO_ADDON. Raiders apply it.
 - tradeable: raiders whisper `{link}` to the lead for loot they can trade (RCLC: `tradable` / `n_t`

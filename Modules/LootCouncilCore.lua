@@ -15,7 +15,7 @@ VT.LootCouncil = LC
 local MAX_BUTTONS = 7 -- SimpleLootCouncil's limit (RCLootCouncil allows 10)
 
 -- Lead settings use RCLootCouncil's own key names, so a settings sync with an RCLootCouncil user
--- maps one to one. Defaults match RCLootCouncil 3.26.3's Core/Defaults.lua.
+-- maps one to one. Defaults match RCLootCouncil 3.26.4's Core/Defaults.lua.
 local function DefaultButtons()
 	local b = {
 		{ text = _G.NEED, requireNotes = false, whisperKey = "need, mainspec, ms, 1" },

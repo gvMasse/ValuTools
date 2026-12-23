@@ -2,7 +2,7 @@ local E = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 local LC = VT.LootCouncil
 
--- RCLootCouncil protocol, written against RCLootCouncil 3.26.3: raider, council, lead (master
+-- RCLootCouncil protocol, written against RCLootCouncil 3.26.4: raider, council, lead (master
 -- looter) and the Synchronizer.
 -- Wire format (read from RCLC's Classes/Services/Comms.lua, not copied): AceComm on the prefixes
 -- "RCLC" (main), "RCLCv" (version) and "RCLCs" (sync); each message is
@@ -21,7 +21,7 @@ local LibDeflate = LibStub("LibDeflate")
 local RC = {
 	source = "rclc",
 	label = "RCLootCouncil",
-	targetVersion = "3.26.3",
+	targetVersion = "3.26.4",
 }
 
 local PREFIX = "RCLC"

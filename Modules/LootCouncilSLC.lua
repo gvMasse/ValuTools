@@ -2,7 +2,7 @@ local E = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 local LC = VT.LootCouncil
 
--- SimpleLootCouncil protocol, written against SimpleLootCouncil 1.4.11 (and its bundled edition,
+-- SimpleLootCouncil protocol, written against SimpleLootCouncil 1.5.0 (and its bundled edition,
 -- which speaks the same messages): raider, council, and a basic lead side.
 -- SimpleLootCouncil is "All Rights Reserved": only its message formats were read, no code is taken.
 -- Wire format (Core/Comms.lua): three prefixes, SLCc (control), SLCb (bulk: history, config, run
@@ -15,13 +15,13 @@ local LC = VT.LootCouncil
 -- messages for another run are dropped. The lead is the group leader, or the player the leader
 -- promoted (shared config lootMaster). The council message carries the lead's answer buttons.
 -- When SimpleLootCouncil changes, diff Core/Comms.lua, Core/Session.lua (Session:Init handlers,
--- ApplyRunStart, Respond, Vote), Core/Council.lua (Broadcast, OnCouncil), Core/Config.lua
+-- ApplyRunStart, Respond, Vote), Core/Gear.lua (WIRE), Core/Council.lua (Broadcast, OnCouncil), Core/Config.lua
 -- (ApplyShared), Core/Version.lua and Core/Loot.lua ("handling") against docs/loot-council-plan.md.
 
 local SLC = {
 	source = "slc",
 	label = "SimpleLootCouncil",
-	targetVersion = "1.4.11",
+	targetVersion = "1.5.0",
 }
 
 local PREFIX = { control = "SLCc", bulk = "SLCb", presence = "SLCp" }
@@ -334,14 +334,94 @@ local function SessionItem(ses)
 		and LC.session.items[ses]
 end
 
+-- Tier pieces we own, for the lead's Tier column: two bit masks (worn, in bags), one bit per slot.
+local TIER_SLOTS = {
+	{ bit = 1, slot = INVSLOT_HEAD, locs = { INVTYPE_HEAD = true } },
+	{ bit = 2, slot = INVSLOT_SHOULDER, locs = { INVTYPE_SHOULDER = true } },
+	{ bit = 4, slot = INVSLOT_CHEST, locs = { INVTYPE_CHEST = true, INVTYPE_ROBE = true } },
+	{ bit = 8, slot = INVSLOT_HAND, locs = { INVTYPE_HAND = true } },
+	{ bit = 16, slot = INVSLOT_LEGS, locs = { INVTYPE_LEGS = true } },
+}
+-- Per season: item ids of its tokens and curio, and the set id of the first class below. A new
+-- season needs a new line; until then its items just go out without the tier fields.
+local TIER_SEASONS = {
+	{ firstItem = 249347, lastItem = 249367, firstSet = 1978 },
+	{ firstItem = 270909, lastItem = 270929, firstSet = 2055 },
+}
+-- Set ids follow the classes' alphabetical order.
+local TIER_CLASS_OFFSET = {
+	DEATHKNIGHT = 0,
+	DEMONHUNTER = 1,
+	DRUID = 2,
+	EVOKER = 3,
+	HUNTER = 4,
+	MAGE = 5,
+	MONK = 6,
+	PALADIN = 7,
+	PRIEST = 8,
+	ROGUE = 9,
+	SHAMAN = 10,
+	WARLOCK = 11,
+	WARRIOR = 12,
+}
+
+-- Our class's set that an item (token, curio or set piece) counts for, or nil.
+local function TierSetFor(item)
+	local offset = TIER_CLASS_OFFSET[E.myclass]
+	local itemID = LC.ItemID(item.link)
+	if not (offset and itemID) then return nil end
+	local itemSet = select(16, C_Item.GetItemInfo(item.link))
+	for _, season in ipairs(TIER_SEASONS) do
+		local setID = season.firstSet + offset
+		local isToken = itemID >= season.firstItem and itemID <= season.lastItem
+		if isToken or itemSet == setID then return setID end
+	end
+end
+
+local function TierBit(link, setID)
+	if not link or issecretvalue(link) then return 0 end
+	local equipLoc = select(4, C_Item.GetItemInfoInstant(link))
+	for _, tier in ipairs(TIER_SLOTS) do
+		if tier.locs[equipLoc] then
+			return select(16, C_Item.GetItemInfo(link)) == setID and tier.bit or 0
+		end
+	end
+	return 0
+end
+
+local function TierMasks(item)
+	local setID = TierSetFor(item)
+	if not setID then return nil, nil end
+	local worn, bags = 0, 0
+	for _, tier in ipairs(TIER_SLOTS) do
+		worn = bit.bor(worn, TierBit(GetInventoryItemLink("player", tier.slot), setID))
+	end
+	for bag = 0, NUM_BAG_SLOTS do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+			bags = bit.bor(bags, TierBit(C_Container.GetContainerItemLink(bag, slot), setID))
+		end
+	end
+	return worn, bags > 0 and bags or nil
+end
+
+-- SimpleLootCouncil drops numbers that aren't whole.
+local function EquippedItemLevel()
+	local _, equipped = GetAverageItemLevel()
+	if not equipped or issecretvalue(equipped) then return nil end
+	return math.floor(equipped + 0.5)
+end
+
 local function GearPayload(item)
 	local g1, g2 = LC:GetGear(item.equipLoc)
+	local tierWorn, tierBags = TierMasks(item)
 	local function str(link) return link and link:match("item:[%d:-]+") end
 	return {
 		g1 = str(g1),
 		g2 = str(g2),
 		d = LC:IlvlDiff(item.link, item.ilvl, g1, g2),
-		il = select(2, GetAverageItemLevel()),
+		il = EquippedItemLevel(),
+		tm = tierWorn,
+		tb = tierBags,
 	}
 end
 
@@ -357,6 +437,7 @@ local function ApplyRow(c, row)
 	c.note = row.note
 	c.gear1, c.gear2, c.diff, c.ilvl =
 		row.gear1 or c.gear1, row.gear2 or c.gear2, row.diff or c.diff, row.ilvl or c.ilvl
+	c.tierWorn, c.tierBags = row.tierWorn or c.tierWorn, row.tierBags or c.tierBags
 	if type(row.voters) == "table" then
 		c.voters = {}
 		c.votes = 0
@@ -604,6 +685,8 @@ local function Row(c)
 		gear2 = ItemString(c.gear2),
 		diff = c.diff,
 		ilvl = c.ilvl,
+		tierWorn = c.tierWorn,
+		tierBags = c.tierBags,
 		roll = c.roll,
 	}
 	if type(c.response) == "number" then
@@ -1345,6 +1428,7 @@ local handlers = {
 		c.note = note
 		local g = type(args.g) == "table" and args.g or {}
 		c.gear1, c.gear2, c.diff, c.ilvl = g.g1, g.g2, g.d, g.il
+		c.tierWorn, c.tierBags = g.tm, g.tb
 		LC:Refresh()
 	end,
 	note = function(args, sender)
