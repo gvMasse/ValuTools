@@ -169,6 +169,9 @@ Skins and re-lays-out Blizzard's Cooldown Manager. DB key `cooldownCenter` (the 
 saved settings survive). Options tabs: General, Skin (one tree entry per viewer), Spells (CooldownManagerSpells.lua).
 - `SkinIcon(frame, texCoords)` resets the art to uncropped unless given a crop: tracked bar icons pass
   `E.TexCoords`, icon viewers show the whole texture.
+- Blizzard's debuff-type ring is `DebuffBorder` on the item frame. On tracked bars that is the row, not the icon
+  container, so `SkinBarFrame` hides it (alpha 0). Border lines get their thickness from `PixelUtil` on every skin
+  pass: a 1-unit line can be under a pixel and vanish.
 - Viewers: `EssentialCooldownViewer`, `UtilityCooldownViewer`, `BuffIconCooldownViewer`,
   `BuffBarCooldownViewer` (rows: `.Icon.Icon` texture, `.Bar`, `.Cooldown`), and
   `ExternalDefensivesFrame` (`.auraFrames`; mover `VTCdvExternalDefsMover`, DB key `externalBars`).

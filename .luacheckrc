@@ -302,6 +302,7 @@ read_globals = {
     "GetContainerNumSlots",
     "GetContainerItemInfo",
     "GetInventoryItemID",
+    "PixelUtil",
     "INVSLOT_HEAD",
     "INVSLOT_SHOULDER",
     "INVSLOT_CHEST",

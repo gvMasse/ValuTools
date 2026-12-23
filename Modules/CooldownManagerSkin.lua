@@ -229,6 +229,32 @@ end
 ----------------------------------------------------------------
 -- Icon skinning
 ----------------------------------------------------------------
+-- Black lines on the inner edge of `anchor`. The thickness is set on every call: one unit can be
+-- less than a screen pixel at the viewer's scale, and the line then vanishes on some sides.
+local function BorderLines(frame, anchor)
+	local lines = frame.vtBorders
+	if not lines then
+		lines = {}
+		for _, side in ipairs({ "top", "bottom", "left", "right" }) do
+			lines[side] = frame:CreateTexture(nil, "OVERLAY", nil, 7)
+			lines[side]:SetColorTexture(0, 0, 0, 1)
+		end
+		lines.top:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+		lines.top:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
+		lines.bottom:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
+		lines.bottom:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
+		lines.left:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+		lines.left:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
+		lines.right:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
+		lines.right:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
+		frame.vtBorders = lines
+	end
+	PixelUtil.SetHeight(lines.top, 1, 1)
+	PixelUtil.SetHeight(lines.bottom, 1, 1)
+	PixelUtil.SetWidth(lines.left, 1, 1)
+	PixelUtil.SetWidth(lines.right, 1, 1)
+end
+
 -- texCoords: crop for the icon art; without it the whole texture is shown
 local function SkinIcon(childFrame, texCoords)
 	if not childFrame then return end
@@ -264,31 +290,7 @@ local function SkinIcon(childFrame, texCoords)
 		childFrame.Cooldown:SetPoint("BOTTOMRIGHT", childFrame, "BOTTOMRIGHT", 0, 0)
 	end
 
-	if not childFrame.vtBorders then
-		local anchor = childFrame.Icon or childFrame
-		local function MakeLine()
-			local t = childFrame:CreateTexture(nil, "OVERLAY", nil, 7)
-			t:SetColorTexture(0, 0, 0, 1)
-			return t
-		end
-		local top = MakeLine()
-		local bottom = MakeLine()
-		local left = MakeLine()
-		local right = MakeLine()
-		top:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
-		top:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
-		top:SetHeight(1)
-		bottom:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
-		bottom:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
-		bottom:SetHeight(1)
-		left:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
-		left:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", 0, 0)
-		left:SetWidth(1)
-		right:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
-		right:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
-		right:SetWidth(1)
-		childFrame.vtBorders = { top = top, bottom = bottom, left = left, right = right }
-	end
+	BorderLines(childFrame, childFrame.Icon or childFrame)
 
 	VT:ApplySegmentStyle(childFrame)
 end
@@ -348,100 +350,10 @@ local function SkinBarFrame(childFrame, db)
 
 	-- Icon skinning runs independently of skinBars so icons look right regardless.
 	if childFrame.Icon and db.skinIcons then
-		local iconCont = childFrame.Icon
-		-- Find the actual icon texture. Bar rows nest it as .Icon.Icon; fall back to
-		-- button normal texture if the .Icon field doesn't exist.
-		local iconTex = iconCont.Icon
-		if iconTex == nil and iconCont.GetNormalTexture then
-			iconTex = iconCont:GetNormalTexture()
-		end
-
-		if iconTex then
-			-- Remove circular mask (WoW 12.x applies one to CDM icons)
-			if iconTex.RemoveMaskTexture then
-				local mask = iconTex:GetMaskTexture(1)
-				while mask do
-					iconTex:RemoveMaskTexture(mask)
-					mask = iconTex:GetMaskTexture(1)
-				end
-			end
-		end
-
-		-- Read debuff-type color from Blizzard's overlay textures and hide them in one pass.
-		-- Protect any vtBorders already on this frame from being zeroed.
-		local bR, bG, bB = 0, 0, 0
-		for _, region in ipairs({ iconCont:GetRegions() }) do
-			if region:IsObjectType("Texture") and region ~= iconTex then
-				local vb = iconCont.vtBorders
-				local isOurs = vb
-					and (
-						region == vb.top
-						or region == vb.bottom
-						or region == vb.left
-						or region == vb.right
-					)
-				if not isOurs then
-					local ok, r, g, b = pcall(region.GetVertexColor, region)
-					if ok and r and not (issecretvalue and issecretvalue(r)) then
-						if r + g + b > 0.5 and not (r > 0.85 and g > 0.85 and b > 0.85) then
-							bR, bG, bB = r, g, b
-						end
-					end
-					region:SetAlpha(0)
-				end
-			end
-		end
-
-		-- Create our skin (vtBorders + background); borders are added after the hide loop
-		SkinIcon(iconCont, E.TexCoords)
-
-		-- Ensure our borders are visible with the debuff-type color
-		if iconCont.vtBorders then
-			for _, line in pairs(iconCont.vtBorders) do
-				line:SetAlpha(1)
-				line:SetColorTexture(bR, bG, bB, 1)
-			end
-		end
-
-		-- Re-read color on every bar update (frame reuse for a different spell)
-		if not childFrame.vtDebuffBorderHooked and childFrame.Update then
-			hooksecurefunc(childFrame, "Update", function(self)
-				local ic = self.Icon
-				if not (ic and ic.vtBorders) then return end
-				local iT = ic.Icon or (ic.GetNormalTexture and ic:GetNormalTexture())
-				local r, g, b = 0, 0, 0
-				for _, region in ipairs({ ic:GetRegions() }) do
-					if region:IsObjectType("Texture") and region ~= iT then
-						local vb = ic.vtBorders
-						if
-							not (
-								vb
-								and (
-									region == vb.top
-									or region == vb.bottom
-									or region == vb.left
-									or region == vb.right
-								)
-							)
-						then
-							local ok, cr, cg, cb = pcall(region.GetVertexColor, region)
-							if ok and cr and not (issecretvalue and issecretvalue(cr)) then
-								if
-									cr + cg + cb > 0.5
-									and not (cr > 0.85 and cg > 0.85 and cb > 0.85)
-								then
-									r, g, b = cr, cg, cb
-								end
-							end
-						end
-					end
-				end
-				for _, line in pairs(ic.vtBorders) do
-					line:SetColorTexture(r, g, b, 1)
-				end
-			end)
-			childFrame.vtDebuffBorderHooked = true
-		end
+		SkinIcon(childFrame.Icon, E.TexCoords)
+		-- Blizzard's debuff-type ring belongs to the row, not to the icon. Its updates only call
+		-- Show() and change the atlas, so the alpha stays.
+		if childFrame.DebuffBorder then childFrame.DebuffBorder:SetAlpha(0) end
 	end
 
 	if not db.skinBars then return end
@@ -463,34 +375,12 @@ local function SkinBarFrame(childFrame, db)
 		end
 	end
 
-	if not bar.vtBorders then
+	BorderLines(bar, bar)
+	if not bar.vtBg then
 		local vtBg = bar:CreateTexture(nil, "BACKGROUND")
 		vtBg:SetAllPoints()
 		vtBg:SetTexture(E.media.blankTex)
 		bar.vtBg = vtBg
-
-		local function MakeLine()
-			local t = bar:CreateTexture(nil, "OVERLAY", nil, 7)
-			t:SetColorTexture(0, 0, 0, 1)
-			return t
-		end
-		local top = MakeLine()
-		local bottom = MakeLine()
-		local left = MakeLine()
-		local right = MakeLine()
-		top:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
-		top:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, 0)
-		top:SetHeight(1)
-		bottom:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
-		bottom:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
-		bottom:SetHeight(1)
-		left:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
-		left:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
-		left:SetWidth(1)
-		right:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, 0)
-		right:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
-		right:SetWidth(1)
-		bar.vtBorders = { top = top, bottom = bottom, left = left, right = right }
 		VT:ApplySegmentStyle(bar)
 	end
 end
