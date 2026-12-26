@@ -53,7 +53,7 @@ read_globals = {
 
     -- WoW core
     "_G",
-    "CreateFrame",
+    "CreateFrame", "CreateColor",
     "UIParent",
     "hooksecurefunc",
     "GetTime",

@@ -547,6 +547,9 @@ Sets `WorldTextScale_v2` and `WorldTextScreenY_v2` each login.
 - Spec/talent change bar: `OverlayPlayerCastingBarFrame` goes under `E.HiddenFrame` from a post-hook on
   `StartReplacingPlayerBarAt`, only for the ApplyingTalents type (vehicles and professions share the bar). Not Hide():
   the talent window reads its `IsShown()`. Confirmed live.
+- Achievement bars (`flatAchievementBars`, on by default): ElvUI's skin sets `E.media.normTex` but paints a vertical green
+  gradient over it. A skin callback registered after ElvUI's sets the same color at both ends, and skins the search
+  progress bar ElvUI skips. Bars confirmed live.
 - LootRollHistory (orders 40-42) and FCT add their own options to this tab: check their orders before adding one here.
 - Event toasts, info panel reanchor above the health bar.
 

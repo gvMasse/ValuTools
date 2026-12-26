@@ -1,5 +1,6 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
+local S = E:GetModule("Skins")
 
 ----------------------------------------------------------------
 -- Defaults
@@ -10,6 +11,7 @@ P.ValuTools.blizzardTweaks = {
 	wqPopup = false,
 	eventToast = false,
 	talentCastBar = false,
+	flatAchievementBars = true,
 	infoPanelAbove = false,
 	nameplateNTEnable = false,
 	nameplateNTAlpha = 0.6,
@@ -450,6 +452,47 @@ local function HookTalentCastBar()
 		end
 	end)
 end
+
+----------------------------------------------------------------
+-- Achievement Bars
+-- ElvUI gives them its texture but paints a vertical gradient over it, which hides a flat one.
+----------------------------------------------------------------
+local ACHIEVEMENT_CATEGORY_BARS = 12
+local FLAT_GREEN = CreateColor(0.01, 0.39, 0.1, 1) -- ElvUI's color for the criteria bars
+local GRADIENT_BOTTOM = CreateColor(0, 0.4, 0, 1)
+local GRADIENT_TOP = CreateColor(0, 0.6, 0, 1)
+local achievementsSkinned = false
+
+local function ColorAchievementBar(bar)
+	local texture = bar:GetStatusBarTexture()
+	if GetDB().flatAchievementBars then
+		texture:SetGradient("VERTICAL", FLAT_GREEN, FLAT_GREEN)
+	else
+		texture:SetGradient("VERTICAL", GRADIENT_BOTTOM, GRADIENT_TOP)
+	end
+end
+
+local function UpdateAchievementBars()
+	if not achievementsSkinned then return end
+	for i = 1, ACHIEVEMENT_CATEGORY_BARS do
+		ColorAchievementBar(_G["AchievementFrameSummaryCategoriesCategory" .. i])
+	end
+	ColorAchievementBar(_G.AchievementFrameSummaryCategoriesStatusBar)
+	local summary = _G.AchievementFrameComparison.Summary
+	ColorAchievementBar(summary.Player.StatusBar)
+	ColorAchievementBar(summary.Friend.StatusBar)
+end
+
+local function SkinAchievementBars()
+	achievementsSkinned = true
+	UpdateAchievementBars()
+	-- ElvUI leaves this one with Blizzard's look
+	S:HandleStatusBar(_G.AchievementFrame.HeaderDetails.Filters.SearchBox.SearchProgressBar)
+end
+
+-- Runs right after ElvUI's own skin of the window, and only when that skin is enabled.
+local ACHIEVEMENT_UI, SKIN_NAME = "Blizzard_AchievementUI", "ValuTools_AchievementBars"
+S:AddCallbackForAddon(ACHIEVEMENT_UI, SKIN_NAME, SkinAchievementBars, nil, nil, nil, "achievement")
 
 ----------------------------------------------------------------
 -- Register
@@ -1223,6 +1266,20 @@ VT:RegisterSubModule({
 					36,
 					function() return E.db.ValuTools.blizzardTweaks.talentCastBar end,
 					function(_, v) E.db.ValuTools.blizzardTweaks.talentCastBar = v end
+				),
+
+				-- ── Achievement Bars ─────────────────────────────────
+				achievementBarsHeader = VT:OptHeader("Achievement Window", 45),
+				flatAchievementBars = VT:OptToggle(
+					"Flat Achievement Bars",
+					"Remove the gradient ElvUI paints over the achievement window's bars, so they "
+						.. "show your ElvUI texture. Needs ElvUI's Achievements skin.",
+					46,
+					function() return E.db.ValuTools.blizzardTweaks.flatAchievementBars end,
+					function(_, v)
+						E.db.ValuTools.blizzardTweaks.flatAchievementBars = v
+						UpdateAchievementBars()
+					end
 				),
 
 				-- ── InfoPanel Above ──────────────────────────────────────
