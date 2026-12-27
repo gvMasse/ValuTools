@@ -92,5 +92,7 @@ The workflow:
 4. builds `ElvUI_ValuTools-X.Y.Z.zip` with the BigWigs packager (only the addon files, see `.pkgmeta`)
    and attaches it to that release. That zip is what players download.
 
-`npm run release:patch|minor|major` does steps 1–3 locally, without the zip. `npm run release:dry`
-shows what would happen.
+`main` only accepts pull requests. The workflow pushes its release commit with the "Release workflow"
+deploy key (secret `RELEASE_DEPLOY_KEY`), and only deploy keys bypass that rule. So
+`npm run release:patch|minor|major` can't push from your machine; `npm run release:dry` still shows
+what would happen.
