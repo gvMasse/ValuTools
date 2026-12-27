@@ -105,8 +105,8 @@ function LC:TypeCodeFor(link)
 end
 
 -- Our lead buttons and answers for a group (the default set when it has none).
-function LC:LeadButtonSet(code)
-	local db = self:LeadDB()
+function LC:LeadButtonSet(code, db)
+	db = db or self:LeadDB()
 	if code and code ~= "default" and db.enabledButtons[code] and db.typeButtons[code] then
 		local buttons, responses = db.typeButtons[code], db.typeResponses[code] or {}
 		local list = {}
@@ -136,8 +136,8 @@ function LC:LeadButtonSet(code)
 	return list
 end
 
-function LC:EnsureTypeSet(code)
-	local db = self:LeadDB()
+-- `db`: the rules to look in, those we lead with by default (options pass the ones being edited).
+function LC:EnsureTypeSet(code, db)
 	if not db.typeButtons[code] then
 		local defaults, answers = LC.DefaultButtons(), LC.DefaultResponses()
 		local buttons, responses = { numButtons = db.numButtons }, {}
@@ -550,6 +550,12 @@ function LC:LeadAllowed()
 	return self.leadChoice == true
 end
 
+-- The popup text goes through format(): a % in a set name must be doubled.
+local function RulesLine(protocol)
+	local name = LC:ActiveRuleSet(protocol).name:gsub("%%", "%%%%")
+	return ("%s: %s"):format(LC.adapters[protocol].label, name)
+end
+
 local function CheckUsagePrompt()
 	if not IsInGroup() then
 		LC.leadChoice, LC.leadProtocol = nil, nil
@@ -562,13 +568,15 @@ local function CheckUsagePrompt()
 	local dialog = E.PopupDialogs.VT_LOOTCOUNCIL_USAGE
 	promptChoices[1], promptChoices[2] = keys[1], keys[2]
 	if keys[2] then
-		dialog.text =
-			"You lead this group. Run the Loot Council? A session runs in one protocol: pick the addon your raiders use."
+		dialog.text = ("You lead this group. Run the Loot Council? Pick the addon your raiders use.\n\n%s\n%s"):format(
+			RulesLine(keys[1]),
+			RulesLine(keys[2])
+		)
 		dialog.button1 = LC.adapters[keys[1]].label
 		dialog.button3 = LC.adapters[keys[2]].label
 	else
-		dialog.text = ("You lead this group. Use the Loot Council to hand out loot (%s)?"):format(
-			LC.adapters[keys[1]].label
+		dialog.text = ("You lead this group. Use the Loot Council to hand out loot?\n\n%s"):format(
+			RulesLine(keys[1])
 		)
 		dialog.button1 = _G.YES
 		dialog.button3 = nil
@@ -819,12 +827,12 @@ local function Changed()
 end
 
 local function lget(key)
-	return function() return LC:LeadDB()[key] end
+	return function() return LC:EditDB()[key] end
 end
 
 local function lset(key)
 	return function(_, v)
-		LC:LeadDB()[key] = v
+		LC:EditDB()[key] = v
 		Changed()
 	end
 end
@@ -845,7 +853,7 @@ local QUALITIES = {
 }
 
 local function ReasonValues()
-	local db, list = LC:LeadDB(), {}
+	local db, list = LC:EditDB(), {}
 	for i = 1, db.numAwardReasons do
 		list[i] = db.awardReasons[i].text
 	end
@@ -948,7 +956,7 @@ function LC:ExtraLeadOptions(args)
 	args.printCompletedTrades = VT:OptToggle(
 		"Print Trades",
 		"Print when an awarded item is traded.",
-		19,
+		5.4,
 		lget("printCompletedTrades"),
 		lset("printCompletedTrades")
 	)
@@ -958,7 +966,7 @@ function LC:ExtraLeadOptions(args)
 		19.5,
 		function()
 			local ids = {}
-			for id in pairs(LC:LeadDB().ignoredItems) do
+			for id in pairs(LC:EditDB().ignoredItems) do
 				ids[#ids + 1] = id
 			end
 			table.sort(ids)
@@ -969,7 +977,7 @@ function LC:ExtraLeadOptions(args)
 			for id in v:gmatch("%d+") do
 				ids[tonumber(id)] = true
 			end
-			LC:LeadDB().ignoredItems = ids
+			LC:EditDB().ignoredItems = ids
 			Changed()
 		end,
 		{ multiline = 4, width = "full" }
@@ -991,13 +999,14 @@ function LC:ExtraLeadOptions(args)
 	)
 	args.noteMaxLength = VT:OptSlider(
 		"Note Length",
-		"Longest note raiders may send (SimpleLootCouncil).",
+		"Longest note raiders may send.",
 		29.5,
 		16,
 		255,
 		1,
 		lget("noteMaxLength"),
-		lset("noteMaxLength")
+		lset("noteMaxLength"),
+		{ hidden = function() return LC:EditProtocol() ~= "slc" end }
 	)
 
 	-- Award announcement: second channel and the item announcement
@@ -1046,13 +1055,13 @@ function LC:ExtraLeadOptions(args)
 		lset("numAwardReasons")
 	)
 	args.resetReasons = VT:OptExecute("Reset Reasons", nil, 92, function()
-		LC:LeadDB().awardReasons, LC:LeadDB().numAwardReasons = LC.DefaultReasons(), 3
+		LC:EditDB().awardReasons, LC:EditDB().numAwardReasons = LC.DefaultReasons(), 3
 		Changed()
 	end)
 	for i = 1, LC.MAX_REASONS do
-		local hidden = function() return i > LC:LeadDB().numAwardReasons end
+		local hidden = function() return i > LC:EditDB().numAwardReasons end
 		local order = 92 + i
-		local function reason() return LC:LeadDB().awardReasons[i] end
+		local function reason() return LC:EditDB().awardReasons[i] end
 		args["reason" .. i] = Input(
 			("Reason %d"):format(i),
 			nil,
@@ -1145,6 +1154,7 @@ function LC:ExtraLeadOptions(args)
 
 	-- Button sets per item group
 	args.typeHeader = VT:OptHeader("Buttons per Item Group", 130)
+	args.typeHeader.hidden = function() return LC:EditProtocol() ~= "rclc" end
 	args.typeDesc = VT:OptDesc(
 		"Give some item groups their own buttons and answers (for example weapons or tokens). Other items use the buttons above.\n",
 		131
@@ -1166,14 +1176,14 @@ function LC:ExtraLeadOptions(args)
 		"Own Buttons",
 		nil,
 		133,
-		function() return LC:LeadDB().enabledButtons[editing] or false end,
+		function() return LC:EditDB().enabledButtons[editing] or false end,
 		function(_, v)
-			LC:LeadDB().enabledButtons[editing] = v or nil
-			if v then LC:EnsureTypeSet(editing) end
+			LC:EditDB().enabledButtons[editing] = v or nil
+			if v then LC:EnsureTypeSet(editing, LC:EditDB()) end
 			Changed()
 		end
 	)
-	local function tdisabled() return not LC:LeadDB().enabledButtons[editing] end
+	local function tdisabled() return not LC:EditDB().enabledButtons[editing] end
 	args.typeNum = VT:OptSlider(
 		"Buttons",
 		nil,
@@ -1181,18 +1191,20 @@ function LC:ExtraLeadOptions(args)
 		1,
 		LC.MAX_BUTTONS,
 		1,
-		function() return (LC:EnsureTypeSet(editing)).numButtons end,
+		function() return (LC:EnsureTypeSet(editing, LC:EditDB())).numButtons end,
 		function(_, v)
-			LC:EnsureTypeSet(editing).numButtons = v
+			LC:EnsureTypeSet(editing, LC:EditDB()).numButtons = v
 			Changed()
 		end,
 		{ disabled = tdisabled }
 	)
 	for i = 1, LC.MAX_BUTTONS do
 		local order = 134 + i
-		local hidden = function() return i > (LC:EnsureTypeSet(editing).numButtons or 1) end
-		local function b() return (LC:EnsureTypeSet(editing))[i] end
-		local function r() return select(2, LC:EnsureTypeSet(editing))[i] end
+		local hidden = function()
+			return i > (LC:EnsureTypeSet(editing, LC:EditDB()).numButtons or 1)
+		end
+		local function b() return (LC:EnsureTypeSet(editing, LC:EditDB()))[i] end
+		local function r() return select(2, LC:EnsureTypeSet(editing, LC:EditDB()))[i] end
 		args["tButton" .. i] = Input(
 			("Button %d"):format(i),
 			nil,
@@ -1367,6 +1379,7 @@ function LC.LayoutOptions(args)
 				inline = true,
 				name = entry.opt.type == "header" and entry.opt.name or "",
 				order = n,
+				hidden = entry.opt.type == "header" and entry.opt.hidden or nil,
 				args = {},
 			}
 			out["section" .. n] = section

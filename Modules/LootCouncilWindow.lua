@@ -667,21 +667,8 @@ function W:BuildLead()
 	pane.start:SetPoint("TOPRIGHT", -10, -40 - LEAD_ROWS * 26 - 4)
 	pane.stop = Button(pane, "End Session", 90, 22, function() LC:EndLeadSession() end)
 	pane.stop:SetPoint("RIGHT", pane.start, "LEFT", -4, 0)
-	-- Send your council list and answer buttons to your target (SimpleLootCouncil "config_offer").
-	pane.offer = Button(pane, "Offer Settings", 100, 22, function()
-		local slc = LC.adapters.slc
-		local name = UnitExists("target")
-			and UnitIsPlayer("target")
-			and LC:NormalizeName(GetUnitName("target", true))
-		if not (slc and name) or name == LC:PlayerName() then
-			LC:Print(
-				"Target a group member first: they get your council list and answer buttons (SimpleLootCouncil)."
-			)
-			return
-		end
-		slc:SendConfigOffer(name)
-	end)
-	pane.offer:SetPoint("RIGHT", pane.start, "LEFT", -98, 0)
+	pane.rules = Button(pane, "Rule Set", 100, 22, function(button) LC:RulesMenu(button) end)
+	pane.rules:SetPoint("RIGHT", pane.start, "LEFT", -98, 0)
 
 	pane.trade = Font(pane:CreateFontString(nil, "OVERLAY"), 11, "LEFT")
 	pane.trade:SetPoint("TOPLEFT", 10, -40 - LEAD_ROWS * 26 - 34)
@@ -720,8 +707,9 @@ local function RefreshLead()
 		)
 	elseif isLead then
 		pane.status:SetText(
-			("|cff40ff40You lead (%s).|r %d item(s) on the list%s"):format(
+			("|cff40ff40You lead (%s, %s).|r %d item(s) on the list%s"):format(
 				adapter.label,
+				LC:ActiveRuleSet(adapter.source).name,
 				#LC.leadItems,
 				#LC.leadItems > LEAD_ROWS and (", " .. LEAD_ROWS .. " shown") or ""
 			)
@@ -732,10 +720,7 @@ local function RefreshLead()
 		)
 	end
 	pane.start:SetEnabled((isLead or requester) and #LC.leadItems > 0 and true or false)
-	local slc = LC.adapters.slc
-	pane.offer:SetShown(
-		slc ~= nil and LC:IsSourceEnabled("slc") and (isLead or slc:IsCouncil()) and true or false
-	)
+	pane.rules:SetShown(adapter ~= nil)
 	pane.start:SetText(LC:LeadsSession() and "Add to Session" or "Start Session")
 	pane.stop:SetShown(LC:LeadsSession() and true or false)
 	local lines = {}

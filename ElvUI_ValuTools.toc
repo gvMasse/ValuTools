@@ -41,6 +41,7 @@ Modules/VendorQuickBuy.lua
 Modules/GroupKicksData.lua
 Modules/GroupKicks.lua
 Modules/LootCouncilCore.lua
+Modules/LootCouncilRules.lua
 Modules/LootCouncilExtras.lua
 Modules/LootCouncilRCLC.lua
 Modules/LootCouncilSLC.lua

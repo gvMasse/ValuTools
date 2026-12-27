@@ -113,6 +113,8 @@ P.ValuTools.lootCouncil = {
 	allowSync = true,
 	scale = 1,
 	point = { "CENTER", "CENTER", 0, 120 },
+	activeRules = { rclc = 0, slc = 0 }, -- active rule set ids (LootCouncilRules.lua), 0 = none picked yet
+	-- The rule keys here are the defaults of a rule set, and where they were saved before rule sets.
 	lead = {
 		enable = true,
 		protocol = "rclc",
@@ -192,8 +194,6 @@ local CONFLICTS = {
 }
 
 function LC:DB() return E.db.ValuTools.lootCouncil end
-
-function LC:LeadDB() return E.db.ValuTools.lootCouncil.lead end
 
 function LC:GlobalDB()
 	E.global.ValuTools = E.global.ValuTools or {}
@@ -1428,13 +1428,18 @@ end)
 ---------------------------------------------------------------------------
 -- Options
 ---------------------------------------------------------------------------
+-- Options only one of the addons has.
+local function NotRCLC() return LC:EditProtocol() ~= "rclc" end
+
+local function NotSLC() return LC:EditProtocol() ~= "slc" end
+
 local function LeadOptions(get, set)
 	local function lget(key)
-		return function() return LC:LeadDB()[key] end
+		return function() return LC:EditDB()[key] end
 	end
 	local function lset(key)
 		return function(_, v)
-			LC:LeadDB()[key] = v
+			LC:EditDB()[key] = v
 			for _, adapter in pairs(LC.adapters) do
 				if adapter.OnLeadSettingsChanged then adapter:OnLeadSettingsChanged() end
 			end
@@ -1447,8 +1452,8 @@ local function LeadOptions(get, set)
 			"When you are the group leader (or the loot master), you can run the loot council yourself: "
 				.. "items you loot in a raid go to the loot list on the window's Lead tab, you start the session, the "
 				.. "group answers with their own addon (RCLootCouncil, SimpleLootCouncil or this one), and you award "
-				.. "from the Council tab. These settings use RCLootCouncil's names, so a settings sync with an "
-				.. "RCLootCouncil user carries them over.\n",
+				.. "from the Council tab. This first section is yours, whatever the group. Everything below it belongs to "
+				.. "the active rule set of the addon you pick (see the Rule Sets tab).\n",
 			1
 		),
 		enable = VT:OptToggle("Run Sessions When I Lead", nil, 2, lget("enable"), lset("enable")),
@@ -1466,15 +1471,34 @@ local function LeadOptions(get, set)
 			end
 		),
 		raidOnly = VT:OptToggle("Only in Raids", nil, 4, lget("raidOnly"), lset("raidOnly")),
+		rulesHeader = VT:OptHeader("Rules", 6),
+		editProtocol = VT:OptSelect(
+			"Edit the Rules For",
+			"Each addon has its own rule sets: changes below only touch the active set of this one.",
+			7,
+			{ rclc = "RCLootCouncil", slc = "SimpleLootCouncil" },
+			function() return LC:EditProtocol() end,
+			function(_, v) LC.editProtocol = v end
+		),
+		editInfo = {
+			order = 8,
+			type = "description",
+			fontSize = "medium",
+			name = function()
+				return ("Editing the rule set |cffffd100%s|r.\n"):format(
+					LC:ActiveRuleSet(LC:EditProtocol()).name
+				)
+			end,
+		},
 		lootHeader = VT:OptHeader("Loot", 10),
 		autoAddLoot = VT:OptToggle(
 			"Add My Raid Loot",
 			"Add items you loot in a raid to the loot list.",
-			11,
+			5.1,
 			lget("autoAddLoot"),
 			lset("autoAddLoot")
 		),
-		minQuality = VT:OptSelect("Minimum Quality", nil, 12, {
+		minQuality = VT:OptSelect("Minimum Quality", nil, 5.2, {
 			[2] = _G.ITEM_QUALITY2_DESC,
 			[3] = _G.ITEM_QUALITY3_DESC,
 			[4] = _G.ITEM_QUALITY4_DESC,
@@ -1490,7 +1514,7 @@ local function LeadOptions(get, set)
 		autoTrade = VT:OptToggle(
 			"Add Items to Trades",
 			"When you trade a winner, put their items in the trade window without asking.",
-			14,
+			5.3,
 			lget("autoTrade"),
 			lset("autoTrade")
 		),
@@ -1524,7 +1548,8 @@ local function LeadOptions(get, set)
 			nil,
 			24,
 			lget("anonymousVoting"),
-			lset("anonymousVoting")
+			lset("anonymousVoting"),
+			{ hidden = NotRCLC }
 		),
 		hideVotes = VT:OptToggle(
 			"Hide Votes",
@@ -1538,14 +1563,16 @@ local function LeadOptions(get, set)
 			"Everyone sees the council window, only the council votes.",
 			26,
 			lget("observe"),
-			lset("observe")
+			lset("observe"),
+			{ hidden = NotRCLC }
 		),
 		outOfRaid = VT:OptToggle(
 			"Not in Instance",
 			'Raiders outside the instance answer "Not in the instance".',
 			27,
 			lget("outOfRaid"),
-			lset("outOfRaid")
+			lset("outOfRaid"),
+			{ hidden = NotRCLC }
 		),
 		councilHeader = VT:OptHeader("Council", 30),
 		councilRank = VT:OptSlider(
@@ -1567,7 +1594,7 @@ local function LeadOptions(get, set)
 			desc = "One name per line (Name or Name-Realm). You are always on it.",
 			get = function()
 				local names = {}
-				for key in pairs(LC:LeadDB().council) do
+				for key in pairs(LC:EditDB().council) do
 					names[#names + 1] = key:find("^Player%-") and (LC:NameFromGUID(key) or key)
 						or key
 				end
@@ -1585,7 +1612,7 @@ local function LeadOptions(get, set)
 						if name then council[name] = true end
 					end
 				end
-				LC:LeadDB().council = council
+				LC:EditDB().council = council
 				lset("council")(nil, council)
 			end,
 		},
@@ -1615,18 +1642,20 @@ local function LeadOptions(get, set)
 		),
 		councilQueue = VT:OptSelect(
 			"Council Start Requests",
-			"Council members may ask you to start a session with their own tradeable items (SimpleLootCouncil only).",
+			"Council members may ask you to start a session with their own tradeable items.",
 			44,
 			{ off = "Off", request = "Ask me first", start = "Start right away" },
 			lget("councilQueue"),
-			lset("councilQueue")
+			lset("councilQueue"),
+			{ hidden = NotSLC }
 		),
 		shareCouncilBags = VT:OptToggle(
 			"Council Shares Bags",
-			"Council members show their tradeable loot to the council (SimpleLootCouncil only).",
+			"Council members show their tradeable loot to the council.",
 			45,
 			lget("shareCouncilBags"),
-			lset("shareCouncilBags")
+			lset("shareCouncilBags"),
+			{ hidden = NotSLC }
 		),
 		buttonsHeader = VT:OptHeader("Answer Buttons", 50),
 		numButtons = VT:OptSlider(
@@ -1640,23 +1669,23 @@ local function LeadOptions(get, set)
 			lset("numButtons")
 		),
 		resetButtons = VT:OptExecute("Reset Buttons", nil, 52, function()
-			local db = LC:LeadDB()
+			local db = LC:EditDB()
 			db.buttons, db.responses, db.numButtons = DefaultButtons(), DefaultResponses(), 3
 			lset("numButtons")(nil, 3)
 		end),
 	}
 	for i = 1, MAX_BUTTONS do
-		local hidden = function() return i > LC:LeadDB().numButtons end
+		local hidden = function() return i > LC:EditDB().numButtons end
 		local order = 52 + i * 5
 		args["button" .. i] = {
 			order = order,
 			type = "input",
 			name = ("Button %d"):format(i),
 			hidden = hidden,
-			get = function() return LC:LeadDB().buttons[i].text end,
+			get = function() return LC:EditDB().buttons[i].text end,
 			set = function(_, v)
-				LC:LeadDB().buttons[i].text = v
-				lset("buttons")(nil, LC:LeadDB().buttons)
+				LC:EditDB().buttons[i].text = v
+				lset("buttons")(nil, LC:EditDB().buttons)
 			end,
 		}
 		args["response" .. i] = {
@@ -1664,18 +1693,18 @@ local function LeadOptions(get, set)
 			type = "input",
 			name = "Answer Text",
 			hidden = hidden,
-			get = function() return LC:LeadDB().responses[i].text end,
+			get = function() return LC:EditDB().responses[i].text end,
 			set = function(_, v)
-				LC:LeadDB().responses[i].text = v
-				lset("responses")(nil, LC:LeadDB().responses)
+				LC:EditDB().responses[i].text = v
+				lset("responses")(nil, LC:EditDB().responses)
 			end,
 		}
 		args["color" .. i] = VT:OptColor("Color", nil, order + 2, function()
-			local c = LC:LeadDB().responses[i].color
+			local c = LC:EditDB().responses[i].color
 			return c[1], c[2], c[3]
 		end, function(_, r, g, b)
-			LC:LeadDB().responses[i].color = { r, g, b, 1 }
-			lset("responses")(nil, LC:LeadDB().responses)
+			LC:EditDB().responses[i].color = { r, g, b, 1 }
+			lset("responses")(nil, LC:EditDB().responses)
 		end, { hidden = hidden, width = "half" })
 		args["key" .. i] = {
 			order = order + 4,
@@ -1683,22 +1712,22 @@ local function LeadOptions(get, set)
 			name = "Whisper Words",
 			desc = "Words raiders can whisper for this answer, separated by commas.",
 			hidden = hidden,
-			get = function() return LC:LeadDB().buttons[i].whisperKey or "" end,
+			get = function() return LC:EditDB().buttons[i].whisperKey or "" end,
 			set = function(_, v)
-				LC:LeadDB().buttons[i].whisperKey = v
-				lset("buttons")(nil, LC:LeadDB().buttons)
+				LC:EditDB().buttons[i].whisperKey = v
+				lset("buttons")(nil, LC:EditDB().buttons)
 			end,
 		}
 		args["notes" .. i] = VT:OptToggle(
 			"Note Required",
 			nil,
 			order + 3,
-			function() return LC:LeadDB().buttons[i].requireNotes end,
+			function() return LC:EditDB().buttons[i].requireNotes end,
 			function(_, v)
-				LC:LeadDB().buttons[i].requireNotes = v
-				lset("buttons")(nil, LC:LeadDB().buttons)
+				LC:EditDB().buttons[i].requireNotes = v
+				lset("buttons")(nil, LC:EditDB().buttons)
 			end,
-			{ hidden = hidden }
+			{ hidden = function() return NotRCLC() or hidden() end }
 		)
 	end
 	LC:ExtraLeadOptions(args)
@@ -1727,7 +1756,8 @@ local function SyncTargets()
 	return list
 end
 
-local syncTarget, syncType = nil, "settings"
+local syncTarget, syncType = nil, "rclc"
+local syncSet = nil -- rule set id to send, nil = the active one
 
 local function HistoryCount()
 	local n, names = 0, 0
@@ -1912,33 +1942,49 @@ VT:RegisterSubModule({
 					name = "Lead",
 					args = LeadOptions(get, set),
 				},
-				sync = {
+				rules = {
 					order = 3,
+					type = "group",
+					name = "Rule Sets",
+					args = LC:RuleSetOptions(),
+				},
+				sync = {
+					order = 4,
 					type = "group",
 					name = "Sync",
 					args = {
 						header = VT:OptHeader("Sync", 0),
 						desc = VT:OptDesc(
-							"Send your lead settings or your loot history to another player, the same way RCLootCouncil's "
-								.. "Synchronizer does. It works with RCLootCouncil users (they must have their sync window open) "
-								.. "and with other ValuTools users.\n",
+							"Send one of your rule sets or your loot history to another player. ValuTools users can receive "
+								.. "everything.\n\n|cffffd100RCLootCouncil|r: they must have their sync window open (/rc sync), and the "
+								.. "rules replace those of their current RCLootCouncil profile.\n|cffffd100SimpleLootCouncil|r: only the "
+								.. "council and the answers are sent. In a group, it only takes them from the lead, a raid assistant "
+								.. "or a council member.\n\nWhat you receive is saved as a new rule set, next to yours.\n",
 							1
 						),
 						allowSync = VT:OptToggle(
 							"Accept Sync Requests",
-							"Ask me when someone wants to send me their settings or history.",
+							"Ask me when someone wants to send me their rules or history.",
 							2,
 							get("allowSync"),
 							set("allowSync"),
 							{ width = "full" }
 						),
-						what = VT:OptSelect(
-							"Send",
+						what = VT:OptSelect("Send", nil, 3, {
+							rclc = "RCLootCouncil rules",
+							slc = "SimpleLootCouncil rules",
+							history = "Loot History (RCLootCouncil)",
+						}, function() return syncType end, function(_, v)
+							syncType, syncSet = v, nil
+						end),
+						set = VT:OptSelect(
+							"Rule Set",
 							nil,
-							3,
-							{ settings = _G.SETTINGS, history = "Loot History" },
-							function() return syncType end,
-							function(_, v) syncType = v end
+							3.5,
+							function() return LC:RuleSetNames(syncType) end,
+							function() return syncSet or select(2, LC:ActiveRuleSet(syncType)) end,
+							function(_, v) syncSet = v end,
+							{ hidden = function() return syncType == "history" end }
 						),
 						target = VT:OptSelect(
 							"To",
@@ -1950,10 +1996,14 @@ VT:RegisterSubModule({
 						),
 						send = VT:OptExecute("Sync", nil, 5, function()
 							if not syncTarget then return LC:Print("Pick a player first.") end
-							local adapter = LC.adapters.rclc
-							if adapter and adapter.SendSyncRequest then
-								adapter:SendSyncRequest(syncTarget, syncType)
+							if syncType == "history" then
+								return LC.adapters.rclc:SendSyncRequest(
+									syncTarget,
+									"history",
+									LC:History()
+								)
 							end
+							LC:SendRules(syncType, syncSet, syncTarget)
 						end),
 						historyHeader = VT:OptHeader("Loot History", 10),
 						historyInfo = {
@@ -1975,7 +2025,7 @@ VT:RegisterSubModule({
 					},
 				},
 				versions = {
-					order = 4,
+					order = 5,
 					type = "group",
 					name = "Versions",
 					args = {
