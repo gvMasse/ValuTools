@@ -506,14 +506,12 @@ Our check/cross/question mark on the party and raid frames (Appearance > Ready C
 `notReadyTexture` and `waitingTexture` fields oUF reads on `frame.ReadyCheckIndicator`; ElvUI keeps size, position,
 visibility and fade. The icons come from `tools/generate-icons.js` (black `edge`). Look confirmed live.
 
-### PingIndicator
-Clicking an ElvUI unit frame sends a ping (`ApplyPingReceiver`: `ping-receiver` attribute, deferred out
-of combat, plus `GetIsPingable`/`GetAllowRadialWheel`/`GetTargetInfo`; the player frame sends a resource
-ping).
-**Impossible:** showing an icon when someone pings a unit. `UNIT_PING_PIN_ADDED` registration is
-ADDON_ACTION_FORBIDDEN even at file load, and `_G.PingManager` is nil for addons (Blizzard_PingUI uses
-`UseSecureEnvironment`). `C_Ping` has no state query. The code still hooks PingManager if it ever appears;
-only a patch changing that TOC flag would reopen this.
+### Pings (no module)
+ElvUI makes its own unit frames pingable (`PingableUnitFrameTemplate`).
+**Impossible:** showing an icon when someone pings a unit (the PingIndicator module was removed for this; re-checked on
+12.1.7). `UNIT_PING_PIN_ADDED` registration is ADDON_ACTION_FORBIDDEN even at file load, `_G.PingManager` is nil for
+addons (Blizzard_PingUI uses `UseSecureEnvironment`), `C_Ping` has no state query, and Blizzard's
+`UnitPingIconFrameTemplate` is `forbidden="true"`. Only a patch changing that would reopen this.
 
 ### Tags
 `[vt:perhp]`, `[vt:curhp]` (Offline before Dead/Ghost), `[vt:smart-power-nosign]`,
