@@ -430,7 +430,12 @@ vote, or lead. Neither addon needs to be installed; details in `docs/loot-counci
   overlays `LC:NewRules`. Its receiver overwrites key by key, so we send every rule, defaults included, and leave out
   `onlyUseInRaids`/`printCompletedTrades` (personal). Its council takes GUIDs only: names and ranks are resolved.
 - SLC's `config_offer` has only the council and the answers; the other rules of a new set are copied from the active one.
-  Answer `id` and `autoroll` are kept so they survive a resend. NOT YET LIVE-CONFIRMED (rule sets and both syncs).
+  Answer `id` and `autoroll` are kept so they survive a resend.
+- Who has a set (Sync tab, group members): `set.synced = { rules, names, older }` holds the version last shared, who has it and
+  who only has an earlier one. It is our own log of syncs: no protocol can ask a player which rules they hold. RCLC never
+  confirms the data arrived, so "Sync done" means accepted and fully sent; SLC doesn't even report the accept.
+- An RCLC settings sync both ways with a real RCLC user worked (2026-12-28), but with the version before rule sets.
+  NOT YET LIVE-CONFIRMED: rule sets, the sync log, and the SLC sync.
 - Raiders auto-pass group loot when the lead's mldb has autoGroupLoot + handleLoot. Messages queue during
   encounter/challenge restrictions (ADDON_RESTRICTION_STATE_CHANGED bits 0x6).
 - History in `E.global.ValuTools.lootCouncil.history` (RCLC lootDB shape). Window not in UISpecialFrames.

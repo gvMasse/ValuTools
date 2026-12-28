@@ -219,15 +219,33 @@ local function GroupChannel()
 	return "WHISPER", LC:PlayerName()
 end
 
-local function Transmit(prefix, encoded, channel, target, prio)
-	if LC.restricted then
-		queue[#queue + 1] = { prefix, encoded, channel, target, prio }
-		return
+-- Calls onDone(sent) once every part of a long message has left.
+local function DoneCallback(onDone)
+	local allSent = true
+	return function(_, sent, total, didSend)
+		allSent = allSent and didSend ~= false
+		if sent >= total then onDone(allSent) end
 	end
-	comm:SendCommMessage(prefix, encoded, channel, target, prio or "NORMAL")
 end
 
--- target: "group", "guild" or a "Name-Realm".
+-- delivery: a priority, or { prio, onDone }.
+local function SendNow(prefix, encoded, channel, target, delivery)
+	local prio, callback = delivery, nil
+	if type(delivery) == "table" then
+		prio, callback = delivery.prio, DoneCallback(delivery.onDone)
+	end
+	comm:SendCommMessage(prefix, encoded, channel, target, prio or "NORMAL", callback)
+end
+
+local function Transmit(prefix, encoded, channel, target, delivery)
+	if LC.restricted then
+		queue[#queue + 1] = { prefix, encoded, channel, target, delivery }
+		return
+	end
+	SendNow(prefix, encoded, channel, target, delivery)
+end
+
+-- target: "group", "guild" or a "Name-Realm". prio: see SendNow.
 local function Send(prefix, target, prio, command, ...)
 	if target == "group" then
 		local channel, whisper = GroupChannel()
@@ -252,7 +270,7 @@ local function FlushQueue()
 	local pending = queue
 	queue = {}
 	for _, msg in ipairs(pending) do
-		comm:SendCommMessage(msg[1], msg[2], msg[3], msg[4], msg[5] or "NORMAL")
+		SendNow(msg[1], msg[2], msg[3], msg[4], msg[5])
 	end
 end
 
@@ -936,7 +954,7 @@ local DECLINE_REASONS = {
 	user_declined = "%s declined your %s.",
 	not_open = "%s hasn't opened the sync window (RCLootCouncil: /rc sync) or doesn't accept syncs.",
 }
-local outgoing = {} -- [target] = { [type] = data }
+local outgoing = {} -- [target] = { type, data, onSent }
 local incoming = {} -- [sender] = type we accepted
 local lastSync = 0
 
@@ -1217,13 +1235,14 @@ function RC:ImportRules(rules, data)
 	ImportLists(rules, data)
 end
 
-function RC:SendSyncRequest(target, syncType, data)
+-- onSent runs once they accepted and everything was sent (RCLC doesn't confirm it arrived).
+function RC:SendSyncRequest(target, syncType, data, onSent)
 	if not Active() then return LC:Print("The RCLootCouncil protocol is off.") end
 	if time() - lastSync < 5 then
 		return LC:Print("Please wait a few seconds before syncing again.")
 	end
 	lastSync = time()
-	outgoing[target] = { [syncType] = data }
+	outgoing[target] = { type = syncType, data = data, onSent = onSent }
 	Send(PREFIX_SYNC, target, nil, "syncR", syncType)
 	LC:Print(
 		("Asked %s to accept your %s."):format(
@@ -1233,7 +1252,18 @@ function RC:SendSyncRequest(target, syncType, data)
 	)
 end
 
-function RC:SendRules(target, rules) self:SendSyncRequest(target, "settings", ExportRules(rules)) end
+function RC:SendRules(target, rules, onSent)
+	self:SendSyncRequest(target, "settings", ExportRules(rules), onSent)
+end
+
+local function SyncDone(target, request, sent)
+	local what, name = SYNC_TYPES[request.type] or request.type, LC:ShortName(target)
+	if not sent then
+		return LC:Print(("Sending your %s to %s failed, please try again."):format(what, name))
+	end
+	LC:Print(("Sync done: %s has your %s."):format(name, what))
+	if request.onSent then request.onSent() end
+end
 
 E.PopupDialogs.VT_LOOTCOUNCIL_SYNC = {
 	text = "%s wants to send you their %s. Accept?",
@@ -1274,16 +1304,20 @@ handlers[PREFIX_SYNC] = {
 	end,
 	syncAck = function(data, sender)
 		local syncType = data[1]
-		local payload = outgoing[sender] and outgoing[sender][syncType]
-		if not payload then return end
+		local request = outgoing[sender]
+		if not request or request.type ~= syncType then return end
 		outgoing[sender] = nil
-		Send(PREFIX_SYNC, sender, "BULK", "sync", syncType, payload)
 		LC:Print(
-			("Sending your %s to %s..."):format(
-				SYNC_TYPES[syncType] or syncType,
-				LC:ShortName(sender)
+			("%s accepted. Sending your %s..."):format(
+				LC:ShortName(sender),
+				SYNC_TYPES[syncType] or syncType
 			)
 		)
+		local delivery = {
+			prio = "BULK",
+			onDone = function(sent) SyncDone(sender, request, sent) end,
+		}
+		Send(PREFIX_SYNC, sender, delivery, "sync", syncType, request.data)
 	end,
 	sync = function(data, sender)
 		local syncType, payload = data[1], data[2]

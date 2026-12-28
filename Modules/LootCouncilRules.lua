@@ -194,6 +194,61 @@ function LC:RuleSetNames(protocol)
 end
 
 ---------------------------------------------------------------------------
+-- Who has a set: set.synced = { rules = the version last shared, names = who has it, older = who only
+-- has an earlier one }. It only knows our own syncs: neither addon can be asked which rules it holds.
+---------------------------------------------------------------------------
+local function MarkSynced(set, name, rules)
+	local log = set.synced
+	if not log or not tCompare(log.rules, rules, 5) then
+		local older = {}
+		for _, list in ipairs(log and { log.older, log.names } or {}) do
+			for player in pairs(list) do
+				older[player] = true
+			end
+		end
+		log = { rules = CopyTable(rules), names = {}, older = older }
+		set.synced = log
+	end
+	log.names[name], log.older[name] = true, nil
+	E.Libs.AceConfigRegistry:NotifyChange("ElvUI")
+end
+
+local function SyncState(set, name)
+	local log = set.synced
+	if not log then return "missing" end
+	if log.names[name] then return tCompare(log.rules, set.rules, 5) and "synced" or "older" end
+	return log.older[name] and "older" or "missing"
+end
+
+local STATES = {
+	{ key = "missing", text = "|cffff5050Not synced|r" },
+	{ key = "older", text = "|cffffd100Has an older version|r" },
+	{ key = "synced", text = "|cff50ff50Synced|r" },
+}
+
+-- The group members with and without a rule set, for the Sync tab.
+function LC:SyncStatusText(protocol, id)
+	if not IsInGroup() then return "Join a group to see who has this rule set.\n" end
+	local set = Library(protocol)[id] or self:ActiveRuleSet(protocol)
+	local names = { missing = {}, older = {}, synced = {} }
+	for name in self:GroupIterator() do
+		if name ~= self:PlayerName() then
+			local list = names[SyncState(set, name)]
+			list[#list + 1] = self:ShortName(name)
+		end
+	end
+	local lines = {}
+	for _, state in ipairs(STATES) do
+		local list = names[state.key]
+		table.sort(list)
+		if #list > 0 then
+			lines[#lines + 1] = ("%s (%d): %s"):format(state.text, #list, table.concat(list, ", "))
+		end
+	end
+	return table.concat(lines, "\n") .. "\n"
+end
+
+---------------------------------------------------------------------------
 -- Receiving: adapter:ImportRules(rules, data) writes what came into a new rules table
 ---------------------------------------------------------------------------
 local function ReceivedName(sender, guild)
@@ -228,6 +283,7 @@ local function SaveAsNew(data)
 	local protocol = data.protocol
 	local rules = BuildReceived(data, LC:ActiveRuleSet(protocol))
 	local id = AddSet(protocol, ReceivedName(data.sender, data.guild), rules, data.sender)
+	MarkSynced(Library(protocol)[id], data.sender, rules)
 	LC:Print(
 		("Saved the %s rules of %s as |cffffd100%s|r."):format(
 			Label(protocol),
@@ -245,6 +301,7 @@ local function UpdateSet(data)
 	local _, activeId = LC:ActiveRuleSet(protocol)
 	if not set or (data.id == activeId and InUse(protocol)) then return SaveAsNew(data) end
 	set.rules, set.date = BuildReceived(data, set), time()
+	MarkSynced(set, data.sender, set.rules)
 	LC:Print(("Updated the rule set |cffffd100%s|r."):format(set.name))
 	if data.id ~= activeId then OfferToUse(protocol, data.id) end
 	RulesChanged(protocol)
@@ -322,7 +379,8 @@ function LC:SendRules(protocol, id, target)
 			)
 		)
 	end
-	self.adapters[protocol]:SendRules(target, set.rules)
+	local rules = CopyTable(set.rules) -- they can be edited before the other player accepts
+	self.adapters[protocol]:SendRules(target, rules, function() MarkSynced(set, target, rules) end)
 end
 
 function LC:RulesMenu(owner)
