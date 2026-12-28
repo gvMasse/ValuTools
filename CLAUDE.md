@@ -358,6 +358,11 @@ Missing raid buff / consumable icons, Battle Res charges, Bloodlust availability
 Name-only friendly plates. `TableUtil.TrySet(nameplate, "showOnlyName")`,
 `TableUtil.TrySet(nameplate.optionTable, "colorNameBySelection")`. Never `self.name:SetTextColor()`.
 CVar writes may log ADDON_ACTION_BLOCKED noise (pcall'd) but still apply.
+- Players: the game's own CVars do it all (name only and class color are in its nameplate settings since 12.1).
+- NPCs: the game has no name-only mode for them (checked up to 12.2), hence the `showOnlyName` flags. The cast bar is
+  `self.CastBarsContainer.castBar` since 12.1; the flag is only read once the secret cast values are handled.
+- "Show NPC Plates In" sets `nameplateShowFriendlyNpcs` while "Show Friendly NPCs" is on, then hands it back to ElvUI's
+  option. That and the cast bar are NOT YET LIVE-CONFIRMED since 12.1.
 
 ### CastColors
 Enemy cast bar turns the Kick Down color while your kick is on cooldown and the cast is interruptible;
