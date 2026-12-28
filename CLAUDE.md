@@ -529,6 +529,8 @@ held `holdSeconds`.
 Our check/cross/question mark on the party and raid frames (Appearance > Unit Frames). Sets the `readyTexture`,
 `notReadyTexture` and `waitingTexture` fields oUF reads on `frame.ReadyCheckIndicator`; ElvUI keeps size, position,
 visibility and fade. The icons come from `tools/generate-icons.js` (black `edge`). Look confirmed live.
+- ElvUI draws the icon below the raid marker (level +1 against +45), so we move the texture to our own child frame at
+  level 1000, same strata. Confirmed live.
 
 ### Pings (no module)
 ElvUI makes its own unit frames pingable (`PingableUnitFrameTemplate`).

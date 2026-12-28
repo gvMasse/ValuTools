@@ -3,7 +3,7 @@ local VT = E:GetModule("ValuTools")
 local UF = E:GetModule("UnitFrames")
 
 -- Our own check, cross and question mark for the party/raid ready check icon. ElvUI keeps
--- handling size, position, visibility and fade: only the textures it shows are swapped.
+-- handling size, position, visibility and fade: only the textures and the layer are ours.
 P.ValuTools.readyCheckIcons = { enable = true }
 
 local ICON_PATH = "Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\ReadyCheck"
@@ -13,11 +13,28 @@ local TEXTURES = {
 	waitingTexture = ICON_PATH .. "Waiting.tga",
 }
 
+-- ElvUI's own icons, auras and cast bars go up to about 150, inside the same strata.
+local TOP_LEVEL = 1000
+
 local originals = setmetatable({}, { __mode = "k" }) -- [element] = the textures it had before
+local layers = setmetatable({}, { __mode = "k" }) -- [element] = our frame holding it on top
 
 local function IsEnabled()
 	local db = E.db.ValuTools and E.db.ValuTools.readyCheckIcons
 	return db and db.enable
+end
+
+local function RaiseIcon(element)
+	local layer = layers[element]
+	if not layer then
+		local parent = element:GetParent()
+		layer = CreateFrame("Frame", nil, parent)
+		layer:SetAllPoints()
+		layer.originalParent = parent
+		layers[element] = layer
+	end
+	layer:SetFrameLevel(TOP_LEVEL)
+	element:SetParent(layer)
 end
 
 local function UseOurs(element)
@@ -28,6 +45,7 @@ local function UseOurs(element)
 		element[key] = path
 	end
 	originals[element] = saved
+	RaiseIcon(element)
 	-- An atlas shown earlier leaves its crop behind, which would cut our files.
 	element:SetTexCoord(0, 1, 0, 1)
 end
@@ -39,6 +57,7 @@ local function Restore(element)
 		element[key] = saved[key]
 	end
 	originals[element] = nil
+	element:SetParent(layers[element].originalParent)
 end
 
 local function ApplyToFrame(frame)
@@ -79,8 +98,9 @@ VT:RegisterSubModule({
 		if not unitFrames then return end
 		unitFrames.args.readyCheckHeader = VT:OptHeader("Ready Check Icons", 10)
 		unitFrames.args.readyCheckDesc = VT:OptDesc(
-			"Replaces the ready check icons on the party and raid frames with ours. Size and "
-				.. "position stay in ElvUI: UnitFrames > Party or Raid > Ready Check Icon.\n",
+			"Replaces the ready check icons on the party and raid frames with ours, drawn above "
+				.. "everything else on the frame. Size and position stay in ElvUI: "
+				.. "UnitFrames > Party or Raid > Ready Check Icon.\n",
 			11
 		)
 		unitFrames.args.readyCheckPreview = VT:OptDesc(Preview(), 12)
