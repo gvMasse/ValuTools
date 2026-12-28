@@ -186,10 +186,8 @@ saved settings survive). Options tabs: General, Skin (one tree entry per viewer)
 - Pandemic red glow (`hidePandemicGlow`, default on): post-hook each viewer's
   `AnchorPandemicStateFrame` and `SetParent(E.HiddenFrame)` the pooled frame. SetAlpha loses to its
   AnimationGroups.
-- **OPEN:** vtCooldown text missing IN COMBAT. Likely the aura instance becomes unreadable in combat
-  (`C_Secrets.ShouldAurasBeSecret()` is the global probe for that). An automatic rate-limited
-  DebugPrint ("Cooldown Manager" in the checklist) fires when an iid exists but no duration came back.
-  Only in-combat data (real external cast during a pull) settles it; a self-cast test doesn't.
+- **Accepted limit:** the vtCooldown text can be missing in combat, most likely because the game hides the aura data then
+  (never proven). A rate-limited DebugPrint ("Cooldown Manager") fires when an iid exists but no duration came back.
 
 ### CooldownManagerSpells
 The Spells tab of the Cooldown Manager options: which list each spell is in, its order, and the layouts.
@@ -270,7 +268,7 @@ Buttons `VT_VehicleButton<i>`, slots 1–6 and 12 (exit). LAB fields: `btn.HotKe
 - Each button carries a state for every page up to `max(40, override/vehicle/temp index)`: in 12.x the
   override bar is page 33 (G-99 Breakneck), and a page with no state leaves the button empty.
 - ElvUI bars are hidden with `SetAlpha(0)` (works in combat; Hide() would need a deferral) and restored
-  to their saved alpha. Untested: an alpha-0 bar still takes clicks if it overlaps ours.
+  to their saved alpha. Hidden bars taking clicks under ours was never seen in play.
 - Buttons use ElvUI's `CreateBackdrop`, which puts them in `E.frames`; ElvUI's
   `E:UpdateFrameTemplate` later resets them. Set `btn.backdrop.ignoreFrameTemplates = true`.
 
@@ -302,8 +300,8 @@ Detaches the player Debuffs container to a mover; duration font size; separate h
   Spacing), then rebuild with `UF:Configure_Auras(player, "Debuffs")` via the debounced path —
   the fields alone do nothing until a rebuild. `Update()` uses the debounced rebuild at login; if debuff
   visibility ever breaks, revert that call first.
-- **OPEN:** gap between priority filter groups still uneven (groupSpacing at a group boundary is opaque
-  native code). AddonTweaks' playerDebuffGroupingFix avoids it by merging groups.
+- **Accepted limit:** the gap between priority filter groups is uneven (groupSpacing at a group boundary is opaque
+  native code; possibly pixel rounding, never proven). AddonTweaks' playerDebuffGroupingFix avoids it by merging groups.
 - Not ours: ID allow/block lists can't filter friendly debuffs at all (see ElvUI section).
 
 ### SoundAlerts
@@ -385,7 +383,8 @@ otherwise ElvUI's own color is repainted fresh — nothing is cached.
 - **OPEN:** bar sometimes stays the Kick Down color with the kick ready. Mechanism re-checked against
   ElvUI 16 source, nothing wrong found. Errors in the repaint now print unconditionally; the options'
   "Print State" button shows `lastWantOverride` per unit (false + stuck color → repaint not landing;
-  true → kick state misread). Read that during a recurrence before changing anything.
+  true → kick state misread). Read that during a recurrence before changing anything. Still happens now and then
+  (2026-12-28); the user suspects how the game sends cast data in combat.
 
 ### BossModTweaks
 Hides BigWigs' "Who Has a Key?" frame (UIParent child, level 9400, unnamed), message frames
