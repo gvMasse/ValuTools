@@ -9,8 +9,9 @@ local S = E:GetModule("Skins", true)
 -- transparent button is shown over each merchant item, swallows the click, and calls
 -- BuyMerchantItem itself. Nothing in Blizzard's click path (MerchantItemButton_OnClick, the
 -- StaticPopup system, StackSplitFrame) is hooked, wrapped or replaced, so it cannot taint them and
--- is independent of what Blizzard binds to Shift/Ctrl/Alt clicks. The overlays are children of the
--- item buttons with mouse motion propagated up, so Blizzard's own tooltip keeps working.
+-- is independent of what Blizzard binds to Shift/Ctrl/Alt clicks. The overlays also take the mouse
+-- over: as long as Blizzard's button is hovered, MerchantFrame sets the cursor on every frame (the
+-- inspect one with Ctrl held) and ours would flicker against it. So they show the item tooltip too.
 --
 -- Limited-currency items keep Blizzard's flow: their confirmation has a 5s accept delay on purpose.
 P.ValuTools.vendorQuickBuy = {
@@ -37,6 +38,7 @@ local MODIFIER_SORT = { "NONE", "ALT", "CTRL", "SHIFT", "CTRL-ALT", "SHIFT-ALT",
 
 local overlays = {} -- [item button] = overlay
 local merchantOpen = false
+local hovered -- the overlay under the mouse
 local job, window
 local lastErrorPrint = 0
 
@@ -338,20 +340,52 @@ local function OnOverlayClick(self)
 	if not ok then ReportError(err) end
 end
 
+local function UpdateCursor(self)
+	local affordable = CanAffordMerchantItem(self:GetParent():GetID()) ~= false
+	SetCursor(affordable and "BUY_CURSOR" or "BUY_ERROR_CURSOR")
+end
+
+-- The tooltip must not be owned by the item button: GameTooltip refreshes itself through its owner,
+-- which runs the button's own OnEnter and brings Blizzard's cursor back.
+local function OnOverlayEnter(self)
+	hovered = self
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetMerchantItem(self:GetParent():GetID())
+	GameTooltip_ShowCompareItem(GameTooltip)
+	self:SetScript("OnUpdate", UpdateCursor)
+	UpdateCursor(self)
+end
+
+-- Also runs when the overlay hides under the mouse. Blizzard's button may have been entered by then,
+-- so the tooltip and cursor are only cleared while they are still ours.
+local function OnOverlayLeave(self)
+	if hovered ~= self then return end
+	hovered = nil
+	self:SetScript("OnUpdate", nil)
+	GameTooltip:Hide()
+	ResetCursor()
+end
+
+local function CreateOverlay(button)
+	local overlay = CreateFrame("Button", nil, button)
+	overlay:SetAllPoints(button)
+	overlay:SetFrameLevel(button:GetFrameLevel() + 10)
+	overlay:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	overlay:SetHighlightTexture(E.media.blankTex)
+	overlay:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.3)
+	overlay:SetScript("OnClick", OnOverlayClick)
+	overlay:SetScript("OnEnter", OnOverlayEnter)
+	overlay:SetScript("OnLeave", OnOverlayLeave)
+	overlay:SetScript("OnHide", OnOverlayLeave)
+	overlay:Hide()
+	return overlay
+end
+
 local function BuildOverlays()
 	for i = 1, 30 do
 		local button = _G["MerchantItem" .. i .. "ItemButton"]
 		if not button then break end
-		if not overlays[button] then
-			local overlay = CreateFrame("Button", nil, button)
-			overlay:SetAllPoints(button)
-			overlay:SetFrameLevel(button:GetFrameLevel() + 10)
-			overlay:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-			if overlay.SetPropagateMouseMotion then overlay:SetPropagateMouseMotion(true) end
-			overlay:SetScript("OnClick", OnOverlayClick)
-			overlay:Hide()
-			overlays[button] = overlay
-		end
+		overlays[button] = overlays[button] or CreateOverlay(button)
 	end
 end
 
@@ -399,8 +433,7 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		local qol = args.tweaks and args.tweaks.args and args.tweaks.args.qol
-		if not (qol and qol.args) then return end
+		if not (args.loot and args.loot.args) then return end
 
 		local function get(key)
 			return function() return E.db.ValuTools.vendorQuickBuy[key] end
@@ -413,8 +446,8 @@ VT:RegisterSubModule({
 		end
 		local disabled = function() return not E.db.ValuTools.vendorQuickBuy.enable end
 
-		qol.args.vendorQuickBuy = {
-			order = 7,
+		args.loot.args.vendorQuickBuy = {
+			order = 4,
 			type = "group",
 			name = "Vendor Quick Buy",
 			args = {

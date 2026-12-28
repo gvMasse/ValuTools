@@ -362,6 +362,7 @@ VT:RegisterCommand({
 --   60 Class Resources    150 Sound Alerts
 --   70 Cooldown Manager   160 Vehicle Bar
 --   80 Developer          85  Edit Mode
+--   105.5 Loot & Vendor   128 Nameplates
 -- Adding a NEW top-level entry: pick the gap it alphabetically belongs in
 -- (e.g. a module starting with "B" gets order 25, between Appearance=20 and
 -- Buff Reminders=30) - do NOT just append at the end with the next round
@@ -411,21 +412,27 @@ function VT:InsertOptions()
 					"Misc",
 					"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Wrench.tga"
 				),
-				args = {
-					-- Quality-of-life sub-tab: small, "set and forget" gameplay safety
-					-- nets that don't warrant their own top-level tab. Created here so
-					-- it exists before ReleaseGuard/BonusRollConfirm/FriendlyNameplates'
-					-- own options() functions run and write into it.
-					qol = {
-						order = 5,
-						type = "group",
-						childGroups = "tab",
-						-- Deliberately plain text, no icon (explicit request) - unlike
-						-- every other tab/sub-tab group in this file.
-						name = "QoL",
-						args = {},
-					},
-				},
+				args = {},
+			},
+			nameplates = {
+				order = 128,
+				type = "group",
+				childGroups = "tab",
+				name = VT:TabIcon(
+					"Nameplates",
+					"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Nameplate.tga"
+				),
+				args = {},
+			},
+			loot = {
+				order = 105.5,
+				type = "group",
+				childGroups = "tab",
+				name = VT:TabIcon(
+					"Loot & Vendor",
+					"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Loot.tga"
+				),
+				args = {},
 			},
 			appearance = {
 				order = 20,
@@ -435,7 +442,10 @@ function VT:InsertOptions()
 					"Appearance",
 					"Interface\\AddOns\\ElvUI_ValuTools\\Media\\Icons\\Palette.tga"
 				),
-				args = {},
+				args = {
+					-- Shared by the modules that change ElvUI's unit frames.
+					unitFrames = { order = 4, type = "group", name = "Unit Frames", args = {} },
+				},
 			},
 			developer = {
 				order = 80,

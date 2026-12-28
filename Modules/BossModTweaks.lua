@@ -275,7 +275,7 @@ VT:RegisterSubModule({
 	options = function(args)
 		if not (args.tweaks and args.tweaks.args) then return end
 		args.tweaks.args.bossModTweaks = {
-			order = 3,
+			order = 4,
 			type = "group",
 			name = "Boss Mods",
 			args = {

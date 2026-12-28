@@ -12,6 +12,7 @@ Core.lua
 Modules/GlobalStyle.lua
 Modules/DetachedDebuffs.lua
 Modules/BlizzardTweaks.lua
+Modules/InfoPanelAbove.lua
 Modules/CustomBackgrounds.lua
 Modules/DetachedPortraits.lua
 Modules/HealerLayout.lua

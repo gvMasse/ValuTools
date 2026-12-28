@@ -36,28 +36,23 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		-- Merged into Misc > Blizzard (2026-09-08, options revamp) rather than
-		-- its own top-level tab - a 2-slider CVar override doesn't warrant a
-		-- dedicated tab, and it's a fix for BLIZZARD's own floating combat text
-		-- CVars, the same category everything else in this tab already is.
-		-- Matches LootRollHistory.lua's own established precedent for nesting
-		-- into blizzardTweaks' args table.
-		local bt = args.tweaks and args.tweaks.args and args.tweaks.args.blizzardTweaks
-		if not (bt and bt.args) then return end
+		if not (args.appearance and args.appearance.args) then return end
+		local group = { order = 5, type = "group", name = "Combat Text", args = {} }
+		args.appearance.args.combatText = group
 
 		local function isDisabled()
 			local db = GetDB()
 			return not (db and db.enable)
 		end
 
-		bt.args.fctHeader = { order = 80, type = "header", name = "Floating Combat Text" }
-		bt.args.fctDesc = {
+		group.args.fctHeader = { order = 80, type = "header", name = "Floating Combat Text" }
+		group.args.fctDesc = {
 			order = 81,
 			type = "description",
 			name = "Override WorldTextScale_v2 and WorldTextScreenY_v2 on every login.\n"
 				.. "Useful for Brewmaster Monk to keep Stagger numbers large and visible.\n",
 		}
-		bt.args.fctEnable = {
+		group.args.fctEnable = {
 			order = 82,
 			type = "toggle",
 			name = "Enable",
@@ -71,7 +66,7 @@ VT:RegisterSubModule({
 				if v then ApplyCVars() end
 			end,
 		}
-		bt.args.fctScale = {
+		group.args.fctScale = {
 			order = 83,
 			type = "range",
 			name = "Text Scale (WorldTextScale_v2)",
@@ -90,7 +85,7 @@ VT:RegisterSubModule({
 				ApplyCVars()
 			end,
 		}
-		bt.args.fctScreenY = {
+		group.args.fctScreenY = {
 			order = 84,
 			type = "range",
 			name = "Screen Y (WorldTextScreenY_v2)",
@@ -109,7 +104,7 @@ VT:RegisterSubModule({
 				ApplyCVars()
 			end,
 		}
-		bt.args.fctApply = {
+		group.args.fctApply = {
 			order = 85,
 			type = "execute",
 			name = "Apply Now",

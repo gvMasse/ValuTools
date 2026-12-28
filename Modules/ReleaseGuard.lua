@@ -464,19 +464,14 @@ VT:RegisterSubModule({
 	options = function(args)
 		local function isDisabled() return not IsEnabled() end
 
-		-- Moved under Misc > QoL (2026-09-08, options revamp) alongside
-		-- BonusRollConfirm and FriendlyNameplates - "set and forget" gameplay
-		-- safety nets that don't warrant their own top-level tab. Core.lua
-		-- creates args.tweaks.args.qol before any sub-module's options() runs.
-		local qol = args.tweaks and args.tweaks.args and args.tweaks.args.qol
-		if not (qol and qol.args) then return end
+		if not (args.tweaks and args.tweaks.args) then return end
 
 		-- Retrofitted (2026-09-07) onto VT's shared options-helper constructors
 		-- (Core.lua) as the proof-of-concept for the addon-wide options-UI
 		-- revamp - same functional behavior as before (identical order/get/set/
 		-- disabled per entry), just without the 6-8-line-per-entry boilerplate.
-		qol.args.releaseGuard = {
-			order = 1,
+		args.tweaks.args.releaseGuard = {
+			order = 2,
 			type = "group",
 			name = "Release Guard",
 			args = {

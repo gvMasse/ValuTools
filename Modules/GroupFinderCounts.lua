@@ -65,11 +65,10 @@ VT:RegisterSubModule({
 	update = Install,
 
 	options = function(args)
-		local qol = args.tweaks and args.tweaks.args and args.tweaks.args.qol
-		if not (qol and qol.args) then return end
+		if not (args.tweaks and args.tweaks.args) then return end
 
-		qol.args.groupFinderCounts = {
-			order = 6,
+		args.tweaks.args.groupFinderCounts = {
+			order = 3,
 			type = "group",
 			name = "Group Finder",
 			args = {

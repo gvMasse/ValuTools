@@ -635,121 +635,6 @@ VT:RegisterSubModule({
 		C_Timer.After(2, function() pcall(ApplyEventToast) end)
 
 		-- ── FCT ──────────────────────────────────────────────────────
-		-- ── InfoPanel Above ──────────────────────────────────────────
-		do
-			local UF = E:GetModule("UnitFrames")
-			hooksecurefunc(UF, "Configure_InfoPanel", function(self, frame)
-				if not frame.USE_INFO_PANEL then return end
-
-				-- Install per-frame hooks once to keep our layout stable against ElvUI resets.
-				if frame.mover and not frame.vtMoverSizeHooked then
-					frame.vtMoverSizeHooked = true
-					hooksecurefunc(frame.mover, "SetSize", function(mover, _, _)
-						-- Re-extend if ElvUI resets the mover to natural height.
-						-- Use frame:GetHeight() as the authoritative natural mover height
-						-- so we never accumulate rounding errors from repeated add/subtract.
-						if not frame.vtIPAdjusted then return end
-						local db3 = GetDB()
-						if not (db3 and db3.infoPanelAbove) then return end
-						local h3 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height)
-							or 20
-						local extraH3 = h3 + UF.SPACING * 3
-						local targetH = frame:GetHeight() + extraH3
-						if mover:GetHeight() >= targetH - 1 then return end
-						mover:SetHeight(targetH)
-						frame:ClearAllPoints()
-						frame:SetPoint("TOPLEFT", mover, "TOPLEFT", 0, -extraH3)
-					end)
-				end
-				if not frame.vtFramePointHooked then
-					frame.vtFramePointHooked = true
-					local hookRunning = false
-					hooksecurefunc(frame, "SetPoint", function(_, _, relTo, _, _, y)
-						if hookRunning then return end
-						if not frame.vtIPAdjusted then return end
-						local db4 = GetDB()
-						if not (db4 and db4.infoPanelAbove) then return end
-						if relTo == frame.mover and (y == nil or y == 0) then
-							local h4 = (
-								frame.db
-								and frame.db.infoPanel
-								and frame.db.infoPanel.height
-							) or 20
-							local extraH4 = h4 + UF.SPACING * 3
-							hookRunning = true
-							frame:ClearAllPoints()
-							frame:SetPoint("TOPLEFT", frame.mover, "TOPLEFT", 0, -extraH4)
-							hookRunning = false
-						end
-					end)
-				end
-
-				local db = GetDB()
-				if db and db.infoPanelAbove then
-					local TRIPLE_SPACING = UF.SPACING * 3
-					local refBar = (frame.Health and frame.Health.backdrop) or frame
-					local h = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height) or 20
-					frame.InfoPanel:ClearAllPoints()
-					if frame.ORIENTATION == "RIGHT" and frame.unitframeType ~= "arena" then
-						frame.InfoPanel:SetPoint(
-							"BOTTOMRIGHT",
-							refBar,
-							"TOPRIGHT",
-							-UF.BORDER,
-							TRIPLE_SPACING
-						)
-						frame.InfoPanel:SetPoint(
-							"TOPLEFT",
-							refBar,
-							"TOPLEFT",
-							UF.BORDER,
-							TRIPLE_SPACING + h
-						)
-					else
-						frame.InfoPanel:SetPoint(
-							"BOTTOMLEFT",
-							refBar,
-							"TOPLEFT",
-							UF.BORDER,
-							TRIPLE_SPACING
-						)
-						frame.InfoPanel:SetPoint(
-							"TOPRIGHT",
-							refBar,
-							"TOPRIGHT",
-							-UF.BORDER,
-							TRIPLE_SPACING + h
-						)
-					end
-					frame.InfoPanel:SetFrameLevel(frame:GetFrameLevel() + 15)
-				end
-
-				-- ALL mover logic is deferred so it runs after ElvUI's full layout pass.
-				-- frame:GetHeight() is always the natural frame (and mover) height; no
-				-- need to track a "previous extra" value.
-				if frame.mover then
-					C_Timer.After(0, function()
-						if not frame.mover then return end
-						local db2 = GetDB()
-						local h2 = (frame.db and frame.db.infoPanel and frame.db.infoPanel.height)
-							or 20
-						local extraH = h2 + UF.SPACING * 3
-						if db2 and db2.infoPanelAbove then
-							frame.vtIPAdjusted = true
-							frame:ClearAllPoints()
-							frame:SetPoint("TOPLEFT", frame.mover, "TOPLEFT", 0, -extraH)
-							frame.mover:SetHeight(frame:GetHeight() + extraH)
-						elseif frame.vtIPAdjusted then
-							frame.vtIPAdjusted = nil
-							frame:ClearAllPoints()
-							frame:SetPoint("TOPLEFT", frame.mover, "TOPLEFT", 0, 0)
-							frame.mover:SetHeight(frame:GetHeight())
-						end
-					end)
-				end
-			end)
-		end
-
 		-- ── Nameplate non-target alpha ────────────────────────────────
 		-- Non-targeted nameplates are dimmed.  Exception: any non-targeted NPC
 		-- that is currently casting (UnitCastingInfo / UnitChannelInfo ~= nil)
@@ -1180,15 +1065,15 @@ VT:RegisterSubModule({
 	options = function(args)
 		if not (args.tweaks and args.tweaks.args) then return end
 		args.tweaks.args.blizzardTweaks = {
-			order = 2,
+			order = 1,
 			type = "group",
-			name = "Blizzard",
+			name = "Hide Popups",
 			args = {
-				header = { order = 0, type = "header", name = "Blizzard UI Tweaks" },
+				header = { order = 0, type = "header", name = "Hide Popups" },
 				desc = {
 					order = 1,
 					type = "description",
-					name = "Hide or suppress various built-in Blizzard UI elements.\n",
+					name = "Hide banners and popups Blizzard shows on its own.\n",
 				},
 
 				-- ── Boss Banner ──────────────────────────────────────
@@ -1267,44 +1152,38 @@ VT:RegisterSubModule({
 					function() return E.db.ValuTools.blizzardTweaks.talentCastBar end,
 					function(_, v) E.db.ValuTools.blizzardTweaks.talentCastBar = v end
 				),
+			},
+		}
 
-				-- ── Achievement Bars ─────────────────────────────────
-				achievementBarsHeader = VT:OptHeader("Achievement Window", 45),
-				flatAchievementBars = VT:OptToggle(
-					"Flat Achievement Bars",
-					"Remove the gradient ElvUI paints over the achievement window's bars, so they "
-						.. "show your ElvUI texture. Needs ElvUI's Achievements skin.",
-					46,
-					function() return E.db.ValuTools.blizzardTweaks.flatAchievementBars end,
-					function(_, v)
-						E.db.ValuTools.blizzardTweaks.flatAchievementBars = v
-						UpdateAchievementBars()
-					end
-				),
-
-				-- ── InfoPanel Above ──────────────────────────────────────
-				infoPanelHeader = { order = 50, type = "header", name = "Unit Frame Info Panel" },
-				infoPanelDesc = {
-					order = 51,
-					type = "description",
-					name = "Reanchor the Info Panel above the health bar instead of below it. "
-						.. "Applies to all unit frames that have Info Panel enabled. Requires /reload to take effect.\n",
+		if args.appearance and args.appearance.args then
+			args.appearance.args.achievements = {
+				order = 6,
+				type = "group",
+				name = "Achievements",
+				args = {
+					-- ── Achievement Bars ─────────────────────────────────
+					achievementBarsHeader = VT:OptHeader("Achievement Window", 45),
+					flatAchievementBars = VT:OptToggle(
+						"Flat Achievement Bars",
+						"Remove the gradient ElvUI paints over the achievement window's bars, so they "
+							.. "show your ElvUI texture. Needs ElvUI's Achievements skin.",
+						46,
+						function() return E.db.ValuTools.blizzardTweaks.flatAchievementBars end,
+						function(_, v)
+							E.db.ValuTools.blizzardTweaks.flatAchievementBars = v
+							UpdateAchievementBars()
+						end
+					),
 				},
-				infoPanelAbove = {
-					order = 52,
-					type = "toggle",
-					name = "Info Panel Above Frame",
-					desc = "Move the Info Panel to sit above the health bar instead of below.",
-					get = function() return E.db.ValuTools.blizzardTweaks.infoPanelAbove end,
-					set = function(_, v)
-						E.db.ValuTools.blizzardTweaks.infoPanelAbove = v
-						local UF = E:GetModule("UnitFrames")
-						C_Timer.After(0, function() pcall(UF.Update_AllFrames, UF) end)
-					end,
-				},
+			}
+		end
 
-				-- ── Nameplate Non-Target Alpha ───────────────────────────
-				-- ── Target/Focus Nameplate Texture (rendered after Enemy Nameplates via order) ──
+		if not (args.nameplates and args.nameplates.args) then return end
+		args.nameplates.args.targetFocus = {
+			order = 2,
+			type = "group",
+			name = "Target & Focus",
+			args = {
 				targetTexHeader = { order = 70, type = "header", name = "Target Nameplate" },
 				targetTexDesc = {
 					order = 71,
