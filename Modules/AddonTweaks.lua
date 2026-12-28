@@ -1135,9 +1135,9 @@ VT:RegisterSubModule({
 	options = function(args)
 		if not (args.tweaks and args.tweaks.args) then return end
 		args.tweaks.args.addonTweaks = {
-			order = 1,
+			order = 5,
 			type = "group",
-			name = "Addons",
+			name = "Addon Fixes",
 			args = {
 				header = { order = 0, type = "header", name = "Addon Tweaks" },
 				desc = {

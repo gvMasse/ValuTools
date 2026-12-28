@@ -75,24 +75,18 @@ VT:RegisterSubModule({
 	update = ApplyAll,
 
 	options = function(args)
-		if not (args.appearance and args.appearance.args) then return end
-		args.appearance.args.readyCheckIcons = {
-			order = 4,
-			type = "group",
-			name = "Ready Check",
-			args = {
-				header = VT:OptHeader("Ready Check Icons", 0),
-				desc = VT:OptDesc(
-					"Replaces the ready check icons on the party and raid frames with ours. Size and "
-						.. "position stay in ElvUI: UnitFrames > Party or Raid > Ready Check Icon.\n",
-					1
-				),
-				preview = VT:OptDesc(Preview(), 2),
-				enable = VT:OptToggle("Enable", nil, 3, IsEnabled, function(_, v)
-					E.db.ValuTools.readyCheckIcons.enable = v
-					ApplyAll()
-				end),
-			},
-		}
+		local unitFrames = args.appearance and args.appearance.args.unitFrames
+		if not unitFrames then return end
+		unitFrames.args.readyCheckHeader = VT:OptHeader("Ready Check Icons", 10)
+		unitFrames.args.readyCheckDesc = VT:OptDesc(
+			"Replaces the ready check icons on the party and raid frames with ours. Size and "
+				.. "position stay in ElvUI: UnitFrames > Party or Raid > Ready Check Icon.\n",
+			11
+		)
+		unitFrames.args.readyCheckPreview = VT:OptDesc(Preview(), 12)
+		unitFrames.args.readyCheckEnable = VT:OptToggle("Enable", nil, 13, IsEnabled, function(_, v)
+			E.db.ValuTools.readyCheckIcons.enable = v
+			ApplyAll()
+		end)
 	end,
 })

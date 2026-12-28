@@ -519,7 +519,7 @@ held `holdSeconds`.
 - Tooltip shows pending/incoming rez. A 0.25s ticker runs only while dead in a group.
 
 ### ReadyCheckIcons
-Our check/cross/question mark on the party and raid frames (Appearance > Ready Check). Sets the `readyTexture`,
+Our check/cross/question mark on the party and raid frames (Appearance > Unit Frames). Sets the `readyTexture`,
 `notReadyTexture` and `waitingTexture` fields oUF reads on `frame.ReadyCheckIndicator`; ElvUI keeps size, position,
 visibility and fade. The icons come from `tools/generate-icons.js` (black `edge`). Look confirmed live.
 
@@ -570,8 +570,12 @@ Sets `WorldTextScale_v2` and `WorldTextScreenY_v2` each login.
 - Achievement bars (`flatAchievementBars`, on by default): ElvUI's skin sets `E.media.normTex` but paints a vertical green
   gradient over it. A skin callback registered after ElvUI's sets the same color at both ends, and skins the search
   progress bar ElvUI skips. Bars confirmed live.
-- LootRollHistory (orders 40-42) and FCT add their own options to this tab: check their orders before adding one here.
-- Event toasts, info panel reanchor above the health bar.
+- Its options are spread by subject: popups in Misc > Hide Popups, the rest in Appearance > Achievements and Nameplates.
+- Info panel on top (`InfoPanelAbove.lua`, saved here, option in Appearance > Unit Frames): ElvUI counts the panel in the frame height and reserves its strip at
+  the bottom, so we only shift the health bar down by that strip (`AdjustPointsOffset` after `Configure_HealthBar`) and give the
+  panel, portrait and glow the top. The power bar takes the pixel lost to rounding.
+  Never resize or move the frame or its mover for this. Confirmed live.
+- Event toasts.
 
 ### LootRollHistory
 Blocks the loot roll window auto-opening by `UnregisterEvent("LOOT_HISTORY_GO_TO_ENCOUNTER")` on
@@ -588,10 +592,13 @@ error isn't ours to fix. Raid listings only.
 ### VendorQuickBuy
 Modifier + click buys a vendor item without the popup; a second modifier opens our quantity window (more
 than one stack). Invisible overlay Buttons as children of each item button while the modifier is held
-(`SetPropagateMouseMotion(true)` keeps the tooltip); they call `BuyMerchantItem` themselves. Never hook
+(they take the hover too, and show the tooltip); they call `BuyMerchantItem` themselves. Never hook
 Blizzard's click or StaticPopup path (modified clicks bypass OnClick). Multi-stack jobs tick at 0.15s,
 re-check the item link each step, compute the affordable cap once. Limited-currency items keep Blizzard's
-delay. No visual feedback by request.
+delay. No tint on the items, by request; only the buy cursor. Never set the cursor while Blizzard's button is
+hovered: `MerchantFrame`'s OnUpdate sets its own on every frame (inspect with Ctrl) and the two flicker.
+The overlay owns the tooltip, not the item button: GameTooltip refreshes through its owner's `UpdateTooltip`, which is
+Blizzard's OnEnter there and brings its cursor back. Confirmed live.
 
 ### MacroBinds
 One hidden `SecureActionButtonTemplate` per bind (type macro + macrotext), bound with

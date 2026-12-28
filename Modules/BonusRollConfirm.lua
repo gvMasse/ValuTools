@@ -100,13 +100,10 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		-- Moved under Misc > QoL (2026-09-08, options revamp) alongside
-		-- ReleaseGuard and FriendlyNameplates.
-		local qol = args.tweaks and args.tweaks.args and args.tweaks.args.qol
-		if not (qol and qol.args) then return end
+		if not (args.loot and args.loot.args) then return end
 
-		qol.args.bonusRollConfirm = {
-			order = 2,
+		args.loot.args.bonusRollConfirm = {
+			order = 1,
 			type = "group",
 			name = "Bonus Roll Confirm",
 			args = {

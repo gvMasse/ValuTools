@@ -71,6 +71,10 @@ const ICONS = {
 	Move: { color: [90, 190, 220], shape: any(capsule(16, 7, 16, 25, 2), capsule(7, 16, 25, 16, 2), tri([16, 1.5], [10, 9], [22, 9]), tri([16, 30.5], [10, 23], [22, 23]), tri([1.5, 16], [9, 10], [9, 22]), tri([30.5, 16], [23, 10], [23, 22])), detail: none },
 	// Vehicle Bar: car
 	Car: { color: [210, 160, 100], shape: any(rbox(16, 19.5, 14, 5.5, 2.5), rbox(15, 12.5, 8.5, 5.5, 3), circle(9, 25, 4.2), circle(23, 25, 4.2)), detail: any(rbox(15, 12.5, 5.5, 2.4, 1), circle(9, 25, 1.6), circle(23, 25, 1.6)) },
+	// Nameplates: a name line over a health bar
+	Nameplate: { color: [235, 95, 95], shape: any(rbox(16, 20, 14, 6, 2.5), rbox(16, 7, 9, 3.6, 1.8)), detail: capsule(20, 16.5, 20, 23.5, 1.2) },
+	// Loot & Vendor: a coin pouch
+	Loot: { color: [225, 165, 60], shape: any(circle(16, 20.5, 10), tri([16, 6], [8, 17], [24, 17]), rbox(16, 9.5, 5, 1.9, 1.5), tri([9.5, 2.5], [22.5, 2.5], [16, 10.5])), detail: any(circle(16, 20.5, 3.2), capsule(12, 9.5, 20, 9.5, 0.9)) },
 	// Ready check on unit frames: a black outline, readable at small sizes on any health bar color
 	ReadyCheckReady: { color: [60, 210, 90], edge: BLACK, shape: poly([[6, 17], [13, 24.5], [26, 8]], 4.8), detail: none },
 	ReadyCheckNotReady: { color: [230, 60, 60], edge: BLACK, shape: any(capsule(7, 7, 25, 25, 4.8), capsule(25, 7, 7, 25, 4.8)), detail: none },

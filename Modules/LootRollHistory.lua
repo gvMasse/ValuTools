@@ -93,15 +93,13 @@ VT:RegisterSubModule({
 		ef:SetScript("OnEvent", function() pcall(ApplyBlock) end)
 	end,
 
-	-- Options live under Tweaks > Blizzard (blizzardTweaks loads first in the TOC,
-	-- so its group already exists when this runs - moved one level deeper in the
-	-- 2026-09-07 options revamp, args.blizzardTweaks -> args.tweaks.args.blizzardTweaks).
 	options = function(args)
-		local bt = args.tweaks and args.tweaks.args and args.tweaks.args.blizzardTweaks
-		if not (bt and bt.args) then return end
+		if not (args.loot and args.loot.args) then return end
+		local group = { order = 3, type = "group", name = "Loot Roll Window", args = {} }
+		args.loot.args.rollWindow = group
 
-		bt.args.lootHeader = { order = 40, type = "header", name = "Loot Roll Window" }
-		bt.args.lootDesc = {
+		group.args.lootHeader = { order = 40, type = "header", name = "Loot Roll Window" }
+		group.args.lootDesc = {
 			order = 41,
 			type = "description",
 			name = "Stop the loot roll window — who rolled on what, and who won — from popping up "
@@ -109,7 +107,7 @@ VT:RegisterSubModule({
 				.. "You can still open it any time by clicking a |cff00ccff[View Loot Rolls]|r link in chat "
 				.. "or with Blizzard's own command (|cffffd100/vt rolls|r tells you which).\n",
 		}
-		bt.args.lootRollBlock = {
+		group.args.lootRollBlock = {
 			order = 42,
 			type = "toggle",
 			name = "Block Auto-Open",

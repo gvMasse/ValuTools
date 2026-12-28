@@ -187,11 +187,10 @@ VT:RegisterSubModule({
 	end,
 
 	options = function(args)
-		local qol = args.tweaks and args.tweaks.args and args.tweaks.args.qol
-		if not (qol and qol.args) then return end
+		if not (args.loot and args.loot.args) then return end
 
-		qol.args.alertFrames = {
-			order = 4,
+		args.loot.args.alertFrames = {
+			order = 2,
 			type = "group",
 			name = "Loot / Alert Frames",
 			args = {
