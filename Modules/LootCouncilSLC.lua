@@ -1110,7 +1110,8 @@ local function OfferedCouncil(rules)
 	return { m = members, rk = ranks, gd = GetGuildInfo("player") }
 end
 
-function SLC:SendRules(target, rules)
+-- SimpleLootCouncil never tells whether an offer was accepted: onSent runs when it is sent.
+function SLC:SendRules(target, rules, onSent)
 	if not Active() then return LC:Print("The SimpleLootCouncil protocol is off.") end
 	local responses = {}
 	for i = 1, rules.numButtons do
@@ -1130,6 +1131,7 @@ function SLC:SendRules(target, rules)
 				LC:ShortName(target)
 			)
 		)
+		if onSent then onSent() end
 	end
 end
 

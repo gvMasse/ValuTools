@@ -164,6 +164,8 @@ Manual checklist (needs a second player):
 4. Send an RCLC set to an RCLC user: buttons, council and award reasons match in their options.
 5. SLC lead sends their config, and we send one back: council and answers match.
 6. Window > Lead > Rule Set switches the set; it refuses while a session runs.
+7. Sending an RCLC set prints "accepted", then "Sync done", and moves the player to Synced on the Sync tab.
+8. Edit that set afterwards: the player moves to "Has an older version"; other group members stay under Not synced.
 
 ## SimpleLootCouncil extras (fourth pass, 2026-12-17)
 

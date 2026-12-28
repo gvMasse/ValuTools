@@ -1758,6 +1758,7 @@ end
 
 local syncTarget, syncType = nil, "rclc"
 local syncSet = nil -- rule set id to send, nil = the active one
+local HIDE_FOR_HISTORY = { hidden = function() return syncType == "history" end }
 
 local function HistoryCount()
 	local n, names = 0, 0
@@ -1984,7 +1985,7 @@ VT:RegisterSubModule({
 							function() return LC:RuleSetNames(syncType) end,
 							function() return syncSet or select(2, LC:ActiveRuleSet(syncType)) end,
 							function(_, v) syncSet = v end,
-							{ hidden = function() return syncType == "history" end }
+							HIDE_FOR_HISTORY
 						),
 						target = VT:OptSelect(
 							"To",
@@ -2005,6 +2006,27 @@ VT:RegisterSubModule({
 							end
 							LC:SendRules(syncType, syncSet, syncTarget)
 						end),
+						statusHeader = {
+							order = 6,
+							type = "header",
+							name = "Who Has This Rule Set",
+							hidden = HIDE_FOR_HISTORY.hidden,
+						},
+						status = {
+							order = 7,
+							type = "description",
+							fontSize = "medium",
+							name = function() return LC:SyncStatusText(syncType, syncSet) end,
+							hidden = HIDE_FOR_HISTORY.hidden,
+						},
+						statusInfo = {
+							order = 8,
+							type = "description",
+							name = "Your group members, going by the syncs you sent or received here. Rules shared "
+								.. "another way, or changed on their side, don't show. SimpleLootCouncil never "
+								.. "says if an offer was accepted, so it counts as synced once sent.\n",
+							hidden = HIDE_FOR_HISTORY.hidden,
+						},
 						historyHeader = VT:OptHeader("Loot History", 10),
 						historyInfo = {
 							order = 11,
