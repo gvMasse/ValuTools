@@ -41,7 +41,7 @@
 Core.lua       — VT module, sub-module registry, VT.API, debug gate, /vt command registry, options shell
 Modules/*.lua  — one sub-module per file, loaded in TOC order (Tags.lua last)
 Libs/          — embedded AceSerializer-3.0 (with its LICENSE) and LibDeflate (ElvUI ships AceComm only)
-tools/generate-icons.js — draws every options tab icon (node tools/generate-icons.js Media/Icons)
+tools/generate-icons.js — draws every options tab icon and the ready check icons (node tools/generate-icons.js Media/Icons)
 docs/loot-council-plan.md — Loot Council wire formats, phases and option parity
 docs/addon-usage.md — the WindTools and Plumber features in use, should we ever replace some
 ```
@@ -500,6 +500,11 @@ held `holdSeconds`.
   the popup: while an encounter suppresses release, Blizzard's own OnUpdate keeps the button off and the
   popup is the only way to release later.
 - Tooltip shows pending/incoming rez. A 0.25s ticker runs only while dead in a group.
+
+### ReadyCheckIcons
+Our check/cross/question mark on the party and raid frames (Appearance > Ready Check). Sets the `readyTexture`,
+`notReadyTexture` and `waitingTexture` fields oUF reads on `frame.ReadyCheckIndicator`; ElvUI keeps size, position,
+visibility and fade. The icons come from `tools/generate-icons.js` (black `edge`). Look confirmed live.
 
 ### PingIndicator
 Clicking an ElvUI unit frame sends a ping (`ApplyPingReceiver`: `ping-receiver` attribute, deferred out
