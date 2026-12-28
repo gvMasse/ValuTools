@@ -36,7 +36,6 @@ Modules/BonusRollConfirm.lua
 Modules/AlertFrameDirection.lua
 Modules/GroupFinderCounts.lua
 Modules/ReleaseGuard.lua
-Modules/PingIndicator.lua
 Modules/ReadyCheckIcons.lua
 Modules/VendorQuickBuy.lua
 Modules/GroupKicksData.lua

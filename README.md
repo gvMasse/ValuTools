@@ -37,7 +37,6 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Alert Frame Direction** | Force ElvUI's loot/alert frames to always grow up or down |
 | **Group Finder Counts** | Keeps the tank/healer/damage counts of your own group finder listing up to date |
 | **Macro Binds** | Bind keys straight to macro text, usable in combat |
-| **Ping Indicator** | Lets you ping a unit by clicking its ElvUI unit frame |
 | **Ready Check Icons** | Our own check, cross and question mark for the ready check on ElvUI's party and raid frames |
 | **Tags** | Extra ElvUI tags: instance-safe names, names with raid markers, health/power texts that hide at zero |
 | **Addon Tweaks** | Workarounds for bugs in other addons (Details, Immersion, TrueStatValues, WindTools) and in ElvUI's aura layout |
