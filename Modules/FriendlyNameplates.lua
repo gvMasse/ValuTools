@@ -12,8 +12,6 @@ P.ValuTools.friendlyNameplates = {
 	classColor = true,
 	showNPCs = false,
 	npcContext = "dungeon_raids", -- "always" | "dungeon" | "raid" | "dungeon_raids"
-	fontSize = 12,
-	fontStyle = "OUTLINE",
 }
 
 ----------------------------------------------------------------
@@ -74,10 +72,25 @@ local _pendingRefresh = false
 -- Cached active flags — updated in RefreshState, read by hot nameplate hooks
 local _cachedPlayerActive = false
 local _cachedNpcActive = false
+local _npcCVarTaken = false -- nameplateShowFriendlyNpcs currently holds our value
 
 ----------------------------------------------------------------
 -- CVar logic
 ----------------------------------------------------------------
+-- nameplateShowFriends covers players and NPCs together: this one decides for the NPCs alone.
+-- ElvUI has its own option for it, which gets its value back once ours is off.
+local function ApplyNPCVisibility(npcOn)
+	local db = GetDB()
+	if db.enable and db.showNPCs then
+		_npcCVarTaken = true
+		SafeSetCVar("nameplateShowFriendlyNpcs", npcOn and "1" or "0")
+	elseif _npcCVarTaken then
+		_npcCVarTaken = false
+		local elvUIShows = E.db.nameplates.visibility.friendly.npcs
+		SafeSetCVar("nameplateShowFriendlyNpcs", elvUIShows and "1" or "0")
+	end
+end
+
 local function ApplyCVars(playerOn, npcOn)
 	local db = GetDB()
 	if not db then return end
@@ -99,6 +112,7 @@ local function ApplyCVars(playerOn, npcOn)
 	SafeSetCVar("nameplateshowfriends", friendsVal)
 
 	if npcOn then SafeSetCVar("nameplateshowfriendsonly", "0") end
+	ApplyNPCVisibility(npcOn)
 
 	isActive = playerOn or npcOn
 end
@@ -118,6 +132,7 @@ local function RefreshState()
 			_cachedPlayerActive = false
 			_cachedNpcActive = false
 			if isActive then ApplyCVars(false, false) end
+			ApplyNPCVisibility(false)
 			return
 		end
 		_cachedPlayerActive = PlayerShouldBeActive()
@@ -207,9 +222,8 @@ VT:RegisterSubModule({
 			if self.HealthBarsContainer and self.HealthBarsContainer.healthBar then
 				TableUtil.TrySet(self.HealthBarsContainer.healthBar, "showOnlyName")
 			end
-			if self.castBar then
-				TableUtil.TrySet(self.castBar, "showOnlyName")
-				TableUtil.TrySet(self.castBar, "widgetsOnly")
+			if self.CastBarsContainer and self.CastBarsContainer.castBar then
+				TableUtil.TrySet(self.CastBarsContainer.castBar, "showOnlyName")
 			end
 		end
 
@@ -226,6 +240,13 @@ VT:RegisterSubModule({
 				end
 			end)
 		end
+
+		-- UpdateShowOnlyName clears the flag, calls this, then anchors the name: to the left of the
+		-- hidden health bar unless the flag is back by then. isPlayer is nil until the unit is known.
+		hooksecurefunc("CompactUnitFrame_UpdatePlayerLevelDiff", function(frame)
+			if not _cachedNpcActive or not frame.UpdateShowOnlyName then return end
+			if frame.isPlayer == false then TableUtil.TrySet(frame, "showOnlyName") end
+		end)
 
 		-- UpdateNameClassColor: apply reaction color + name-only on health/cast bars.
 		-- Uses cached _cachedNpcActive to avoid IsInInstance() on every nameplate update.
@@ -363,7 +384,7 @@ VT:RegisterSubModule({
 					order = 21,
 					type = "toggle",
 					name = "Show Friendly NPCs",
-					desc = "Show nameplates for friendly NPCs (best-effort via CVar).",
+					desc = "Show nameplates for friendly NPCs. When off, ElvUI's own option decides.",
 					disabled = isDisabled,
 					get = function()
 						local db = GetDB()
@@ -393,43 +414,6 @@ VT:RegisterSubModule({
 						local db = GetDB()
 						if db then db.npcContext = v end
 						RefreshState()
-					end,
-				},
-
-				-- ── Font ──────────────────────────────────────────────────
-				fontSection = { order = 30, type = "header", name = "Font" },
-				fontSize = {
-					order = 31,
-					type = "range",
-					name = "Font Size",
-					desc = "Font size for friendly nameplate names.",
-					min = 6,
-					max = 32,
-					step = 0.1,
-					disabled = isDisabled,
-					get = function()
-						local db = GetDB()
-						return (db and db.fontSize) or 12
-					end,
-					set = function(_, v)
-						local db = GetDB()
-						if db then db.fontSize = v end
-					end,
-				},
-				fontStyle = {
-					order = 32,
-					type = "select",
-					name = "Font Style",
-					desc = "Outline style applied to nameplate name text.",
-					values = { OUTLINE = "Outline", THICKOUTLINE = "Thick Outline", [""] = "None" },
-					disabled = isDisabled,
-					get = function()
-						local db = GetDB()
-						return (db and db.fontStyle) or "OUTLINE"
-					end,
-					set = function(_, v)
-						local db = GetDB()
-						if db then db.fontStyle = v end
 					end,
 				},
 			},

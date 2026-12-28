@@ -358,6 +358,15 @@ Missing raid buff / consumable icons, Battle Res charges, Bloodlust availability
 Name-only friendly plates. `TableUtil.TrySet(nameplate, "showOnlyName")`,
 `TableUtil.TrySet(nameplate.optionTable, "colorNameBySelection")`. Never `self.name:SetTextColor()`.
 CVar writes may log ADDON_ACTION_BLOCKED noise (pcall'd) but still apply.
+- Players: the game's own CVars do it all (name only and class color are in its nameplate settings since 12.1).
+- NPCs: the game has no name-only mode for them (checked up to 12.2), hence the `showOnlyName` flags. The cast bar is
+  `self.CastBarsContainer.castBar` since 12.1; the flag is only read once the secret cast values are handled.
+- The name is centered by Blizzard's `UpdateAnchors` only if `showOnlyName` is already set, and `UpdateShowOnlyName` clears it
+  just before. So we set it again from `CompactUnitFrame_UpdatePlayerLevelDiff`, the last call before the anchoring. Never
+  anchor the name ourselves: these plates can be forbidden. NPC plates then lose their click area, like name-only players.
+- "Show NPC Plates In" sets `nameplateShowFriendlyNpcs` while "Show Friendly NPCs" is on, then hands it back to ElvUI's
+  option.
+- All of it confirmed live on 12.1.7.
 
 ### CastColors
 Enemy cast bar turns the Kick Down color while your kick is on cooldown and the cast is interruptible;
@@ -434,12 +443,12 @@ vote, or lead. Neither addon needs to be installed; details in `docs/loot-counci
 - Who has a set (Sync tab, group members): `set.synced = { rules, names, older }` holds the version last shared, who has it and
   who only has an earlier one. It is our own log of syncs: no protocol can ask a player which rules they hold. RCLC never
   confirms the data arrived, so "Sync done" means accepted and fully sent; SLC doesn't even report the accept.
-- An RCLC settings sync both ways with a real RCLC user worked (2026-12-28), but with the version before rule sets.
-  NOT YET LIVE-CONFIRMED: rule sets, the sync log, and the SLC sync.
+- The RCLC side is confirmed live, rule sets and sync log included. NOT YET LIVE-CONFIRMED: everything SLC
+  (answering, voting, leading, sync). It needs a real SLC user.
 - Raiders auto-pass group loot when the lead's mldb has autoGroupLoot + handleLoot. Messages queue during
   encounter/challenge restrictions (ADDON_RESTRICTION_STATE_CHANGED bits 0x6).
 - History in `E.global.ValuTools.lootCouncil.history` (RCLC lootDB shape). Window not in UISpecialFrames.
-- `/vt lc` reopens the window. NOT YET LIVE-TESTED (needs real RCLC/SLC raiders or lead).
+- `/vt lc` reopens the window.
 
 ### DamageMeter
 Meter window over `C_DamageMeter` (mover `VTDamageMeterMover`).
@@ -453,7 +462,7 @@ Meter window over `C_DamageMeter` (mover `VTDamageMeterMover`).
   two-column type picker. Header shows `[time] Title #id` (`GetSessionDurationSeconds` or the session entry).
 - Breakdown names follow `DamageMeterSpellEntryMixin:GetNameText` (spell, "(Pet)", unit). Death rows
   tooltip from `C_DeathRecap.GetRecapEvents`; click prints `GetRecapLink` (opening the recap from addon
-  code would taint it). NOT YET LIVE-CONFIRMED.
+  code would taint it). Confirmed live.
 - "Hide Blizzard's Meter" turns `damageMeterEnabled`/`damageMeterResetOnNewInstance` off and restores only
   what it changed. Data still flows with the CVar at 0. Auto-reset NONE/ASK/AUTO on a new instance ID.
 - Footer addon compartment button is ours, built from `AddonCompartmentFrame.registeredAddons`.
@@ -503,8 +512,7 @@ changes, `KD.ForMember`/`KD.Cooldowns`/`KD.IsPetInterrupt`/`KD.FromOwnCast`) and
 - **Accepted limit:** a kick that interrupts nothing (e.g. a dry Solar Beam) is never seen for another
   member. Party members' cast events are secret by rule (SecretWhenUnitSpellCastRestricted). Don't
   re-investigate cast events; the only idea left is a manual click-to-start timer.
-- First version partly confirmed live (icons grey out on kicks; a false-positive report led to the −1
-  minimum). The rewrite is confirmed live too.
+- Confirmed live.
 
 ### ReleaseGuard
 Near a boss (encounter + 60s after), Release Spirit is disabled until the modifier (Ctrl/Shift/Alt) is

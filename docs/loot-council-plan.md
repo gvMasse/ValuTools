@@ -2,7 +2,7 @@
 
 Status (2026-12-17, second pass): RCLC raider, council, lead (award, history, trade help) and
 sync (settings + history over RCLCs) are written; SLC raider, council and a basic lead side are
-written. Nothing is live-tested. Roles wanted by the user: raider, council and lead.
+written. Live tests (2026-12-28): the RCLC side works; nothing SLC has been tested yet. Roles wanted by the user: raider, council and lead.
 
 Goal: one personal loot window inside ValuTools that works whether the raid lead runs
 **RCLootCouncil (RCLC)** or **SimpleLootCouncil (SLC)**, so neither addon has to be installed.
@@ -157,7 +157,7 @@ named and switched by hand); SLC has one set of settings, an accepted offer repl
 the council ranks are kept per guild. In both, raiders get the lead's rules live (mldb / council config) and don't save
 them. Ours: named sets per protocol, one active each, received settings saved as a new set.
 
-Manual checklist (needs a second player):
+Manual checklist (needs a second player). All done except the SLC half, step 5 (2026-12-28):
 1. After an update, both addons start with "My Rules" holding the old lead settings.
 2. Edit a button with "Edit the Rules For" on one addon: the other addon's set doesn't change.
 3. RCLC user (sync window open) sends settings: a new set appears, the active one is unchanged until "Yes".
