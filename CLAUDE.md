@@ -41,7 +41,7 @@
 Core.lua       — VT module, sub-module registry, VT.API, debug gate, /vt command registry, options shell
 Modules/*.lua  — one sub-module per file, loaded in TOC order (Tags.lua last)
 Libs/          — embedded AceSerializer-3.0 (with its LICENSE) and LibDeflate (ElvUI ships AceComm only)
-tools/generate-icons.js — draws every options tab icon (node tools/generate-icons.js Media/Icons)
+tools/generate-icons.js — draws every options tab icon and the ready check icons (node tools/generate-icons.js Media/Icons)
 docs/loot-council-plan.md — Loot Council wire formats, phases and option parity
 docs/addon-usage.md — the WindTools and Plumber features in use, should we ever replace some
 ```
@@ -513,14 +513,17 @@ held `holdSeconds`.
   popup is the only way to release later.
 - Tooltip shows pending/incoming rez. A 0.25s ticker runs only while dead in a group.
 
-### PingIndicator
-Clicking an ElvUI unit frame sends a ping (`ApplyPingReceiver`: `ping-receiver` attribute, deferred out
-of combat, plus `GetIsPingable`/`GetAllowRadialWheel`/`GetTargetInfo`; the player frame sends a resource
-ping).
-**Impossible:** showing an icon when someone pings a unit. `UNIT_PING_PIN_ADDED` registration is
-ADDON_ACTION_FORBIDDEN even at file load, and `_G.PingManager` is nil for addons (Blizzard_PingUI uses
-`UseSecureEnvironment`). `C_Ping` has no state query. The code still hooks PingManager if it ever appears;
-only a patch changing that TOC flag would reopen this.
+### ReadyCheckIcons
+Our check/cross/question mark on the party and raid frames (Appearance > Ready Check). Sets the `readyTexture`,
+`notReadyTexture` and `waitingTexture` fields oUF reads on `frame.ReadyCheckIndicator`; ElvUI keeps size, position,
+visibility and fade. The icons come from `tools/generate-icons.js` (black `edge`). Look confirmed live.
+
+### Pings (no module)
+ElvUI makes its own unit frames pingable (`PingableUnitFrameTemplate`).
+**Impossible:** showing an icon when someone pings a unit (the PingIndicator module was removed for this; re-checked on
+12.1.7). `UNIT_PING_PIN_ADDED` registration is ADDON_ACTION_FORBIDDEN even at file load, `_G.PingManager` is nil for
+addons (Blizzard_PingUI uses `UseSecureEnvironment`), `C_Ping` has no state query, and Blizzard's
+`UnitPingIconFrameTemplate` is `forbidden="true"`. Only a patch changing that would reopen this.
 
 ### Tags
 `[vt:perhp]`, `[vt:curhp]` (Offline before Dead/Ghost), `[vt:smart-power-nosign]`,

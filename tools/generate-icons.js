@@ -29,6 +29,7 @@ const tri = (p, q, r) => (x, y) => {
 	return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
 };
 const none = () => false;
+const WHITE = [255, 255, 255], BLACK = [0, 0, 0];
 
 const ICONS = {
 	// Misc: wrench
@@ -70,6 +71,10 @@ const ICONS = {
 	Move: { color: [90, 190, 220], shape: any(capsule(16, 7, 16, 25, 2), capsule(7, 16, 25, 16, 2), tri([16, 1.5], [10, 9], [22, 9]), tri([16, 30.5], [10, 23], [22, 23]), tri([1.5, 16], [9, 10], [9, 22]), tri([30.5, 16], [23, 10], [23, 22])), detail: none },
 	// Vehicle Bar: car
 	Car: { color: [210, 160, 100], shape: any(rbox(16, 19.5, 14, 5.5, 2.5), rbox(15, 12.5, 8.5, 5.5, 3), circle(9, 25, 4.2), circle(23, 25, 4.2)), detail: any(rbox(15, 12.5, 5.5, 2.4, 1), circle(9, 25, 1.6), circle(23, 25, 1.6)) },
+	// Ready check on unit frames: a black outline, readable at small sizes on any health bar color
+	ReadyCheckReady: { color: [60, 210, 90], edge: BLACK, shape: poly([[6, 17], [13, 24.5], [26, 8]], 4.8), detail: none },
+	ReadyCheckNotReady: { color: [230, 60, 60], edge: BLACK, shape: any(capsule(7, 7, 25, 25, 4.8), capsule(25, 7, 7, 25, 4.8)), detail: none },
+	ReadyCheckWaiting: { color: [255, 200, 50], edge: BLACK, shape: any(ring(16, 10.5, 2.7, 9.7, -180, 92), circle(9.8, 10.5, 3.5), capsule(16, 16.7, 16, 17.7, 3.5), circle(16, 27.2, 4)), detail: none },
 };
 
 const OFFS = [];
@@ -86,10 +91,10 @@ function render(icon) {
 			a++;
 			if (icon.detail(x, y) || OFFS.some(([dx, dy]) => !icon.shape(x + dx, y + dy))) w++;
 		}
-		const i = 18 + (py * N + px) * 4, t = a || 1, c = icon.color;
-		buf[i] = Math.round((w * 255 + (a - w) * c[2]) / t);
-		buf[i + 1] = Math.round((w * 255 + (a - w) * c[1]) / t);
-		buf[i + 2] = Math.round((w * 255 + (a - w) * c[0]) / t);
+		const i = 18 + (py * N + px) * 4, t = a || 1, c = icon.color, e = icon.edge || WHITE;
+		buf[i] = Math.round((w * e[2] + (a - w) * c[2]) / t);
+		buf[i + 1] = Math.round((w * e[1] + (a - w) * c[1]) / t);
+		buf[i + 2] = Math.round((w * e[0] + (a - w) * c[0]) / t);
 		buf[i + 3] = Math.round(255 * a / (S * S));
 	}
 	return buf;
