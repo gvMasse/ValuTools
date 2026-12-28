@@ -228,7 +228,7 @@ local STATUS = {
 
 local function Responses()
 	if SLC:IsPlayerLead() then
-		local db, list = LC:LeadDB(), {}
+		local db, list = LC:LeadDB("slc"), {}
 		for i = 1, db.numButtons do
 			list[i] = { text = db.responses[i].text, color = db.responses[i].color }
 		end
@@ -285,10 +285,17 @@ local function BroadcastCouncil(target)
 	for _, member in ipairs(LC:CouncilInGroup()) do
 		if member.guid then guids[#guids + 1] = member.guid end
 	end
-	local db, responses = LC:LeadDB(), {}
+	local db, responses = LC:LeadDB("slc"), {}
 	for i = 1, db.numButtons do
 		local r = db.responses[i]
-		responses[i] = { t = r.text, r = r.color[1], g = r.color[2], b = r.color[3], s = i }
+		responses[i] = {
+			t = r.text,
+			r = r.color[1],
+			g = r.color[2],
+			b = r.color[3],
+			s = i,
+			a = r.autoroll,
+		}
 	end
 	local config = {
 		responses = responses,
@@ -307,7 +314,11 @@ local function BroadcastCouncil(target)
 end
 
 local function SendHandling(target)
-	Send("handling", { on = true, funnel = LC:LeadDB().autoGroupLoot and true or false }, target)
+	Send(
+		"handling",
+		{ on = true, funnel = LC:LeadDB("slc").autoGroupLoot and true or false },
+		target
+	)
 end
 
 local resendPending = false
@@ -794,7 +805,7 @@ function SLC:RunId() return lead.runId or state.runId end
 
 function SLC:StartLeadSession(items)
 	local running = lead.runId and LC.session and LC.session.adapter == SLC and not LC.session.ended
-	local timeout = LC:LeadDB().timeout
+	local timeout = LC:LeadDB("slc").timeout
 	if not running then
 		lead.items = {}
 		lead.runId = NextId()
@@ -851,7 +862,9 @@ function SLC:Award(item, winner, info, _, reasonText)
 	local history =
 		LC:BuildHistoryEntry(item, winner, info, item.candidates[winner], reasonText ~= nil)
 	LC:AddHistory(winner, history)
-	if LC:LeadDB().sendHistory then SLC:ShareHistory(winner, history, item.session, reasonText) end
+	if LC:LeadDB("slc").sendHistory then
+		SLC:ShareHistory(winner, history, item.session, reasonText)
+	end
 end
 
 -- Our history entry (RCLootCouncil shape) as a SimpleLootCouncil history row, and back.
@@ -1079,78 +1092,125 @@ function SLC:SendAttendance(entry, encounterID, success)
 	})
 end
 
--- Council list and buttons offered to someone (SimpleLootCouncil "config_offer").
-function SLC:SendConfigOffer(target)
-	local db = LC:LeadDB()
-	local members = {}
-	for key, value in pairs(db.council) do
-		local guid = type(value) == "string" and value or (key:find("^Player%-") and key)
-		local name = key:find("^Player%-") and LC:NameFromGUID(key) or key
-		members[#members + 1] = { n = name, g = guid and guid:gsub("^Player%-", "") or nil }
-	end
-	local ranks = {}
-	for i = 1, db.councilRank do
-		local rank = GuildControlGetRankName(i)
-		if rank then ranks[#ranks + 1] = rank end
-	end
-	local responses = {}
-	for i = 1, db.numButtons do
-		local r = db.responses[i]
-		responses[i] =
-			{ id = "CUSTOM" .. i, t = r.text, r = r.color[1], g = r.color[2], b = r.color[3] }
-	end
-	Send(
-		"config_offer",
-		{ c = { m = members, rk = ranks, gd = GetGuildInfo("player") }, rs = responses },
-		target
-	)
-	LC:Print(
-		("Sent your council and buttons to %s (SimpleLootCouncil)."):format(LC:ShortName(target))
-	)
+-- Council list and answers offered to someone (SimpleLootCouncil "config_offer").
+local function OfferedMember(key, value)
+	local name, guid = key, LC:CouncilGUID(key, value)
+	if key:find("^Player%-") then name = LC:NameFromGUID(key) end
+	return name and { n = name, g = guid and guid:gsub("^Player%-", "") or nil }
 end
 
-local function ApplyConfigOffer(offer)
-	local db = LC:LeadDB()
+local function OfferedCouncil(rules)
+	local members, ranks = {}, {}
+	for key, value in pairs(rules.council) do
+		members[#members + 1] = OfferedMember(key, value)
+	end
+	for i = 1, rules.councilRank do
+		ranks[#ranks + 1] = GuildControlGetRankName(i)
+	end
+	return { m = members, rk = ranks, gd = GetGuildInfo("player") }
+end
+
+function SLC:SendRules(target, rules)
+	if not Active() then return LC:Print("The SimpleLootCouncil protocol is off.") end
+	local responses = {}
+	for i = 1, rules.numButtons do
+		local r = rules.responses[i]
+		responses[i] = {
+			id = r.id or ("CUSTOM" .. i),
+			t = r.text,
+			r = r.color[1],
+			g = r.color[2],
+			b = r.color[3],
+			a = r.autoroll,
+		}
+	end
+	if Send("config_offer", { c = OfferedCouncil(rules), rs = responses }, target) then
+		LC:Print(
+			("Sent your council and answers to %s (SimpleLootCouncil)."):format(
+				LC:ShortName(target)
+			)
+		)
+	end
+end
+
+-- Rank names only mean something in the same guild.
+local function OfferedRank(part)
+	if type(part.rk) ~= "table" or not part.gd or part.gd ~= GetGuildInfo("player") then
+		return 0
+	end
+	local highest = 0
+	for i = 1, GuildControlGetNumRanks() do
+		if tContains(part.rk, GuildControlGetRankName(i)) then highest = i end
+	end
+	return highest
+end
+
+local function ImportCouncil(rules, part)
+	rules.council, rules.councilRank = {}, OfferedRank(part)
+	for _, m in ipairs(part.m) do
+		local name = type(m) == "table" and type(m.n) == "string" and LC:NormalizeName(m.n)
+		if name then rules.council[name] = type(m.g) == "string" and ("Player-" .. m.g) or true end
+	end
+end
+
+local function OfferedColor(r)
+	return { tonumber(r.r) or 1, tonumber(r.g) or 1, tonumber(r.b) or 1, 1 }
+end
+
+local function ImportAnswer(rules, i, r)
+	local button = rules.buttons[i]
+	if button.text ~= r.t then button.whisperKey = ("%s, %d"):format(r.t:lower(), i) end
+	button.text = r.t
+	rules.responses[i] = {
+		text = r.t,
+		color = OfferedColor(r),
+		id = type(r.id) == "string" and r.id or nil,
+		autoroll = r.a == true or nil,
+	}
+end
+
+local function ImportAnswers(rules, answers)
+	local count = 0
+	for _, r in ipairs(answers) do
+		if count == LC.MAX_BUTTONS then break end
+		if type(r) == "table" and type(r.t) == "string" then
+			count = count + 1
+			ImportAnswer(rules, count, r)
+		end
+	end
+	if count > 0 then rules.numButtons = count end
+end
+
+-- An offer holds the council, the answers or both; what it lacks stays as it is in `rules`.
+function SLC:ImportRules(rules, offer)
 	if type(offer.c) == "table" and type(offer.c.m) == "table" then
-		db.council = {}
-		for _, m in ipairs(offer.c.m) do
-			local name = type(m) == "table" and type(m.n) == "string" and LC:NormalizeName(m.n)
-			if name then db.council[name] = type(m.g) == "string" and ("Player-" .. m.g) or true end
-		end
-		if type(offer.c.rk) == "table" and offer.c.gd == GetGuildInfo("player") then
-			local highest = 0
-			for i = 1, GuildControlGetNumRanks() do
-				if tContains(offer.c.rk, GuildControlGetRankName(i)) then highest = i end
-			end
-			db.councilRank = highest
-		end
+		ImportCouncil(rules, offer.c)
 	end
-	if type(offer.rs) == "table" and #offer.rs > 0 then
-		db.numButtons = math.min(LC.MAX_BUTTONS, #offer.rs)
-		for i = 1, db.numButtons do
-			local r = offer.rs[i]
-			if type(r) == "table" and type(r.t) == "string" then
-				db.buttons[i].text, db.responses[i].text = r.t, r.t
-				db.responses[i].color =
-					{ tonumber(r.r) or 1, tonumber(r.g) or 1, tonumber(r.b) or 1, 1 }
-			end
-		end
-	end
-	for _, adapter in pairs(LC.adapters) do
-		if adapter.OnLeadSettingsChanged then adapter:OnLeadSettingsChanged() end
-	end
-	LC:Print("Council and buttons updated from the offer.")
+	if type(offer.rs) == "table" then ImportAnswers(rules, offer.rs) end
 end
 
 E.PopupDialogs.VT_LOOTCOUNCIL_SLC_CONFIG = {
-	text = "%s sends you their loot council list and answer buttons (SimpleLootCouncil). Use them for your Lead settings?",
+	text = "%s sends you their loot council rules (SimpleLootCouncil: council and answers). Save them as a rule set?",
 	button1 = _G.ACCEPT,
 	button2 = _G.DECLINE,
-	OnAccept = function(_, data) ApplyConfigOffer(data) end,
+	OnAccept = function(_, data) LC:ReceiveRules(data) end,
 	timeout = 60,
 	whileDead = 1,
 	hideOnEscape = 1,
 }
+
+local function OnConfigOffer(args, sender)
+	if type(args.to) == "table" and not tContains(args.to, LC:ShortGUID("player")) then return end
+	if not LC:DB().allowSync then return end
+	local hasCouncil = type(args.c) == "table"
+	if not hasCouncil and type(args.rs) ~= "table" then return end
+	E:StaticPopup_Show("VT_LOOTCOUNCIL_SLC_CONFIG", LC:ShortName(sender), nil, {
+		protocol = "slc",
+		sender = sender,
+		payload = args,
+		guild = hasCouncil and args.c.gd or nil,
+	})
+end
 
 -- Start requests from the council, when the lead asks to approve them.
 local pendingStart
@@ -1184,7 +1244,7 @@ E.PopupDialogs.VT_LOOTCOUNCIL_START_REQUEST = {
 
 local function OnStartRequest(args, sender)
 	if not LC:IsLead(SLC) then return end
-	local mode = LC:LeadDB().councilQueue
+	local mode = LC:LeadDB("slc").councilQueue
 	local function Reply(ok, why) Send("start_ack", { ok = ok, why = why }, sender) end
 	if mode == "off" then return Reply(false, "disabled") end
 	if not state.council[sender] then return Reply(false, "not_council") end
@@ -1258,7 +1318,9 @@ local handlers = {
 				true
 			)
 			LC:AddHistory(sender, entry)
-			if LC:LeadDB().sendHistory then SLC:ShareHistory(sender, entry, nil, "Bonus Roll") end
+			if LC:LeadDB("slc").sendHistory then
+				SLC:ShareHistory(sender, entry, nil, "Bonus Roll")
+			end
 			LC:Print(("%s won %s with a bonus roll."):format(LC:ClassColoredName(sender), link))
 		end
 	end,
@@ -1350,13 +1412,7 @@ local handlers = {
 			slcId = args.id,
 		}
 	end,
-	config_offer = function(args, sender)
-		if type(args.to) == "table" and not tContains(args.to, LC:ShortGUID("player")) then
-			return
-		end
-		if not LC:DB().allowSync then return end
-		E:StaticPopup_Show("VT_LOOTCOUNCIL_SLC_CONFIG", LC:ShortName(sender), nil, args)
-	end,
+	config_offer = OnConfigOffer,
 	-- Another raider's copy of the run, when the lead couldn't answer (only a full copy is used).
 	run_reply = function(args, sender)
 		if type(args) ~= "table" or args.p or args.snapshotVersion ~= 1 then return end

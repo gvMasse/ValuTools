@@ -147,8 +147,23 @@ Built in Modules/LootCouncilExtras.lua (plus hooks in Core / adapters / window),
   /roll -> roll / roll_own), print completed trades, SLC note length.
 - History: prune after N days, attendance per boss kill (SLC encounter log / attendance), CSV and TSV
   export, filter on the History tab.
-- Settings sync carries all of the above in RCLC's key names (awardText as RCLC's 2-channel table,
-  autoAwardTo as a name list).
+- Settings sync carries the rules in RCLC's key names (awardText as RCLC's 2-channel table, autoAwardTo as a
+  name list), without the player's own preferences.
+
+## Rule sets (2026-12-26, LootCouncilRules.lua)
+
+How the addons store a sync themselves: RCLC writes the received keys into its current AceDB profile (profiles are
+named and switched by hand); SLC has one set of settings, an accepted offer replaces its council and answers, and only
+the council ranks are kept per guild. In both, raiders get the lead's rules live (mldb / council config) and don't save
+them. Ours: named sets per protocol, one active each, received settings saved as a new set.
+
+Manual checklist (needs a second player):
+1. After an update, both addons start with "My Rules" holding the old lead settings.
+2. Edit a button with "Edit the Rules For" on one addon: the other addon's set doesn't change.
+3. RCLC user (sync window open) sends settings: a new set appears, the active one is unchanged until "Yes".
+4. Send an RCLC set to an RCLC user: buttons, council and award reasons match in their options.
+5. SLC lead sends their config, and we send one back: council and answers match.
+6. Window > Lead > Rule Set switches the set; it refuses while a session runs.
 
 ## SimpleLootCouncil extras (fourth pass, 2026-12-17)
 
@@ -170,8 +185,9 @@ ConfigShare.lua, Attendance.lua, Trade.lua); code is ours.
 - coin: our BONUS_ROLL_RESULT is sent; the lead logs everyone's coins as "Bonus Roll" history.
 - delivered / undelivered: sent after we trade an award (trade queue entries keep ses + runId).
 - pull: attendance per boss sent by the lead (short GUIDs), stored by raiders with recordAttendance.
-- config_offer: "Offer Settings" on the Lead tab sends council (members, ranks, guild) + buttons to the
-  target; a received offer asks before replacing the Lead council and buttons.
+- config_offer: council (members, ranks, guild) and / or answers. Sent from the Sync tab or the window's Rule Set
+  menu; a received offer asks first, then becomes a rule set. In a group SLC only takes it from the lead, a raid
+  assistant or a council member.
 - Recovery: run_request is answered with a snapshot (snapshotVersion 1, own row only for non-council);
   our own lead run is saved in E.global (slcRun) and restored within an hour; run_reply full copies
   from other raiders are used when nothing else came; run_state with an unknown id triggers run_request.

@@ -374,7 +374,7 @@ end
 
 -- Our lead settings as an RCLC mldb: only what differs from RCLC's defaults (Data/MLDB.lua).
 local function BuildMLDB()
-	local db = LC:LeadDB()
+	local db = LC:LeadDB("rclc")
 	local buttons, responses = { default = { numButtons = db.numButtons } }, {}
 	for i = 1, db.numButtons do
 		local b, r = db.buttons[i], db.responses[i]
@@ -388,7 +388,7 @@ local function BuildMLDB()
 		end
 	end
 	for code in pairs(db.enabledButtons) do
-		local set = LC:LeadButtonSet(code)
+		local set = LC:LeadButtonSet(code, db)
 		buttons[code], responses[code] = { numButtons = #set }, {}
 		for i, b in ipairs(set) do
 			buttons[code][i] = { text = b.text, requireNotes = b.requireNotes or false }
@@ -404,7 +404,7 @@ local function BuildMLDB()
 		observe = db.observe or nil,
 		buttons = buttons,
 		responses = responses,
-		timeout = db.timeout,
+		timeout = db.timeout > 0 and db.timeout, -- false = no limit
 		rejectTrade = db.rejectTrade or nil,
 		outOfRaid = db.outOfRaid or nil,
 		autoGroupLoot = db.autoGroupLoot or nil,
@@ -508,7 +508,7 @@ function RC:Award(item, winner, info, c, reason)
 end
 
 function RC:SendHistory(winner, entry)
-	if LC:LeadDB().sendHistory and IsInGroup() then
+	if LC:LeadDB("rclc").sendHistory and IsInGroup() then
 		SendMain("group", "history", winner, entry)
 	else
 		LC:AddHistory(winner, entry)
@@ -930,7 +930,7 @@ handlers[PREFIX_VERSION] = {
 ---------------------------------------------------------------------------
 -- Synchronizer (RCLC Modules/Sync.lua): syncR -> syncAck / syncNack -> sync(type, data)
 ---------------------------------------------------------------------------
-local SYNC_TYPES = { settings = _G.SETTINGS, history = "loot history" }
+local SYNC_TYPES = { settings = "loot council rules (RCLootCouncil)", history = "loot history" }
 local DECLINE_REASONS = {
 	unsupported = "%s can't receive %s.",
 	user_declined = "%s declined your %s.",
@@ -949,266 +949,281 @@ local function NameArray(text)
 	return list
 end
 
--- Our lead settings as an RCLootCouncil profile (the keys its GetDBForExport sends).
-local function SettingsForExport()
-	local db = LC:LeadDB()
-	local buttons = { default = { numButtons = db.numButtons } }
-	local responses = { default = {} }
-	for i = 1, db.numButtons do
-		buttons.default[i] = {
-			text = db.buttons[i].text,
-			requireNotes = db.buttons[i].requireNotes or false,
-			whisperKey = db.buttons[i].whisperKey,
-		}
-		responses.default[i] =
-			{ text = db.responses[i].text, color = db.responses[i].color, sort = i }
+-- Rule options with the same key and meaning in an RCLootCouncil profile. Left out on purpose, both
+-- ways: onlyUseInRaids and printCompletedTrades, which are the player's own preferences.
+local PLAIN_KEYS = {
+	"selfVote",
+	"multiVote",
+	"anonymousVoting",
+	"hideVotes",
+	"observe",
+	"rejectTrade",
+	"outOfRaid",
+	"autoGroupLoot",
+	"announceAward",
+	"sendHistory",
+	"autoAward",
+	"autoAwardLowerThreshold",
+	"autoAwardUpperThreshold",
+	"autoAwardReason",
+	"autoAwardBoE",
+	"autoAwardBoEReason",
+	"announceItems",
+	"announceText",
+	"announceChannel",
+	"announceItemString",
+	"acceptWhispers",
+	"autoStart",
+	"sortItems",
+	"autoAddRolls",
+	"awardLater",
+}
+
+local function GroupGUIDs(byName)
+	for name, unit in LC:GroupIterator() do
+		local guid = UnitGUID(unit)
+		if guid and not issecretvalue(guid) then byName[name] = guid end
 	end
-	for code in pairs(db.enabledButtons) do
-		local set = LC:LeadButtonSet(code)
-		buttons[code], responses[code] = { numButtons = #set }, {}
-		for i, b in ipairs(set) do
-			buttons[code][i] =
-				{ text = b.text, requireNotes = b.requireNotes or false, whisperKey = b.whisperKey }
-			responses[code][i] = { text = b.answer, color = b.color, sort = i }
+end
+
+-- GUIDs of the group and guild by name, and those of the guild ranks up to `maxRank`.
+local function KnownGUIDs(maxRank)
+	local byName, ranked = {}, {}
+	GroupGUIDs(byName)
+	if not IsInGuild() then return byName, ranked end
+	for i = 1, GetNumGuildMembers() do
+		local name, _, rank = GetGuildRosterInfo(i)
+		local guid = select(17, GetGuildRosterInfo(i))
+		if name and guid then
+			byName[LC:NormalizeName(name)] = guid
+			if rank + 1 <= maxRank then ranked[guid] = true end
 		end
 	end
-	local council = {}
-	for key, value in pairs(db.council) do
-		local guid = type(value) == "string" and value or (key:find("^Player%-") and key)
-		if guid then council[#council + 1] = guid end
+	return byName, ranked
+end
+
+-- RCLootCouncil's council is a list of GUIDs, so names and guild ranks are looked up.
+local function CouncilGUIDs(rules)
+	local byName, found = KnownGUIDs(rules.councilRank)
+	local list, missing = {}, {}
+	for key, value in pairs(rules.council) do
+		local guid = LC:CouncilGUID(key, value) or byName[key]
+		if guid then
+			found[guid] = true
+		else
+			missing[#missing + 1] = LC:ShortName(key)
+		end
 	end
-	return {
+	for guid in pairs(found) do
+		list[#list + 1] = guid
+	end
+	if #missing > 0 then
+		LC:Print(
+			("Council members left out, they aren't in your group or guild: %s."):format(
+				table.concat(missing, ", ")
+			)
+		)
+	end
+	return list
+end
+
+local function ExportButtonSet(set)
+	local buttons, responses = { numButtons = #set }, {}
+	for i, b in ipairs(set) do
+		buttons[i] =
+			{ text = b.text, requireNotes = b.requireNotes or false, whisperKey = b.whisperKey }
+		responses[i] = { text = b.answer, color = b.color, sort = i }
+	end
+	return buttons, responses
+end
+
+local function ExportReasons(rules)
+	local reasons, disenchant = {}, false
+	for i = 1, rules.numAwardReasons do
+		reasons[i] = CopyTable(rules.awardReasons[i])
+		reasons[i].sort = 400 + i
+		disenchant = disenchant or reasons[i].disenchant or false
+	end
+	return reasons, disenchant
+end
+
+-- A default item that was removed is sent as false: a missing one would get its default back.
+local function ExportIgnored(rules)
+	local items = CopyTable(rules.ignoredItems)
+	for id in pairs(LC.LeadDefaults.ignoredItems) do
+		items[id] = items[id] or false
+	end
+	return items
+end
+
+-- A rule set as an RCLootCouncil profile. Its receiver only overwrites the keys it gets, so every rule
+-- is sent, defaults included, or the receiver would keep a mix of both.
+local function ExportRules(rules)
+	local buttons, responses = {}, {}
+	buttons.default, responses.default = ExportButtonSet(LC:LeadButtonSet("default", rules))
+	for code in pairs(rules.enabledButtons) do
+		buttons[code], responses[code] = ExportButtonSet(LC:LeadButtonSet(code, rules))
+	end
+	local reasons, disenchant = ExportReasons(rules)
+	local data = {
 		buttons = buttons,
 		responses = responses,
-		council = council,
-		timeout = db.timeout,
-		selfVote = db.selfVote,
-		multiVote = db.multiVote,
-		anonymousVoting = db.anonymousVoting,
-		hideVotes = db.hideVotes,
-		observe = db.observe,
-		rejectTrade = db.rejectTrade,
-		outOfRaid = db.outOfRaid,
-		autoGroupLoot = db.autoGroupLoot,
-		announceAward = db.announceAward,
-		sendHistory = db.sendHistory,
+		enabledButtons = CopyTable(rules.enabledButtons),
+		council = CouncilGUIDs(rules),
+		timeout = rules.timeout > 0 and rules.timeout, -- false = no limit
 		awardText = {
-			{ channel = db.awardChannel, text = db.awardText },
-			{ channel = db.awardChannel2, text = db.awardText2 },
+			{ channel = rules.awardChannel, text = rules.awardText },
+			{ channel = rules.awardChannel2, text = rules.awardText2 },
 		},
-		numAwardReasons = db.numAwardReasons,
-		awardReasons = CopyTable(db.awardReasons),
-		autoAward = db.autoAward,
-		autoAwardLowerThreshold = db.autoAwardLowerThreshold,
-		autoAwardUpperThreshold = db.autoAwardUpperThreshold,
-		autoAwardTo = NameArray(db.autoAwardTo),
-		autoAwardReason = db.autoAwardReason,
-		autoAwardBoE = db.autoAwardBoE,
-		autoAwardBoETo = NameArray(db.autoAwardBoETo),
-		autoAwardBoEReason = db.autoAwardBoEReason,
-		announceItems = db.announceItems,
-		announceText = db.announceText,
-		announceChannel = db.announceChannel,
-		announceItemString = db.announceItemString,
-		acceptWhispers = db.acceptWhispers,
-		autoStart = db.autoStart,
-		sortItems = db.sortItems,
-		autoAddRolls = db.autoAddRolls,
-		awardLater = db.awardLater,
-		printCompletedTrades = db.printCompletedTrades,
-		ignoredItems = CopyTable(db.ignoredItems),
-		enabledButtons = CopyTable(db.enabledButtons),
-		onlyUseInRaids = db.raidOnly,
+		numAwardReasons = rules.numAwardReasons,
+		awardReasons = reasons,
+		disenchant = disenchant,
+		autoAwardTo = NameArray(rules.autoAwardTo),
+		autoAwardBoETo = NameArray(rules.autoAwardBoETo),
+		ignoredItems = ExportIgnored(rules),
 	}
+	for _, key in ipairs(PLAIN_KEYS) do
+		data[key] = rules[key]
+	end
+	return data
 end
 
--- The options past the basics: reasons, auto award, announcements, button sets...
-local function ImportExtras(db, data)
-	local P_LEAD = LC.LeadDefaults
-	for _, key in ipairs({
-		"autoAward",
-		"autoAwardLowerThreshold",
-		"autoAwardUpperThreshold",
-		"autoAwardReason",
-		"autoAwardBoE",
-		"autoAwardBoEReason",
-		"announceItems",
-		"announceText",
-		"announceChannel",
-		"announceItemString",
-		"acceptWhispers",
-		"autoStart",
-		"sortItems",
-		"autoAddRolls",
-		"awardLater",
-		"printCompletedTrades",
-	}) do
-		if P_LEAD and P_LEAD[key] ~= nil then db[key] = P_LEAD[key] end
-		if data[key] ~= nil and type(data[key]) == type(db[key]) then db[key] = data[key] end
+---------------------------------------------------------------------------
+-- Import. An RCLootCouncil profile only holds what differs from its defaults, down to a single color
+-- channel, so everything is laid over rules that hold those defaults.
+---------------------------------------------------------------------------
+local function Table(value) return type(value) == "table" and value or {} end
+
+local function Count(value, max, fallback)
+	if type(value) ~= "number" then return fallback end
+	return math.min(max, math.max(1, math.floor(value)))
+end
+
+local function OverlayColor(color, data)
+	data = Table(data)
+	local out = { 1, 1, 1, 1 }
+	for i = 1, 3 do
+		out[i] = type(data[i]) == "number" and data[i] or color[i]
 	end
-	if data.onlyUseInRaids ~= nil then db.raidOnly = data.onlyUseInRaids and true or false end
-	for _, key in ipairs({ "autoAwardTo", "autoAwardBoETo" }) do
-		db[key] = type(data[key]) == "table" and table.concat(data[key], "\n") or ""
+	return out
+end
+
+local function OverlayButtons(buttons, responses, fromButtons, fromResponses)
+	for i = 1, LC.MAX_BUTTONS do
+		local b, r = Table(fromButtons[i]), Table(fromResponses[i])
+		if type(b.text) == "string" then buttons[i].text = b.text end
+		if type(b.whisperKey) == "string" then buttons[i].whisperKey = b.whisperKey end
+		if b.requireNotes ~= nil then buttons[i].requireNotes = b.requireNotes == true end
+		if type(r.text) == "string" then responses[i].text = r.text end
+		responses[i].color = OverlayColor(responses[i].color, r.color)
 	end
-	db.awardChannel, db.awardText2, db.awardChannel2 = "group", "", "NONE"
-	db.awardText = "&p was awarded with &i for &r!"
-	if type(data.awardText) == "table" then
-		local a, b = data.awardText[1], data.awardText[2]
-		if type(a) == "table" then
-			db.awardText, db.awardChannel = a.text or db.awardText, a.channel or "group"
-		end
-		if type(b) == "table" then
-			db.awardText2, db.awardChannel2 = b.text or "", b.channel or "NONE"
-		end
+end
+
+-- What RCLootCouncil gives the buttons of an item group before they're changed.
+local function BlankTypeSet()
+	local buttons, responses = { numButtons = 3 }, {}
+	for i = 1, LC.MAX_BUTTONS do
+		buttons[i] = { text = "Button", requireNotes = false, whisperKey = tostring(i) }
+		responses[i] = { text = "Response", color = { 1, 1, 1, 1 } }
 	end
-	db.awardReasons, db.numAwardReasons = LC.DefaultReasons(), 3
-	if tonumber(data.numAwardReasons) then
-		db.numAwardReasons = math.min(LC.MAX_REASONS, math.max(1, data.numAwardReasons))
-	end
-	if type(data.awardReasons) == "table" then
-		for i = 1, LC.MAX_REASONS do
-			local r = data.awardReasons[i]
-			if type(r) == "table" then
-				local mine = db.awardReasons[i]
-				if type(r.text) == "string" then mine.text = r.text end
-				if type(r.color) == "table" then
-					mine.color = { r.color[1] or 1, r.color[2] or 1, r.color[3] or 1, 1 }
-				end
-				if r.log ~= nil then mine.log = r.log and true or false end
-				if r.disenchant ~= nil then mine.disenchant = r.disenchant and true or false end
-			end
-		end
-	end
-	if type(data.ignoredItems) == "table" then
-		db.ignoredItems = {}
-		for id, on in pairs(data.ignoredItems) do
-			if on and tonumber(id) then db.ignoredItems[tonumber(id)] = true end
+	return buttons, responses
+end
+
+local function ImportTypeButtons(rules, code, fromButtons, fromResponses)
+	local buttons, responses = BlankTypeSet()
+	buttons.numButtons = Count(fromButtons.numButtons, LC.MAX_BUTTONS, 3)
+	OverlayButtons(buttons, responses, fromButtons, fromResponses)
+	rules.enabledButtons[code] = true
+	rules.typeButtons[code], rules.typeResponses[code] = buttons, responses
+end
+
+local function ImportButtons(rules, data)
+	local buttons, responses = Table(data.buttons), Table(data.responses)
+	local default = Table(buttons.default)
+	rules.numButtons = Count(default.numButtons, LC.MAX_BUTTONS, 3)
+	OverlayButtons(rules.buttons, rules.responses, default, Table(responses.default))
+	for code, on in pairs(Table(data.enabledButtons)) do
+		if on == true and tContains(LC.TYPE_CODES, code) then
+			ImportTypeButtons(rules, code, Table(buttons[code]), Table(responses[code]))
 		end
 	end
-	db.enabledButtons, db.typeButtons, db.typeResponses = {}, {}, {}
-	if type(data.enabledButtons) == "table" then
-		for code, on in pairs(data.enabledButtons) do
-			if on == true and tContains(LC.TYPE_CODES, code) then
-				db.enabledButtons[code] = true
-				local buttons, responses = LC:EnsureTypeSet(code)
-				local b = type(data.buttons) == "table" and data.buttons[code]
-				local r = type(data.responses) == "table" and data.responses[code]
-				if type(b) == "table" then
-					if tonumber(b.numButtons) then
-						buttons.numButtons = math.min(LC.MAX_BUTTONS, math.max(1, b.numButtons))
-					end
-					for i = 1, LC.MAX_BUTTONS do
-						if type(b[i]) == "table" then
-							if type(b[i].text) == "string" then buttons[i].text = b[i].text end
-							if type(b[i].whisperKey) == "string" then
-								buttons[i].whisperKey = b[i].whisperKey
-							end
-							buttons[i].requireNotes = b[i].requireNotes and true or false
-						end
-					end
-				end
-				if type(r) == "table" then
-					for i = 1, LC.MAX_BUTTONS do
-						if type(r[i]) == "table" then
-							if type(r[i].text) == "string" then responses[i].text = r[i].text end
-							if type(r[i].color) == "table" then
-								responses[i].color = {
-									r[i].color[1] or 1,
-									r[i].color[2] or 1,
-									r[i].color[3] or 1,
-									1,
-								}
-							end
-						end
-					end
-				end
-			end
+	if Count(default.numButtons, math.huge, 3) > LC.MAX_BUTTONS then
+		LC:Print(("Only the first %d answer buttons were kept."):format(LC.MAX_BUTTONS))
+	end
+end
+
+local function ImportReasons(rules, data)
+	rules.numAwardReasons = Count(data.numAwardReasons, LC.MAX_REASONS, 3)
+	for i, mine in ipairs(rules.awardReasons) do
+		local r = Table(Table(data.awardReasons)[i])
+		if type(r.text) == "string" then mine.text = r.text end
+		mine.color = OverlayColor(mine.color, r.color)
+		if r.log ~= nil then mine.log = r.log == true end
+		if r.disenchant ~= nil then mine.disenchant = r.disenchant == true end
+	end
+	for _, key in ipairs({ "autoAwardReason", "autoAwardBoEReason" }) do
+		rules[key] = Count(rules[key], rules.numAwardReasons, 1)
+	end
+end
+
+local function ImportAnnouncements(rules, data)
+	local first, second = unpack(Table(data.awardText), 1, 2)
+	first, second = Table(first), Table(second)
+	if type(first.text) == "string" then rules.awardText = first.text end
+	if type(first.channel) == "string" then rules.awardChannel = first.channel end
+	if type(second.text) == "string" then rules.awardText2 = second.text end
+	if type(second.channel) == "string" then rules.awardChannel2 = second.channel end
+end
+
+local function ImportCouncil(rules, council)
+	for _, guid in pairs(council) do
+		if type(guid) == "string" then
+			local full = guid:find("^Player%-") and guid or ("Player-" .. guid)
+			rules.council[LC:NameFromGUID(full) or full] = full
 		end
 	end
 end
 
--- An RCLootCouncil profile export only holds values that differ from its defaults, so start from
--- the defaults and apply what came.
-local function ImportSettings(data)
-	local db = LC:LeadDB()
-	db.numButtons, db.buttons, db.responses = 3, LC.DefaultButtons(), LC.DefaultResponses()
-	db.timeout, db.selfVote, db.multiVote, db.anonymousVoting, db.hideVotes, db.observe =
-		60, true, true, false, false, false
-	db.rejectTrade, db.outOfRaid, db.autoGroupLoot, db.announceAward, db.sendHistory =
-		false, false, true, true, true
-	db.council = {}
-	for _, key in ipairs({
-		"timeout",
-		"selfVote",
-		"multiVote",
-		"anonymousVoting",
-		"hideVotes",
-		"observe",
-		"rejectTrade",
-		"outOfRaid",
-		"autoGroupLoot",
-		"announceAward",
-		"sendHistory",
-	}) do
-		if data[key] ~= nil and type(data[key]) == type(db[key]) then db[key] = data[key] end
+local function NameLines(list)
+	local names = {}
+	for _, name in ipairs(Table(list)) do
+		if type(name) == "string" then names[#names + 1] = name end
 	end
-	local buttons = type(data.buttons) == "table"
-		and type(data.buttons.default) == "table"
-		and data.buttons.default
-	if buttons then
-		if tonumber(buttons.numButtons) then
-			db.numButtons = math.min(LC.MAX_BUTTONS, math.max(1, buttons.numButtons))
-		end
-		for i = 1, LC.MAX_BUTTONS do
-			local b = buttons[i]
-			if type(b) == "table" then
-				if type(b.text) == "string" then db.buttons[i].text = b.text end
-				if b.requireNotes ~= nil then
-					db.buttons[i].requireNotes = b.requireNotes and true or false
-				end
-				if type(b.whisperKey) == "string" then db.buttons[i].whisperKey = b.whisperKey end
-			end
-		end
-	end
-	local responses = type(data.responses) == "table"
-		and type(data.responses.default) == "table"
-		and data.responses.default
-	if responses then
-		for i = 1, LC.MAX_BUTTONS do
-			local r = responses[i]
-			if type(r) == "table" then
-				if type(r.text) == "string" then db.responses[i].text = r.text end
-				if type(r.color) == "table" then
-					db.responses[i].color = { r.color[1] or 1, r.color[2] or 1, r.color[3] or 1, 1 }
-				end
-			end
-		end
-	end
-	ImportExtras(db, data)
-	if type(data.council) == "table" then
-		for _, guid in pairs(data.council) do
-			if type(guid) == "string" then
-				local full = guid:find("^Player%-") and guid or ("Player-" .. guid)
-				local name = LC:NameFromGUID(full)
-				db.council[name or full] = full
-			end
-		end
-	end
-	RC:OnLeadSettingsChanged()
+	return table.concat(names, "\n")
 end
 
-local function SyncData(syncType)
-	if syncType == "settings" then return SettingsForExport() end
-	if syncType == "history" then return LC:History() end
+local function ImportLists(rules, data)
+	rules.autoAwardTo = NameLines(data.autoAwardTo)
+	rules.autoAwardBoETo = NameLines(data.autoAwardBoETo)
+	for id, on in pairs(Table(data.ignoredItems)) do
+		if type(id) == "number" then rules.ignoredItems[id] = on == true or nil end
+	end
+	ImportCouncil(rules, Table(data.council))
 end
 
-function RC:SendSyncRequest(target, syncType)
+-- `rules` holds the defaults (LC:NewRules).
+function RC:ImportRules(rules, data)
+	for _, key in ipairs(PLAIN_KEYS) do
+		if type(data[key]) == type(rules[key]) then rules[key] = data[key] end
+	end
+	if data.timeout == false then
+		rules.timeout = 0
+	elseif type(data.timeout) == "number" then
+		rules.timeout = data.timeout
+	end
+	ImportButtons(rules, data)
+	ImportReasons(rules, data)
+	ImportAnnouncements(rules, data)
+	ImportLists(rules, data)
+end
+
+function RC:SendSyncRequest(target, syncType, data)
 	if not Active() then return LC:Print("The RCLootCouncil protocol is off.") end
 	if time() - lastSync < 5 then
 		return LC:Print("Please wait a few seconds before syncing again.")
 	end
 	lastSync = time()
-	outgoing[target] = { [syncType] = SyncData(syncType) }
+	outgoing[target] = { [syncType] = data }
 	Send(PREFIX_SYNC, target, nil, "syncR", syncType)
 	LC:Print(
 		("Asked %s to accept your %s."):format(
@@ -1217,6 +1232,8 @@ function RC:SendSyncRequest(target, syncType)
 		)
 	)
 end
+
+function RC:SendRules(target, rules) self:SendSyncRequest(target, "settings", ExportRules(rules)) end
 
 E.PopupDialogs.VT_LOOTCOUNCIL_SYNC = {
 	text = "%s wants to send you their %s. Accept?",
@@ -1273,8 +1290,7 @@ handlers[PREFIX_SYNC] = {
 		if incoming[sender] ~= syncType or type(payload) ~= "table" then return end
 		incoming[sender] = nil
 		if syncType == "settings" then
-			ImportSettings(payload)
-			LC:Print(("Received the lead settings of %s."):format(LC:ShortName(sender)))
+			LC:ReceiveRules({ protocol = "rclc", sender = sender, payload = payload })
 		elseif syncType == "history" then
 			local added = LC:MergeHistory(payload)
 			LC:Print(

@@ -409,7 +409,8 @@ one red line prints and the option stays inert.
 ### LootCouncil
 Personal loot council client for RCLootCouncil 3.26.4 and SimpleLootCouncil 1.5.0 sessions: answer,
 vote, or lead. Neither addon needs to be installed; details in `docs/loot-council-plan.md`.
-- Files: LootCouncilCore (settings, session model, lead side, history), LootCouncilRCLC (adapter + sync),
+- Files: LootCouncilCore (settings, session model, lead side, history), LootCouncilRules (rule sets),
+  LootCouncilRCLC (adapter + sync),
   LootCouncilSLC (own framing over `C_EncodingUtil` CBOR + Deflate), LootCouncilExtras, LootCouncilWindow.
 - Turns itself off when RCLootCouncil, SimpleLootCouncil or EllesmereUISimpleLootCouncil is loaded (the
   lead would get two answers).
@@ -419,6 +420,17 @@ vote, or lead. Neither addon needs to be installed; details in `docs/loot-counci
   prompt (Ask) offers both when both see us as lead (`LC:LeadableAdapters()`, default protocol first),
   the pick lives in `LC.leadProtocol` until the group ends. Every lead-side check in an adapter is
   `LC:IsLead(adapter)` so the protocol not chosen never acts as lead.
+- Rule sets: `E.global.ValuTools.lootCouncil.ruleSets[protocol][id] = { name, from, date, rules }`, account-wide; the
+  active id per protocol is `activeRules` in the profile. `LC:LeadDB(protocol)` is a view: the keys in `GENERAL` (how I
+  play) come from the profile's `lead`, the rest from the active set. Adapters always pass their own protocol; options use
+  `LC:EditDB()`. The rule keys left in `lead` are only defaults and the pre-rule-set values, read once (`PickSet`).
+- A received sync is saved as a new set (or updates one from the same sender, on request), never over another set. The
+  active set can't be switched or updated while its session runs: answers are indexes into its buttons.
+- An RCLC export holds only what differs from RCLC's defaults (a single color channel, `timeout = false`), so import
+  overlays `LC:NewRules`. Its receiver overwrites key by key, so we send every rule, defaults included, and leave out
+  `onlyUseInRaids`/`printCompletedTrades` (personal). Its council takes GUIDs only: names and ranks are resolved.
+- SLC's `config_offer` has only the council and the answers; the other rules of a new set are copied from the active one.
+  Answer `id` and `autoroll` are kept so they survive a resend. NOT YET LIVE-CONFIRMED (rule sets and both syncs).
 - Raiders auto-pass group loot when the lead's mldb has autoGroupLoot + handleLoot. Messages queue during
   encounter/challenge restrictions (ADDON_RESTRICTION_STATE_CHANGED bits 0x6).
 - History in `E.global.ValuTools.lootCouncil.history` (RCLC lootDB shape). Window not in UISpecialFrames.
