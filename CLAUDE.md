@@ -361,6 +361,10 @@ CVar writes may log ADDON_ACTION_BLOCKED noise (pcall'd) but still apply.
 - Players: the game's own CVars do it all (name only and class color are in its nameplate settings since 12.1).
 - NPCs: the game has no name-only mode for them (checked up to 12.2), hence the `showOnlyName` flags. The cast bar is
   `self.CastBarsContainer.castBar` since 12.1; the flag is only read once the secret cast values are handled.
+- The name is centered by Blizzard's `UpdateAnchors` only if `showOnlyName` is already set, and `UpdateShowOnlyName` clears it
+  just before. So we set it again from `CompactUnitFrame_UpdatePlayerLevelDiff`, the last call before the anchoring. Never
+  anchor the name ourselves: these plates can be forbidden. NPC plates then lose their click area, like name-only players.
+  NOT YET LIVE-CONFIRMED.
 - "Show NPC Plates In" sets `nameplateShowFriendlyNpcs` while "Show Friendly NPCs" is on, then hands it back to ElvUI's
   option. That and the cast bar are NOT YET LIVE-CONFIRMED since 12.1.
 

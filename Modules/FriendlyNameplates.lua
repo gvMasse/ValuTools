@@ -241,6 +241,13 @@ VT:RegisterSubModule({
 			end)
 		end
 
+		-- UpdateShowOnlyName clears the flag, calls this, then anchors the name: to the left of the
+		-- hidden health bar unless the flag is back by then. isPlayer is nil until the unit is known.
+		hooksecurefunc("CompactUnitFrame_UpdatePlayerLevelDiff", function(frame)
+			if not _cachedNpcActive or not frame.UpdateShowOnlyName then return end
+			if frame.isPlayer == false then TableUtil.TrySet(frame, "showOnlyName") end
+		end)
+
 		-- UpdateNameClassColor: apply reaction color + name-only on health/cast bars.
 		-- Uses cached _cachedNpcActive to avoid IsInInstance() on every nameplate update.
 		if NamePlateUnitFrameMixin.UpdateNameClassColor then
