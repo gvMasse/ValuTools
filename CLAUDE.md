@@ -372,7 +372,9 @@ otherwise ElvUI's own color is repainted fresh — nothing is cached.
 - Nameplates: `castbar:CheckInterrupt(unit)` (ElvUI's `NP.Castbar_CheckInterrupt`, nameplate-only), with a
   `_vtApplyingNative` reentrancy guard because we also hook it. Unit frames: `UF.GetInterruptColor(castbar, db, unit)`
   (pure getter).
-- The override decision uses only plain sources (`ReadRealKickRemaining`/`GetKickState`). Secret
+- The override decision uses only plain sources (`GetKickState`): the cooldown's times, or in combat, where they are secret,
+  `C_Spell.GetSpellCooldown().isActive` (NeverSecret). The estimate from `KICK_BASE_CD` ignores talents and resets, so it is only
+  a last resort. Secret
   cast state (`notInterruptible`, `EvaluateColorValueFromBoolean` results) only feeds C functions for the
   tick geometry; never compare it in Lua. `GetNotInterruptible` returns a real boolean (nil → false at
   the source; `EvaluateColorValueFromBoolean` throws on nil; don't use `ni or false`).
@@ -380,11 +382,11 @@ otherwise ElvUI's own color is repainted fresh — nothing is cached.
 - ElvUI's defaults look backwards: interruptible = grey `castColor`, not interruptible = red
   `castNoInterruptColor`. Check the user's colors before calling a grey bar a bug.
 - `CleanupLegacyKeys()` wipes the old 3-color design's saved keys.
-- **OPEN:** bar sometimes stays the Kick Down color with the kick ready. Mechanism re-checked against
-  ElvUI 16 source, nothing wrong found. Errors in the repaint now print unconditionally; the options'
-  "Print State" button shows `lastWantOverride` per unit (false + stuck color → repaint not landing;
-  true → kick state misread). Read that during a recurrence before changing anything. Still happens now and then
-  (2026-12-28); the user suspects how the game sends cast data in combat.
+- Decisions in combat used to come from that estimate, which left the bar on the Kick Down color with the kick ready. Fixed by
+  `isActive`: no longer reproduced live. If it comes back, read a report before changing anything.
+- Reports (`CastColorsReport.lua`): the button `VT_CastColorsReport` (optional on screen, or `/click` in a macro) works in combat and
+  saves the state plus the last 40 decisions in `E.global.ValuTools.castColorsReports` (10 kept, no names; written at reload or logout).
+  `wantKickDown=false` with our color: the repaint is not landing. `true` with the kick ready: the kick state is misread.
 
 ### BossModTweaks
 Hides BigWigs' "Who Has a Key?" frame (UIParent child, level 9400, unnamed), message frames

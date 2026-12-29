@@ -1,6 +1,7 @@
 local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 local UF = E:GetModule("UnitFrames")
+local Report = VT.CastColorsReport
 
 -- Architecture: the player's own interrupt cooldown is a SECRET value in 12.x
 -- (C_Spell.GetSpellCooldownDuration():GetRemainingDuration()/:IsZero() are safe for
@@ -8,9 +9,8 @@ local UF = E:GetModule("UnitFrames")
 -- and the tick are driven straight off that duration object — never compared in Lua.
 --
 -- COLOR DECISION (kickDown): plain-only.
--- Whether to override is decided ENTIRELY from already-plain sources
--- (ReadRealKickRemaining / GetKickState, both issecretvalue-guarded) - never from
--- icd/ni. A prior version tried chaining EvaluateColorValueFromBoolean into a single
+-- Whether to override is decided ENTIRELY from already-plain sources (GetKickState) -
+-- never from icd/ni. A prior version tried chaining EvaluateColorValueFromBoolean into a single
 -- float and comparing it (`> 0.5`) in Lua on the theory that its documented-plain
 -- return made that safe; it still threw in-game. Every OTHER use of that function in
 -- this file only ever feeds its result to a Blizzard C fn (SetAlpha) and never
@@ -107,16 +107,8 @@ local castEndSec = {} -- [unit] = estimated end time, or nil when castTime was s
 local castIsChannel = {} -- [unit] = true if channeling
 local castInterruptible = {} -- [unit] = true only when cast CAN be interrupted
 
--- Diagnostic only - NOT read by any color-decision code. Records the last
--- wantOverride this file itself computed for a unit, so the options panel's
--- "Print State" button (PrintDebugState) can show it next to the castbar's
--- actual rendered color. A live mismatch
--- (lastWantOverride correctly false, but actual color still reads as the
--- configured Kick Down color) bisects the two remaining hypotheses from this
--- file's own history: false+stuck-pink points at ClearCastbarColor's repaint
--- call not actually taking effect; true+stuck-pink points back at the
--- ReadRealKickRemaining/GetKickState decision itself reading wrong. Plain
--- string keys only (unit tokens), never a Blizzard/oUF frame field.
+-- Diagnostic only - NOT read by any color-decision code: the last decision per unit during its
+-- current cast, for the report.
 local lastWantOverride = {}
 
 local function GetSpellBaseDuration(spellID)
@@ -163,6 +155,7 @@ local function RecordCastEnd(unit)
 	castEndSec[unit] = nil
 	castIsChannel[unit] = nil
 	castInterruptible[unit] = nil
+	lastWantOverride[unit] = nil
 end
 
 -- Returns (isChannel, startSec, endSec) — all plain numbers.
@@ -228,51 +221,35 @@ local KICK_BASE_CD = {
 }
 
 local activeKickSpell
-local kickCooldownEndTime = 0 -- 0 = ready; GetTime()+baseCD when kick is cast (FALLBACK only)
+local kickCooldownEndTime = 0 -- GetTime() + base cooldown when the kick is cast (last resort only)
 
--- Primary source of truth for the colour decision: the player's OWN interrupt
--- cooldown read as PLAIN numbers.  Unlike the enemy-side duration objects, the
--- player's own C_Spell.GetSpellCooldown() returns plain startTime/duration, so it
--- can be compared in Lua — and it already reflects spec/talent CD reductions
--- (e.g. Evoker's Imposing Presence cutting Quell 40s -> 20s), which the static
--- KICK_BASE_CD table cannot.  Guarded so that if a build ever marks these secret
--- we fall back to the event-tracked estimate instead of throwing.
---
--- Returns kick remaining in seconds (0 = ready), or nil when unavailable/secret.
-local function ReadRealKickRemaining()
-	if not activeKickSpell then return nil end
-	if not (C_Spell and C_Spell.GetSpellCooldown) then return nil end -- luacheck: ignore 113
-	local ok, info = pcall(C_Spell.GetSpellCooldown, activeKickSpell) -- luacheck: ignore 113
-	if not ok or type(info) ~= "table" then return nil end
+-- Seconds left on a cooldown (0 = ready), or nil while its times are secret (in combat).
+local function PlainRemaining(info)
 	local startTime, duration = info.startTime, info.duration
+	if issecretvalue(startTime) or issecretvalue(duration) then return nil end
 	if type(startTime) ~= "number" or type(duration) ~= "number" then return nil end
-	if issecretvalue(startTime) or issecretvalue(duration) then return nil end -- luacheck: ignore 113
-	-- duration 0 = ready.  Interrupts are off-GCD, but if an on-GCD one ever slips
-	-- through, a <=1.6s "cooldown" is just GCD bleed, not the real interrupt CD.
+	-- Interrupts are off the GCD, but a <=1.6s "cooldown" would only be the GCD.
 	if duration <= 1.6 then return 0 end
-	local remaining = (startTime + duration) - GetTime() -- luacheck: ignore 113
-	if remaining < 0 then remaining = 0 end
-	return remaining
+	return math.max(startTime + duration - GetTime(), 0)
 end
 
+local function EstimatedRemaining() return math.max(kickCooldownEndTime - GetTime(), 0) end
+
+-- Returns ready, seconds left (nil when unknown), source. ready is nil without a tracked kick.
+-- The times are secret in combat, but isActive never is, and it follows talents and cooldown
+-- resets. The estimate from KICK_BASE_CD doesn't, so it is only for a client without isActive.
 local function GetKickState()
-	if not activeKickSpell then return nil, nil end
-
-	-- Preferred: real, talent-adjusted cooldown (plain numbers).
-	local realRem = ReadRealKickRemaining()
-	if realRem ~= nil then
-		if realRem <= 0 then return true, 0 end
-		return false, realRem
+	if not activeKickSpell then return nil, nil, "none" end
+	local ok, info = pcall(C_Spell.GetSpellCooldown, activeKickSpell)
+	if ok and type(info) == "table" then
+		local remaining = PlainRemaining(info)
+		if remaining then return remaining <= 0, remaining, "times" end
+		if info.isActive ~= nil and not issecretvalue(info.isActive) then
+			return not info.isActive, nil, "isActive"
+		end
 	end
-
-	-- Fallback: event-tracked estimate from KICK_BASE_CD.
-	if kickCooldownEndTime == 0 then return true, 0 end
-	local remaining = kickCooldownEndTime - GetTime() -- luacheck: ignore 113
-	if remaining <= 0 then
-		kickCooldownEndTime = 0
-		return true, 0
-	end
-	return false, remaining
+	local estimate = EstimatedRemaining()
+	return estimate <= 0, estimate, "guess"
 end
 
 -- True when the player (or their active pet, for Warlock) actually knows this
@@ -622,119 +599,49 @@ end
 
 ----------------------------------------------------------------
 -- Core update.
--- Colour + tick both derive from the secret interrupt-cooldown duration object
--- via EvaluateColorValueFromBoolean / SetValue — no Lua comparison of secret values.
 ----------------------------------------------------------------
-local function UpdateCastbar(castbar, unit)
-	local db = GetDB()
-	if not db or not db.enable then
-		ClearCastbarColor(castbar, unit)
-		HideTickOnCastbar(castbar)
-		return
-	end
-
-	-- false = UNIT_SPELLCAST_NOT_INTERRUPTIBLE fired → definitely not interruptible.
-	-- nil  = event not yet received → assume interruptible (optimistic).
-	-- true = UNIT_SPELLCAST_INTERRUPTIBLE confirmed.
-	if castInterruptible[unit] == false then
-		ClearCastbarColor(castbar, unit)
-		HideTickOnCastbar(castbar)
-		return
-	end
-
-	-- Cast must be active (plain event/timestamp tracking — no secret values).
+-- castInterruptible: false = known not interruptible, nil = not told yet, taken as interruptible.
+local function HasKickableCast(unit)
+	if castInterruptible[unit] == false then return false end
 	local _, startSec, endSec = GetCastInfo(unit)
-	if not startSec then
-		ClearCastbarColor(castbar, unit)
-		HideTickOnCastbar(castbar)
-		return
-	end
+	if not startSec then return false end
+	return not (endSec and endSec <= GetTime())
+end
 
-	local castRem = endSec and (endSec - GetTime()) or nil -- luacheck: ignore 113
-	if castRem and castRem <= 0 then
-		ClearCastbarColor(castbar, unit)
-		HideTickOnCastbar(castbar)
-		return
-	end
+local function NoteDecision(unit, wantOverride, source)
+	if lastWantOverride[unit] == wantOverride then return end
+	lastWantOverride[unit] = wantOverride
+	Report.Note(wantOverride and "kick down" or "kick ready", unit, source, EstimatedRemaining())
+end
 
-	-- No tracked interrupt for this class/spec → leave the bar's colour alone.
-	if not activeKickSpell then
-		ClearCastbarColor(castbar, unit)
-		HideTickOnCastbar(castbar)
-		return
-	end
-
+-- The kick's cooldown and notInterruptible are secret: they only feed Blizzard's C functions here.
+local function UpdateTick(castbar, unit)
 	local icd = GetInterruptCD()
 	local castDur = GetCastDurObj(unit)
-	local ev = C_CurveUtil and C_CurveUtil.EvaluateColorValueFromBoolean -- luacheck: ignore 113
-
-	if icd and icd.IsZero and ev then
-		-- The player's own interrupt cooldown is a
-		-- secret value in 12.x, so it cannot be compared in Lua (that is why the old
-		-- event-based path fell back to a hardcoded CD and left the bar pink after a
-		-- talent-shortened kick — e.g. Quell 40->20 — was already back up).
-		-- The override DECISION below uses only already-plain sources
-		-- (ReadRealKickRemaining / GetKickState); icd/ni stay secret and are only
-		-- ever fed to Blizzard C fns (UpdateTickPosition's Evaluate.../SetValue/
-		-- SetAlpha calls) for the tick/fill geometry, never compared in Lua.
-		local ni = GetNotInterruptible(unit)
-
-		-- Override ONLY when on-CD AND interruptible; otherwise defer to ElvUI's own
-		-- colour entirely. This used to always call SetCastbarColor (even to just
-		-- "re-paint" the base colour), which permanently latched _vtHasOverride=true -
-		-- once that happened, the SetStatusBarColor hook below silently swallowed
-		-- EVERY subsequent call, including ElvUI's own legitimate colour updates, so
-		-- _vtBase could never refresh again and stayed stuck on whatever stale colour
-		-- (e.g. ElvUI's brief post-interrupt tint) it last captured - confirmed
-		-- in-game as a dark grey that didn't match any configured colour.
-		--
-		-- CONFIRMED BROKEN in-game: comparing ev(...)'s result with `> 0.5` in Lua
-		-- (`local wantOverride = ev(zero, 0, ev(ni, 0, 1)) > 0.5`) still threw despite
-		-- the documented "returns plain float" - every existing use of this pattern in
-		-- the file only ever FEEDS the result to a Blizzard C fn (SetAlpha), never
-		-- compares it in Lua, and that turned out to be the load-bearing distinction.
-		-- The error was swallowed silently by TickBody's fire-and-forget pcall (no
-		-- print), so the override just never applied - and it cascaded taint into
-		-- unrelated Blizzard code (Blizzard_MawBuffs, ObjectiveTracker) every 0.2s tick,
-		-- same failure mode as the DetachedDebuffs secret-table-key bug. Use the file's
-		-- own already-proven-plain kick helpers instead (ReadRealKickRemaining /
-		-- GetKickState, both explicitly issecretvalue-guarded) - no secret value is
-		-- ever compared, not even indirectly through a "plain" chained return.
-		local realRem = ReadRealKickRemaining()
-		local kickReadyPlain
-		if realRem ~= nil then
-			kickReadyPlain = realRem <= 0
-		else
-			local ready = GetKickState()
-			kickReadyPlain = (ready == nil) or ready
-		end
-		-- castInterruptible[unit] == false already returned above, so the cast is
-		-- known-or-assumed interruptible here - no secret ni compare needed for the
-		-- branch decision (ni is still fetched below for UpdateTickPosition's geometry).
-		local wantOverride = not kickReadyPlain
-		lastWantOverride[unit] = wantOverride
-		if wantOverride then
-			SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
-		else
-			ClearCastbarColor(castbar, unit)
-		end
-
-		if castDur then
-			UpdateTickPosition(castbar, unit, castDur, icd, ni)
-		else
-			HideTickOnCastbar(castbar)
-		end
+	if castDur and icd and icd.IsZero and C_CurveUtil.EvaluateColorValueFromBoolean then
+		UpdateTickPosition(castbar, unit, castDur, icd, GetNotInterruptible(unit))
 	else
-		-- Fallback (cooldown object API unavailable): best-effort plain decision
-		-- using event tracking + KICK_BASE_CD.  No tick/fill without the object.
-		local kickReady = GetKickState()
-		if kickReady == nil or kickReady then
-			ClearCastbarColor(castbar, unit)
-		else
-			SetCastbarColor(castbar, db.kickDownR or 0.8, db.kickDownG or 0.1, db.kickDownB or 0.1)
-		end
 		HideTickOnCastbar(castbar)
 	end
+end
+
+local function UpdateCastbar(castbar, unit)
+	if not (IsEnabled() and activeKickSpell and HasKickableCast(unit)) then
+		ClearCastbarColor(castbar, unit)
+		HideTickOnCastbar(castbar)
+		return
+	end
+
+	-- Override only while the kick is down. Otherwise ElvUI's own colour is painted fresh.
+	local ready, _, source = GetKickState()
+	NoteDecision(unit, not ready, source)
+	if ready then
+		ClearCastbarColor(castbar, unit)
+	else
+		local db = GetDB()
+		SetCastbarColor(castbar, db.kickDownR, db.kickDownG, db.kickDownB)
+	end
+	UpdateTick(castbar, unit)
 end
 
 local function ResetCastbar(castbar, unit)
@@ -855,6 +762,7 @@ local function OnEventBody(event, unit, ...)
 			if spellID and KICK_SPELL_SET[spellID] then
 				activeKickSpell = spellID
 				kickCooldownEndTime = GetTime() + (KICK_BASE_CD[spellID] or 15) -- luacheck: ignore 113
+				Report.Note("kick used", "player", "event", EstimatedRemaining())
 			end
 		end
 	elseif event == "UNIT_SPELLCAST_START" then
@@ -932,115 +840,60 @@ local function CleanupLegacyKeys()
 	db.kickComingR, db.kickComingG, db.kickComingB = nil, nil, nil
 end
 
--- Print the castbar's actual rendered colour, for checking a "wrong colour"
--- report against live data. No more base/hasOverride to report since the
--- color-application rewrite - nothing is ever cached on the castbar anymore,
--- so "actual" IS the whole story now (compare it against the configured Kick
--- Down color and ElvUI's own castColor/castNoInterruptColor, printed below).
-local function DumpCastbarColorState(label, castbar, unit)
-	if not castbar then
-		E:Print("  " .. label .. ": no castbar")
-		return
-	end
-	local actR, actG, actB, actA = castbar:GetStatusBarColor()
-	local lwo = unit and lastWantOverride[unit]
-	local lwoStr = lwo == nil and "n/a" or tostring(lwo)
-	E:Print(
-		string.format(
-			"  %s: actual=%.2f,%.2f,%.2f,%.2f lastWantOverride=%s",
-			label,
-			actR or -1,
-			actG or -1,
-			actB or -1,
-			actA or -1,
-			lwoStr
-		)
+-- A colour can be secret (class colour of a hidden unit): never format it then.
+local function ColorText(r, g, b)
+	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) then return "secret" end
+	return string.format("%.2f,%.2f,%.2f", r or -1, g or -1, b or -1)
+end
+
+local function CastbarLine(label, unit)
+	local castbar = GetCastbarForUnit(unit)
+	if not castbar then return label .. ": no castbar" end
+	return string.format(
+		"%s: shown=%s casting=%s interruptible=%s wantKickDown=%s actual=%s",
+		label,
+		tostring(castbar:IsShown()),
+		tostring(castActive[unit] or false),
+		tostring(castInterruptible[unit]),
+		tostring(lastWantOverride[unit]),
+		ColorText(castbar:GetStatusBarColor())
 	)
 end
 
--- Reachable only from the options panel's "Print State" button (2026-09-17:
--- the standalone /vtcastcolors slash command was removed per direct user
--- request - see Core.lua's "Real-feature quick-access slash commands"
--- comment - a click-through-the-UI action is fine, a command to memorize
--- isn't).
-local function PrintDebugState()
-	local kickName = activeKickSpell
-		and C_Spell
-		and C_Spell.GetSpellName
-		and C_Spell.GetSpellName(activeKickSpell) -- luacheck: ignore 113
-	local kick = activeKickSpell
-			and (tostring(activeKickSpell) .. (kickName and (" (" .. kickName .. ")") or ""))
-		or "nil"
-	local realRem = ReadRealKickRemaining()
-	local ready, rem = GetKickState()
-	local cd
-	if ready == nil then
-		cd = "n/a"
-	elseif ready then
-		cd = "ready"
-	else
-		cd = string.format("%.1fs", rem or 0)
-	end
-	cd = cd .. (realRem ~= nil and " [live]" or " [fallback]")
-	local ticker = castColorTicker and "running" or "stopped"
-	local db = GetDB()
-	if db then
-		E:Print(
-			string.format(
-				"  our Kick Down color: %.2f,%.2f,%.2f",
-				db.kickDownR or -1,
-				db.kickDownG or -1,
-				db.kickDownB or -1
-			)
-		)
-	end
-	local cb = GetCastbarForUnit("target")
-	local tCast = castActive["target"]
-			and string.format("%.1fs rem", (castEndSec["target"] or 0) - GetTime()) -- luacheck: ignore 113
-		or "none"
-	E:Print(
-		"CastColors: kick="
-			.. kick
-			.. " cd="
-			.. cd
-			.. " ticker="
-			.. ticker
-			.. " targetCB="
-			.. tostring(cb ~= nil)
-			.. " targetCast="
-			.. tCast
+local function KickLine()
+	local ready, remaining, source = GetKickState()
+	return string.format(
+		"kick=%s ready=%s left=%s source=%s guess=%.1fs ticker=%s",
+		tostring(activeKickSpell),
+		tostring(ready),
+		remaining and string.format("%.1fs", remaining) or "unknown",
+		source,
+		EstimatedRemaining(),
+		castColorTicker and "running" or "stopped"
 	)
+end
 
-	DumpCastbarColorState("target UF", GetCastbarForUnit("target"), "target")
-	DumpCastbarColorState("focus UF", GetCastbarForUnit("focus"), "focus")
-	for u in pairs(activePlateUnits) do
-		DumpCastbarColorState("plate:" .. tostring(u), GetCastbarForUnit(u), u)
+local function ColorLine()
+	local db = GetDB()
+	local colors = E:GetModule("NamePlates").db.colors
+	local cast, noInterrupt = colors.castColor, colors.castNoInterruptColor
+	return string.format(
+		"colors: kick down=%s, ElvUI interruptible=%s, not interruptible=%s",
+		ColorText(db.kickDownR, db.kickDownG, db.kickDownB),
+		ColorText(cast.r, cast.g, cast.b),
+		ColorText(noInterrupt.r, noInterrupt.g, noInterrupt.b)
+	)
+end
+
+function Report.State()
+	local lines = { KickLine(), ColorLine() }
+	for _, unit in ipairs(UF_UNITS) do
+		lines[#lines + 1] = CastbarLine(unit, unit)
 	end
-	local NP_mod = E:GetModule("NamePlates", true)
-	if NP_mod and NP_mod.db and NP_mod.db.colors then
-		local cc = NP_mod.db.colors.castColor
-		local nic = NP_mod.db.colors.castNoInterruptColor
-		if cc then
-			E:Print(
-				string.format(
-					"  ElvUI castColor (interruptible): %.2f,%.2f,%.2f",
-					cc.r or -1,
-					cc.g or -1,
-					cc.b or -1
-				)
-			)
-		end
-		if nic then
-			E:Print(
-				string.format(
-					"  ElvUI castNoInterruptColor: %.2f,%.2f,%.2f",
-					nic.r or -1,
-					nic.g or -1,
-					nic.b or -1
-				)
-			)
-		end
+	for unit in pairs(activePlateUnits) do
+		lines[#lines + 1] = CastbarLine(unit, unit)
 	end
+	return lines
 end
 
 VT:RegisterSubModule({
@@ -1288,16 +1141,8 @@ VT:RegisterSubModule({
 						end
 					end,
 				},
-
-				debugHeader = { order = 98, type = "header", name = "Debug" },
-				debugState = {
-					order = 99,
-					type = "execute",
-					name = "Print State",
-					desc = "Print kick tracking state to chat.",
-					func = PrintDebugState,
-				},
 			},
 		}
+		Report.AddOptions(args.castColors.args)
 	end,
 })

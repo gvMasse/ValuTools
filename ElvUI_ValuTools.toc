@@ -29,6 +29,7 @@ Modules/AutoLogger.lua
 Modules/AddonTweaks.lua
 Modules/LootRollHistory.lua
 Modules/FriendlyNameplates.lua
+Modules/CastColorsReport.lua
 Modules/CastColors.lua
 Modules/FCT.lua
 Modules/BuffReminders.lua
