@@ -5,13 +5,38 @@ local UF = E:GetModule("UnitFrames")
 -- Unit frame info panel at the top of the frame. ElvUI already counts the panel in the frame's
 -- height and leaves its strip at the bottom, so the bars move down into that strip and the panel
 -- takes the top. The frame and its mover are never touched: their size is right either way.
--- The setting is still saved with BlizzardTweaks (blizzardTweaks.infoPanelAbove).
+-- The settings are saved with BlizzardTweaks (infoPanelAbove, and infoPanelAboveUnits per frame).
+
+-- Every frame ElvUI gives an info panel: { unitframeType and ElvUI settings key, label }.
+local PANEL_UNITS = {
+	{ "player", "Player" },
+	{ "target", "Target" },
+	{ "targettarget", "Target of Target" },
+	{ "targettargettarget", "Target of Target of Target" },
+	{ "focus", "Focus" },
+	{ "focustarget", "Focus Target" },
+	{ "pet", "Pet" },
+	{ "pettarget", "Pet Target" },
+	{ "boss", "Boss" },
+	{ "arena", "Arena" },
+	{ "party", "Party" },
+	{ "raid1", "Raid 1" },
+	{ "raid2", "Raid 2" },
+	{ "raid3", "Raid 3" },
+}
+
+local function Settings() return E.db.ValuTools and E.db.ValuTools.blizzardTweaks end
+
+local function IsUnitAbove(db, unit)
+	local units = db.infoPanelAboveUnits
+	return not units or units[unit] ~= false
+end
 
 local function IsAbove(frame)
 	-- Pet and target frames of a party share the settings but have no panel.
 	if not (frame and frame.InfoPanel and frame.USE_INFO_PANEL) then return false end
-	local db = E.db.ValuTools and E.db.ValuTools.blizzardTweaks
-	return (db and db.infoPanelAbove) or false
+	local db = Settings()
+	return (db and db.infoPanelAbove and IsUnitAbove(db, frame.unitframeType)) or false
 end
 
 -- Bottom of the health bar above the frame's bottom, without the panel under it.
@@ -95,6 +120,43 @@ hooksecurefunc(
 	function(_, frame, _, glow) GlowAroundPanel(frame, glow) end
 )
 
+local function UpdateFrames()
+	C_Timer.After(0, function() pcall(UF.Update_AllFrames, UF) end)
+end
+
+local function HasPanel(unit)
+	local units = E.db.unitframe.units
+	return units[unit] and units[unit].infoPanel and units[unit].infoPanel.enable
+end
+
+local function UnitToggle(unit, label, order)
+	return VT:OptToggle(
+		label,
+		nil,
+		order,
+		function() return IsUnitAbove(Settings(), unit) end,
+		function(_, v)
+			Settings().infoPanelAboveUnits[unit] = v
+			UpdateFrames()
+		end,
+		{ disabled = function() return not HasPanel(unit) end }
+	)
+end
+
+local function UnitToggles()
+	local args = {
+		desc = VT:OptDesc(
+			"Ticked: panel on top. Unticked: panel at the bottom, as in ElvUI. Greyed out: that "
+				.. "frame's Information Panel is off in ElvUI.\n",
+			0
+		),
+	}
+	for order, info in ipairs(PANEL_UNITS) do
+		args[info[1]] = UnitToggle(info[1], info[2], order)
+	end
+	return args
+end
+
 VT:RegisterSubModule({
 	options = function(args)
 		local unitFrames = args.appearance and args.appearance.args.unitFrames
@@ -102,15 +164,23 @@ VT:RegisterSubModule({
 		unitFrames.args.infoPanelHeader = VT:OptHeader("Info Panel", 0)
 		unitFrames.args.infoPanelAbove = VT:OptToggle(
 			"Info Panel on Top",
-			"Put the Info Panel above the bars instead of below them, on every unit frame that has it "
-				.. "enabled in ElvUI. The frame and its mover keep their size and place.",
+			"Put the Info Panel above the bars instead of below them, on the frames picked below. "
+				.. "The frame and its mover keep their size and place.",
 			1,
-			function() return E.db.ValuTools.blizzardTweaks.infoPanelAbove end,
+			function() return Settings().infoPanelAbove end,
 			function(_, v)
-				E.db.ValuTools.blizzardTweaks.infoPanelAbove = v
-				C_Timer.After(0, function() pcall(UF.Update_AllFrames, UF) end)
+				Settings().infoPanelAbove = v
+				UpdateFrames()
 			end,
 			{ width = "full" }
 		)
+		unitFrames.args.infoPanelUnits = {
+			order = 2,
+			type = "group",
+			inline = true,
+			name = "Frames with the Info Panel on Top",
+			hidden = function() return not Settings().infoPanelAbove end,
+			args = UnitToggles(),
+		}
 	end,
 })

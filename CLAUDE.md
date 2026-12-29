@@ -584,6 +584,8 @@ Sets `WorldTextScale_v2` and `WorldTextScreenY_v2` each login.
   the bottom, so we only shift the health bar down by that strip (`AdjustPointsOffset` after `Configure_HealthBar`) and give the
   panel, portrait and glow the top. The power bar takes the pixel lost to rounding.
   Never resize or move the frame or its mover for this. Confirmed live.
+  `infoPanelAboveUnits[unitframeType] = false` keeps one frame's panel at the bottom (nothing saved = on top).
+  Per-frame choice confirmed live.
 - Event toasts.
 
 ### LootRollHistory
