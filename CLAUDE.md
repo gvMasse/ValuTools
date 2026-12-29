@@ -1,6 +1,6 @@
 # ElvUI_ValuTools — Developer Reference
 
-> Targets WoW 12.1 (TOC `Interface: 120100, 120105`) and ElvUI v16.04 (2026-12).
+> Targets WoW 12.1 (TOC `Interface: 120100, 120105, 120107`) and ElvUI v16.05 (2026-12).
 > This file records how each module works TODAY, the rules that keep it safe, and the dead ends
 > not to retry. It is not a changelog: the story of how a fix was found lives in `git log -p`.
 > Anything about another addon's internals (ElvUI, BigWigs, WindTools...) was true when read;
@@ -621,7 +621,7 @@ One hidden `SecureActionButtonTemplate` per bind (type macro + macrotext), bound
 
 ### AddonTweaks
 Workarounds for other addons and ElvUI, each with its own toggle. Re-checked against installed versions
-on 2026-12-19 (Details 2026-12-10, Immersion 1.4.61, TrueStatValues 1.5.7, WindTools 4.25, ElvUI 16.04).
+on 2026-12-19 (Details 2026-12-10, Immersion 1.4.61, TrueStatValues 1.5.7, WindTools 4.25, ElvUI 16.04; 16.05 changed none of it).
 Re-read the target code when the addon updates; a fix that silently stops matching looks exactly like
 one that works.
 - **Details:** filters `print("Details! (debug) auto swapping.")` (class_instance.lua) by wrapping
