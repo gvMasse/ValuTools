@@ -13,6 +13,7 @@ P.ValuTools.blizzardTweaks = {
 	talentCastBar = false,
 	flatAchievementBars = true,
 	infoPanelAbove = false,
+	infoPanelAboveUnits = {}, -- [unit frame type] = false keeps its panel at the bottom
 	nameplateNTEnable = false,
 	nameplateNTAlpha = 0.6,
 	focusTexEnable = false,
