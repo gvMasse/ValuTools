@@ -247,6 +247,32 @@ local JUSTIFY_BY_POINT = {
 	BOTTOMRIGHT = "RIGHT",
 }
 
+-- The side ElvUI's settings put this text on. Needed in instances: once the text is anchored to
+-- something secret, GetPoint is secret too.
+local function CustomTextSide(fs, frame)
+	local settings = frame.db and frame.db.customTexts
+	if not (settings and frame.customTexts) then return nil end
+	for name, object in next, frame.customTexts do
+		if object == fs then return settings[name] and settings[name].justifyH end
+	end
+	return nil
+end
+
+local function NameSide(db) return db and db.name and db.name.position end
+
+local function ConfiguredPoint(fs, frame)
+	if fs ~= frame.Name then return CustomTextSide(fs, frame) end
+	if not frame.isNameplate then return NameSide(frame.db) end
+	local side = NameSide(E:GetModule("NamePlates"):PlateDB(frame))
+	return side and E.InversePoints[side]
+end
+
+local function BoxJustify(fs, frame)
+	local ok, point = pcall(fs.GetPoint, fs, 1)
+	if not ok or IsSecret(point) or not point then point = ConfiguredPoint(fs, frame) end
+	return JUSTIFY_BY_POINT[point or "CENTER"] or "CENTER"
+end
+
 local function ApplyBox(fs, frame, spec)
 	local size = FontSize(fs)
 	local width
@@ -263,8 +289,7 @@ local function ApplyBox(fs, frame, spec)
 	width = floor(width)
 	if width < 1 then width = 1 end
 
-	local ok, point = pcall(fs.GetPoint, fs, 1)
-	local justify = (ok and point and not IsSecret(point) and JUSTIFY_BY_POINT[point]) or "CENTER"
+	local justify = BoxJustify(fs, frame)
 
 	local st = boxState[fs]
 	if not st then

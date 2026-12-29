@@ -548,6 +548,8 @@ Tags.lua loads last; tag functions run tainted.
 - Enemy names are secret in instances: no Lua string ops (`..` included). `vt:name*` falls back to the full
   name and gets a renderer width box (`SetWidth` + no word wrap, the FontString ellipsizes) when the tag
   string is only that tag; found through hooks on oUF's Tag/Untag.
+  The box's alignment follows the text's anchor. In instances `GetPoint` can be secret, so the side comes from ElvUI's
+  settings then (`ConfiguredPoint`). Confirmed live.
 - `vt:marker-name*` mirror ElvUI's `[name:<len>]`. `GetRaidTargetIndex` is SecretReturns: build the icon
   with `C_StringUtil.WrapString(TruncateWhenZero(index), "|T...Icon_", ":0|t")` and wrap the name.
 - No numeric absorb tag: can't both abbreviate and hide-at-zero a secret value; use ElvUI's overlay.
