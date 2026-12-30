@@ -48,6 +48,7 @@ Modules/LootCouncilExtras.lua
 Modules/LootCouncilRCLC.lua
 Modules/LootCouncilSLC.lua
 Modules/LootCouncilWindow.lua
+Modules/DamageMeterSegments.lua
 Modules/DamageMeter.lua
 Modules/MythicPlusTimer.lua
 Modules/Lockouts.lua

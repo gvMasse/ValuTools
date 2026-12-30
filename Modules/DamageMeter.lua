@@ -2,6 +2,7 @@ local E, L, V, P, G = unpack(ElvUI)
 local VT = E:GetModule("ValuTools")
 local DT = E:GetModule("DataTexts")
 local LSM = E.Libs.LSM
+local Segments = VT.DamageMeterSegments
 
 -- Damage Meter: a meter window over Blizzard's own C_DamageMeter data (the same data the
 -- built-in meter shows). Nothing is parsed from the combat log; Blizzard aggregates it.
@@ -144,6 +145,8 @@ local frame, header, footer, content
 local UpdateTitle -- defined with the render code, also used by Layout
 local bars = {}
 local sessionID -- a numbered segment; nil = db.sessionType (Current / Overall)
+local shownID -- the segment on screen: sessionID, or what stands in for an empty current one
+local shownFight -- the fight on screen when it is several of the game's segments joined
 local offset = 0
 local testMode = false
 local refreshQueued = false
@@ -229,15 +232,31 @@ end
 ---------------------------------------------------------------------------
 local function MeterType() return DB().meterType end
 
+-- The boss fight the chosen segment is a piece of, if any.
+local function ChosenFight()
+	if shownID then return Segments.FightOf(shownID) end
+	return DB().sessionType == ST.Current and Segments.FightOf() or nil
+end
+
 local function FetchSession()
+	shownFight = nil
 	if testMode then return TestSession() end
 	if not Meter then return nil end
-	local ok, session
-	if sessionID then
-		ok, session = pcall(Meter.GetCombatSessionFromID, sessionID, MeterType())
-		if not ok then sessionID = nil end
+	shownID = sessionID or DB().sessionType == ST.Current and Segments.StandIn() or nil
+	local fight = ChosenFight()
+	local whole = fight and Segments.Join(fight, MeterType())
+	if whole then
+		shownFight = fight
+		return whole
 	end
-	if not sessionID then
+	local ok, session
+	if shownID then
+		ok, session = pcall(Meter.GetCombatSessionFromID, shownID, MeterType())
+		if not ok then
+			sessionID, shownID = nil, nil
+		end
+	end
+	if not shownID then
 		ok, session = pcall(Meter.GetCombatSessionFromType, DB().sessionType, MeterType())
 	end
 	return ok and session or nil
@@ -248,12 +267,13 @@ end
 local function SessionDuration()
 	if testMode then return 206 end
 	if not Meter then return nil end
+	if shownFight then return (Segments.Duration(shownFight)) end
 	local dur
-	if sessionID then
+	if shownID then
 		local ok, list = pcall(Meter.GetAvailableCombatSessions)
 		if ok and list then
 			for _, s in ipairs(list) do
-				if s.sessionID == sessionID then
+				if s.sessionID == shownID then
 					dur = s.durationSeconds
 					break
 				end
@@ -383,27 +403,18 @@ local function AddSegments(root)
 		function() return not sessionID and DB().sessionType == ST.Overall end,
 		function() SetSession(ST.Overall) end
 	)
-	local list = Meter and Meter.GetAvailableCombatSessions and Meter.GetAvailableCombatSessions()
-	if list and #list > 0 then
-		root:CreateDivider()
-		-- Blizzard has no per-fight delete and no "fights kept" setting: this only caps the list.
-		for i = #list, math.max(1, #list - DB().maxSegments + 1), -1 do
-			local s = list[i]
-			local id = s.sessionID
-			local name = s.name
-			if not name or issecretvalue(name) or name == "" then
-				name = ("Combat %d"):format(id)
-			end
-			local dur = s.durationSeconds
-			if dur and not issecretvalue(dur) then
-				name = ("%s [%s]"):format(name, SecondsToClock(dur))
-			end
-			root:CreateRadio(
-				name,
-				function() return sessionID == id end,
-				function() SetSession(nil, id) end
-			)
-		end
+	local list = Meter and Segments.List(DB().maxSegments) or {}
+	if #list > 0 then root:CreateDivider() end
+	-- Blizzard has no per-fight delete and no "fights kept" setting: this only caps the list.
+	for _, entry in ipairs(list) do
+		local id, name = entry.id, entry.name
+		if not name or issecretvalue(name) or name == "" then name = ("Combat %d"):format(id) end
+		if entry.duration then name = ("%s [%s]"):format(name, SecondsToClock(entry.duration)) end
+		root:CreateRadio(
+			name,
+			function() return sessionID ~= nil and Segments.SameFight(id, sessionID) end,
+			function() SetSession(nil, id) end
+		)
 	end
 end
 
@@ -687,16 +698,11 @@ local function PrintDeathRecapLink(entry)
 	end
 end
 
-local function BarTooltip(bar)
-	local entry = bar.entry
-	if not entry or testMode or InCombatLockdown() or not Meter then return end
-	if MeterType() == MT.Deaths then return DeathTooltip(bar, entry) end
-	local guid, creature = entry.sourceGUID, entry.sourceCreatureID
-	if issecretvalue(guid) or issecretvalue(creature) then return end
+local function FetchSource(guid, creature)
+	if shownFight then return Segments.JoinSource(shownFight, MeterType(), guid, creature) end
 	local ok, source
-	if sessionID then
-		ok, source =
-			pcall(Meter.GetCombatSessionSourceFromID, sessionID, MeterType(), guid, creature)
+	if shownID then
+		ok, source = pcall(Meter.GetCombatSessionSourceFromID, shownID, MeterType(), guid, creature)
 	else
 		ok, source = pcall(
 			Meter.GetCombatSessionSourceFromType,
@@ -706,7 +712,17 @@ local function BarTooltip(bar)
 			creature
 		)
 	end
-	local spells = ok and source and source.combatSpells
+	return ok and source or nil
+end
+
+local function BarTooltip(bar)
+	local entry = bar.entry
+	if not entry or testMode or InCombatLockdown() or not Meter then return end
+	if MeterType() == MT.Deaths then return DeathTooltip(bar, entry) end
+	local guid, creature = entry.sourceGUID, entry.sourceCreatureID
+	if issecretvalue(guid) or issecretvalue(creature) then return end
+	local source = FetchSource(guid, creature)
+	local spells = source and source.combatSpells
 	if not spells or #spells == 0 then return end
 	local total = source.totalAmount
 	if issecretvalue(total) then return end
@@ -1233,9 +1249,9 @@ end
 local function Render()
 	local cfg = DB()
 	local meterType = MeterType()
+	local session = FetchSession()
 	UpdateTitle()
 
-	local session = FetchSession()
 	local entries = session and session.combatSources
 	local n = entries and #entries or 0
 	local rows = cfg.rows
@@ -1367,12 +1383,25 @@ VT.DamageMeter = { Update = FullUpdate }
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
+local FIGHT_EVENTS = {
+	ENCOUNTER_START = Segments.StartFight,
+	ENCOUNTER_END = Segments.EndFight,
+	DAMAGE_METER_RESET = Segments.Reset,
+	DAMAGE_METER_COMBAT_SESSION_UPDATED = function(_, id) Segments.Note(id) end,
+	PLAYER_ENTERING_WORLD = function(isLogin, isReload)
+		if isLogin or isReload then Segments.Restore(isReload) end
+	end,
+}
+
 local events = CreateFrame("Frame")
 events:SetScript("OnEvent", function(_, event, ...)
+	if FIGHT_EVENTS[event] then FIGHT_EVENTS[event](...) end
 	if not DB().enable then return end
 	if event == "DAMAGE_METER_COMBAT_SESSION_UPDATED" then
 		local meterType, id = ...
-		if meterType == MeterType() and (id == sessionID or not sessionID) then QueueRefresh() end
+		if meterType == MeterType() and (not sessionID or Segments.SameFight(id, sessionID)) then
+			QueueRefresh()
+		end
 	elseif event == "DAMAGE_METER_CURRENT_SESSION_UPDATED" then
 		if not sessionID and DB().sessionType == ST.Current then
 			offset = 0
@@ -1407,6 +1436,8 @@ local function RegisterEvents()
 		"PLAYER_REGEN_ENABLED",
 		"PLAYER_REGEN_DISABLED",
 		"PLAYER_ENTERING_WORLD",
+		"ENCOUNTER_START",
+		"ENCOUNTER_END",
 		"GROUP_ROSTER_UPDATE",
 	}) do
 		pcall(events.RegisterEvent, events, ev)
