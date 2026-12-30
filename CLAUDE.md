@@ -452,14 +452,24 @@ vote, or lead. Neither addon needs to be installed; details in `docs/loot-counci
 - `/vt lc` reopens the window.
 
 ### DamageMeter
-Meter window over `C_DamageMeter` (mover `VTDamageMeterMover`).
+Up to four meter windows over `C_DamageMeter`. Confirmed live, several windows included.
+- Files: DamageMeter (defaults, shared settings, events, add/remove), DamageMeterWindow (the window object: data, frames, layout),
+  DamageMeterBars (bars, title, redraw), DamageMeterMenus, DamageMeterTooltips, DamageMeterOptions, DamageMeterSegments.
+- `VT.DamageMeter.windows[id]` holds four window objects from the start; frames are built on first use. Everything about one window is
+  on that object, never in a file-level variable. `win:Config()` = its settings.
+- Window 1's settings are `damageMeter` itself, next to the shared ones (enable, hideBlizzard, autoReset, updateInterval, maxSegments).
+  Windows 2-4 are `damageMeter.windows[id]`, with `active` telling whether the window exists. Window 1 can't be deleted.
+- Names: `VTDamageMeterMover`, `VT_DamageMeterHeader`, `VT_DamageMeterFooter`, with the id added from window 2 on. Datatext panels of
+  windows 2-4 are added to `P.datatexts.panels` only once the window exists, to keep ElvUI's panel list short.
+- Test Mode (Toggle Preview) is for all windows. The options show one window, `DM.editing`.
 - 11 views (`Enum.DamageMeterType`); no overhealing view exists. In combat totalAmount/amountPerSecond/
   maxAmount (often name, always specIconID) are secret: only feed them to `SetValue`, `AbbreviateNumbers`,
   `Ambiguate`, `SetText`. Percent and the spell breakdown run only when plain. `classFilename`/
   `isLocalPlayer` are NeverSecret.
 - Header/footer are real ElvUI datatext panels (`DT:RegisterPanel`, slots in
-  `E.db.datatexts.panels.VT_DamageMeterHeader/Footer`); dtColor re-applied after `DT.UpdatePanelInfo`.
-- Header right-click: Reset Data + Segments menu. Title left-click or a right-click on the bars: the
+  `E.db.datatexts.panels`); dtColor re-applied after `DT.UpdatePanelInfo`.
+- Header right-click, or Ctrl + right-click on the bars (header hidden): Reset Data + Segments menu. Ctrl because Shift skips the
+  reset confirmation. Confirmed live. Title left-click or a right-click on the bars: the
   two-column type picker. Header shows `[time] Title #id` (`GetSessionDurationSeconds` or the session entry).
 - Breakdown names follow `DamageMeterSpellEntryMixin:GetNameText` (spell, "(Pet)", unit). Death rows
   tooltip from `C_DeathRecap.GetRecapEvents`; click prints `GetRecapLink` (opening the recap from addon
@@ -610,6 +620,8 @@ A child frame of `ApplicationViewer` re-fills the RoleCount texts from
 `GetGroupMemberCountsForDisplay` on show/roster/roles (+1s). No hooks, no fields on Blizzard tables.
 Blizzard's own UpdateInfo throws when it runs tainted by any addon and skips the counts on open; that
 error isn't ours to fix. Raid listings only.
+The addon named in that error changes (ElvUI, WindTools, Details, Masque, TalentTreeTweaks and us so far): being named there does
+not mean we caused it. It fires on each roster change while listed; the role counts are updated before it throws.
 
 ### VendorQuickBuy
 Modifier + click buys a vendor item without the popup; a second modifier opens our quantity window (more

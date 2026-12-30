@@ -50,6 +50,11 @@ Modules/LootCouncilSLC.lua
 Modules/LootCouncilWindow.lua
 Modules/DamageMeterSegments.lua
 Modules/DamageMeter.lua
+Modules/DamageMeterWindow.lua
+Modules/DamageMeterBars.lua
+Modules/DamageMeterMenus.lua
+Modules/DamageMeterTooltips.lua
+Modules/DamageMeterOptions.lua
 Modules/MythicPlusTimer.lua
 Modules/Lockouts.lua
 Modules/Tags.lua
