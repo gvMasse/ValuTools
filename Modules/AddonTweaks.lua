@@ -281,6 +281,19 @@ local function GetWindToolsAddon()
 	return nil
 end
 
+-- Fix 9: WindTools' Announcement > Utility has an Enable switch that its own code never reads
+-- (4.25), so portals, feasts and toys are announced with the switch off.
+local function RespectUtilitySwitch(announcement)
+	if announcement._vtUtilitySwitch or type(announcement.Utility) ~= "function" then return end
+	announcement._vtUtilitySwitch = true
+	local original = announcement.Utility
+	announcement.Utility = function(self, spellID)
+		local utility = self.db and self.db.utility
+		if utility and utility.enable == false and IsEnabled("windToolsFix") then return end
+		return original(self, spellID)
+	end
+end
+
 -- Shared by Fix 4 (Loss of Control) and Fix 8 (TopCenterWidget) below - hooks
 -- SetFont on the FontString ITSELF rather than fighting over hook
 -- REGISTRATION ORDER against whichever other addon(s) also hook the object's
@@ -519,6 +532,7 @@ local function ApplyWindToolsFix()
 
 	local AN = W:GetModule("Announcement", true)
 	if AN then
+		RespectUtilitySwitch(AN)
 		if not AN._vtKeystoneDeduped and type(AN.Keystone) == "function" then
 			AN._vtKeystoneDeduped = true
 			local origKeystone = AN.Keystone
@@ -1197,7 +1211,9 @@ VT:RegisterSubModule({
 						.. "both fight over it; ValuTools' own font is now forced on top.\n"
 						.. "  \u{2022} Keystone announcement can spuriously re-fire on every loot (not just a real "
 						.. "keystone change) and re-send a real PARTY/RAID chat message — deduped so a repeat of "
-						.. "the same keystone never re-announces.\n",
+						.. "the same keystone never re-announces.\n"
+						.. "  \u{2022} Utility announcements (portals, feasts, toys) ignore their own Enable switch — "
+						.. "turned off now means off.\n",
 				},
 				windToolsFix = {
 					order = 42,
