@@ -664,7 +664,8 @@ one that works.
   WindTools both skin it); (6) its keystone announcement fires on any loot (bag-scan compare) — only pass
   it through when `C_MythicPlus.GetOwnedKeystone*` changed; (8) top-center widget font via a `SetFont`
   hook per `widget.Text`, never touching WindTools' `__windSkin` flag (an earlier fix that did
-  correlated with tooltip breakage).
+  correlated with tooltip breakage); (9) its Utility announcement never reads its own Enable switch, so we
+  check it before `A:Utility` runs.
 - **ElvUI aura row spacing:** `E:Auras_UpdateLayout` sets `lineSpacing` with no fallback; post-hook fills
   it from elementSpacing.
 - **ElvUI aura bars:** detached bars lose 1 from spacing and Blizzard gets the raw height; post-hook sets
