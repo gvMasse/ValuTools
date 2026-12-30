@@ -466,6 +466,13 @@ Meter window over `C_DamageMeter` (mover `VTDamageMeterMover`).
   code would taint it). Confirmed live.
 - "Hide Blizzard's Meter" turns `damageMeterEnabled`/`damageMeterResetOnNewInstance` off and restores only
   what it changed. Data still flows with the CVar at 0. Auto-reset NONE/ASK/AUTO on a new instance ID.
+- The game starts a new segment when the player dies mid-boss, with no API to join or prevent it. `DamageMeterSegments.lua` notes the
+  segment ids seen between ENCOUNTER_START and ENCOUNTER_END and adds them up (amounts, deaths, breakdown, menu entry). Secret amounts
+  can't be added, so in combat the game's own segment shows until they are plain. Ids are kept in `E.private` for a /reload, dropped
+  at login. Confirmed live.
+- After a wipe the last piece keeps counting until the next pull, so a joined fight stops at the encounter's own length.
+- The game also makes segments out of nothing, mostly right after a fight (0 to a few seconds, no name, no damage done). The menu
+  leaves them out, and out of combat the current view shows the last real segment instead. Confirmed live.
 - Footer addon compartment button is ours, built from `AddonCompartmentFrame.registeredAddons`.
 
 ### MythicPlusTimer
