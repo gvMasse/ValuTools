@@ -551,6 +551,15 @@ visibility and fade. The icons come from `tools/generate-icons.js` (black `edge`
 - ElvUI draws the icon below the raid marker (level +1 against +45), so we move the texture to our own child frame at
   level 1000, same strata. Confirmed live.
 
+### SplitCastbar
+Unit frame cast bars in two parts, per frame (Appearance > Unit Frames): a thin bar, and under it a strip with the icon, name
+and time. Post-hook on `UF:Configure_Castbar`; ElvUI keeps driving the bar, we only place its pieces.
+- Only when ElvUI's Attach To is None. The strip takes ElvUI's cast bar height, the thin bar and the gap come on top, and the
+  holder (so the mover) grows to match.
+- ElvUI sets the name's RIGHT point and alignment only at creation, so turning a frame off has to put those two back.
+- WindTools' cast bar shadow (skins > ElvUI > cast bars) is placed for a one-piece bar and will not fit this one.
+- Confirmed live. The layout was also run outside the game against ElvUI's own cast bar code.
+
 ### Pings (no module)
 ElvUI makes its own unit frames pingable (`PingableUnitFrameTemplate`).
 **Impossible:** showing an icon when someone pings a unit (the PingIndicator module was removed for this; re-checked on

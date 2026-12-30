@@ -38,6 +38,7 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Group Finder Counts** | Keeps the tank/healer/damage counts of your own group finder listing up to date |
 | **Macro Binds** | Bind keys straight to macro text, usable in combat |
 | **Ready Check Icons** | Our own check, cross and question mark for the ready check on ElvUI's party and raid frames |
+| **Split Cast Bar** | Unit frame cast bars as a thin bar with the icon, spell name and time in their own strip under it, chosen per frame |
 | **Tags** | Extra ElvUI tags: instance-safe names, names with raid markers, health/power texts that hide at zero |
 | **Addon Tweaks** | Workarounds for bugs in other addons (Details, Immersion, TrueStatValues, WindTools) and in ElvUI's aura layout |
 | **Auto Logger** | Automatically start combat logging at the beginning of a raid pull timer or M+ countdown and stop when the encounter or run ends |
