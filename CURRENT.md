@@ -4,14 +4,13 @@ Mirrors the newest version section from [CHANGELOG.md](CHANGELOG.md) — what's 
 in the version you have installed, nothing older. For full release history, see
 CHANGELOG.md instead; this file always describes exactly one version.
 
-## [0.8.0](https://github.com/gvMasse/ValuTools/compare/v0.7.0...v0.8.0) (2026-12-30)
+## [0.9.0](https://github.com/gvMasse/ValuTools/compare/v0.8.0...v0.9.0) (2026-12-31)
 
 ### ✨ Features
 
-* **damage-meter:** add up to four windows ([#16](https://github.com/gvMasse/ValuTools/issues/16)) ([0385d50](https://github.com/gvMasse/ValuTools/commit/0385d50a7edcd6137eddd4b83e5919985ebdf430))
+* **mplus-timer:** keep the final times until you leave the dungeon ([#19](https://github.com/gvMasse/ValuTools/issues/19)) ([4ef03c7](https://github.com/gvMasse/ValuTools/commit/4ef03c7cc725b6edbe8bbf4400b05cd9349abc7e))
+* **unit-frames:** add a split cast bar per frame ([#17](https://github.com/gvMasse/ValuTools/issues/17)) ([b7aaa66](https://github.com/gvMasse/ValuTools/commit/b7aaa662925d7615a901eecf6789a56005a12c4a))
 
 ### 🐛 Bug Fixes
 
-* **cast-colors:** follow the real kick cooldown in combat ([#12](https://github.com/gvMasse/ValuTools/issues/12)) ([3fd3ad3](https://github.com/gvMasse/ValuTools/commit/3fd3ad36e8ccc0d4b445bbf7ac7b205d4c682a83))
-* **damage-meter:** keep a boss fight in one segment ([#15](https://github.com/gvMasse/ValuTools/issues/15)) ([ef17cb1](https://github.com/gvMasse/ValuTools/commit/ef17cb1d3d843bd947e8e79b85924928c74b16b8))
-* **tags:** keep the name's side in instances ([#13](https://github.com/gvMasse/ValuTools/issues/13)) ([79b7dbc](https://github.com/gvMasse/ValuTools/commit/79b7dbcc3ff17680d20caeddd7fdd3c988a124ae))
+* **addon-tweaks:** respect WindTools' utility announcement switch ([#18](https://github.com/gvMasse/ValuTools/issues/18)) ([6a78efe](https://github.com/gvMasse/ValuTools/commit/6a78efe82f9af8a77f12094fd3e44dd3133ae940))
