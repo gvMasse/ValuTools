@@ -29,7 +29,7 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Boss Mod Tweaks** | Hide the BigWigs "Who Has a Key?" frame; suppress BigWigs message overlays; hide BigWigs dungeon-name labels in the Mythic+ weekly panel |
 | **Healer Layout** | While in a healer spec, show yourself in the party frames (solo too) and reduce the player frame to its power bar |
 | **Damage Meter** | Up to four meter windows over Blizzard's own damage meter data: 11 views, segments, fight time, death recap, ElvUI datatext header/footer, right-click type picker |
-| **Mythic+ Timer** | Compact key timer: chest pace colors and ticks, deaths, boss kill times, enemy forces with a current-pull overlay; every block can be reordered or hidden |
+| **Mythic+ Timer** | Compact key timer: chest pace colors and ticks, deaths, boss kill times, enemy forces with a current-pull overlay; the final times stay on screen until you leave the dungeon; every block can be reordered or hidden |
 | **Lockouts** | One column per character: keystone, Great Vault progress, raid and dungeon lockouts with killed bosses (`/vt saved` or a datatext) |
 | **Loot Council** | Answer and vote in RCLootCouncil or SimpleLootCouncil sessions, or lead one yourself, without either addon installed |
 | **Release Guard** | Near a boss, Release Spirit needs a modifier held for a moment, so a misclick can't waste a battle res |

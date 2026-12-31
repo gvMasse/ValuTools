@@ -103,6 +103,9 @@ local state = {
 	affixes = nil,
 	bossTimes = {},
 	forcesTime = nil,
+	last = nil, -- latest snapshot of the running key
+	recap = nil, -- the finished key, shown until we leave the instance
+	recapInstance = nil,
 }
 local trackerAlpha -- Blizzard objective tracker alpha before we hid it
 local restyle = true -- fonts / backdrop need re-applying (settings changed)
@@ -217,6 +220,8 @@ local function DeathTooltip(self)
 	local count, lost = C_ChallengeMode.GetDeathCount()
 	if DB().testMode and not state.active then
 		count, lost = 3, 15
+	elseif state.recap then
+		count, lost = state.recap.deaths, state.recap.lost
 	end
 	if not count then return end
 	GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
@@ -452,7 +457,61 @@ local function ReadPull()
 	return sum, pullHidden
 end
 
+-- The game stops describing the key once it is completed, so the recap is our last snapshot of it.
+-- A key only completes with every boss dead and the forces full: what was still open ended with it.
+local function FinishedBosses(bosses, endTime)
+	local out = {}
+	for i, boss in ipairs(bosses) do
+		out[i] = { name = boss.name, completed = true, time = boss.time or endTime }
+	end
+	return out
+end
+
+local function FinishedForces(forces, endTime)
+	if not forces then return nil end
+	local total = forces.total
+	return { current = total, total = total, completed = true, time = forces.time or endTime }
+end
+
+local function BuildRecap(last, info)
+	local finished = info and info.time / 1000
+	local endTime = finished or last.elapsed
+	return {
+		level = last.level,
+		name = last.name,
+		affixes = last.affixes,
+		limit = last.limit,
+		elapsed = endTime,
+		deaths = last.deaths,
+		lost = last.lost,
+		bosses = FinishedBosses(last.bosses, endTime),
+		forces = FinishedForces(last.forces, endTime),
+		finished = finished,
+		onTime = info and info.onTime,
+		upgrades = info and info.keystoneUpgradeLevels or 0,
+	}
+end
+
+local function InstanceID() return (select(8, GetInstanceInfo())) end
+
+local function ForgetRun()
+	state.last, state.recap, state.recapInstance = nil, nil, nil
+end
+
+local function LeftRecapInstance(event)
+	if not state.recap then return false end
+	if event ~= "PLAYER_ENTERING_WORLD" and event ~= "ZONE_CHANGED_NEW_AREA" then return false end
+	return InstanceID() ~= state.recapInstance
+end
+
+local function KeepRecap()
+	if not state.last then return end
+	state.recap = BuildRecap(state.last, CompletionInfo())
+	state.recapInstance = InstanceID()
+end
+
 local function Snapshot()
+	if state.recap then return state.recap end
 	if not state.active then
 		if DB().testMode then return Preview() end
 		return nil
@@ -480,6 +539,8 @@ local function Snapshot()
 		snap.onTime = done.onTime
 		snap.upgrades = done.keystoneUpgradeLevels or 0
 		snap.elapsed = snap.finished
+	elseif state.timerID and #bosses > 0 then
+		state.last = snap
 	end
 	return snap
 end
@@ -1051,31 +1112,45 @@ local function StartTicker()
 	ticker = C_Timer.NewTicker(0.25, Render)
 end
 
+local function ReadRun()
+	local mapID = C_ChallengeMode.GetActiveChallengeMapID()
+	if mapID ~= state.mapID then
+		wipe(state.bossTimes)
+		state.forcesTime = nil
+		pullReported = false
+	end
+	state.mapID = mapID
+	local level, affixes = C_ChallengeMode.GetActiveKeystoneInfo()
+	state.level = level or 0
+	state.affixes = affixes
+	local _, _, limit = C_ChallengeMode.GetMapUIInfo(mapID or 0)
+	state.timeLimit = limit or 0
+	FindTimer()
+end
+
+local function TurnOff()
+	StopTicker()
+	ForgetRun()
+	SetTrackerHidden(false)
+	if frame then frame:Hide() end
+end
+
 local function Refresh()
 	local cfg = DB()
 	if not (cfg.enable and frame) then
+		TurnOff()
+		return
+	end
+
+	if state.recap then
 		StopTicker()
-		SetTrackerHidden(false)
-		if frame then frame:Hide() end
+		SetTrackerHidden(cfg.hideTracker)
+		Render()
 		return
 	end
 
 	local active = C_ChallengeMode.IsChallengeModeActive() or CompletedHere() ~= nil
-	if active then
-		local mapID = C_ChallengeMode.GetActiveChallengeMapID()
-		if mapID ~= state.mapID then
-			wipe(state.bossTimes)
-			state.forcesTime = nil
-			pullReported = false
-		end
-		state.mapID = mapID
-		local level, affixes = C_ChallengeMode.GetActiveKeystoneInfo()
-		state.level = level or 0
-		state.affixes = affixes
-		local _, _, limit = C_ChallengeMode.GetMapUIInfo(mapID or 0)
-		state.timeLimit = limit or 0
-		FindTimer()
-	end
+	if active then ReadRun() end
 	state.active = active and state.mapID ~= nil
 
 	SetTrackerHidden(cfg.hideTracker and state.active)
@@ -1094,6 +1169,11 @@ events:SetScript("OnEvent", function(_, event)
 		state.forcesTime = nil
 		pullReported = false
 		state.mapID = nil
+		ForgetRun()
+	elseif event == "CHALLENGE_MODE_COMPLETED" then
+		KeepRecap()
+	elseif LeftRecapInstance(event) then
+		ForgetRun()
 	end
 	local ok, err = pcall(Refresh)
 	if not ok then VT:DebugPrint("mplusTimer", "Mythic+ Timer: " .. tostring(err)) end
@@ -1363,7 +1443,7 @@ local function Options(args)
 					desc = VT:OptDesc(
 						"A compact timer for the running key: level, dungeon, affixes, deaths, the timer colored by the chest you are "
 							.. "on pace for, the time left for +3 and +2, each boss with the time it died and the enemy forces. Move it with "
-							.. "/moveui (ValuTools: Mythic+ Timer).",
+							.. "/moveui (ValuTools: Mythic+ Timer). Once the key is done, the final times stay until you leave the dungeon.",
 						1
 					),
 					enable = VT:OptToggle("Enable", nil, 2, get("enable"), set("enable")),
@@ -1377,7 +1457,7 @@ local function Options(args)
 					),
 					hideTracker = VT:OptToggle(
 						"Hide Blizzard's Tracker",
-						"Make Blizzard's objective tracker invisible while a key runs (it shows the same timer). Its quest item buttons stay clickable where they were.",
+						"Make Blizzard's objective tracker invisible while the key timer is shown (it shows the same timer). Its quest item buttons stay clickable.",
 						4,
 						get("hideTracker"),
 						set("hideTracker"),
