@@ -236,7 +236,7 @@ function VT:Initialize()
 
 	-- Register plugin FIRST so the options tab always appears,
 	-- even if a sub-module init errors.
-	EP:RegisterPlugin(addonName, VT.InsertOptions, VT)
+	EP:RegisterPlugin(addonName, VT.InsertOptions)
 
 	-- Let each sub-module create its frames / movers (pcall-protected)
 	for _, mod in ipairs(VT.subModules) do
