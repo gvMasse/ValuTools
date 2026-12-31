@@ -503,7 +503,10 @@ Compact key timer (mover `VTMythicPlusTimerMover`, debug key `mplusTimer`).
   `C_ScenarioInfo.GetUnitCriteriaProgressValues(unit)`. In keys the values are secret (confirmed), so
   each is a chained StatusBar (`SetValue(secret)`) inside `forces.clip`; widths read back are secret too.
   **No pull number can be shown** — overlay only. 12.2 may require tagged secrets for SetValue; recheck then.
-- "Hide Blizzard's Tracker" = `ObjectiveTrackerFrame:SetAlpha(0)` while a key runs, never Hide().
+- "Hide Blizzard's Tracker" = `ObjectiveTrackerFrame:SetAlpha(0)` while our timer is shown, never Hide().
+- End of a key: the game stops describing it, so on `CHALLENGE_MODE_COMPLETED` the last live snapshot becomes `state.recap`
+  (open bosses and forces get the final time) and stays until the instance ID changes, a new key starts or a /reload.
+  Confirmed live.
 
 ### Lockouts
 Per-character columns: keystone, Great Vault, saved instances (`/vt saved`, datatext "ValuTools Lockouts").
