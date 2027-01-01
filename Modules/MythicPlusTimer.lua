@@ -58,6 +58,7 @@ P.ValuTools.mplusTimer = {
 	chestPosition = "BELOW", -- BELOW / ABOVE: a row under / over the bar | INSIDE: in the bar, before each tick
 	bossAlign = "LEFT",
 	bossTimeAlign = "RIGHT", -- LEFT | RIGHT | INLINE ("name [time]")
+	forcesPosition = "INSIDE", -- INSIDE the bar | BELOW / ABOVE: a row under / over it
 	forcesAlign = "CENTER",
 
 	showAffixes = true,
@@ -878,6 +879,12 @@ function Blocks.bar(snap, y, inner, lineH)
 	return used
 end
 
+-- "text [time]", or "[time] text" when the text is right-aligned.
+local function WithTime(text, time, align)
+	if align == "RIGHT" then return "[" .. time .. "] " .. text end
+	return text .. " [" .. time .. "]"
+end
+
 -- Boss name: left / center / right. Boss time: its own column on the left or right, or right after the name
 -- ("name [time]", "[time] name" when the name is right-aligned).
 function Blocks.bosses(snap, y, inner, lineH, rowH)
@@ -898,10 +905,7 @@ function Blocks.bosses(snap, y, inner, lineH, rowH)
 			local ry = y - height
 			if timeAlign == "INLINE" then
 				local text = boss.name
-				if time then
-					text = align == "RIGHT" and ("[" .. time .. "] " .. boss.name)
-						or (boss.name .. " [" .. time .. "]")
-				end
+				if time then text = WithTime(text, time, align) end
 				Place(row.name, align, ry, inner)
 				SetText(row.name, c .. text .. "|r")
 			else
@@ -926,57 +930,46 @@ function Blocks.bosses(snap, y, inner, lineH, rowH)
 	return height - rowH + TextH(last, lineH)
 end
 
-function Blocks.forces(snap, y, inner)
-	local cfg = DB()
-	local forces = snap.forces
-	local fbar = frame.forces
-	if not forces then
-		fbar:Hide()
-		fbar.text:Hide()
-		return 0
-	end
-	StyleBar(fbar, LSM:Fetch("statusbar", cfg.texture) or E.media.normTex)
-	local fc = forces.completed and Color("done") or Color("forces")
-	fbar:SetStatusBarColor(fc.r, fc.g, fc.b)
-	local barH = PlaceBar(fbar, y, inner, cfg.forcesHeight)
-	fbar:SetMinMaxValues(0, math.max(1, forces.total))
-	fbar:SetValue(math.min(forces.current, forces.total))
-	local t = fbar.text
-	t:ClearAllPoints()
-	Justify(t, cfg.forcesAlign)
-	t:SetPoint("LEFT", fbar, "LEFT", 4, 0)
-	t:SetPoint("RIGHT", fbar, "RIGHT", -4, 0)
-	local pct = forces.total > 0 and (forces.current / forces.total * 100) or 0
-	-- current pull overlay, capped at what is left to reach 100%
-	local pull = (cfg.showPull and not forces.completed and forces.total > 0)
-			and math.min(forces.pull or 0, forces.total - forces.current)
-		or 0
+-- Current pull overlay, capped at what is left to reach 100%. Returns what the hidden values continue from.
+local function DrawPull(fbar, forces)
 	local ov = fbar.pull
-	if pull > 0 then
-		local pc = Color("pull")
-		ov:SetVertexColor(pc.r, pc.g, pc.b, pc.a or 0.45)
-		ov:ClearAllPoints()
-		ov:SetPoint("TOPLEFT", fbar:GetStatusBarTexture(), "TOPRIGHT")
-		ov:SetPoint("BOTTOMLEFT", fbar:GetStatusBarTexture(), "BOTTOMRIGHT")
-		ov:SetWidth(math.max(1, fbar:GetWidth() * pull / forces.total))
-		ov:Show()
-	else
+	local pull = math.min(forces.pull or 0, forces.total - forces.current)
+	if not DB().showPull or forces.completed or pull <= 0 then
 		ov:Hide()
+		return fbar:GetStatusBarTexture()
 	end
-	-- hidden values: chained bars, starting after the plain overlay (or the fill)
-	local segs = fbar.segs
-	local hidden = (cfg.showPull and not forces.completed and forces.total > 0) and forces.hidden
-		or nil
+	local pc = Color("pull")
+	ov:SetVertexColor(pc.r, pc.g, pc.b, pc.a or 0.45)
+	ov:ClearAllPoints()
+	ov:SetPoint("TOPLEFT", fbar:GetStatusBarTexture(), "TOPRIGHT")
+	ov:SetPoint("BOTTOMLEFT", fbar:GetStatusBarTexture(), "BOTTOMRIGHT")
+	ov:SetWidth(math.max(1, fbar:GetWidth() * pull / forces.total))
+	ov:Show()
+	return ov
+end
+
+local function PullSegment(fbar, i)
+	local seg = fbar.segs[i]
+	if not seg then
+		seg = CreateFrame("StatusBar", nil, fbar.clip)
+		seg:SetStatusBarTexture(E.media.blankTex)
+		fbar.segs[i] = seg
+	end
+	return seg
+end
+
+local function HiddenPull(forces)
+	if not DB().showPull or forces.completed or forces.total <= 0 then return nil end
+	return forces.hidden
+end
+
+-- Hidden values: chained bars, each starting where the previous fill ends.
+local function DrawHiddenPull(fbar, forces, anchor)
+	local hidden = HiddenPull(forces)
 	local n = hidden and #hidden or 0
-	local anchor = pull > 0 and ov or fbar:GetStatusBarTexture()
+	local pc = Color("pull")
 	for i = 1, n do
-		local seg = segs[i]
-		if not seg then
-			seg = CreateFrame("StatusBar", nil, fbar.clip)
-			seg:SetStatusBarTexture(E.media.blankTex)
-			segs[i] = seg
-		end
-		local pc = Color("pull")
+		local seg = PullSegment(fbar, i)
 		seg:SetStatusBarColor(pc.r, pc.g, pc.b, pc.a or 0.45)
 		seg:SetMinMaxValues(0, forces.total)
 		seg:SetValue(hidden[i])
@@ -986,17 +979,57 @@ function Blocks.forces(snap, y, inner)
 		seg:Show()
 		anchor = seg:GetStatusBarTexture()
 	end
-	for i = n + 1, #segs do
-		segs[i]:Hide()
+	for i = n + 1, #fbar.segs do
+		fbar.segs[i]:Hide()
 	end
-	if forces.completed then
-		SetText(t, ("100%%  -  %s"):format(FormatTime(forces.time)))
-	else
-		SetText(t, ("%d/%d  -  %.2f%%"):format(forces.current, forces.total, pct))
-	end
+end
+
+-- The finish time sits on the inner side of the text, like a boss's time next to its name.
+local function ForcesText(forces, align)
+	if forces.completed then return WithTime("100%", FormatTime(forces.time), align) end
+	local pct = forces.total > 0 and (forces.current / forces.total * 100) or 0
+	return ("%d/%d  -  %.2f%%"):format(forces.current, forces.total, pct)
+end
+
+local function DrawForcesBar(fbar, forces, y, inner)
+	local cfg = DB()
+	StyleBar(fbar, LSM:Fetch("statusbar", cfg.texture) or E.media.normTex)
+	local fc = forces.completed and Color("done") or Color("forces")
+	fbar:SetStatusBarColor(fc.r, fc.g, fc.b)
+	local barH, barW = PlaceBar(fbar, y, inner, cfg.forcesHeight)
+	fbar:SetMinMaxValues(0, math.max(1, forces.total))
+	fbar:SetValue(math.min(forces.current, forces.total))
+	DrawHiddenPull(fbar, forces, DrawPull(fbar, forces))
 	fbar:Show()
-	fbar.text:Show()
-	return barH
+	return barH, barW
+end
+
+-- The text is inside the bar, or on its own row under / over it.
+function Blocks.forces(snap, y, inner, lineH)
+	local forces = snap.forces
+	local fbar = frame.forces
+	local text = fbar.text
+	if not forces then
+		fbar:Hide()
+		text:Hide()
+		return 0
+	end
+	local pos, align = DB().forcesPosition, DB().forcesAlign
+	Justify(text, align)
+	SetText(text, ForcesText(forces, align))
+	if pos == "INSIDE" then
+		local barH, barW = DrawForcesBar(fbar, forces, y, inner)
+		text:ClearAllPoints()
+		text:SetPoint("LEFT", fbar, "LEFT", 4, 0)
+		Width(text, barW - 8)
+		text:Show()
+		return barH
+	end
+	local above = pos == "ABOVE"
+	local rowH = TextH(text, lineH) + 2
+	local barH = DrawForcesBar(fbar, forces, above and y - rowH or y, inner)
+	Place(text, align, above and y or y - barH - 2, inner)
+	return barH + rowH
 end
 
 local BLOCK_TOGGLE = {
@@ -1393,11 +1426,24 @@ local function Options(args)
 				),
 			}),
 			forces = group(5, "Enemy Forces", {
-				forcesAlign = sel("Text", "Inside the forces bar.", 1, ALIGN, "forcesAlign"),
+				forcesPosition = sel(
+					"Position",
+					"Inside the forces bar, or on its own row under or over it.",
+					1,
+					{ BELOW = "Under the Bar", ABOVE = "Over the Bar", INSIDE = "Inside the Bar" },
+					"forcesPosition"
+				),
+				forcesAlign = sel(
+					"Text",
+					"Once done, the finish time follows: 100% [time], or [time] 100% when right-aligned.",
+					2,
+					ALIGN,
+					"forcesAlign"
+				),
 				showPull = tog(
 					"Current Pull",
 					"While in combat, a lighter section after the fill for the enemies you fight (nameplates only).",
-					2,
+					3,
 					"showPull"
 				),
 			}),
@@ -1526,7 +1572,7 @@ local function Options(args)
 						"Forces Bar Height",
 						nil,
 						3,
-						8,
+						2,
 						40,
 						1,
 						get("forcesHeight"),
