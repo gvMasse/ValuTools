@@ -570,6 +570,22 @@ and time. Post-hook on `UF:Configure_Castbar`; ElvUI keeps driving the bar, we o
 - WindTools' cast bar shadow (skins > ElvUI > cast bars) is placed for a one-piece bar and will not fit this one.
 - Confirmed live. The layout was also run outside the game against ElvUI's own cast bar code.
 
+### ChatTabs
+A backdrop behind each chat tab, in a row that goes from one chat edge to the other (Appearance > Chat). Off by default, needs
+ElvUI's chat.
+- The game scrolls the extra docked tabs and lists them under its overflow button, but sizes them for the whole dock while ElvUI
+  keeps room for the buttons. After `FCFDock_UpdateTabs` we size and place them again for the room really left.
+- The dock itself is stretched to the visible edges: `VT_ChatBodyBG`, else ElvUI's panel, else the chat's own background.
+- Seen in game: tabs kept sizes made for another width. `Settle` measures again one frame after each update or dock resize.
+- Placement only: nothing is written to the dock or scroll frame tables, and no `FCFDock_*` function is called. The game's
+  slide to the selected tab is stopped (it uses its own sizes); we jump there. The mouse wheel on the row scrolls it.
+- The list button is still the game's (its click and its blink on a hidden whisper tab), with our icon, box and place.
+- ElvUI gives the game's list its template but leaves the tooltip's `NineSlice` on top; we hide it and restyle the rows after each
+  `FCFDockOverflowList_Update`. Once opened, the list keeps that look until a reload, even with the option off.
+- Neighbors overlap by one border line (`Gap()` is negative), so there is a single line between two tabs.
+- The box is the tab's size, not the text's: whisper names can be secret. It hides with `tab.Text`, which is how ElvUI fades tabs.
+- Confirmed live. The row was also run outside the game against Blizzard's own dock code.
+
 ### Pings (no module)
 ElvUI makes its own unit frames pingable (`PingableUnitFrameTemplate`).
 **Impossible:** showing an icon when someone pings a unit (the PingIndicator module was removed for this; re-checked on
