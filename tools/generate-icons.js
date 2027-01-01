@@ -75,6 +75,8 @@ const ICONS = {
 	Nameplate: { color: [235, 95, 95], shape: any(rbox(16, 20, 14, 6, 2.5), rbox(16, 7, 9, 3.6, 1.8)), detail: capsule(20, 16.5, 20, 23.5, 1.2) },
 	// Loot & Vendor: a coin pouch
 	Loot: { color: [225, 165, 60], shape: any(circle(16, 20.5, 10), tri([16, 6], [8, 17], [24, 17]), rbox(16, 9.5, 5, 1.9, 1.5), tri([9.5, 2.5], [22.5, 2.5], [16, 10.5])), detail: any(circle(16, 20.5, 3.2), capsule(12, 9.5, 20, 9.5, 0.9)) },
+	// Chat tab row: a list, white so ElvUI can tint it
+	TabList: { color: WHITE, edge: BLACK, shape: any(circle(5, 7, 3.6), circle(5, 16, 3.6), circle(5, 25, 3.6), capsule(14, 7, 27, 7, 3.6), capsule(14, 16, 27, 16, 3.6), capsule(14, 25, 27, 25, 3.6)), detail: none },
 	// Ready check on unit frames: a black outline, readable at small sizes on any health bar color
 	ReadyCheckReady: { color: [60, 210, 90], edge: BLACK, shape: poly([[6, 17], [13, 24.5], [26, 8]], 4.8), detail: none },
 	ReadyCheckNotReady: { color: [230, 60, 60], edge: BLACK, shape: any(capsule(7, 7, 25, 25, 4.8), capsule(25, 7, 7, 25, 4.8)), detail: none },
