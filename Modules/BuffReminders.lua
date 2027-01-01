@@ -689,6 +689,8 @@ P.ValuTools.buffReminders = {
 	testMode = false,
 	iconSize = 36,
 	growDirection = "RIGHT",
+	perLine = 0, -- icons per row (per column when growing up / down); 0 = a single line
+	wrapDirection = "DOWN", -- where the next row / column goes, see GrowDirections
 	iconSpacing = 4,
 	nudgeX = 0, -- screen pixels, on top of the mover position
 	nudgeY = 0,
@@ -754,6 +756,7 @@ P.ValuTools.buffReminders = {
 	},
 	healerMana = {
 		enable = false,
+		attached = true, -- to the icons; false = its own mover
 		barWidth = 150,
 		barHeight = 8,
 		barGap = 4,
@@ -1629,14 +1632,52 @@ local function GetBRChargesInfo()
 end
 
 ----------------------------------------------------------------
--- Grow offsets
+-- Icon grid
+--
+-- Icons fill a line in the grow direction, then start the next line in the wrap direction.
+-- The first icon never moves, so the grid only grows away from the mover.
 ----------------------------------------------------------------
-local GROW_OFFSETS = {
-	UP = function(sz, sp, i) return 0, (i - 1) * (sz + sp) end,
-	DOWN = function(sz, sp, i) return 0, -(i - 1) * (sz + sp) end,
-	RIGHT = function(sz, sp, i) return (i - 1) * (sz + sp), 0 end,
-	LEFT = function(sz, sp, i) return -(i - 1) * (sz + sp), 0 end,
-}
+local STEP_X = { LEFT = -1, RIGHT = 1, UP = 0, DOWN = 0 }
+local STEP_Y = { LEFT = 0, RIGHT = 0, UP = 1, DOWN = -1 }
+local ONE_LINE = 1000
+
+local function GrowsVertically(db) return (STEP_Y[db.growDirection] or 0) ~= 0 end
+
+-- The saved wrap direction only counts when it is across the grow direction.
+local function GrowDirections(db)
+	local grow, wrap = db.growDirection or "RIGHT", db.wrapDirection
+	if GrowsVertically(db) then return grow, wrap == "LEFT" and "LEFT" or "RIGHT" end
+	return grow, wrap == "UP" and "UP" or "DOWN"
+end
+
+local function GridRows(count, perLine, vertical)
+	local rows = vertical and math.min(count, perLine) or math.ceil(count / perLine)
+	return math.max(rows, 1)
+end
+
+local grid = {} -- reused on every pass
+local function UpdateGrid(db, count)
+	local grow, wrap = GrowDirections(db)
+	local perLine = db.perLine > 0 and db.perLine or ONE_LINE
+	local vertical = GrowsVertically(db)
+	grid.size = E:Scale(db.iconSize or 36)
+	grid.pitch = grid.size + E:Scale(db.iconSpacing or 4)
+	grid.perLine = perLine
+	grid.growX, grid.growY = STEP_X[grow], STEP_Y[grow]
+	grid.wrapX, grid.wrapY = STEP_X[wrap], STEP_Y[wrap]
+	grid.up = grid.growY + grid.wrapY > 0
+	grid.left = grid.growX + grid.wrapX < 0
+	grid.singleColumn = vertical and perLine == ONE_LINE
+	-- a hidden grid still keeps the room of one icon, so the mana bar has a steady place
+	grid.extraHeight = (GridRows(count, perLine, vertical) - 1) * grid.pitch
+end
+
+local function GridOffset(index)
+	local pos = (index - 1) % grid.perLine
+	local line = floor((index - 1) / grid.perLine)
+	return (pos * grid.growX + line * grid.wrapX) * grid.pitch,
+		(pos * grid.growY + line * grid.wrapY) * grid.pitch
+end
 
 ----------------------------------------------------------------
 -- Module state
@@ -1644,6 +1685,7 @@ local GROW_OFFSETS = {
 local anchorFrame -- what ElvUI's mover drags
 local content -- pixel-aligned copy of it; icons and mana bar hang off this one
 local iconSlots = {}
+local manaAnchor -- what the detached mana bar's mover drags
 local manaBarFrame
 local manaBar
 local manaText
@@ -1802,8 +1844,9 @@ end
 -- from content's TOPLEFT corner: rounding each edge separately is what used to put
 -- the mana bar's top 1px below where the icons' top was.
 ----------------------------------------------------------------
-local function PlaceSlot(frame, sz, sp, fn, idx, oYBase)
-	local x, y = fn(sz, sp, idx)
+local function PlaceSlot(frame, idx, oYBase)
+	local sz = grid.size
+	local x, y = GridOffset(idx)
 	y = y + oYBase
 	if frame._vtSize ~= sz then
 		frame._vtSize = sz
@@ -1827,24 +1870,28 @@ end
 -- (1 unit = 1.5px at 4K / 0.533): every edge then rounds on its own and sizes/gaps come
 -- out a pixel off. content sits at the same place, moved onto the pixel grid, plus the
 -- user's own nudge (the only way to reach the pixels the mover skips).
-local function AlignContent()
-	local db = GetDB()
-	local left, top = anchorFrame:GetLeft(), anchorFrame:GetTop()
-	if not db or not left or not top then return end
+local function SnappedOffset(anchor, nudgeX, nudgeY)
+	local left, top = anchor:GetLeft(), anchor:GetTop()
+	if not left or not top then return nil end
 
 	-- A drag leaves the mover at a fractional offset but saves the rounded one: use the
 	-- saved one right away, so nothing moves at the next reload.
 	local dx, dy = 0, 0
-	if anchorFrame.mover then
-		local _, _, _, mx, my = anchorFrame.mover:GetPoint()
+	if anchor.mover then
+		local _, _, _, mx, my = anchor.mover:GetPoint()
 		if mx and my then
 			dx, dy = E:Round(mx) - mx, E:Round(my) - my
 		end
 	end
-	dx = dx + PixelOffset(left + dx) + (db.nudgeX or 0) * E.mult
-	dy = dy + PixelOffset(top + dy) + (db.nudgeY or 0) * E.mult
+	return dx + PixelOffset(left + dx) + nudgeX * E.mult,
+		dy + PixelOffset(top + dy) + nudgeY * E.mult
+end
 
-	if content._vtX == dx and content._vtY == dy then return end
+local function AlignContent()
+	local db = GetDB()
+	if not db then return end
+	local dx, dy = SnappedOffset(anchorFrame, db.nudgeX or 0, db.nudgeY or 0)
+	if not dx or (content._vtX == dx and content._vtY == dy) then return end
 	content._vtX, content._vtY = dx, dy
 	content:ClearAllPoints()
 	content:SetPoint("TOPLEFT", anchorFrame, "TOPLEFT", dx, dy)
@@ -1855,116 +1902,142 @@ end
 -- moment. With a hard-coded 36x36 at creation the mover and the saved BOTTOM point were
 -- off from the real icon size after every reload until the first layout pass - and
 -- for good if that pass happened in combat. Size both explicitly, defer in combat.
-local pendingMoverSize
+local pendingMovers = {} -- anchors whose mover still has the old size
 local moverSizeFrame = CreateFrame("Frame")
 moverSizeFrame:SetScript("OnEvent", function(self)
 	self:UnregisterEvent("PLAYER_REGEN_ENABLED")
-	local mover = anchorFrame and anchorFrame.mover
-	if mover and pendingMoverSize then mover:SetSize(pendingMoverSize, pendingMoverSize) end
-	pendingMoverSize = nil
+	for anchor in pairs(pendingMovers) do
+		anchor.mover:SetSize(anchor._vtW, anchor._vtH)
+	end
+	wipe(pendingMovers)
 end)
 
-local function SyncAnchorSize(sz)
-	if anchorFrame._vtSize ~= sz then
-		anchorFrame._vtSize = sz
-		anchorFrame:SetSize(sz, sz)
+local function SyncAnchorSize(anchor, w, h)
+	if anchor._vtW ~= w or anchor._vtH ~= h then
+		anchor._vtW, anchor._vtH = w, h
+		anchor:SetSize(w, h)
 	end
-	local mover = anchorFrame.mover
+	local mover = anchor.mover
 	if not mover then return end
 	local mw, mh = mover:GetSize()
-	if mw == sz and mh == sz then return end
+	if mw == w and mh == h then return end
 	if InCombatLockdown() then
-		pendingMoverSize = sz
+		pendingMovers[anchor] = true
 		moverSizeFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 	else
-		mover:SetSize(sz, sz)
+		mover:SetSize(w, h)
 	end
 end
 
-local function LayoutVisible(slots, extraOY)
-	local db = GetDB()
-	if not db or not anchorFrame then return end
-	local sz = E:Scale(db.iconSize or 36)
-	local sp = E:Scale(db.iconSpacing or 4)
+-- Battle res first, then Bloodlust, then the buffs: a hidden one leaves no hole.
+local function SlotRank(slot)
+	if slot.isBR then return 1 end
+	return slot.isBloodlust and 2 or 3
+end
 
-	-- BUG (fixed): anchorFrame (what /moveui actually highlights and drags) was
-	-- created once at a hardcoded 36x36 and never resized - if the configured
-	-- icon size isn't 36, the mover's own visible border can never line up with
-	-- the real icon's rendered edge no matter how precisely it's dragged. Movers
-	-- are thin overlays that track their target frame's actual bounds, so
-	-- resizing anchorFrame itself here is enough to fix the mover's highlight too.
-	SyncAnchorSize(sz)
+local function CountShown(slots)
+	local count = 0
+	for _, slot in ipairs(slots) do
+		if slot.frame:IsShown() then count = count + 1 end
+	end
+	return count
+end
+
+local function LayoutVisible(slots, extraOY)
+	local sz = grid.size
+	-- The mover highlights anchorFrame, so it has to have the real icon size.
+	SyncAnchorSize(anchorFrame, sz, sz)
 	if content._vtSize ~= sz then
 		content._vtSize = sz
 		content:SetSize(sz, sz)
 	end
 	AlignContent()
-	local dir = db.growDirection or "RIGHT"
-	local fn = GROW_OFFSETS[dir] or GROW_OFFSETS.RIGHT
-	local oYBase = extraOY or 0
 	local idx = 0
-	-- BR slot always first: rightmost when growing left, start of strip in all directions.
-	-- When BR is hidden this pass is a no-op and regular icons fill from index 1 with no gap.
-	for _, slot in ipairs(slots) do
-		if slot.isBR and slot.frame:IsShown() then
-			idx = idx + 1
-			PlaceSlot(slot.frame, sz, sp, fn, idx, oYBase)
-		end
-	end
-	-- Bloodlust slot second, same "no-op when hidden" behavior as BR above.
-	for _, slot in ipairs(slots) do
-		if slot.isBloodlust and slot.frame:IsShown() then
-			idx = idx + 1
-			PlaceSlot(slot.frame, sz, sp, fn, idx, oYBase)
-		end
-	end
-	-- Regular buff slots positioned after BR/Bloodlust
-	for _, slot in ipairs(slots) do
-		if not slot.isBR and not slot.isBloodlust and slot.frame:IsShown() then
-			idx = idx + 1
-			PlaceSlot(slot.frame, sz, sp, fn, idx, oYBase)
+	for rank = 1, 3 do
+		for _, slot in ipairs(slots) do
+			if SlotRank(slot) == rank and slot.frame:IsShown() then
+				idx = idx + 1
+				PlaceSlot(slot.frame, idx, extraOY)
+			end
 		end
 	end
 end
 
 ----------------------------------------------------------------
--- Mana bar placement, relative to the first icon slot.
--- ABOVE: the bar takes over the icons' top edge and the icons move down by
--- barH + gap (UpdateAllIcons), so the block's top never moves.
--- BELOW: the bar sits gap under the icons.
--- Growing LEFT/RIGHT lines the bar up with the first icon's outer edge, UP/DOWN
--- centers it.
+-- Mana bar placement. Detached, it sits on its own mover. Attached, it is always outside the
+-- whole grid, on the side chosen in the options.
+-- ABOVE a grid growing down, the bar takes over the icons' top edge and the icons move down
+-- by barH + gap (ManaBarShift), so the block's top never moves. In the other cases the first
+-- icon stays put and the bar follows the last row.
+-- The bar lines up with the first icon's outer edge, or is centered on a single column.
 ----------------------------------------------------------------
 local function GetManaBarSize(mdb)
 	return E:Scale(mdb.barWidth or 150), E:Scale(mdb.barHeight or 8), E:Scale(mdb.barGap or 4)
 end
 
+local function IsManaBarAbove(mdb) return (mdb.position or "ABOVE") == "ABOVE" end
+
+local function ManaBarShift()
+	local mdb = GetHealerManaDB()
+	if not mdb or not mdb.attached then return 0 end
+	if not manaBarFrame or not manaBarFrame:IsShown() then return 0 end
+	if grid.up or not IsManaBarAbove(mdb) then return 0 end
+	local _, h, gap = GetManaBarSize(mdb)
+	return -(h + gap)
+end
+
+local function ManaBarX(w)
+	if grid.singleColumn then
+		local x = (grid.size - w) / 2
+		return x + PixelOffset(x)
+	end
+	return grid.left and grid.size - w or 0
+end
+
+local function ManaBarY(above, h, gap)
+	if above then return grid.up and grid.extraHeight + gap + h or 0 end
+	return -(grid.size + gap) - (grid.up and 0 or grid.extraHeight)
+end
+
+-- The detached bar's mover only shows up in /moveui while it has something to move.
+local MANA_MOVER = "VTHealerManaBarMover"
+local function IsManaBarLoose(mdb) return GetDB().enable and mdb.enable and not mdb.attached end
+
+local function UpdateManaMover()
+	local mdb = GetHealerManaDB()
+	if not manaAnchor or not mdb then return end
+	local w, h = GetManaBarSize(mdb)
+	SyncAnchorSize(manaAnchor, w, h)
+	local wanted = IsManaBarLoose(mdb)
+	if wanted and E.DisabledMovers[MANA_MOVER] then
+		E:EnableMover(MANA_MOVER)
+	elseif not wanted and E.CreatedMovers[MANA_MOVER] then
+		E:DisableMover(MANA_MOVER)
+	end
+end
+
+local function ManaBarPoint(mdb, w, h, gap)
+	if not mdb.attached then return manaAnchor, SnappedOffset(manaAnchor, 0, 0) end
+	return content, ManaBarX(w), ManaBarY(IsManaBarAbove(mdb), h, gap)
+end
+
 local manaPos = {} -- last values PositionManaBar applied
 local function PositionManaBar()
-	local db = GetDB()
 	local mdb = GetHealerManaDB()
-	if not mdb or not manaBarFrame or not content then return end
+	if not mdb or not manaBarFrame or not grid.size then return end
 	local w, h, gap = GetManaBarSize(mdb)
-	local sz = E:Scale(db.iconSize or 36)
-	local dir = db.growDirection or "RIGHT"
+	local anchor, x, y = ManaBarPoint(mdb, w, h, gap)
+	if not x then return end
 
-	local x = 0
-	if dir == "LEFT" then
-		x = sz - w
-	elseif dir ~= "RIGHT" then
-		x = (sz - w) / 2
-		x = x + PixelOffset(x)
+	if manaPos.w ~= w or manaPos.h ~= h then
+		manaPos.w, manaPos.h = w, h
+		manaBarFrame:SetSize(w, h)
 	end
-	local y = (mdb.position or "ABOVE") == "ABOVE" and 0 or -(sz + gap)
-
 	-- Nothing about the placement changed (the common case on every aura refresh).
-	local last = manaPos
-	if last.w == w and last.h == h and last.x == x and last.y == y then return end
-	last.w, last.h, last.x, last.y = w, h, x, y
-
-	manaBarFrame:SetSize(w, h)
+	if manaPos.anchor == anchor and manaPos.x == x and manaPos.y == y then return end
+	manaPos.anchor, manaPos.x, manaPos.y = anchor, x, y
 	manaBarFrame:ClearAllPoints()
-	manaBarFrame:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
+	manaBarFrame:SetPoint("TOPLEFT", anchor, "TOPLEFT", x, y)
 end
 
 ----------------------------------------------------------------
@@ -2115,6 +2188,7 @@ end
 -- UpdateAllIcons
 ----------------------------------------------------------------
 local function UpdateAllIcons()
+	UpdateManaMover()
 	local db = GetDB()
 	if not db or not db.enable or not anchorFrame then
 		if anchorFrame then anchorFrame:Hide() end
@@ -2282,19 +2356,10 @@ local function UpdateAllIcons()
 		end
 	end
 
-	-- Update mana bar first so IsShown() is accurate for the icon offset below.
+	-- The bar needs the grid's height, and the icons need to know whether the bar is shown.
+	UpdateGrid(db, CountShown(iconSlots))
 	UpdateManaBar()
-
-	-- When bar is ABOVE and visible, shift the icon strip down by barH+gap so the
-	-- combined widget sits coherently under the mover anchor.
-	local extraOY = 0
-	local mdb = GetHealerManaDB()
-	if mdb and manaBarFrame and manaBarFrame:IsShown() and (mdb.position or "ABOVE") == "ABOVE" then
-		local _, h, gap = GetManaBarSize(mdb)
-		extraOY = -(h + gap)
-	end
-
-	LayoutVisible(iconSlots, extraOY)
+	LayoutVisible(iconSlots, ManaBarShift())
 	if not anyVisible then anchorFrame:Hide() end
 end
 
@@ -2427,6 +2492,24 @@ local function OnManaPower(_, _, unit, powerType)
 	C_Timer.After(0.15, RunManaRefresh)
 end
 
+local function CreateManaAnchor()
+	manaAnchor = CreateFrame("Frame", "VT_HealerManaBarAnchor", E.UIParent)
+	local w, h = GetManaBarSize(GetHealerManaDB())
+	manaAnchor:SetSize(w, h)
+	manaAnchor._vtW, manaAnchor._vtH = w, h
+	manaAnchor:SetPoint("TOPLEFT", E.UIParent, "CENTER", -75, 160)
+	E:CreateMover(
+		manaAnchor,
+		MANA_MOVER,
+		"ValuTools: Healer Mana Bar",
+		nil,
+		nil,
+		nil,
+		"ALL,GENERAL,VALUTOOLS"
+	)
+	hooksecurefunc(manaAnchor.mover, "SetPoint", PositionManaBar)
+end
+
 ----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
@@ -2438,7 +2521,7 @@ VT:RegisterSubModule({
 		local initDB = GetDB()
 		local initSz = E:Scale(initDB and initDB.iconSize or 36)
 		anchorFrame:SetSize(initSz, initSz)
-		anchorFrame._vtSize = initSz
+		anchorFrame._vtW, anchorFrame._vtH = initSz, initSz
 		anchorFrame:SetPoint("CENTER", E.UIParent, "CENTER", 0, 200)
 		anchorFrame:Hide()
 		E:CreateMover(
@@ -2486,6 +2569,8 @@ VT:RegisterSubModule({
 		manaBar:SetStatusBarColor(0.0, 0.44, 0.87, 1.0)
 		manaBar:SetMinMaxValues(0, 100)
 		manaBar:SetValue(100)
+
+		CreateManaAnchor()
 
 		local manaTextHolder = CreateFrame("Frame", nil, manaBarFrame)
 		manaTextHolder:SetAllPoints()
@@ -2554,6 +2639,10 @@ VT:RegisterSubModule({
 		local function isOff() return not (GetDB() and GetDB().enable) end
 		local function isHealerManaOff()
 			return isOff() or not (GetHealerManaDB() and GetHealerManaDB().enable)
+		end
+
+		local function isHealerManaLoose()
+			return isHealerManaOff() or not GetHealerManaDB().attached
 		end
 
 		local ANCHORS9 = {
@@ -2688,27 +2777,66 @@ VT:RegisterSubModule({
 								RefreshAll()
 							end,
 						},
-						growDirection = {
-							order = 5,
-							type = "select",
-							name = "Grow Direction",
-							values = { UP = "Up", DOWN = "Down", LEFT = "Left", RIGHT = "Right" },
-							disabled = isOff,
-							get = function()
-								local d = GetDB()
-								return d and d.growDirection or "RIGHT"
+						growDirection = VT:OptSelect(
+							"Grow Direction",
+							"Where the next icon goes, then where the next row or column goes once a line is full. "
+								.. "The first icon always stays on the mover.",
+							5,
+							{
+								RIGHT_DOWN = "Right, then Down",
+								RIGHT_UP = "Right, then Up",
+								LEFT_DOWN = "Left, then Down",
+								LEFT_UP = "Left, then Up",
+								DOWN_RIGHT = "Down, then Right",
+								DOWN_LEFT = "Down, then Left",
+								UP_RIGHT = "Up, then Right",
+								UP_LEFT = "Up, then Left",
+							},
+							function()
+								local grow, wrap = GrowDirections(GetDB())
+								return grow .. "_" .. wrap
 							end,
-							set = function(_, v)
-								local d = GetDB()
-								if d then d.growDirection = v end
+							function(_, v)
+								local db = GetDB()
+								db.growDirection, db.wrapDirection = strsplit("_", v)
 								RefreshAll()
 							end,
-						},
+							{
+								disabled = isOff,
+								sorting = {
+									"RIGHT_DOWN",
+									"RIGHT_UP",
+									"LEFT_DOWN",
+									"LEFT_UP",
+									"DOWN_RIGHT",
+									"DOWN_LEFT",
+									"UP_RIGHT",
+									"UP_LEFT",
+								},
+							}
+						),
+						perLine = VT:OptSlider(
+							function()
+								return GrowsVertically(GetDB()) and "Icons per Column"
+									or "Icons per Row"
+							end,
+							"How many icons before a new row starts (a new column when growing up or down). 0 keeps them all on one line.",
+							5.1,
+							0,
+							20,
+							1,
+							function() return GetDB().perLine end,
+							function(_, v)
+								GetDB().perLine = v
+								RefreshAll()
+							end,
+							{ disabled = isOff }
+						),
 						nudgeX = {
 							order = 6,
 							type = "range",
 							name = "Fine Position X",
-							desc = "Moves the icons and the healer mana bar by exact screen pixels, on top of the mover position.",
+							desc = "Moves the icons (and the healer mana bar while it is attached) by exact screen pixels, on top of the mover position.",
 							min = -10,
 							max = 10,
 							step = 1,
@@ -2727,7 +2855,7 @@ VT:RegisterSubModule({
 							order = 7,
 							type = "range",
 							name = "Fine Position Y",
-							desc = "Moves the icons and the healer mana bar by exact screen pixels, on top of the mover position.",
+							desc = "Moves the icons (and the healer mana bar while it is attached) by exact screen pixels, on top of the mover position.",
 							min = -10,
 							max = 10,
 							step = 1,
@@ -3050,7 +3178,7 @@ VT:RegisterSubModule({
 							type = "description",
 							name = "Shows the healer's mana % in your dungeon group.\n"
 								.. "Only visible inside party instances when a healer is present.\n"
-								.. "Position aligns with the buff icons grow direction.\n",
+								.. "Attached, it stays outside the whole icon grid. Detached, it has its own mover: /moveui > ValuTools: Healer Mana Bar.\n",
 						},
 						healerManaEnable = {
 							order = 132,
@@ -3064,15 +3192,26 @@ VT:RegisterSubModule({
 							set = function(_, v)
 								local d = GetHealerManaDB()
 								if d then d.enable = v end
-								UpdateManaBar()
+								RefreshAll()
 							end,
 						},
+						healerManaAttached = VT:OptToggle(
+							"Attach to the Icons",
+							"Off: the bar gets its own mover and the icons no longer make room for it.",
+							132.5,
+							function() return GetHealerManaDB().attached end,
+							function(_, v)
+								GetHealerManaDB().attached = v
+								RefreshAll()
+							end,
+							{ disabled = isHealerManaOff }
+						),
 						healerManaPosition = {
 							order = 133,
 							type = "select",
 							name = "Position",
 							values = { ABOVE = "Above Buffs", BELOW = "Below Buffs" },
-							disabled = isHealerManaOff,
+							disabled = isHealerManaLoose,
 							get = function()
 								local d = GetHealerManaDB()
 								return (d and d.position) or "ABOVE"
@@ -3098,7 +3237,7 @@ VT:RegisterSubModule({
 							set = function(_, v)
 								local d = GetHealerManaDB()
 								if d then d.barWidth = v end
-								UpdateManaBar()
+								RefreshAll()
 							end,
 						},
 						healerManaBarHeight = {
@@ -3126,7 +3265,7 @@ VT:RegisterSubModule({
 							min = 0,
 							max = 30,
 							step = 0.1,
-							disabled = isHealerManaOff,
+							disabled = isHealerManaLoose,
 							get = function()
 								local d = GetHealerManaDB()
 								return (d and d.barGap) or 4
