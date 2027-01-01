@@ -21,7 +21,7 @@ Requires **ElvUI** and **World of Warcraft 12.x** (Retail).
 | **Cast Colors** | Colors enemy cast bars based on your interrupt cooldown state; shows a tick mark on the bar where your kick comes off cooldown |
 | **Sound Alerts** | Custom sounds for ready checks, queue pops, and Bloodlust/Heroism; suppress raid warning audio; configurable timer bar overlay |
 | **Floating Combat Text** | Override `WorldTextScale_v2` and `WorldTextScreenY_v2` to control floating combat text size and vertical position |
-| **Buff Reminders** | Icon reminders for missing raid buffs and personal consumables with per-spec filtering and combat gating |
+| **Buff Reminders** | Icon reminders for missing raid buffs and personal consumables with per-spec filtering and combat gating, laid out in a line or a grid; optional healer mana bar, attached to it or on its own mover |
 | **Friendly Nameplates** | Name-only nameplates for friendly players and NPCs; configurable font, class colors, and instance context |
 | **Blizzard UI Tweaks** | Hide boss banners and M+ end banners; suppress world quest tracking popups; hide event toast notifications; hide the extra spec change bar; reanchor unit frame info panel; dim non-targeted enemy nameplates; block the loot roll window from auto-opening (open it manually from a chat `[View Loot Rolls]` link; `/vt rolls` prints Blizzard's own command for it) |
 | **Vendor Quick Buy** | Hold a modifier to buy a vendor item without the confirmation popup, or hold another to choose a quantity (more than one stack) and buy it all with a single click |

@@ -350,6 +350,11 @@ Missing raid buff / consumable icons, Battle Res charges, Bloodlust availability
   pixel grid from a post-hook on our mover's SetPoint (`AlignContent`); "Fine Position X/Y" adds whole
   pixels the 1.5px mover steps can't reach. Anchor is sized before CreateMover, mover re-synced after
   combat.
+- Grid: icons fill a line in `growDirection`, `perLine` icons long (0 = one line), then wrap to `wrapDirection` (ignored when it isn't
+  across the grow direction). The first icon never moves. The mana bar stays outside the whole grid: above a grid growing down it
+  pushes the icons down while shown, otherwise it follows the last row. No row limit on purpose: it would hide reminders.
+  `healerMana.attached = false` puts the bar on its own mover (`VTHealerManaBarMover`, disabled while attached).
+  Confirmed live.
 - Test Mode (option) shows every enabled icon, a sample BR and a fake mana bar.
 
 ### FriendlyNameplates
