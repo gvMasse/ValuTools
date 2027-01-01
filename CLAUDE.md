@@ -500,6 +500,8 @@ Compact key timer (mover `VTMythicPlusTimerMover`, debug key `mplusTimer`).
 - Layout: vertical blocks (header, timer, deaths, bar, bosses, forces), each returning only its own height;
   `db.blockGap` between drawn blocks, `db.padding` around. Order in `db.order` (`BlockOrder()` repairs old
   saves). Texts tab places each text independently.
+- Forces text: `forcesPosition` INSIDE (default) / ABOVE / BELOW the bar, like the chest timers. Once done it reads `100% [time]`, or
+  `[time] 100%` when right-aligned (`WithTime`, shared with the boss names). Confirmed live.
 - FontString gotchas: a changed `SetJustifyH` or width isn't drawn until the text changes — `Justify()`/
   `SetText()` re-set via `SetText("")`. A FontString draws at its parent's level, below child-frame bars,
   so texts over bars live on `frame.textLayer` (level +10). ElvUI's CreateBackdrop draws the border
