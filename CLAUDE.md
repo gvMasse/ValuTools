@@ -692,6 +692,8 @@ one that works.
   hook per `widget.Text`, never touching WindTools' `__windSkin` flag (an earlier fix that did
   correlated with tooltip breakage); (9) its Utility announcement never reads its own Enable switch, so we
   check it before `A:Utility` runs.
+  Separate option `windToolsHideWelcome` (off by default): replaces `W.ChangelogReadAlert` from our init, before WindTools
+  reads it on entering the world. Confirmed live.
 - **ElvUI aura row spacing:** `E:Auras_UpdateLayout` sets `lineSpacing` with no fallback; post-hook fills
   it from elementSpacing.
 - **ElvUI aura bars:** detached bars lose 1 from spacing and Blizzard gets the raw height; post-hook sets
