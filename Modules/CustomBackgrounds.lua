@@ -450,6 +450,71 @@ local function BuildPanelArgs()
 end
 
 ----------------------------------------------------------------
+-- Chat background options (Appearance > Chat)
+----------------------------------------------------------------
+-- The chat tab row ends at this background's edges, so it has to follow them.
+local function RefreshChat()
+	UpdateChatBG()
+	VT.UpdateChatTabs()
+end
+
+local function ChatOffsetSlider(side, name, desc, order)
+	return VT:OptSlider(
+		name,
+		desc,
+		order,
+		-10,
+		20,
+		1,
+		function() return E.db.ValuTools.customBG.chatOffset[side] end,
+		function(_, v)
+			E.db.ValuTools.customBG.chatOffset[side] = v
+			RefreshChat()
+		end,
+		{ disabled = function() return not E.db.ValuTools.customBG.chat end }
+	)
+end
+
+local function AddChatOptions(args)
+	args.backgroundHeader = VT:OptHeader("Chat Background", 10)
+	args.backgroundEnable = VT:OptToggle(
+		"Chat Background",
+		"Adds a black backdrop behind the chat messages.",
+		11,
+		function() return E.db.ValuTools.customBG.chat end,
+		function(_, v)
+			E.db.ValuTools.customBG.chat = v
+			RefreshChat()
+		end,
+		{ width = "full" }
+	)
+	args.backgroundTop = ChatOffsetSlider(
+		"top",
+		"Top Offset",
+		"How far the background goes above the chat. Nudge it to line up its edge with other frames.",
+		12
+	)
+	args.backgroundBottom = ChatOffsetSlider(
+		"bottom",
+		"Bottom Offset",
+		"How far the background goes below the chat. Add 1 if it sits one pixel too high.",
+		13
+	)
+	args.backgroundLeft = ChatOffsetSlider(
+		"left",
+		"Left Offset",
+		"How far the background goes past the chat's left side.",
+		14
+	)
+	args.backgroundRight = ChatOffsetSlider(
+		"right",
+		"Right Offset",
+		"How far the background goes past the chat's right side.",
+		15
+	)
+end
+
+----------------------------------------------------------------
 -- Register
 ----------------------------------------------------------------
 VT:RegisterSubModule({
@@ -463,89 +528,13 @@ VT:RegisterSubModule({
 
 	options = function(args)
 		if not (args.appearance and args.appearance.args) then return end
+		AddChatOptions(args.appearance.args.chat.args)
 		args.appearance.args.customBG = {
 			order = 2,
 			type = "group",
 			name = "Custom Backgrounds",
 			args = {
-				-- ── Built-in backgrounds ──────────────────────────────
-				builtinHeader = { order = 0, type = "header", name = "Built-in Backgrounds" },
-				builtinDesc = {
-					order = 0.1,
-					type = "description",
-					name = "Black backdrops that attach to existing frames.\n",
-				},
-				chatBG = {
-					order = 0.2,
-					type = "toggle",
-					name = "Chat Background",
-					desc = "Adds a black backdrop behind the chat message body (ChatFrame1).",
-					get = function() return E.db.ValuTools.customBG.chat end,
-					set = function(_, v)
-						E.db.ValuTools.customBG.chat = v
-						UpdateChatBG()
-					end,
-				},
-				chatOffsetTop = {
-					order = 0.21,
-					type = "range",
-					name = "Chat: Top Offset",
-					desc = "Pixels the chat backdrop extends above ChatFrame1. Nudge to align its edge with grid frames.",
-					min = -10,
-					max = 20,
-					step = 1,
-					disabled = function() return not E.db.ValuTools.customBG.chat end,
-					get = function() return E.db.ValuTools.customBG.chatOffset.top end,
-					set = function(_, v)
-						E.db.ValuTools.customBG.chatOffset.top = v
-						UpdateChatBG()
-					end,
-				},
-				chatOffsetBottom = {
-					order = 0.22,
-					type = "range",
-					name = "Chat: Bottom Offset",
-					desc = "Pixels the chat backdrop extends below ChatFrame1. Increase by 1 if the backdrop sits 1px too high.",
-					min = -10,
-					max = 20,
-					step = 1,
-					disabled = function() return not E.db.ValuTools.customBG.chat end,
-					get = function() return E.db.ValuTools.customBG.chatOffset.bottom end,
-					set = function(_, v)
-						E.db.ValuTools.customBG.chatOffset.bottom = v
-						UpdateChatBG()
-					end,
-				},
-				chatOffsetLeft = {
-					order = 0.23,
-					type = "range",
-					name = "Chat: Left Offset",
-					desc = "Pixels the chat backdrop extends left of ChatFrame1.",
-					min = -10,
-					max = 20,
-					step = 1,
-					disabled = function() return not E.db.ValuTools.customBG.chat end,
-					get = function() return E.db.ValuTools.customBG.chatOffset.left end,
-					set = function(_, v)
-						E.db.ValuTools.customBG.chatOffset.left = v
-						UpdateChatBG()
-					end,
-				},
-				chatOffsetRight = {
-					order = 0.24,
-					type = "range",
-					name = "Chat: Right Offset",
-					desc = "Pixels the chat backdrop extends right of ChatFrame1.",
-					min = -10,
-					max = 20,
-					step = 1,
-					disabled = function() return not E.db.ValuTools.customBG.chat end,
-					get = function() return E.db.ValuTools.customBG.chatOffset.right end,
-					set = function(_, v)
-						E.db.ValuTools.customBG.chatOffset.right = v
-						UpdateChatBG()
-					end,
-				},
+				detailsHeader = { order = 0, type = "header", name = "Details" },
 				detailsBG = {
 					order = 0.3,
 					type = "toggle",

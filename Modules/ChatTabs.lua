@@ -345,6 +345,8 @@ local function Update()
 	end
 end
 
+VT.UpdateChatTabs = Update
+
 local function OnFade(_, tab) ShowBox(tab) end
 
 VT:RegisterSubModule({
@@ -367,30 +369,24 @@ VT:RegisterSubModule({
 	update = Update,
 
 	options = function(args)
-		if not (args.appearance and args.appearance.args) then return end
-		args.appearance.args.chat = {
-			order = 5,
-			type = "group",
-			name = "Chat",
-			args = {
-				tabsHeader = VT:OptHeader("Chat Tabs", 1),
-				tabsDesc = VT:OptDesc(
-					"Puts a backdrop behind each chat tab. The tabs stay within the chat: when there are too many, "
-						.. "scroll them with the mouse wheel, or click the list button at the end of the row to pick one.\n",
-					2
-				),
-				tabsEnable = VT:OptToggle(
-					"Tab Backdrops",
-					"Needs ElvUI's chat.",
-					3,
-					function() return E.db.ValuTools.chatTabs.enable end,
-					function(_, v)
-						E.db.ValuTools.chatTabs.enable = v
-						Update()
-					end,
-					{ disabled = function() return not E.private.chat.enable end }
-				),
-			},
-		}
+		local chat = args.appearance and args.appearance.args.chat
+		if not chat then return end
+		chat.args.tabsHeader = VT:OptHeader("Chat Tabs", 1)
+		chat.args.tabsDesc = VT:OptDesc(
+			"Puts a backdrop behind each chat tab. The tabs stay within the chat: when there are too many, "
+				.. "scroll them with the mouse wheel, or click the list button at the end of the row to pick one.\n",
+			2
+		)
+		chat.args.tabsEnable = VT:OptToggle(
+			"Tab Backdrops",
+			"Needs ElvUI's chat.",
+			3,
+			function() return E.db.ValuTools.chatTabs.enable end,
+			function(_, v)
+				E.db.ValuTools.chatTabs.enable = v
+				Update()
+			end,
+			{ disabled = function() return not E.private.chat.enable end }
+		)
 	end,
 })
