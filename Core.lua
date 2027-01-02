@@ -445,6 +445,8 @@ function VT:InsertOptions()
 				args = {
 					-- Shared by the modules that change ElvUI's unit frames.
 					unitFrames = { order = 4, type = "group", name = "Unit Frames", args = {} },
+					-- Shared by the chat tabs and the chat background.
+					chat = { order = 5, type = "group", name = "Chat", args = {} },
 				},
 			},
 			developer = {

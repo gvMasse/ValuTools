@@ -576,6 +576,8 @@ ElvUI's chat.
 - The game scrolls the extra docked tabs and lists them under its overflow button, but sizes them for the whole dock while ElvUI
   keeps room for the buttons. After `FCFDock_UpdateTabs` we size and place them again for the room really left.
 - The dock itself is stretched to the visible edges: `VT_ChatBodyBG`, else ElvUI's panel, else the chat's own background.
+  The chat background's options (CustomBackgrounds.lua, saved in `customBG`) sit in the same Chat tab and call
+  `VT.UpdateChatTabs` so the row follows them.
 - Seen in game: tabs kept sizes made for another width. `Settle` measures again one frame after each update or dock resize.
 - Placement only: nothing is written to the dock or scroll frame tables, and no `FCFDock_*` function is called. The game's
   slide to the selected tab is stopped (it uses its own sizes); we jump there. The mouse wheel on the row scrolls it.
