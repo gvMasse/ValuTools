@@ -9,6 +9,7 @@ P.ValuTools.addonTweaks = {
 	immersionFix = true,
 	trueStatValuesFix = true,
 	windToolsFix = true,
+	windToolsHideWelcome = false,
 	playerDebuffGroupingFix = true,
 	auraLineSpacingFix = true,
 	detailsDebugPrintFix = true,
@@ -291,6 +292,18 @@ local function RespectUtilitySwitch(announcement)
 		local utility = self.db and self.db.utility
 		if utility and utility.enable == false and IsEnabled("windToolsFix") then return end
 		return original(self, spellID)
+	end
+end
+
+-- "Welcome to version X!" comes back at every login until its changelog is opened, and WindTools'
+-- own Login Message switch doesn't cover it. WindTools reads this method when entering the world,
+-- so it has to be replaced from our init.
+local function SetupWindToolsWelcome()
+	local W = GetWindToolsAddon()
+	local original = W and W.ChangelogReadAlert
+	if type(original) ~= "function" then return end
+	W.ChangelogReadAlert = function(self)
+		if not IsEnabled("windToolsHideWelcome") then return original(self) end
 	end
 end
 
@@ -1120,6 +1133,7 @@ VT:RegisterSubModule({
 		SetupImmersionFix()
 		SetupTrueStatValuesFix()
 		SetupWindToolsFix()
+		SetupWindToolsWelcome()
 		ApplySingleDebuffGroupFix()
 		SetupAuraLineSpacingFix()
 		RebuildPlayerAuraLayouts()
@@ -1225,6 +1239,16 @@ VT:RegisterSubModule({
 						if v then ApplyWindToolsFix() end
 					end,
 				},
+
+				windToolsHideWelcome = VT:OptToggle(
+					"Hide Welcome Message",
+					'Hides the "Welcome to version..." line (or its popup) that WindTools shows at login after '
+						.. "an update, until you open its changelog. WindTools' other login message has its own "
+						.. "switch in its options: Advanced > Core > Login Message.",
+					43,
+					function() return E.db.ValuTools.addonTweaks.windToolsHideWelcome end,
+					function(_, v) E.db.ValuTools.addonTweaks.windToolsHideWelcome = v end
+				),
 
 				-- ── Player Debuffs Grouping ─────────────────────────────
 				playerDebuffGroupingHeader = {
